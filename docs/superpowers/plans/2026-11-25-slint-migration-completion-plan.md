@@ -1208,6 +1208,57 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   `search-delay-{baseline,candidate}.log`、`clean-jammy-retest.log` 和 `ci-local-search-retest.log`。
   PSS 每种 renderer 采样一轮。实体显卡、最终正式包的五轮 60 秒 PSS 以及实体桌面功能仍需验收。
 
+#### Ubuntu 22.04 CI 双渲染器包复测
+
+- 从 `914b620` 的 CI 归档取得 deb、AppImage 和 OCR 清单，三份文件的 SHA-256 均符合随包记录。
+  两种渲染器使用同一个 deb 解包二进制，链接 libpulse 和 PipeWire，未链接 WebView 运行库。
+  隔离 GNOME 50.1 用真实 MediaKeys 和 AppIndicators，日历、快速设置、概览和 Clippy 托盘菜单每次
+  只产生一次截图与一次冻结回执。两种渲染器导出的四幅 1240×590 PNG 逐像素一致。
+
+| 宿主隔离 X11 同一 QA deb | FemtoVG | Skia Software |
+| --- | ---: | ---: |
+| 托盘就绪 PSS | 18.87 MiB | 18.79 MiB |
+| 打开设置 PSS | 142.58 MiB | 31.56 MiB |
+| 关闭设置 12 秒 PSS | 143.39 MiB | 30.85 MiB |
+| 关闭设置 60 秒 PSS | 143.39 MiB | 30.85 MiB |
+
+- Xvfb 每种渲染器各一轮。FemtoVG 关窗后相对起点多 68.05 MiB 堆、29.91 MiB LLVM 和 7.24 MiB
+  Gallium 映射，采样时只有一个应用进程。证据在 `target/test-artifacts/slint-914b620-renderer-package/`
+  的 `QA-BUILD.txt`、`memory-x11/` 和两个渲染器的截图与日志。最终包须继续做实体显卡与五轮 PSS。
+  [同 SHA 双渲染器包](https://github.com/51hhh/Clippy/actions/runs/46014875336)
+
+- 在虚拟 GNOME 50.1 上按实际配置的键位截图。每个分辨率、渲染器和热键路径各 20 次热态，
+  同一组的每次 1240×590 PNG 均与直接 D-Bus 捕获的样图等像素。4K 的首次对照在两个渲染器上都曾无法
+  映射窗口。测试等待隔离 Shell 进入 `ActionMode.NORMAL` 后，两条路径的 4K 热态全部通过。
+
+| 虚拟屏幕 | 热键路径 | FemtoVG 映射 P95 | Skia Software 映射 P95 | 确认到文件出现 P95，FemtoVG / Skia |
+| --- | --- | ---: | ---: | ---: |
+| 1920×1080 | Shell | 165.4 ms | 109.2 ms | 26.8 / 26.9 ms |
+| 1920×1080 | MediaKeys | 165.0 ms | 111.5 ms | 26.9 / 26.8 ms |
+| 3840×2160 | Shell | 288.3 ms | 207.1 ms | 52.4 / 26.7 ms |
+| 3840×2160 | MediaKeys | 267.0 ms | 200.1 ms | 52.2 / 27.0 ms |
+
+- 首键追踪中，两次成功热键输入发生在 `NORMAL`，Shell 随即发出加速器事件并交付 `Capture`。
+  一次漏触发时焦点已在 GTK 场景，但 Shell 仍为 `NONE`，没有加速器事件或请求。测试用 Shell
+  的动作模式确认桌面已进入正常状态，再发出首键。原始状态和失败样本保留在
+  `latency-gnome/first-key-trace/`，新结果在 `latency-gnome/desktop-ready/`。
+  表中包括虚拟输入和约 25 毫秒的轮询开销，4K 文件出现时间受轮询粒度影响。正式选型还需同机 v5
+  实体端到端对照与 Windows/macOS 的显示验证。
+
+- 同一分辨率两种渲染器的 40 张热态截图及一张直接捕获对照图，逐张对照 1240×590 的 RGBA 字节完全一致。
+  冷态在正常桌面启动未用过截图的应用进程，再用 Shell 热键端到端框选和落盘。20 次虚拟桌面启动中有 9 次
+  未在夹具时限内进入正常动作模式，未启动被测应用。其余 11 次均送达一次请求、映射和落盘。
+
+| 虚拟屏幕 | FemtoVG 有效样本 / 映射 P50 | Skia Software 有效样本 / 映射 P50 |
+| --- | ---: | ---: |
+| 1920×1080 | 2 / 554.3 ms | 3 / 146.2 ms |
+| 3840×2160 | 4 / 697.7 ms | 2 / 254.4 ms |
+
+- 旧版 `v0.1.21` 在确认进入 `NORMAL` 的隔离 1080p 环境收到热键。它记录冻结 91 ms、前端就绪
+  累计 336 ms，夹具仍没有观测到可交互覆盖层，也无法取得同口径落盘样本。记录在
+  `latency-gnome/v5-ready-pilot/`。这些结果支持把 Skia Software 作为 Linux 优先实机候选，
+  最终发布仍按现有渲染器、截图及 PSS 门槛验收。
+
 ### 阶段 2 · Windows WGC 接入结果
 
 - Slint 的长截图和区域录屏经过共享区域读取器打开一个 WGC 会话。回调把最新原生帧留在容量为一的缓冲中，
