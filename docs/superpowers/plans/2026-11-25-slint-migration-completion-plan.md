@@ -39,7 +39,8 @@ GitHub `dev` 仍指向 #27 的合入提交 `abfdeb5`。之前的安装包、三�
 
 ### UI 渲染和空闲内存
 
-Slint 1.19.0 和 Winit 保持。当前包固定 FemtoVG。旧 Release 在实际 GNOME 空托盘测到 18.11–18.61 MiB，
+Slint 1.19.0 和 Winit 保持。基线包使用 FemtoVG，Linux x64 正式和默认 QA 候选现已切换到 Skia 软件渲染。
+旧 Release 在实际 GNOME 空托盘测到 18.11–18.61 MiB，
 但旧 deb/X11 样本打开设置 113.10 MiB、关闭后 12 秒仍为 113.64 MiB。同一早期双 renderer 候选中，FemtoVG
 开/关设置为 103.57/104.13 MiB，Skia 软件路径为 24.00/23.43 MiB。4K 虚拟 GNOME 的早期热态覆盖层 P95
 为 Skia 161.0 ms、FemtoVG 289.6 ms。用这些结果确定调查优先级，用最新同 SHA 同机器实验决定正式 renderer。
@@ -172,6 +173,19 @@ flowchart LR
 启动依赖、包内许可和 OCR。记录同机开关窗后内存和截图表现，实体桌面与正式发布验收继续按原门槛执行。
 
 **Out of Scope** 正式渲染器切换、跨平台默认配置、系统最低版本和发布性能门槛。
+
+### 阶段 2 · Linux 正式包采用 Skia 软件渲染
+
+**Goal** 降低 Linux 的窗口与回放退回托盘后的内存占用，保持现有截图速度、字体和透明像素。
+
+**Requirements** Linux x64 正式包与默认 QA 包使用同一套 Skia 软件渲染构建特性，保留原生录屏和回放。
+对照 QA 仍可额外编入 FemtoVG。两个 Linux 打包入口共用上游归档校验和许可提取，正式包的构建信息和 QA 归档的
+元数据记录实际渲染器。
+
+**Acceptance Criteria** 核对正式构建的渲染器依赖、deb 与 AppImage 随包许可及链接库。不设置 `SLINT_BACKEND`
+运行 X11 桌面回归，复验 GNOME 截图与播放关窗回收。发布仍按五次真实桌面空闲 PSS 和实体多屏门槛验收。
+
+**Out of Scope** Windows 和 macOS 的渲染器选型、旧版 Tauri 和安装器最低系统版本。
 
 ### 阶段 2 · GNOME 持续采集选区
 
@@ -1358,6 +1372,21 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   分别为 81.69 和 31.42 MiB。所有采样的 SwapPss 都为零，两个后端此时的匿名页 PSS 分别为 45.55 和
   6.73 MiB。采样期间宿主在编译，本轮用于诊断，实体桌面的五次正式空闲验收仍待执行。
   日志见 `target/test-artifacts/slint-v5-compositor-baseline/gpu-residency-7aa300c/run.log`。
+
+#### Linux 正式候选的 Skia 软件渲染
+
+- `28c1bf1` 同一个 QA 二进制在隔离 GNOME 1920×1080 中打开设置再关闭。FemtoVG 关窗 60 秒为 74.89 MiB
+  PSS，Skia Software 为 31.46 MiB。隔离 X11 播放关窗后 5 秒分别为 126.38 和 29.77 MiB。
+- 对照包在 1080p 和 4K 各测每种 renderer 5 次冷态、20 次热态。两种 renderer 保存的 PNG 像素一致。
+  从按键到覆盖层绘制，1080p 冷、热 P95 从 563.1、182.9 ms 降至 151.4、136.5 ms，4K 从
+  769.1、293.0 ms 降至 270.2、248.0 ms。该对照用于选渲染器，和 v5 的同条件发布验收继续执行。
+- Linux x64 正式候选的正常依赖仅编入 Skia 渲染器。未设置 `SLINT_BACKEND` 的正式入口在隔离 GNOME 中，
+  托盘就绪 19.80 MiB、设置绘制 32.65 MiB、关窗 12 秒 31.17 MiB、关窗 60 秒 31.05 MiB PSS。
+  应用进程未打开 DRM 设备节点。配置了 Clippy 扩展的隔离 GNOME 已保存日历、快速设置、概览与应用托盘菜单。
+- 默认 QA 二进制通过完整 X11 桌面回归。其 deb 和 AppImage 解包后均核对 Skia 许可并运行离线 OCR worker。
+  Linux 本机门禁 11 项均通过。日志在 `target/test-artifacts/slint-linux-skia-release/`。GNOME 菜单夹具
+  完成像素与快捷键断言后，结束会话时记录到测试 compositor 的异常退出。实体桌面连续五次空闲 PSS、GNOME
+  实体菜单及其他平台发布验收继续执行。
 
 #### GNOME v5 的框选和落盘基线
 

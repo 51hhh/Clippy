@@ -469,7 +469,7 @@ jobs:
     env:
       CLIPPY_QA_LINUX_RENDERER_AB: ${{ inputs.linux_renderer_ab }}
       SLINT_QA_FEATURES: >-
-        clippy-slint/qa-build,clippy-slint/recording-playback-native${{ inputs.linux_renderer_ab && ',clippy-slint/qa-skia-software' || '' }}
+        clippy-slint/qa-build,clippy-slint/linux-release${{ inputs.linux_renderer_ab && ',clippy-slint/renderer-femtovg' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -481,8 +481,7 @@ jobs:
             pkg-config patchelf squashfs-tools libclang-dev libpipewire-0.3-dev libpulse-dev libxkbcommon-x11-0 \
             libwayland-dev libgbm-dev libegl1-mesa-dev libdrm-dev
 
-      - name: Install renderer comparison test dependencies
-        if: inputs.linux_renderer_ab
+      - name: Install X11 regression dependencies
         run: |
           sudo apt-get install -y \
             xvfb xauth xclip x11-utils x11-xserver-utils libxtst6 dbus-x11 python3-gi gir1.2-gtk-3.0 \
@@ -509,32 +508,26 @@ jobs:
         run: cargo install cargo-packager --version 0.11.8 --locked
 
       - name: Prepare verified Skia Software archive
-        if: inputs.linux_renderer_ab
-        run: |
-          archive=skia-binaries-30669978c3f39a73e8a7-x86_64-unknown-linux-gnu-ganesh-gl-jpegd-jpege-pdf-vulkan.tar.gz
-          file="$RUNNER_TEMP/$archive"
-          curl --fail --location --silent --show-error --retry 2 --output "$file" \
-            "https://github.com/rust-skia/skia-binaries/releases/download/0.157.0/$archive"
-          printf '%s  %s\n' 6e3dbc01dd725d31598513f24a3eb4cdd161eaf7530d355839f4447f01f94fbc "$file" | sha256sum --check
-          mkdir -p target/packager/slint-skia
-          tar -xOf "$file" skia-binaries/LICENSE_SKIA > target/packager/slint-skia/LICENSE-Skia.txt
-          printf 'SKIA_BINARIES_URL=file://%s\n' "$file" >> "$GITHUB_ENV"
+        run: bash scripts/prepare-slint-skia.sh "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Test Slint QA host
         run: >-
           cargo test --locked -p clippy-platform -p clippy-slint
-          --features "$SLINT_QA_FEATURES"
+          --no-default-features --features "$SLINT_QA_FEATURES"
 
       - name: Build Slint QA binary
         run: >-
           cargo build --locked --release -p clippy-slint
-          --bin clippy-slint-qa --features "$SLINT_QA_FEATURES"
+          --bin clippy-slint-qa --no-default-features --features "$SLINT_QA_FEATURES"
 
-      - name: Compare Slint X11 renderers on the same binary
-        if: inputs.linux_renderer_ab
+      - name: Verify Slint X11 renderer
         run: |
           sha256sum target/release/clippy-slint-qa
-          for renderer in winit-femtovg winit-skia-software; do
+          renderers=(auto)
+          if [ "$CLIPPY_QA_LINUX_RENDERER_AB" = true ]; then
+            renderers=(winit-femtovg winit-skia-software)
+          fi
+          for renderer in "${renderers[@]}"; do
             printf 'Slint X11 renderer %s\n' "$renderer"
             bash scripts/test-slint-x11.sh target/release/clippy-slint-qa "$renderer"
           done
@@ -546,17 +539,9 @@ jobs:
           rm -rf target/packager/slint-qa
           TMPDIR=$(mktemp -d)
           export TMPDIR
-          config=apps/slint/Packager.qa.toml
-          comparison_config=
-          trap 'rm -rf -- "$TMPDIR"; if [ -n "$comparison_config" ]; then rm -f -- "$comparison_config"; fi' EXIT
-          if [ "$CLIPPY_QA_LINUX_RENDERER_AB" = true ]; then
-            comparison_config=$(mktemp --suffix=.toml apps/slint/Packager.qa-ab.XXXXXX)
-            sed '/^resources = \[/a\  { src = "../../target/packager/slint-skia/LICENSE-Skia.txt", target = "licenses/Skia.txt" },' \
-              "$config" > "$comparison_config"
-            config=$comparison_config
-          fi
+          trap 'rm -rf -- "$TMPDIR"' EXIT
           cargo-packager \
-            --config "$config" \
+            --config apps/slint/Packager.qa.toml \
             --formats deb,appimage
 
       - name: Verify Slint Linux QA bundles
@@ -568,7 +553,7 @@ jobs:
           [ -n "$APPIMAGE" ] || { echo '::error::Slint QA AppImage is missing'; exit 1; }
           [ "$(dpkg-deb -f "$DEB" Package)" = "clippy-slint-qa" ]
           [ "$(dpkg-deb -f "$DEB" Version)" = "0.2.0" ]
-          [ "$(dpkg-deb -f "$DEB" Depends)" = "libc6, libfontconfig1, libgcc-s1, libstdc++6, libpipewire-0.3-0 | libpipewire-0.3-0t64, libgbm1, libegl1, libxkbcommon-x11-0, libpulse0" ]
+          [ "$(dpkg-deb -f "$DEB" Depends)" = "libc6, libfontconfig1, libfreetype6, libgcc-s1, libstdc++6, libpipewire-0.3-0 | libpipewire-0.3-0t64, libgbm1, libegl1, libxkbcommon-x11-0, libpulse0" ]
           [ "$(dpkg-deb -f "$DEB" Maintainer)" = "zhongweixi2000" ]
           dpkg-deb -c "$DEB" | grep 'usr/bin/clippy-slint-qa$' >/dev/null
           dpkg-deb -c "$DEB" | grep 'LicenseRef-Slint-Royalty-free-2.0.md$' >/dev/null
@@ -595,18 +580,13 @@ jobs:
           payload=$(mktemp -d)
           trap 'rm -rf -- "$payload"' EXIT
           dpkg-deb -x "$DEB" "$payload/deb"
-          extract_paths=(usr/lib/clippy-slint-qa/ocr)
-          if [ "$CLIPPY_QA_LINUX_RENDERER_AB" = true ]; then
-            extract_paths+=(usr/lib/clippy-slint-qa/licenses/Skia.txt)
-          fi
-          unsquashfs -o "$VALID_OFFSET" -d "$payload/appimage" "$APPIMAGE" "${extract_paths[@]}"
+          unsquashfs -o "$VALID_OFFSET" -d "$payload/appimage" "$APPIMAGE" \
+            usr/lib/clippy-slint-qa/ocr usr/lib/clippy-slint-qa/licenses/Skia.txt
           for format in deb appimage; do
             OCR="$payload/$format/usr/lib/clippy-slint-qa/ocr"
             python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR"
             python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR" --smoke
-            if [ "$CLIPPY_QA_LINUX_RENDERER_AB" = true ]; then
-              cmp target/packager/slint-skia/LICENSE-Skia.txt "$payload/$format/usr/lib/clippy-slint-qa/licenses/Skia.txt"
-            fi
+            cmp target/packager/slint-skia/LICENSE-Skia.txt "$payload/$format/usr/lib/clippy-slint-qa/licenses/Skia.txt"
           done
 
       - name: Prepare Slint Linux QA artifact
@@ -615,9 +595,9 @@ jobs:
           cp target/packager/slint-qa/*.deb qa-slint-stage/
           cp target/packager/slint-qa/*.AppImage qa-slint-stage/
           cp target/packager/slint-ocr/OCR-BUNDLE.json qa-slint-stage/
-          renderer_fields=()
+          renderer=skia-software
           if [ "$CLIPPY_QA_LINUX_RENDERER_AB" = true ]; then
-            renderer_fields=(--renderer femtovg+skia-software)
+            renderer=femtovg+skia-software
           fi
           node scripts/qa-build-info.mjs \
             --backend slint \
@@ -626,7 +606,8 @@ jobs:
             --sha "$GITHUB_SHA" \
             --output qa-slint-stage/QA-BUILD.txt \
             --field packager=cargo-packager-0.11.8 \
-            --field recording_playback=pulseaudio "${renderer_fields[@]}"
+            --field recording_playback=pulseaudio \
+            --renderer "$renderer"
           (cd qa-slint-stage && sha256sum ./*.deb ./*.AppImage OCR-BUNDLE.json > SHA256SUMS.txt)
           tar -czf "qa-slint-artifacts/Clippy_Slint_QA_${GITHUB_SHA}_linux-x64.tar.gz" \
             -C qa-slint-stage .

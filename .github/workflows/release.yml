@@ -652,9 +652,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libclang-dev libfontconfig1-dev \
+          sudo apt-get install -y build-essential pkg-config libclang-dev libfontconfig1-dev libfreetype6-dev \
             libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libxcb1-dev libgbm-dev libegl1-mesa-dev libdrm-dev \
             libpipewire-0.3-dev libpulse-dev patchelf squashfs-tools
+
+      - name: Prepare verified Skia Software archive
+        if: runner.os == 'Linux'
+        run: bash scripts/prepare-slint-skia.sh "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Prepare libvpx source build on macOS
         if: runner.os == 'macOS'
@@ -704,12 +708,23 @@ jobs:
       - name: Build without WebView dependencies
         shell: bash
         run: |
-          cargo tree --locked -p clippy-slint --features recording-playback-native -e normal > slint-dependencies.txt
+          build_args=(--features recording-playback-native)
+          if [ "$RUNNER_OS" = Linux ]; then
+            build_args=(--no-default-features --features linux-release)
+          fi
+          cargo tree --locked -p clippy-slint "${build_args[@]}" -e normal > slint-dependencies.txt
           if grep -E '(tauri[^ ]*|webkit2gtk|webview2-com|wry) v[0-9]' slint-dependencies.txt; then
             echo '::error::The Slint package must exclude WebView and Tauri'
             exit 1
           fi
-          cargo build --locked --release -p clippy-slint --bin clippy-slint --features recording-playback-native
+          if [ "$RUNNER_OS" = Linux ]; then
+            grep -F 'i-slint-renderer-skia v' slint-dependencies.txt >/dev/null
+            if grep -Fq 'i-slint-renderer-femtovg v' slint-dependencies.txt; then
+              echo '::error::The Linux release must build with Skia Software alone'
+              exit 1
+            fi
+          fi
+          cargo build --locked --release -p clippy-slint --bin clippy-slint "${build_args[@]}"
 
       - name: Install pinned cargo-packager
         run: cargo install cargo-packager --version 0.11.8 --locked
@@ -755,6 +770,7 @@ jobs:
             DEB=$(find "$OUT" -maxdepth 1 -name '*.deb' -print -quit)
             APPIMAGE=$(find "$OUT" -maxdepth 1 -name '*.AppImage' -print -quit)
             [ "$(dpkg-deb -f "$DEB" Package)" = clippy ]
+            grep -Eq '(^|, )libfreetype6(,|$)' <<<"$(dpkg-deb -f "$DEB" Depends)"
             grep -Eq '(^|, )libpulse0(,|$)' <<<"$(dpkg-deb -f "$DEB" Depends)"
             dpkg-deb -c "$DEB" | grep 'usr/bin/clippy-app$' >/dev/null
             dpkg-deb -c "$DEB" | grep 'BUILD-INFO.json$' >/dev/null
@@ -774,13 +790,18 @@ jobs:
             for launcher in Clippy.desktop clippy-app.desktop; do
               cmp apps/slint/package-assets/desktop/Clippy.desktop "$applications/$launcher"
             done
-            unsquashfs -o "$VALID_OFFSET" -d "$payload/appimage" "$APPIMAGE" usr/lib/clippy-app/ocr
+            unsquashfs -o "$VALID_OFFSET" -d "$payload/appimage" "$APPIMAGE" \
+              usr/lib/clippy-app/ocr usr/lib/clippy-app/licenses/Skia.txt usr/lib/clippy-app/BUILD-INFO.json
             for format in deb appimage; do
-              OCR="$payload/$format/usr/lib/clippy-app/ocr"
+              resources="$payload/$format/usr/lib/clippy-app"
+              cmp target/packager/slint-skia/LICENSE-Skia.txt "$resources/licenses/Skia.txt"
+              cmp target/packager/BUILD-INFO.json "$resources/BUILD-INFO.json"
+              OCR="$resources/ocr"
               python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR"
               python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR" --smoke
             done
             dynamic=$(readelf -d "$payload/deb/usr/bin/clippy-app")
+            grep -F '[libfreetype.so.6]' <<<"$dynamic" >/dev/null
             grep -F '[libpipewire-0.3.so.0]' <<<"$dynamic" >/dev/null
             grep -F '[libpulse.so.0]' <<<"$dynamic" >/dev/null
             if grep -Eqi 'webkit|javascriptcore|libgtk' <<<"$dynamic"; then exit 1; fi

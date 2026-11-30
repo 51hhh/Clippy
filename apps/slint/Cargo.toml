@@ -19,9 +19,10 @@ path = "src/bin/clippy-slint-qa.rs"
 required-features = ["qa-build"]
 
 [features]
-default = ["vp9-recording", "native-recording-audio"]
+default = ["renderer-femtovg", "vp9-recording", "native-recording-audio"]
 qa-build = []
-qa-skia-software = ["slint/renderer-skia-software"]
+renderer-femtovg = ["slint/renderer-femtovg"]
+linux-release = ["slint/renderer-skia-software", "native-recording-audio", "recording-playback-native"]
 vp9-recording = ["clippy-media/recording-vp9-prototype"]
 recording-playback-gstreamer-qa = ["vp9-recording", "clippy-media/recording-playback-gstreamer"]
 recording-playback-native = ["vp9-recording", "clippy-media/recording-playback-native-stream"]
@@ -53,7 +54,6 @@ slint = { version = "=1.19.0", default-features = false, features = [
     "accessibility",
     "backend-winit",
     "compat-1-18",
-    "renderer-femtovg",
     "std",
     "system-tray",
     "unstable-winit-030",

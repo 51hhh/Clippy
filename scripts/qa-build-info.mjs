@@ -79,9 +79,10 @@ export function buildQaBuildInfo(options, repositoryRoot = defaultRepositoryRoot
   if (!/^[a-z0-9][a-z0-9-]*$/.test(platform ?? "")) throw new Error("platform 格式无效");
   if (!signing || /[\r\n]/.test(signing)) throw new Error("signing 格式无效");
   if (renderer !== undefined && (
-    backend !== "slint" || platform !== "linux-x64" || renderer !== "femtovg+skia-software"
+    backend !== "slint" || platform !== "linux-x64"
+    || !["skia-software", "femtovg+skia-software"].includes(renderer)
   )) {
-    throw new Error("双渲染器元数据仅用于 Linux x64 Slint 对照包");
+    throw new Error("Skia 渲染器元数据仅用于 Linux x64 Slint QA 包");
   }
 
   const profile = backend === "legacy-tauri"

@@ -25,18 +25,18 @@ test("Slint drafts require the legacy updater names and matching installer diges
   const commit = "a".repeat(40);
   const linuxPayload = `Clippy_${version}_amd64.AppImage`;
   const matrix = [
-    ["linux-x64", "com.clippy.app", "pulseaudio", [linuxPayload, `Clippy_${version}_linux-x64.deb`]],
-    ["windows-x64", "com.clippy.app", "wasapi", [`Clippy_${version}_x64-setup.exe`, `Clippy_${version}_windows-x64.msi`]],
-    ["macos-aarch64", "com.clippy.desktop", "coreaudio", [`Clippy_${version}_aarch64.app.tar.gz`, `Clippy_${version}_macos-aarch64.dmg`]],
-    ["macos-x64", "com.clippy.desktop", "coreaudio", [`Clippy_${version}_x64.app.tar.gz`, `Clippy_${version}_macos-x64.dmg`]],
+    ["linux-x64", "com.clippy.app", "pulseaudio", "skia-software", [linuxPayload, `Clippy_${version}_linux-x64.deb`]],
+    ["windows-x64", "com.clippy.app", "wasapi", "femtovg", [`Clippy_${version}_x64-setup.exe`, `Clippy_${version}_windows-x64.msi`]],
+    ["macos-aarch64", "com.clippy.desktop", "coreaudio", "femtovg", [`Clippy_${version}_aarch64.app.tar.gz`, `Clippy_${version}_macos-aarch64.dmg`]],
+    ["macos-x64", "com.clippy.desktop", "coreaudio", "femtovg", [`Clippy_${version}_x64.app.tar.gz`, `Clippy_${version}_macos-x64.dmg`]],
   ];
-  for (const [platform, identity, recording_playback, names] of matrix) {
+  for (const [platform, identity, recording_playback, renderer, names] of matrix) {
     const packages = names.map((name) => {
       const contents = `Installer fixture ${name}`;
       writeFileSync(join(directory, name), contents);
       return { name, sha256: createHash("sha256").update(contents).digest("hex") };
     });
-    const info = { commit, version, platform, identity, backend: "slint", recording_playback, packages };
+    const info = { commit, version, platform, identity, backend: "slint", recording_playback, renderer, packages };
     writeFileSync(join(directory, `BUILD-INFO-${platform}.json`), JSON.stringify(info));
   }
   await verifyReleaseAssets(directory, version, commit);
@@ -44,6 +44,8 @@ test("Slint drafts require the legacy updater names and matching installer diges
   const linuxInfo = join(directory, "BUILD-INFO-linux-x64.json");
   const originalInfo = readFileSync(linuxInfo, "utf8");
   writeFileSync(linuxInfo, JSON.stringify({ ...JSON.parse(originalInfo), recording_playback: "external" }));
+  await assert.rejects(verifyReleaseAssets(directory, version, commit), /provenance mismatch for linux-x64/);
+  writeFileSync(linuxInfo, JSON.stringify({ ...JSON.parse(originalInfo), renderer: "femtovg" }));
   await assert.rejects(verifyReleaseAssets(directory, version, commit), /provenance mismatch for linux-x64/);
   writeFileSync(linuxInfo, originalInfo);
   appendFileSync(join(directory, linuxPayload), "changed");
@@ -81,13 +83,21 @@ test("Slint QA workflows pass valid playback fields to the metadata builder", ()
   }
 });
 
-test("Slint release builds the native player and includes its Linux runtime", () => {
+test("Slint release builds Linux with Skia Software and native playback", () => {
   const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
   const release = workflow.split("\n  build-slint:\n")[1].split("\n  update-slint-release:\n")[0];
+  const manifest = readFileSync(new URL("../apps/slint/Cargo.toml", import.meta.url), "utf8");
   const packager = readFileSync(new URL("../apps/slint/Packager.toml", import.meta.url), "utf8");
-  assert.match(release, /cargo build .*--bin clippy-slint --features recording-playback-native\s/);
+  assert.match(release, /build_args=\(--features recording-playback-native\)/);
+  assert.match(release, /build_args=\(--no-default-features --features linux-release\)/);
+  assert.match(release, /cargo build .*--bin clippy-slint "\$\{build_args\[@\]\}"/);
+  assert.match(manifest, /^linux-release = \["slint\/renderer-skia-software", "native-recording-audio", "recording-playback-native"\]$/m);
   assert.match(release, /libpipewire-0\.3-dev libpulse-dev /);
-  assert.match(packager, /\[deb\]\n[^]*?^depends = \[[^\n]*"libpulse0"\]/m);
+  assert.match(packager, /\[deb\]\n[^]*?^depends = \[[^\n]*"libfreetype6"[^\n]*"libpulse0"\]/m);
+  for (const format of ["deb", "appimage"]) {
+    const files = packager.split(`[${format}.files]\n`)[1].split("\n[")[0];
+    assert.match(files, /LICENSE-Skia\.txt" = "\/usr\/lib\/clippy-app\/licenses\/Skia\.txt"/);
+  }
 });
 
 test("Intel OCR preparation pins the same full checkout SHA as macOS packaging", () => {
@@ -100,15 +110,16 @@ test("Intel OCR preparation pins the same full checkout SHA as macOS packaging",
   assert.equal(pin, macos.match(checkout)?.[1]);
 });
 
-test("only the Linux x64 Slint comparison uses dual renderer metadata", () => {
+test("Linux x64 Slint QA reports Skia Software and the optional renderer comparison", () => {
   const base = [
     "--backend", "slint", "--platform", "linux-x64", "--signing", "test",
     "--sha", "a".repeat(40), "--output", "QA-BUILD.txt",
   ];
-  const renderer = "femtovg+skia-software";
-  const options = parseArguments([...base, "--renderer", renderer]);
   assert.match(buildQaBuildInfo(parseArguments(base)), /^renderer=femtovg$/m);
-  assert.ok(buildQaBuildInfo(options).split("\n").includes(`renderer=${renderer}`));
-  assert.throws(() => buildQaBuildInfo({ ...options, platform: "windows-x64" }), /Linux x64/);
-  assert.throws(() => buildQaBuildInfo({ ...options, renderer: "skia" }), /对照包/);
+  for (const renderer of ["skia-software", "femtovg+skia-software"]) {
+    const options = parseArguments([...base, "--renderer", renderer]);
+    assert.ok(buildQaBuildInfo(options).split("\n").includes(`renderer=${renderer}`));
+    assert.throws(() => buildQaBuildInfo({ ...options, platform: "windows-x64" }), /Linux x64/);
+  }
+  assert.throws(() => buildQaBuildInfo({ ...parseArguments(base), renderer: "skia" }), /Slint QA 包/);
 });
