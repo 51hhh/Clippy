@@ -874,6 +874,20 @@ OCR worker 和动态库架构与最低版本，并保留构建及烟测日志。
 
 **Out of Scope** 更换 ORT 版本、裁减算子、关闭测试、放宽部署目标和改变签名策略。
 
+#### 阶段 7 · macOS Intel QA 的离线 OCR 准备
+
+**Goal** 让冷构建的 Intel QA 出包能取得已在原生系统验收的离线 OCR，需求 `SLINT-MIGRATION-CLOSURE-01`。
+
+**Requirements** Intel 先在原生 runner 准备 OCR worker、固定版 ONNX Runtime、模型和许可，并执行现有校验。
+安装包作业等同一次工作流的 OCR 准备通过，再核对源码 SHA、归档摘要和资源清单。继续执行宿主测试、
+DMG 的架构和签名校验，以及装包后的 OCR 烟测。Intel 两个作业各保留 120 分钟时限，Apple Silicon、Linux
+和 Windows 的 QA 启动不依赖 Intel。
+
+**Acceptance Criteria** 验证工作流分支、同 SHA 归档和错误摘要拦截。冷构建取得 Intel DMG，核对 QA
+包内 worker 的 12.3 上限、ORT 库的 11.0 上限及签名、烟测。记录两个作业耗时和同一 SHA 的发布验证状态。
+
+**Out of Scope** 修改正式发布工作流、ORT 版本、算子集合、最低部署版本或签名策略。
+
 #### 阶段 7 · Linux deb 桌面入口连续性
 
 **Goal** 从稳定版 v0.1.21 覆盖安装后，原有桌面快捷方式和收藏仍能启动 Clippy。需求 `SLINT-MIGRATION-CLOSURE-01`。
@@ -2355,6 +2369,17 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   已生成 QA 包。 [Intel 作业](https://github.com/51hhh/Clippy/actions/runs/45903965404/job/140196168460)
 - QA 和正式 Slint 工作流只将 Intel 的总时限设为 120 分钟。两套 YAML 的实际矩阵及版本测试已核对。
   Linux 完整门禁 11 通过、0 失败、0 跳过。新的 Intel 冷构建仍需通过原生出包和 OCR 烟测。
+
+#### 阶段 7 · macOS Intel QA 独立准备结果
+
+- 120 分钟的这一轮，进入离线 OCR 步骤后约 42 分钟被取消。最后一条编译进度为 82%，仍在编译 CPU provider。
+  [原始 Intel 作业](https://github.com/51hhh/Clippy/actions/runs/46014875336/job/140559348896)
+- Intel QA 的 OCR 准备与 DMG 出包分别运行。准备作业成功后上传同一次工作流的归档。Intel 出包验证源码 SHA、
+  归档 SHA-256 和现有 OCR 清单，打包后继续验签和运行 worker。Apple Silicon、Linux 与 Windows 可独立出包。
+- 本机使用已有 Linux OCR 资源执行 YAML 里的归档和接收命令。交换后 worker 可直接运行并通过烟测，来源 SHA
+  错误、归档改动和清单内文件改动分别被拦截。证据在 `target/test-artifacts/slint-intel-ocr-workflow/transport.log`。
+- 两份工作流通过 actionlint。发行脚本的三项测试和 Linux 完整门禁通过，门禁为 11 通过、0 失败、0 跳过，
+  日志在同目录的 `ci-local.log`。Intel 与 Apple Silicon 的原生 QA 和正式路径继续验收。
 
 #### 阶段 7 · Linux deb 启动项验证
 
