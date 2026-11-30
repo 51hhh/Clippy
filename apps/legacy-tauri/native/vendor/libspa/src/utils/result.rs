@@ -56,10 +56,10 @@ impl AsyncSeq {
         Self(res)
     }
 
-    /// Create a new [`AsyncSeq`] from a raw value having the `SPA_ASYNC_BIT` bit set
+    /// 旧版 PipeWire 的 done 事件可能只携带裸序号，需要统一异步表示。
     pub fn from_raw(val: i32) -> Self {
-        debug_assert!(is_async(val));
-        Self(val)
+        debug_assert!(is_async(val) || val == async_seq(val));
+        Self::from_seq(val)
     }
 }
 
@@ -182,11 +182,18 @@ mod tests {
         assert_eq!(AsyncSeq::from_seq(1).seq(), 1);
     }
 
+    #[test]
+    fn async_seq_normalizes_bare_done_event() {
+        let marked = AsyncSeq::from_seq(0);
+        assert_eq!(AsyncSeq::from_raw(0), marked);
+        assert_eq!(AsyncSeq::from_raw(marked.raw()), marked);
+    }
+
+    #[cfg(debug_assertions)]
     #[should_panic]
     #[test]
     fn async_seq_panic() {
-        // raw value does not have the SPA_ASYNC_BIT set
-        AsyncSeq::from_raw(1);
+        AsyncSeq::from_raw(-1);
     }
 
     #[should_panic]

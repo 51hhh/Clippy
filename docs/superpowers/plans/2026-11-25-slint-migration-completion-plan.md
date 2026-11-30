@@ -2397,8 +2397,12 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - 正式初始化只在首个有效格式前继续等待，协商完成后的清除仍按流失败处理。实时取时留在隔离版，
   继续验收旧版和新版的长测、重采样及实体设备。证据见 `target/test-artifacts/slint-audio-rt-d346eacd/`。
 - 初始化修复的 Linux 本地完整门禁为 11 通过、0 失败、0 跳过。用宿主构建的 QA 调试程序加载旧版运行库时，
-  录屏设备枚举中的 PipeWire core done 回调触发 libspa 异步序号断言，并在协商前退出。该运行时差异继续核查。
+  录屏设备枚举中的 PipeWire core done 回调触发 libspa 异步序号断言，并在协商前退出。
   证据为同目录的 `initial-format-ci-local.log`、`old-runtime/approved-debug/application.log`。
+- 原生回调探针确认 0.3.48 在匹配的 core 同步完成之前还发出对象 31 的裸序号 0。1.6.2 只有带异步位的
+  core 完成事件。vendored libspa 接受该有效序号，归一化为原有异步表示，独立库测试 6 项通过。
+- `c1b3559` 优化版与修复序号后的 QA 调试版在隔离 0.3.48 都进入原有帧头校验，能显示缺少 SPA metadata
+  的具体错误。序号修复的 Linux 本地完整门禁 11 通过、0 失败、0 跳过。详细记录见 `old-runtime/core-done/`。
 
 ### 阶段 5 · PP-OCRv6 small 离线探针
 
