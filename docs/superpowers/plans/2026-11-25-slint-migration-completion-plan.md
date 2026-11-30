@@ -1998,6 +1998,11 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 
 **Out of Scope** 扩大权限错误重试、替换 Win32 原子提交接口、修改媒体格式以及改变 Linux/macOS 的文件行为。
 
+`f87cfa7` 的原生 Windows 门禁再次收到错误 5。现有临时共享夹具按第三帧的发送时间开始倒计时，
+该事件早于编码线程实际尝试替换。改为在真实替换失败、生产代码确认可重试后释放目标读句柄，
+再检查首段落盘、后续帧和最终文件。保留原重试预算、权限分类和永久冲突用例。
+[本次 CI 原始失败](https://github.com/51hhh/Clippy/actions/runs/46401107804/job/141787514616)
+
 - Windows GNU 的生产 journal 回归在隔离 Wine 中用同一清单的共享读取句柄复现错误 5。协调句柄后，
   实际 AVI 分段提交完成，最终清单、帧数和文件摘要符合预期。只读目标及未经证实的权限错误沿用原处理。
   定向用例 3 项通过。Wine 全组中仍有私有 ACL 断言失败，Windows 原生共享和权限继续按原要求验收。
@@ -2010,6 +2015,9 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   [Windows 断言](https://github.com/51hhh/Clippy/actions/runs/46381756689/job/141722285524)
 - 调整后的用例在 Windows GNU 构建下经 Wine 连续通过 12 次，交叉严格 Clippy 和完整 Linux 门禁均通过。
   Windows 实机结果仍以原生 CI 为准。日志位于 `target/test-artifacts/slint-stage4-release-playback/windows-manifest-*.log`。
+- 真实句柄释放改为与重试同步后，Windows GNU 录屏用例在隔离 Wine 连续 12 次通过，Windows GNU 严格 Clippy
+  和 Linux 本地门禁 11 项均通过、0 跳过。Wine 的七项清单底层测试有四项通过，三项在 Windows 私有 ACL 断言处
+  失败，须在 Windows 原生门禁核对。日志见 `target/test-artifacts/slint-windows-manifest-sync/`。
 
 #### 阶段 4 · 合成录屏音频的送样节奏
 

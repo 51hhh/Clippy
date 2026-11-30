@@ -2,8 +2,6 @@ use super::super::windows_sharing::{delete_open_has_sharing_violation, replace, 
 use super::*;
 use std::fs::OpenOptions;
 use std::os::windows::fs::OpenOptionsExt;
-use std::sync::mpsc;
-use std::time::Duration;
 use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
 
 fn files() -> (tempfile::TempDir, PathBuf, PathBuf) {
@@ -24,30 +22,22 @@ fn native_transient_access_denied_is_retried_only_with_delete_sharing_proof() {
         .open(&target)
         .unwrap();
     assert!(delete_open_has_sharing_violation(&target));
-    let (release, signal) = mpsc::channel();
-    let locker = std::thread::spawn(move || {
-        signal.recv_timeout(Duration::from_secs(5)).unwrap();
-        std::thread::sleep(Duration::from_millis(50));
-        drop(held);
-    });
     let mut first = None;
-    let mut release = Some(release);
+    let mut held = Some(held);
     let result = retry(
         || {
             let result = replace_private_file(&source, &target);
             if let Err(error) = &result {
                 first.get_or_insert(error.raw_os_error());
-                if let Some(release) = release.take() {
-                    release.send(()).unwrap();
-                }
             }
             result
         },
         || source.exists(),
         || delete_open_has_sharing_violation(&source) || delete_open_has_sharing_violation(&target),
+        || drop(held.take()),
     );
-    locker.join().unwrap();
     result.unwrap();
+    assert!(held.is_none());
     assert!(matches!(first, Some(Some(5 | 32))));
     assert!(!source.exists());
     assert_eq!(fs::read(&target).unwrap(), b"new");
@@ -74,6 +64,7 @@ fn native_permanent_share_conflict_preserves_both_private_files_and_original_err
         },
         || source.exists(),
         || delete_open_has_sharing_violation(&target),
+        || {},
     )
     .unwrap_err();
     assert_eq!(error.raw_os_error(), first);
@@ -112,6 +103,7 @@ fn unconfirmed_access_denied_and_unrelated_errors_return_on_first_attempt() {
             },
             || true,
             || false,
+            || panic!("未知权限错误不得重试"),
         )
         .unwrap_err();
         assert_eq!(calls, 1);
@@ -131,6 +123,7 @@ fn post_promotion_error_is_not_retried_after_source_disappears() {
         },
         || source.exists(),
         || true,
+        || panic!("源已提升后不得重试"),
     )
     .unwrap_err();
     assert_eq!(calls, 1);
@@ -154,6 +147,7 @@ fn direct_sharing_and_lock_violation_use_same_bounded_retry_contract() {
         },
         || true,
         || panic!("32/33 不需要把错误5重新分类"),
+        || {},
     )
     .unwrap();
     assert_eq!(calls, 3);
@@ -169,6 +163,7 @@ fn repeated_transient_error_cannot_expand_attempt_budget() {
         },
         || true,
         || true,
+        || {},
     )
     .unwrap_err();
     assert!((2..=21).contains(&calls));

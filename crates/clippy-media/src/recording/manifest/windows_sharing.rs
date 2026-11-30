@@ -40,6 +40,8 @@ pub fn replace(source: &Path, destination: &Path) -> io::Result<()> {
             delete_open_has_sharing_violation(source)
                 || delete_open_has_sharing_violation(destination)
         },
+        #[cfg(test)]
+        || test_sync::release(destination),
     )
 }
 
@@ -47,6 +49,7 @@ pub fn retry(
     mut operation: impl FnMut() -> io::Result<()>,
     mut source_exists: impl FnMut() -> bool,
     mut confirmed_sharing: impl FnMut() -> bool,
+    #[cfg(test)] mut before_retry: impl FnMut(),
 ) -> io::Result<()> {
     let deadline = Instant::now() + RETRY_BUDGET;
     let mut attempts = 0;
@@ -65,6 +68,8 @@ pub fn retry(
         {
             return Err(error);
         }
+        #[cfg(test)]
+        before_retry();
         std::thread::sleep(RETRY_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
         // 不在预算已经耗尽后再发起一次调用；原生单次调用本身仍沿用原阻塞合同。
         if Instant::now() >= deadline {
@@ -98,4 +103,41 @@ pub fn delete_open_has_sharing_violation(path: &Path) -> bool {
     // SAFETY: CreateFileW 成功返回的句柄由本函数独占，未向任何其它线程或 API 转移。
     unsafe { CloseHandle(handle) };
     false
+}
+
+#[cfg(test)]
+pub(in crate::recording) mod test_sync {
+    use super::*;
+    use std::fs::File;
+    use std::path::PathBuf;
+
+    static HELD: Mutex<Option<(PathBuf, File)>> = Mutex::new(None);
+
+    pub(in crate::recording) struct HeldManifest(PathBuf);
+
+    impl HeldManifest {
+        pub(in crate::recording) fn new(path: PathBuf, file: File) -> Self {
+            let mut slot = HELD.lock().unwrap();
+            assert!(slot.is_none());
+            *slot = Some((path.clone(), file));
+            Self(path)
+        }
+
+        pub(in crate::recording) fn released(&self) -> bool {
+            HELD.lock().unwrap().is_none()
+        }
+    }
+
+    impl Drop for HeldManifest {
+        fn drop(&mut self) {
+            release(&self.0);
+        }
+    }
+
+    pub(super) fn release(path: &Path) {
+        let mut slot = HELD.lock().unwrap();
+        if slot.as_ref().is_some_and(|(target, _)| target == path) {
+            slot.take();
+        }
+    }
 }

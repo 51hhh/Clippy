@@ -1,3 +1,4 @@
+use crate::recording::manifest::HeldManifest;
 use super::*;
 use std::fs::OpenOptions;
 use std::os::windows::fs::OpenOptionsExt;
@@ -64,17 +65,13 @@ fn transient_native_manifest_share_conflict_does_not_end_periodic_session() {
     .unwrap();
     let directory = session.session_directory().to_path_buf();
     // 使用原生共享模式，真实阻止 MoveFileEx 的删除/替换；不替换生产 I/O。
+    let path = directory.join("manifest.json");
     let held = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .open(directory.join("manifest.json"))
+        .open(&path)
         .unwrap();
-    let locker = std::thread::spawn(move || {
-        while events.recv_timeout(Duration::from_secs(5)).unwrap() != 2 {}
-        std::thread::sleep(Duration::from_millis(75));
-        drop(held);
-        events
-    });
+    let held = HeldManifest::new(path, held);
     release.send(()).unwrap();
     let deadline = Instant::now() + ASYNC_TEST_TIMEOUT;
     let committed = loop {
@@ -89,8 +86,9 @@ fn transient_native_manifest_share_conflict_does_not_end_periodic_session() {
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    let events = locker.join().unwrap();
     if committed {
+        assert!(held.released(), "首次提交必须经过真实共享冲突的重试");
+        assert_eq!(events.try_iter().collect::<Vec<_>>(), [0, 1, 2]);
         first_commit.store(true, Ordering::Release);
         assert_eq!(events.recv_timeout(Duration::from_secs(5)).unwrap(), 3);
     }

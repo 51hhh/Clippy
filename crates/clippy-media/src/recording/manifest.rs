@@ -2043,6 +2043,9 @@ fn final_output_partial_name(container: &str) -> String {
 #[path = "manifest/windows_sharing.rs"]
 mod windows_sharing;
 
+#[cfg(all(test, target_os = "windows"))]
+pub(super) use windows_sharing::test_sync::HeldManifest;
+
 fn replace_recording_file(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(target_os = "windows")]
     {
