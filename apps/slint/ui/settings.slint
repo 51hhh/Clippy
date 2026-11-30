@@ -218,6 +218,7 @@ export struct UpdateView {
     can-download: bool,
     can-cancel: bool,
     can-install: bool,
+    restart-only: bool,
     install-status: string,
 }
 
@@ -696,7 +697,7 @@ export component SettingsPane inherits Rectangle {
                                 clicked => { root.cancel-update-download(); }
                             }
                             if root.update-view.can-install: Button {
-                                text: @tr("Install and restart");
+                                text: root.update-view.restart-only ? @tr("Restart Clippy") : @tr("Install and restart");
                                 clicked => { root.install-update(); }
                             }
                             Rectangle { horizontal-stretch: 1; }

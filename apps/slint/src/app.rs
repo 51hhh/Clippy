@@ -114,9 +114,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             longshot::Action::Stop,
         )))
     });
-    tray.on_quit(|| {
-        let _ = slint::quit_event_loop();
-    });
+    tray.on_quit(|| use_app(App::request_quit));
 
     let shortcuts = Shortcuts::start(
         identity.current_platform(),
@@ -207,10 +205,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     result?;
     #[cfg(target_os = "linux")]
     if let Some(prepared) = prepared_update {
-        use clippy_update::appimage::InstallOutcome;
-        if let InstallOutcome::PreviousVersion(reason) = prepared.install()? {
-            eprintln!("The previous AppImage restarted after the update failed: {reason}");
-        }
+        prepared.finish()?;
     }
     Ok(())
 }
@@ -362,6 +357,15 @@ struct App {
 }
 
 impl App {
+    fn request_quit(&mut self) {
+        #[cfg(target_os = "linux")]
+        if self.update.system_installing() {
+            self.status("Wait for the system update to finish before quitting");
+            return;
+        }
+        let _ = slint::quit_event_loop();
+    }
+
     fn handle(&mut self, event: Event) {
         match event {
             Event::GlobalShortcut(action)

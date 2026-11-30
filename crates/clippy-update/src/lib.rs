@@ -14,6 +14,8 @@ use tempfile::TempDir;
 
 #[cfg(target_os = "linux")]
 pub mod appimage;
+#[cfg(target_os = "linux")]
+pub mod deb;
 
 const RELEASE_ENDPOINT: &str = env!("CLIPPY_RELEASE_ENDPOINT");
 const RELEASE_ROOT: &str = env!("CLIPPY_RELEASE_ROOT");

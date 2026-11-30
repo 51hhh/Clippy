@@ -1007,6 +1007,22 @@ AppImage 的安装动作。
 
 **Out of Scope** 本次先验证 AppImage。deb、Windows 和 macOS 安装适配继续按本阶段原验收范围推进。
 
+##### Linux deb 通过系统包管理器更新
+
+**Goal** 正式 deb 安装在设置中下载和验签，通过系统 PackageKit 完成授权安装，再重启 Clippy。
+需求 `SLINT-MIGRATION-CLOSURE-01`。
+
+**Requirements** 以 dpkg 登记的 Clippy 可执行文件和安装状态判断当前格式。沿用更新清单的 deb 专用资产和
+已有下载状态。提交 PackageKit 前核对 deb 的包名、版本、架构和已安装版本顺序。保留系统权限提示，并在同一
+D-Bus 事务中等候安装结果。只在 dpkg 确认目标版本已配置后重启。授权拒绝或安装失败时保留可重试的已验签文件；
+安装成功时遇到正在进行的任务，可在任务结束后重启。统一退出流程负责清理应用和释放单实例锁。
+
+**Acceptance Criteria** 用实际 deb 和一次性密钥在隔离 Ubuntu 从设置下载、验签、安装并重启，核对 dpkg 版本、
+应用 PID、设置和 SQLite 历史。验证普通独立程序不会选用 deb，错误的软件包身份和过期候选不会进入系统事务。
+用非管理员会话覆盖系统拒绝，确认原应用和已验签文件仍可用。用任务夹具验证安装后可以延后重启。
+
+**Out of Scope** 系统 apt 降级和恢复使用已有管理员流程，Windows 与 macOS 按各自格式验收。
+
 ## 实施记录
 
 ### 阶段 0 · Linux 基线
@@ -2681,6 +2697,22 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   测试私钥随夹具构建销毁，包摘要见 `build-handoff-fixture.log`，桌面证据见各场景的 `run-handoff.log`，
   本地门禁见 `ci-local-handoff.log`，均在 `target/test-artifacts/slint-appimage-install/`。
   最终正式签名、其他格式及三平台实机结果继续按发布门槛验收。
+
+#### 阶段 7 · deb 系统安装结果
+
+- 更新控制器共用 AppImage 和 deb 的下载、取消、验签和应用退出流程。dpkg 归属、包名、架构和版本匹配后，
+  将已验签的文件提交给本机 PackageKit。保留交互授权标志，并在收到事务完成信号后检查 dpkg 的已配置版本。
+  [PackageKit 安装本地包](https://www.freedesktop.org/software/PackageKit/doc/method.Client.install_files.html)
+- Ubuntu 26.04 容器里用实际 Slint deb 和临时签名完成 6 个场景。验证普通二进制的格式识别、已验签的错包拦截、
+  普通用户授权拒绝、管理员升级重启、安装后因截图推迟重启，以及外部已升级时跳过过期安装。成功案例核对新 PID、
+  dpkg 版本、设置、原有历史和重启后新录入的剪贴板。拒绝时保留旧进程和验签包。
+- 真实系统接口的第一轮应用验证发现 D-Bus 参数编码差异。切到带切片签名的类型化代理后，系统授权拒绝和实际安装
+  均按预期完成。测试源只在隔离副本替换发布地址和公钥，临时私钥随构建销毁。
+  原始证据位于 `target/test-artifacts/slint-deb-update/` 的 `packagekit-install-probe.log`、`deb-ui-final.log` 和 `native-final/`。
+- Ubuntu 22.04 的 PackageKit 1.2.5 在具备桌面 MIME 数据库时，原生事务探针通过管理员安装和普通用户拒绝。
+  证据见 `packagekit-jammy-desktop-probe.log`。Jammy 正式 Clippy 安装包和实体桌面授权提示继续按发布门槛验收。
+- 更新模块 10 项、共享控制器的 AppImage 回归 7 项通过。每个场景的 `appimage-final.log` 含启动和回滚证据。
+  最终 Linux 本地门禁 11 项通过、0 失败、0 跳过。证据见 `ci-local-serial.log`。
 
 ## Acceptance Criteria
 

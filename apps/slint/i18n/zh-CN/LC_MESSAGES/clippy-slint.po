@@ -1519,8 +1519,8 @@ msgstr "已取消下载"
 msgid "Update verified and ready to install"
 msgstr "更新已通过验签，可以安装"
 
-msgid "AppImage update is unavailable"
-msgstr "没有可用的 AppImage 更新包"
+msgid "No update package is available for this installation"
+msgstr "当前安装方式没有可用的更新包"
 
 msgid "Could not download or verify the update"
 msgstr "下载或验签失败"
@@ -1536,6 +1536,36 @@ msgstr "准备 AppImage 更新失败"
 
 msgid "Restarting Clippy…"
 msgstr "正在重启 Clippy…"
+
+msgid "Restart Clippy"
+msgstr "重启 Clippy"
+
+msgid "Installing with the system package manager…"
+msgstr "系统包管理器正在安装更新…"
+
+msgid "Update installed. Restart Clippy to finish."
+msgstr "更新已安装，重启 Clippy 后生效。"
+
+msgid "Could not restart Clippy to finish updating"
+msgstr "无法重启 Clippy 完成更新"
+
+msgid "Could not start the update installer"
+msgstr "无法启动更新安装程序"
+
+msgid "System package installation was denied"
+msgstr "系统拒绝了软件包安装"
+
+msgid "The system package is already at or above the downloaded version"
+msgstr "已安装的软件包版本等于或高于下载的更新"
+
+msgid "The deb package does not match the update"
+msgstr "deb 软件包与该更新不匹配"
+
+msgid "Could not install the deb update"
+msgstr "无法安装 deb 更新"
+
+msgid "Wait for the system update to finish before quitting"
+msgstr "请等系统安装完更新再退出"
 
 msgid "Update failed. The previous version is running."
 msgstr "更新失败，已重新启动原版本。"

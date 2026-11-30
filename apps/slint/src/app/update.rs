@@ -5,7 +5,7 @@ use clippy_update::{Error, Release, Version};
 use std::thread;
 
 #[cfg(target_os = "linux")]
-mod appimage;
+mod install;
 
 pub(super) fn startup_status(_identity: &DeploymentIdentity) -> &'static str {
     #[cfg(target_os = "linux")]
@@ -34,9 +34,15 @@ pub(super) fn acknowledge_startup_in_event_loop(_identity: &DeploymentIdentity) 
 }
 
 pub(super) enum Message {
-    Checked(Result<Option<Release>, Error>),
+    Checked(Result<Option<Box<Available>>, Error>),
     #[cfg(target_os = "linux")]
-    AppImage(appimage::Message),
+    Install(install::Message),
+}
+
+pub(super) struct Available {
+    release: Release,
+    #[cfg(target_os = "linux")]
+    target: Option<install::Target>,
 }
 
 #[derive(Default)]
@@ -45,7 +51,7 @@ enum Check {
     Idle,
     Checking,
     Current,
-    Available(Release),
+    Available(Box<Available>),
     Failed,
 }
 
@@ -53,7 +59,7 @@ enum Check {
 pub(super) struct State {
     check: Check,
     #[cfg(target_os = "linux")]
-    appimage: appimage::Install,
+    install: install::Install,
 }
 
 impl State {
@@ -65,7 +71,8 @@ impl State {
             failed: matches!(self.check, Check::Failed),
             ..Default::default()
         };
-        if let Check::Available(release) = &self.check {
+        if let Check::Available(available) = &self.check {
+            let release = &available.release;
             view.available = message("Clippy {0} is available", &[release.version()]).into();
             view.notes = release
                 .notes()
@@ -75,20 +82,28 @@ impl State {
                 .into();
         }
         #[cfg(target_os = "linux")]
-        self.appimage.show(&mut view);
+        self.install.show(
+            &mut view,
+            matches!(&self.check, Check::Available(available) if available.target.is_some()),
+        );
         window.set_update_view(view);
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn take_restart(&mut self) -> Option<clippy_update::appimage::PreparedAppImage> {
-        self.appimage.take_restart()
+    pub(super) fn take_restart(&mut self) -> Option<install::Restart> {
+        self.install.take_restart()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn system_installing(&self) -> bool {
+        self.install.system_installing()
     }
 }
 
 pub(super) fn connect(window: &AppWindow) {
     window.on_check_for_updates(|| use_app(App::check_for_updates));
     #[cfg(target_os = "linux")]
-    appimage::connect(window);
+    install::connect(window);
 }
 
 impl App {
@@ -100,19 +115,26 @@ impl App {
         }
         #[cfg(target_os = "linux")]
         {
-            if self.update.appimage.in_progress() {
+            if self.update.install.in_progress() {
                 return;
             }
-            self.update.appimage = appimage::Install::default();
+            self.update.install = install::Install::default();
         }
         let started = thread::Builder::new()
             .name("clippy-update-check".into())
             .spawn(|| {
                 let current =
                     Version::parse(env!("CARGO_PKG_VERSION")).expect("应用版本是合法 SemVer");
-                post(Event::Update(Message::Checked(clippy_update::check(
-                    &current,
-                ))));
+                let result = clippy_update::check(&current).map(|release| {
+                    release.map(|release| {
+                        Box::new(Available {
+                            release,
+                            #[cfg(target_os = "linux")]
+                            target: install::Target::detect(),
+                        })
+                    })
+                });
+                post(Event::Update(Message::Checked(result)));
             });
         self.update.check = match started {
             Ok(_) => Check::Checking,
@@ -129,11 +151,7 @@ impl App {
             Message::Checked(result) => {
                 self.update.check = match result {
                     Ok(None) => Check::Current,
-                    Ok(Some(release)) => {
-                        #[cfg(target_os = "linux")]
-                        self.update.appimage.detect();
-                        Check::Available(release)
-                    }
+                    Ok(Some(available)) => Check::Available(available),
                     Err(error) => {
                         eprintln!("Update check failed: {error}");
                         Check::Failed
@@ -141,7 +159,7 @@ impl App {
                 };
             }
             #[cfg(target_os = "linux")]
-            Message::AppImage(message) => self.appimage_message(message),
+            Message::Install(message) => self.install_message(message),
         }
         self.show_update();
     }
