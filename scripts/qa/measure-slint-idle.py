@@ -102,6 +102,8 @@ def suspend_legacy(executable):
         raise RuntimeError(f"Expected one running legacy process for {executable}, found {len(candidates)}")
     pid, = candidates
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    if not tray_ready(bus, pid):
+        raise RuntimeError("The legacy tray item is unavailable on the desktop. Unlock the session and check its tray host.")
     descriptor = os.pidfd_open(pid)
     try:
         if menu_quit(bus, pid):
