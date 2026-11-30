@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.release_route.outputs.version }}
+      is_prerelease: ${{ steps.release_route.outputs.is_prerelease }}
       backend: ${{ steps.release_route.outputs.backend }}
       framework: ${{ steps.release_route.outputs.framework }}
       framework_version: ${{ steps.release_route.outputs.framework_version }}
@@ -121,20 +122,17 @@ jobs:
       - name: Resolve release targets and signing policy
         id: release_options
         env:
-          RELEASE_BACKEND: ${{ needs.check-version.outputs.backend }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           missing_updater=()
-          if [ "$RELEASE_BACKEND" = "legacy-tauri" ]; then
-            for required in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
-              if [ -z "${!required:-}" ]; then
-                missing_updater+=("$required")
-              fi
-            done
-          fi
+          for required in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            if [ -z "${!required:-}" ]; then
+              missing_updater+=("$required")
+            fi
+          done
           if [ "${#missing_updater[@]}" -ne 0 ]; then
             printf '::error::Missing required updater secret: %s\n' "${missing_updater[@]}"
             exit 1
@@ -825,10 +823,30 @@ jobs:
           if ($msi.Count -ne 1) { throw 'Expected one Slint MSI package' }
           ./scripts/verify-slint-ocr-msi.ps1 -Package $msi[0].FullName -Application clippy-app.exe
 
+      - name: Verify the signed macOS updater archive
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          out=target/packager/slint-release
+          unpacked=$(mktemp -d)
+          trap 'rm -rf -- "$unpacked"' EXIT
+          COPYFILE_DISABLE=1 tar -czf "$out/Clippy.app.tar.gz" -C "$out" Clippy.app
+          tar -xzf "$out/Clippy.app.tar.gz" -C "$unpacked"
+          codesign --verify --deep --strict "$unpacked/Clippy.app"
+
       - name: Bind installers to the tag and SHA
         shell: bash
         run: |
           node scripts/slint-release.mjs collect "$GITHUB_REF_NAME" "$SLINT_PLATFORM" "$GITHUB_SHA" "$SLINT_RELEASE_SIGNING"
+
+      - name: Sign the verified installer for the existing updater
+        shell: bash
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          payload=$(node scripts/slint-release.mjs updater-name "$GITHUB_REF_NAME" "$SLINT_PLATFORM")
+          cargo-packager signer sign "target/packager/slint-release-assets/$payload"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -857,26 +875,51 @@ jobs:
       artifact-metadata: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: slint-release-*
           path: release-assets
           merge-multiple: true
 
-      - name: Attach Slint installer evidence to a draft
+      - name: Install the update signature verifier
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+
+      - name: Verify and prepare the existing update feed
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_VERSION: ${{ needs.check-version.outputs.version }}
           UI_FRAMEWORK: ${{ needs.check-version.outputs.framework }}
           UI_FRAMEWORK_VERSION: ${{ needs.check-version.outputs.framework_version }}
         run: |
+          node scripts/slint-release.mjs verify-draft "$GITHUB_REF_NAME" "$GITHUB_SHA" release-assets
           {
             printf 'UI: %s %s (FemtoVG). Tauri is not included.\n\n' "$UI_FRAMEWORK" "$UI_FRAMEWORK_VERSION"
             awk -v heading="## $GITHUB_REF_NAME" '$0==heading {active=1; next} /^## v/ && active {exit} active' CHANGELOG.md
           } > release-notes.md
+          node scripts/generate-updater-manifest.mjs \
+            --version "$APP_VERSION" \
+            --notes-file release-notes.md \
+            --pub-date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
+            --signature-dir release-assets \
+            --output release-assets/latest.json
+
+      - name: Attach Slint installers and update feed to a draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLINT_RELEASE_PRERELEASE: ${{ needs.check-version.outputs.is_prerelease }}
+        run: |
           if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft > draft-state; then
             [ "$(cat draft-state)" = true ]
-            gh release edit "$GITHUB_REF_NAME" --notes-file release-notes.md
+            gh release edit "$GITHUB_REF_NAME" --notes-file release-notes.md --prerelease="$SLINT_RELEASE_PRERELEASE"
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Clippy $GITHUB_REF_NAME" --notes-file release-notes.md
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Clippy $GITHUB_REF_NAME" \
+              --notes-file release-notes.md --prerelease="$SLINT_RELEASE_PRERELEASE"
           fi
           gh release upload "$GITHUB_REF_NAME" release-assets/* --clobber

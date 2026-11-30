@@ -80,6 +80,7 @@ export function resolveReleaseBackend(tag) {
 export function formatGitHubOutput(release) {
   return [
     `version=${release.version}`,
+    `is_prerelease=${release.prerelease !== null}`,
     `backend=${release.backend}`,
     `framework=${release.framework}`,
     `framework_version=${release.frameworkVersion}`,

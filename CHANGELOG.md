@@ -165,6 +165,10 @@
 
 ### Slint 设置、备份和安装包路由
 
+- 正式 Slint 发布草稿包含旧客户端读取的 `latest.json`，以及 AppImage、NSIS 和双架构 macOS 更新包签名。
+  草稿生成前核对安装包的 SHA、摘要及旧客户端公钥。RC 等预发布单独标注，稳定更新入口继续提供正式版。
+  三平台的实际下载和原地升级继续验收。
+  （需求 `SLINT-MIGRATION-CLOSURE-01`）
 - Linux 正式 deb 保留旧版的桌面启动项和窗口类，更新后已有快捷方式或收藏仍可启动 Clippy。
   已在隔离的桌面数据目录确认两个旧入口仍可解析，应用列表只显示一个入口。GNOME 实机收藏待复测。
   （需求 `SLINT-MIGRATION-CLOSURE-01`）

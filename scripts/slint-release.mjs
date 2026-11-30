@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { artifactName, selectUpdaterPlatforms, UPDATER_PLATFORMS } from "./generate-updater-manifest.mjs";
 import { resolveReleaseBackend, parseReleaseTag } from "./resolve-release-backend.mjs";
 
 const repository = new URL("../", import.meta.url);
@@ -12,10 +14,22 @@ const bundle = "target/packager/slint-release";
 const assets = "target/packager/slint-release-assets";
 
 const platforms = {
-  "linux-x64": { formats: ["deb", "AppImage"], identifier: "com.clippy.app", minimumSystemVersion: "Ubuntu 22.04", platform: "linux" },
-  "windows-x64": { formats: ["exe", "msi"], identifier: "com.clippy.app", minimumSystemVersion: "Windows 10", platform: "windows" },
-  "macos-aarch64": { formats: ["dmg"], identifier: "com.clippy.desktop", minimumSystemVersion: "11.0", platform: "macos" },
-  "macos-x64": { formats: ["dmg"], identifier: "com.clippy.desktop", minimumSystemVersion: "11.0", platform: "macos" },
+  "linux-x64": {
+    formats: ["deb", "AppImage"], updater: "linux-x86_64", identifier: "com.clippy.app",
+    minimumSystemVersion: "Ubuntu 22.04", platform: "linux",
+  },
+  "windows-x64": {
+    formats: ["exe", "msi"], updater: "windows-x86_64", identifier: "com.clippy.app",
+    minimumSystemVersion: "Windows 10", platform: "windows",
+  },
+  "macos-aarch64": {
+    formats: ["dmg", "app.tar.gz"], updater: "darwin-aarch64", identifier: "com.clippy.desktop",
+    minimumSystemVersion: "11.0", platform: "macos",
+  },
+  "macos-x64": {
+    formats: ["dmg", "app.tar.gz"], updater: "darwin-x86_64", identifier: "com.clippy.desktop",
+    minimumSystemVersion: "11.0", platform: "macos",
+  },
 };
 
 function absolute(path) {
@@ -116,7 +130,23 @@ function prepare(tag, platform, sha, signing) {
   writeFileSync(config, template);
 }
 
-function collect(tag, platform, sha, signing) {
+function updaterAssetName(platform, version) {
+  const [spec] = selectUpdaterPlatforms([platforms[platform].updater]);
+  return artifactName(spec, version);
+}
+
+function releaseAssetName(platform, version, extension) {
+  const updater = updaterAssetName(platform, version);
+  return updater.endsWith(`.${extension}`) ? updater : `Clippy_${version}_${platform}.${extension}`;
+}
+
+async function assetDigest(path) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+async function collect(tag, platform, sha, signing) {
   const info = packageInfo(tag, platform, sha, signing);
   const profile = platforms[platform];
   const bundledInfo = JSON.parse(read("target/packager/BUILD-INFO.json"));
@@ -128,19 +158,72 @@ function collect(tag, platform, sha, signing) {
   for (const extension of profile.formats) {
     const matches = entries.filter((entry) => entry.isFile() && entry.name.endsWith(`.${extension}`));
     if (matches.length !== 1) throw new Error(`Expected one ${extension} installer, found ${matches.length}`);
-    const name = `Clippy_${info.version}_${platform}.${extension}`;
+    const name = releaseAssetName(platform, info.version, extension);
     const path = join(directory, name);
     copyFileSync(join(absolute(bundle), matches[0].name), path);
-    const sha256 = createHash("sha256").update(readFileSync(path)).digest("hex");
-    packages.push({ name, sha256 });
+    packages.push({ name, sha256: await assetDigest(path) });
   }
   writeFileSync(join(directory, `BUILD-INFO-${platform}.json`), `${JSON.stringify({ ...info, packages }, null, 2)}\n`);
 }
 
+export async function verifyReleaseAssets(directory, version, sha) {
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("Expected the release commit SHA");
+  for (const [platform, profile] of Object.entries(platforms)) {
+    const info = JSON.parse(readFileSync(join(directory, `BUILD-INFO-${platform}.json`), "utf8"));
+    if (info.commit !== sha || info.version !== version || info.backend !== "slint"
+        || info.platform !== platform || info.identity !== profile.identifier) {
+      throw new Error(`Installer provenance mismatch for ${platform}`);
+    }
+    if (info.packages.length !== profile.formats.length) {
+      throw new Error(`Unexpected installer inventory for ${platform}`);
+    }
+    for (const extension of profile.formats) {
+      const name = releaseAssetName(platform, version, extension);
+      const declared = info.packages.find((asset) => asset.name === name);
+      if (!declared || declared.sha256 !== await assetDigest(join(directory, name))) {
+        throw new Error(`Installer digest mismatch for ${name}`);
+      }
+    }
+  }
+}
+
+function decodeSigningEnvelope(contents, name) {
+  const encoded = contents.trim();
+  const decoded = Buffer.from(encoded, "base64");
+  if (!decoded.length || decoded.toString("base64") !== encoded) {
+    throw new Error(`Invalid base64 signing envelope for ${name}`);
+  }
+  return decoded;
+}
+
+async function verifyDraft(tag, sha, directory) {
+  const { version } = checkVersions(tag);
+  await verifyReleaseAssets(directory, version, sha);
+  const legacy = JSON.parse(read("apps/legacy-tauri/native/tauri.conf.json"));
+  const temporary = mkdtempSync(join(directory, ".verify-updater-"));
+  try {
+    const publicKey = join(temporary, "legacy.pub");
+    writeFileSync(publicKey, decodeSigningEnvelope(legacy.plugins.updater.pubkey, "legacy public key"));
+    for (const spec of UPDATER_PLATFORMS) {
+      const name = artifactName(spec, version);
+      const installer = join(directory, name);
+      const signature = join(temporary, "installer.minisig");
+      const encoded = readFileSync(`${installer}.sig`, "utf8");
+      writeFileSync(signature, decodeSigningEnvelope(encoded, name));
+      execFileSync("minisign", ["-Vm", installer, "-p", publicKey, "-x", signature]);
+      console.log(`Verified updater signature for ${name}`);
+    }
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [action, tag, platform, sha, signing] = process.argv.slice(2);
+  const [action, tag, ...args] = process.argv.slice(2);
   if (action === "check") checkVersions(tag);
-  else if (action === "prepare") prepare(tag, platform, sha, signing);
-  else if (action === "collect") collect(tag, platform, sha, signing);
-  else throw new Error("Use check, prepare or collect");
+  else if (action === "prepare") prepare(tag, ...args);
+  else if (action === "collect") await collect(tag, ...args);
+  else if (action === "updater-name") console.log(updaterAssetName(args[0], checkVersions(tag).version));
+  else if (action === "verify-draft") await verifyDraft(tag, ...args);
+  else throw new Error("Use check, prepare, collect, updater-name or verify-draft");
 }

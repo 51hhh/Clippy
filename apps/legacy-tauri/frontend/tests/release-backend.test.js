@@ -53,6 +53,7 @@ describe("release tag 后端路由", () => {
 
     expect(output.split("\n")).toEqual([
       "version=0.2.0",
+      "is_prerelease=false",
       "backend=slint",
       "framework=Slint",
       "framework_version=1.19.0",
@@ -67,6 +68,6 @@ describe("release tag 后端路由", () => {
     expect(workflow).toContain("backend: ${{ steps.release_route.outputs.backend }}");
     expect(workflow).toContain("framework_version: ${{ steps.release_route.outputs.framework_version }}");
     expect(workflow).not.toContain('TAG_VERSION="${GITHUB_REF#refs/tags/v}"');
-    expect(workflow).toContain("Slint tag routing is active, but the v0.2 packaging job is not enabled yet");
+    expect(workflow).toContain("build-slint:\n    if: needs.check-version.outputs.backend == 'slint'");
   });
 });

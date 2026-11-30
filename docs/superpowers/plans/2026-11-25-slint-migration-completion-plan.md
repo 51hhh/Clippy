@@ -888,6 +888,23 @@ DMG 的架构和签名校验，以及装包后的 OCR 烟测。Intel 两个作�
 
 **Out of Scope** 修改正式发布工作流、ORT 版本、算子集合、最低部署版本或签名策略。
 
+#### 阶段 7 · 正式草稿的旧客户端更新产物
+
+**Goal** 让 Slint 的正式发布草稿备齐 v0.1.21 客户端可识别的更新清单和签名资产。
+
+**Requirements** Linux 复用最终 AppImage，Windows 复用完成 Authenticode 签名的 NSIS；macOS 将签名过的
+`Clippy.app` 归档为 `.app.tar.gz`，核验解包后的代码签名。更新文件名沿用现有四平台清单合同，签名由固定的
+`cargo-packager signer` 使用现有更新密钥生成。写草稿前核对同一 tag、源码 SHA、包身份、文件摘要及旧客户端
+信任公钥。全部验证通过后，使用现有清单生成器附上 `latest.json` 和四份签名。正式草稿保留既有发布审批方式。
+新建草稿和重跑时按解析后的 SemVer 显式标注预发布，避免 RC 公布后成为旧客户端 `releases/latest` 的更新来源。
+
+**Acceptance Criteria** 用实际 v0.1.21 已发布文件和公钥验证现有格式，用一次性密钥给 Slint AppImage 签名并
+按旧版验签库验证。草稿流程以合成四平台清单覆盖正确产物、错误 SHA、文件改动、签名不匹配。原生阶段分别记录
+macOS 归档、Windows NSIS 和 Linux AppImage 的签名与产物来源，原地更新结果按正式候选另行验收。
+用稳定 tag 和 RC tag 分别测试建草稿、重跑和遇到已发布版本时的行为。
+
+**Out of Scope** 公开发布、改变稳定渠道、换密钥、新版客户端更新界面、改变 Authenticode 或公证策略。
+
 #### 阶段 7 · Linux deb 桌面入口连续性
 
 **Goal** 从稳定版 v0.1.21 覆盖安装后，原有桌面快捷方式和收藏仍能启动 Clippy。需求 `SLINT-MIGRATION-CLOSURE-01`。
@@ -2413,6 +2430,31 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   同轮 Linux、Windows 和 Apple Silicon 均已进入宿主测试。Intel 等本轮结束后单独重试。
   [Intel 作业](https://github.com/51hhh/Clippy/actions/runs/46343142105/job/141599227191) ·
   [固定 checkout 提交](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1)
+
+#### 阶段 7 · 旧客户端更新草稿结果
+
+- 下载 GitHub 正式 `v0.1.21` 的 AppImage、签名和 `latest.json`。与发布配置核对信任公钥和 URL，确认签名字段
+  对应公开的 `.sig`。`minisign` 和旧版锁定的 `minisign-verify 0.3.0` 均校验通过，该 Rust 库也验证了现有
+  `cargo-packager signer` 签署的 Slint AppImage，并拦截修改版。
+  [正式旧版](https://github.com/51hhh/Clippy/releases/tag/v0.1.21) · [Tauri v2 更新格式](https://v2.tauri.app/plugin/updater/#building)
+- 按 `v0.1.21` 的 npm 锁文件校验了 Tauri CLI 2.12.3 的归档。它生成的带密码测试密钥可由 `cargo-packager`
+  读取，签名结果由旧版同版本验签库通过。测试使用一次性密钥，验证完成后销毁私钥。
+- 用实际工作流的采集、签名和清单生成命令测试四平台。Linux 使用真实候选 AppImage，其余使用合成包验证流程。
+  四个平台的签名和下载 URL 均匹配。错误源码 SHA、修改的安装包、同步改动的摘要以及错误公钥均未生成清单。
+  日志在 `target/test-artifacts/slint-stage7-updater/` 的 `draft-fixture.log` 和 `legacy-parser.log`。
+- 旧客户端请求 GitHub 的 `releases/latest`。草稿原先缺少预发布标记。现在路由器从 SemVer 输出标记，
+  `gh release create` 和 `edit` 都使用该值。取 YAML 实际命令，在本地对稳定 tag 和 RC tag 各跑新建、
+  重跑和已有正式发版三种状态，核对预发布标记、上传和已发布时拒绝写入。见同目录 `draft-channel.log`。
+  [GitHub 稳定版本选择](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
+- 预发布回归用例在修复前失败。沿用旧前端锁定的 Vitest 4.1.11 独立执行路由测试，18 项通过，见同目录
+  `legacy-route-vitest.log`。
+- Linux 本地完整门禁复跑 11 项通过、0 失败、0 跳过。首轮在链接 QA 程序时中止，GNU 链接器复查报告
+  临时输出空间不足。把临时输出移到工作区 ext4 后，QA 程序成功链接，完整门禁也通过了隔离 X11 桌面回归。
+  日志见同目录的 `ci-local-tmpfs-link-failed.log`、`qa-link-bfd-ext4.log` 和 `ci-local.log`。
+- 在隔离 X11 按同一个 AppImage 启动路径演练替换。验签后，先用正式 `v0.1.21` 入库合成历史，再原位替换为
+  由测试密钥签署的早期 `475c62c` 候选。Slint 启动后可读旧历史，并保留原配置和 SQLite 备份。模拟写入中断后
+  用备份恢复，旧 AppImage 从原路径重新启动，SQLite 完整性检查通过。测试进程关闭了 AppImageLauncher 整合提示。
+  证据为 `appimage-rollback-isolated.log`。正式密钥、原生 macOS 归档和旧客户端自动取包更新继续验收。
 
 #### 阶段 7 · Linux deb 启动项验证
 

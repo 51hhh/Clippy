@@ -1,8 +1,12 @@
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { buildQaBuildInfo, parseArguments } from "./qa-build-info.mjs";
-import { installVersions } from "./slint-release.mjs";
+import { formatGitHubOutput, resolveReleaseBackend } from "./resolve-release-backend.mjs";
+import { installVersions, verifyReleaseAssets } from "./slint-release.mjs";
 
 test("native versions keep alpha, beta, RC and stable in the same upgrade order", () => {
   const tags = ["v0.2.0-alpha.1", "v0.2.0-beta.1", "v0.2.0-rc.1", "v0.2.0", "v0.2.1-alpha.1"];
@@ -12,6 +16,47 @@ test("native versions keep alpha, beta, RC and stable in the same upgrade order"
   assert.deepEqual(versions.map((value) => value.windows), ["0.2.1", "0.2.30", "0.2.60", "0.2.99", "0.2.101"]);
   assert.deepEqual(versions.map((value) => value.macosBuild), versions.map((value) => value.windows));
   assert.throws(() => installVersions("v0.2.0-beta.31"), /out of range/);
+});
+
+test("Slint drafts require the legacy updater names and matching installer digests", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "clippy-updater-assets-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const version = "0.2.1-rc.1";
+  const commit = "a".repeat(40);
+  const linuxPayload = `Clippy_${version}_amd64.AppImage`;
+  const matrix = [
+    ["linux-x64", "com.clippy.app", [linuxPayload, `Clippy_${version}_linux-x64.deb`]],
+    ["windows-x64", "com.clippy.app", [`Clippy_${version}_x64-setup.exe`, `Clippy_${version}_windows-x64.msi`]],
+    ["macos-aarch64", "com.clippy.desktop", [`Clippy_${version}_aarch64.app.tar.gz`, `Clippy_${version}_macos-aarch64.dmg`]],
+    ["macos-x64", "com.clippy.desktop", [`Clippy_${version}_x64.app.tar.gz`, `Clippy_${version}_macos-x64.dmg`]],
+  ];
+  for (const [platform, identity, names] of matrix) {
+    const packages = names.map((name) => {
+      const contents = `Installer fixture ${name}`;
+      writeFileSync(join(directory, name), contents);
+      return { name, sha256: createHash("sha256").update(contents).digest("hex") };
+    });
+    const info = { commit, version, platform, identity, backend: "slint", packages };
+    writeFileSync(join(directory, `BUILD-INFO-${platform}.json`), JSON.stringify(info));
+  }
+  await verifyReleaseAssets(directory, version, commit);
+  await assert.rejects(verifyReleaseAssets(directory, version, "b".repeat(40)), /provenance mismatch/);
+  appendFileSync(join(directory, linuxPayload), "changed");
+  await assert.rejects(verifyReleaseAssets(directory, version, commit), /Installer digest mismatch/);
+});
+
+test("Slint drafts keep SemVer prereleases out of the stable update feed", () => {
+  assert.match(formatGitHubOutput(resolveReleaseBackend("v0.2.0-rc.1")), /^is_prerelease=true$/m);
+  assert.match(formatGitHubOutput(resolveReleaseBackend("v0.2.0")), /^is_prerelease=false$/m);
+  const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+  assert.match(workflow, /is_prerelease: \$\{\{ steps\.release_route\.outputs\.is_prerelease \}\}/);
+  const draft = workflow.split("- name: Attach Slint installers and update feed to a draft")[1];
+  assert.match(draft, /SLINT_RELEASE_PRERELEASE: \$\{\{ needs\.check-version\.outputs\.is_prerelease \}\}/);
+  const commands = draft.replace(/\\\n\s+/g, " ").split("\n");
+  for (const operation of ["create", "edit"]) {
+    const command = commands.find((line) => line.trimStart().startsWith(`gh release ${operation} `));
+    assert.ok(command?.includes('--prerelease="$SLINT_RELEASE_PRERELEASE"'), `draft ${operation}`);
+  }
 });
 
 test("Slint QA workflows pass valid playback fields to the metadata builder", () => {
