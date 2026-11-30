@@ -1437,9 +1437,18 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   系统加载 PipeWire 0.3.48 和 PulseAudio，依赖检查无缺项。进程在隔离 X11 注册托盘、打开和关闭设置，
   按真实快捷键截图，保存的 140×100 PNG 与固定颜色参照像素相同。
 - 通过随包 worker，在隔离 PATH 下读入一张已知文本，返回完整 `CLIPPY RELEASE QA 2026`、四点框及
-  0.994 置信度。此轮证明 deb 安装和随包识字入口。实体桌面、完整 OCR 语料和正式签名包仍待验收。
+  0.994 置信度。此轮确认 deb 安装和随包识字入口。
   安装日志见 `target/test-artifacts/slint-ubuntu22-install-28b031c/`。
   [同提交 QA 安装包](https://github.com/51hhh/Clippy/actions/runs/46444870654/job/141939479936)
+
+- 同一 deb 在干净 Jammy 容器实装后，用空 PATH 和包内模型运行仓库五套固定语料的 23 张图。
+  输入 PNG 摘要与语料清单一致，所有返回框均落在源图内。四向集 4/4 字符完全正确，行框 Hmean 为 1.000。
+  浏览器 UI 的原始行框 Hmean 为 0.856，英文专项空白 F1 为 0.717。阅读顺序取 worker 原始输出，
+  Slint 的段落合并与翻译界面沿用各自的端到端验收。
+- 压缩状态图新进程首次返回 P95 286.4 ms（12 次），复用一个 worker 的热态 P95 130.2 ms（20 次），
+  未清除系统页缓存。该图的 worker PSS 峰值分别为 154.08 和 193.28 MiB，遍历语料峰值 433.72 MiB。
+  13 个 worker 都在关闭输入后退出并回收。指标、报告和复测脚本见
+  `target/test-artifacts/slint-ubuntu22-install-28b031c/ocr-quality/`。正式候选与实体桌面仍按总验收执行。
 
 #### Ubuntu 22.04 CI 双渲染器包复测
 
