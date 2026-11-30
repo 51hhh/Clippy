@@ -313,7 +313,14 @@ impl App {
                     snapshot,
                     cached_ocr,
                 }) => {
-                    if (clip.content_type == ContentType::Html && !clip.is_sensitive)
+                    let formatted = !clip.is_sensitive
+                        && (clip.content_type == ContentType::Html
+                            || (clip.content_type == ContentType::Text
+                                && clip
+                                    .text_content
+                                    .as_deref()
+                                    .is_some_and(preview_document::has_code_hint)));
+                    if formatted
                         || snapshot.as_ref().is_some_and(|item| {
                             !item.is_sensitive && matches!(item.image, BoundedImageData::Bytes(_))
                         })
@@ -451,7 +458,12 @@ fn prepare(
                 let document = clip
                     .html_content
                     .as_deref()
-                    .and_then(preview_document::html);
+                    .and_then(preview_document::html)
+                    .or_else(|| {
+                        clip.text_content
+                            .as_deref()
+                            .and_then(preview_document::text)
+                    });
                 let text = clip.text_content.unwrap_or_else(|| {
                     clip.html_content
                         .as_deref()

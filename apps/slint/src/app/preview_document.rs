@@ -3,9 +3,11 @@ use html5ever::tokenizer::{
     states::RawKind, BufferQueue, Tag as HtmlTag, TagKind, Token, TokenSink, TokenSinkResult,
     Tokenizer,
 };
-use pulldown_cmark::{Alignment, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use slint::{ModelRc, StyledText, VecModel};
 use std::cell::RefCell;
+
+mod code;
 
 const MAX_MARKUP_BYTES: usize = 128 * 1024;
 const MAX_TABLE_CELLS: usize = 1024;
@@ -15,6 +17,7 @@ pub(super) struct Document(Vec<Block>);
 
 enum Block {
     Text(StyledText),
+    Code(code::Code),
     Table {
         columns: usize,
         rows: Vec<Vec<RichTableCell>>,
@@ -29,6 +32,12 @@ impl Document {
             .map(|block| match block {
                 Block::Text(body) => RichBlock {
                     body,
+                    ..Default::default()
+                },
+                Block::Code(code) => RichBlock {
+                    body: code.light,
+                    dark_code: code.dark,
+                    code_font: code::FONT.into(),
                     ..Default::default()
                 },
                 Block::Table { columns, rows } => {
@@ -285,14 +294,63 @@ pub(super) fn html(source: &str) -> Option<Document> {
     tokenizer.sink.0.into_inner().document.finish()
 }
 
+pub(super) fn has_code_hint(source: &str) -> bool {
+    source.len() <= MAX_MARKUP_BYTES && code::hint(source).is_some()
+}
+
+pub(super) fn text(source: &str) -> Option<Document> {
+    if source.len() > MAX_MARKUP_BYTES {
+        return None;
+    }
+    match code::hint(source)? {
+        code::Hint::Markdown => markdown(source),
+        code::Hint::Shebang => code_document(source, ""),
+        code::Hint::Language("json") => {
+            serde_json::from_str::<serde_json::Value>(source).ok()?;
+            code_document(source, "json")
+        }
+        code::Hint::Language(language) => code_document(source, language),
+    }
+}
+
+pub(super) fn code_document(source: &str, language: &str) -> Option<Document> {
+    if source.is_empty() || source.len() > MAX_MARKUP_BYTES {
+        return None;
+    }
+    let body = code::Highlighter::default().render(source, language)?;
+    Some(Document(vec![Block::Code(body)]))
+}
+
 pub(super) fn markdown(source: &str) -> Option<Document> {
     if source.len() > MAX_MARKUP_BYTES {
         return None;
     }
     let mut document = Builder::default();
+    let mut highlighter = code::Highlighter::default();
+    let mut code = None;
     for event in Parser::new_ext(source, Options::ENABLE_TABLES) {
         let markup = &mut document.markup;
         match event {
+            Event::Start(Tag::CodeBlock(kind)) => {
+                document.flush_text();
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) => info
+                        .split_ascii_whitespace()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+                code = Some((language, String::new()));
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                let (language, source) = code.take().expect("Markdown 代码块已开始");
+                if !source.is_empty() {
+                    document
+                        .blocks
+                        .push(Block::Code(highlighter.render(&source, &language)?));
+                }
+            }
             Event::Start(Tag::Table(alignments)) => document.start_table(alignments),
             Event::End(TagEnd::Table) => document.end_table(),
             Event::Start(Tag::TableHead) => {
@@ -332,13 +390,19 @@ pub(super) fn markdown(source: &str) -> Option<Document> {
             Event::End(TagEnd::Strong) => markup.push_str("**"),
             Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => markup.push('*'),
             Event::Start(Tag::Item) => markup.push_str("• "),
-            Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::CodeBlock) => {
+            Event::End(TagEnd::Paragraph | TagEnd::Item) => {
                 if !markup.ends_with("\n\n") {
                     markup.push_str("\n\n");
                 }
             }
             Event::SoftBreak | Event::HardBreak => markup.push_str("  \n"),
-            Event::Text(text) => escape(&text, markup),
+            Event::Text(text) => {
+                if let Some((_, source)) = &mut code {
+                    source.push_str(&text);
+                } else {
+                    escape(&text, markup);
+                }
+            }
             Event::Code(text) if !text.contains('`') => {
                 markup.push_str("` ");
                 markup.push_str(&text);
@@ -374,6 +438,30 @@ mod tests {
             StyledText::from_markdown("**Heading**\n\n• Read the label and `a+b`.").unwrap();
         assert!(matches!(output.unwrap().0.as_slice(), [Block::Text(body)] if *body == expected));
         assert!(markdown(&"a".repeat(MAX_MARKUP_BYTES + 1)).is_none());
+    }
+
+    #[test]
+    fn code_blocks_keep_order_and_plain_history_stays_plain() {
+        let rendered =
+            markdown("Before\n\n```typescript title\nconst sample: number = 42;\n```\n\nAfter")
+                .unwrap();
+        let [Block::Text(_), Block::Code(preview), Block::Text(_)] = rendered.0.as_slice() else {
+            panic!("Markdown code should remain a separate block");
+        };
+        assert_ne!(preview.light, preview.dark);
+
+        let json = text(r#"{"code":"中文","count":42}"#).unwrap();
+        assert!(matches!(json.0.as_slice(), [Block::Code(_)]));
+        let notes = format!(
+            "[Notes]\n\n{}\n\n```rust\nlet value = 42;\n```",
+            "Description line\n".repeat(20)
+        );
+        assert!(matches!(
+            text(&notes).unwrap().0.as_slice(),
+            [Block::Text(_), Block::Code(_)]
+        ));
+        assert!(text("[A plain checklist]").is_none());
+        assert!(!has_code_hint("Let's call later."));
     }
 
     #[test]

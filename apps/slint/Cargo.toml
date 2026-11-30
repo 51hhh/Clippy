@@ -61,6 +61,7 @@ slint = { version = "=1.19.0", default-features = false, features = [
 sys-locale = "0.3"
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "sync"] }
+two-face = { version = "=0.5.2", default-features = false, features = ["syntect-fancy"] }
 
 [build-dependencies]
 rspolib = "0.1"

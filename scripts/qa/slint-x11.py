@@ -390,27 +390,67 @@ def run(binary, root):
             return red - max(green, blue) >= 90 and red > 120
         return False
 
-    def copy_last_table_cell(x, y, header_y, expected):
-        root_window = Gdk.get_default_root_window()
+    def painted_pixels(x, y, width, height):
+        image = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x, y, width, height)
+        pixels, stride, channels = image.get_pixels(), image.get_rowstride(), image.get_n_channels()
+        return [
+            [pixels[offset:offset + 3]
+             for offset in range(row * stride, row * stride + width * channels, channels)]
+            for row in range(height)
+        ]
+
+    def text_point(pixels, color, start=0):
+        return next(((column, row) for row in range(start, len(pixels))
+                     for column, pixel in enumerate(pixels[row])
+                     if max(abs(a - b) for a, b in zip(pixel, color)) <= 28), None)
+
+    def wait_for_code_palette(x, y, width, height, json_code=False):
+        if theme == "dark":
+            subject, literal = ("a9e1bd" if json_code else "f4a9dd"), "f6d37b"
+        else:
+            subject, literal = ("1f6744" if json_code else "86206a"), "825017"
+        primary = bytes.fromhex(subject)
+        expected = {primary, bytes.fromhex(literal)}
+        def rendered():
+            hits = {}
+            for row, line in enumerate(painted_pixels(x, y, width, height)):
+                for column, pixel in enumerate(line):
+                    if pixel in expected:
+                        hits.setdefault(pixel, (x + column, y + row))
+            return hits[primary] if expected <= hits.keys() else None
+
+        return wait_for(rendered, "native code did not render the theme's syntax colors")
+
+    def copy_last_table_cell(x, header_y, expected):
         header_color = bytes.fromhex("262a32" if theme == "dark" else "f1f1f6")
+        foreground = bytes.fromhex("ecedf1" if theme == "dark" else "1c1d22")
+        left, top = x - 32, header_y - 6
+        sample_width, sample_height = 62, 88
 
-        def table_header():
-            sample = Gdk.pixbuf_get_from_window(root_window, x - 6, header_y, 12, 1)
-            pixels = sample.get_pixels()
-            return any(pixels[offset:offset + 3] == header_color for offset in range(0, len(pixels), 3))
+        def table_pixels():
+            return painted_pixels(left, top, sample_width, sample_height)
 
-        def row_pixels():
-            return bytes(Gdk.pixbuf_get_from_window(root_window, x - 100, y, 110, 1).get_pixels())
+        def painted_header():
+            pixels = table_pixels()
+            return pixels if header_color in pixels[6] else None
 
-        wait_for(table_header, "native table header did not appear")
-        before = row_pixels()
-        desktop.move(desktop.display, 0, x, y, 0)
+        before = wait_for(painted_header, "native table header did not appear")
+        desktop.move(desktop.display, 0, x, header_y, 0)
         for _ in range(20):
             desktop.button(desktop.display, 7, 1, 0)
             desktop.button(desktop.display, 7, 0, 0)
         desktop.sync(desktop.display, 0)
-        wait_for(lambda: row_pixels() != before, "wide table did not scroll horizontally")
-        desktop.click(x, y)
+
+        def scrolled_body_point():
+            pixels = table_pixels()
+            if pixels == before:
+                return None
+            header_bottom = max((row for row, line in enumerate(pixels) if header_color in line), default=0)
+            point = text_point(pixels, foreground, header_bottom + 1)
+            return (left + point[0], top + point[1]) if point else None
+
+        # 按真实表格行定位，避免系统字体改变行高后点中表头或空白。
+        desktop.click(*wait_for(scrolled_body_point, "the scrolled table body did not paint"))
         desktop.keys("Control_L", "a")
         desktop.keys("Control_L", "c")
         wait_for(lambda: get_clipboard("UTF8_STRING").decode() == expected,
@@ -631,8 +671,32 @@ def run(binary, root):
         search("tabqaleft")
         wait_for_single_search_result((x, y, width, height))
         desktop.click(x + 52, y + 79)
-        copy_last_table_cell(x + width - 62, y + 101, y + 55, "tabqaright")
+        copy_last_table_cell(x + width - 62, y + 55, "tabqaright")
         save_qa_window("table-html-scroll.png", (x, y, width, height))
+
+        rust_code = 'fn nqacodepreview() {\n    let count = 42;\n\t// 中文 <tag>\n\n}\n'
+        set_clipboard("UTF8_STRING", rust_code.encode())
+        wait_for(lambda: ("text", rust_code, None) in rows(), "code did not reach the history")
+        desktop.click(x + 76, y + 20)
+        search("nqacodepreview")
+        wait_for_single_search_result((x, y, width, height))
+        desktop.click(x + 52, y + 79)
+        code_point = wait_for_code_palette(x + 410, y + 48, 345, 125)
+        save_qa_window("code-history.png", (x, y, width, height))
+        set_clipboard("UTF8_STRING", OTHER.encode())
+        desktop.click(*code_point)
+        desktop.keys("Control_L", "a")
+        desktop.keys("Control_L", "c")
+        wait_for(lambda: get_clipboard("UTF8_STRING").decode() == rust_code,
+                 "selected code did not preserve the original whitespace and Unicode")
+        set_clipboard("UTF8_STRING", OTHER.encode())
+        copy_x, copy_y = x + width - 164, y + height - 64
+        copy_color = bytes.fromhex("ecedf1" if theme == "dark" else "1c1d22")
+        px, py = wait_for(lambda: text_point(painted_pixels(copy_x, copy_y, 28, 56), copy_color),
+                          "code preview Copy button did not paint")
+        desktop.click(copy_x + px, copy_y + py)
+        wait_for(lambda: get_clipboard("UTF8_STRING").decode() == rust_code,
+                 "preview Copy changed the original code")
         desktop.click(x + width - 24, y + 25)
         panel_width(380)
         close()
@@ -696,7 +760,12 @@ def run(binary, root):
         desktop.keys("Return")
         desktop.keys("Tab")
         desktop.keys("Return")
-        select_text_pane(False, json.dumps(json.loads(sample), indent=2))
+        json_point = wait_for_code_palette(x + width // 2 + 20, y + 137, width // 2 - 35, 110, json_code=True)
+        desktop.click(*json_point)
+        desktop.keys("Control_L", "a")
+        desktop.keys("Control_L", "c")
+        wait_for(lambda: get_clipboard("UTF8_STRING").decode() == json.dumps(json.loads(sample), indent=2),
+                 "highlighted JSON did not preserve formatted clipboard data")
 
         set_clipboard("UTF8_STRING", b"# Native markup\n\n**bold QA** and `code`.")
         desktop.click(x + 80, y + 159)
@@ -707,7 +776,23 @@ def run(binary, root):
         desktop.keys("Return")
         desktop.keys("Tab")
         desktop.keys("Return")
-        select_text_pane(False, "Native markup\nbold QA and code.")
+        result_x, result_y = x + width // 2 + 20, y + 132
+        result_width = width // 2 - 36
+        code_border = bytes.fromhex("2a2e37" if theme == "dark" else "e5e7ec")
+        result_color = bytes.fromhex("ecedf1" if theme == "dark" else "1c1d22")
+
+        def painted_markdown():
+            pixels = painted_pixels(result_x, result_y, result_width, 74)
+            if any(row.count(code_border) > result_width // 2 for row in pixels):
+                return None
+            return text_point(pixels, result_color)
+
+        px, py = wait_for(painted_markdown, "Markdown did not replace the previous code preview")
+        desktop.click(result_x + px, result_y + py)
+        desktop.keys("Control_L", "a")
+        desktop.keys("Control_L", "c")
+        wait_for(lambda: get_clipboard("UTF8_STRING").decode() == "Native markup\nbold QA and code.",
+                 "native Markdown did not preserve selection across paragraphs")
         save_qa_window("text-tools-markdown.png", tools_bounds)
 
         markdown_table = ("| mdqaleft | Head2 | Head3 | Head4 | Head5 | mdqaright |\n"
@@ -721,9 +806,28 @@ def run(binary, root):
         desktop.keys("Return")
         desktop.keys("Tab")
         desktop.keys("Return")
-        copy_last_table_cell(x + width - 65, y + 190, y + 143, "Omega")
+        copy_last_table_cell(x + width - 65, y + 143, "Omega")
         save_qa_window("table-markdown-scroll.png", tools_bounds)
         print("PASS native HTML and Markdown tables scroll horizontally and copy a selected cell", flush=True)
+
+        typescript = 'const count: number = 42;\n\tconst label = "中文 <tag>";\n'
+        fenced = "```typescript\n" + typescript + "```"
+        set_clipboard("UTF8_STRING", fenced.encode())
+        desktop.click(x + 80, y + 159)
+        desktop.keys("Control_L", "a")
+        desktop.keys("Control_L", "v")
+        desktop.click(x + 81, y + height - 55)
+        desktop.keys("Return")
+        desktop.keys("Tab")
+        desktop.keys("Return")
+        code_point = wait_for_code_palette(x + width // 2 + 20, y + 137, width // 2 - 35, 110)
+        save_qa_window("code-markdown.png", tools_bounds)
+        desktop.click(*code_point)
+        desktop.keys("Control_L", "a")
+        desktop.keys("Control_L", "c")
+        wait_for(lambda: get_clipboard("UTF8_STRING").decode() == typescript,
+                 "fenced TypeScript selection changed indentation, Unicode or newlines")
+        print("PASS native code colors, original copy and selection with Unicode and whitespace", flush=True)
 
         with sqlite3.connect(data_dir / "clips.db") as connection:
             connection.execute(

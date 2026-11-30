@@ -19,6 +19,7 @@ resources = [
   { src = "../../target/packager/slint-ocr", target = "ocr" },
   { src = "../../LICENSE", target = "licenses/Clippy-MIT.txt" },
   { src = "third-party-licenses/LicenseRef-Slint-Royalty-free-2.0.md", target = "licenses/LicenseRef-Slint-Royalty-free-2.0.md" },
+  { src = "third-party-licenses/code-syntax-licenses.md", target = "licenses/code-syntax-licenses.md" },
   { src = "../legacy-tauri/native/assets/fonts/OFL-1.1.txt", target = "licenses/NotoSansCJK-OFL-1.1.txt" },
   { src = "../legacy-tauri/native/third-party-licenses/shiguredo_libvpx-2026.2.0-canary.1.txt", target = "licenses/shiguredo_libvpx-2026.2.0-canary.1.txt" },
   { src = "../legacy-tauri/native/third-party-licenses/webm-2.2.1-MPL-2.0.txt", target = "licenses/webm-2.2.1-MPL-2.0.txt" },

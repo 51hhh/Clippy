@@ -4,7 +4,13 @@ import { ClippyTheme } from "theme.slint";
 export enum RichAlignment { start, left, center, right }
 export struct RichTableCell { body: styled-text, span: int, heading: bool, alignment: RichAlignment }
 export struct RichTableRow { cells: [RichTableCell] }
-export struct RichBlock { body: styled-text, columns: int, rows: [RichTableRow] }
+export struct RichBlock {
+    body: styled-text,
+    dark-code: styled-text,
+    code-font: string,
+    columns: int,
+    rows: [RichTableRow],
+}
 
 component DocumentText inherits StyledText {
     selectable: true;
@@ -67,7 +73,20 @@ export component RichDocumentView inherits ScrollView {
         spacing: 8px;
         for block in root.blocks: VerticalLayout {
             if block.columns > 0: DocumentTable { columns: block.columns; rows: block.rows; }
-            if block.columns == 0: DocumentText { text: block.body; }
+            if block.columns == 0 && block.code-font == "": DocumentText { text: block.body; }
+            if block.code-font != "": Rectangle {
+                background: ClippyTheme.background;
+                border-color: ClippyTheme.border;
+                border-width: 1px;
+                border-radius: 6px;
+                VerticalLayout {
+                    padding: 8px;
+                    DocumentText {
+                        text: ClippyTheme.dark ? block.dark-code : block.body;
+                        default-font-family: block.code-font;
+                    }
+                }
+            }
         }
     }
 }

@@ -442,13 +442,13 @@ impl App {
             thread::Builder::new()
                 .name("clippy-transform-text".into())
                 .spawn(move || {
-                    let output = transform(action, &source).map(|plain| TextOutput {
-                        plain,
-                        document: if action == 1 {
-                            preview_document::markdown(&source)
-                        } else {
-                            None
-                        },
+                    let output = transform(action, &source).map(|plain| {
+                        let document = match action {
+                            1 => preview_document::markdown(&source),
+                            2 => preview_document::code_document(&plain, "json"),
+                            _ => None,
+                        };
+                        TextOutput { plain, document }
                     });
                     send(Message::Completed(id, output.map(Some)));
                 })?;

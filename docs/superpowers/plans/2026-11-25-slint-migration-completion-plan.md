@@ -846,6 +846,22 @@ SQLite 查询，不改变文件命名、数据库或归档格式。文件发布�
 
 **Out of Scope** HTML 跨行合并、嵌套表格、链接打开、代码语法高亮、媒体预览。
 
+#### 阶段 6 · 原生代码预览
+
+**Goal** 让剪贴板历史和 Markdown 工具用 Slint 显示可选中的代码和语法颜色。需求 `SLINT-MIGRATION-CLOSURE-01`。
+
+**Requirements** Markdown 围栏按明确的语言标记选择语法。历史纯文本可识别 JSON、shebang、明确的 Rust、
+Python、JavaScript 和 TypeScript 声明，并支持带围栏的 Markdown。其余普通文字保留原有预览。
+代码使用与主题匹配的颜色和等宽字体，选中内容保留 Unicode、缩进、制表符和换行。Markdown 与历史复用
+现有后台工作和文档模型。语法仅按需加载，整份预览继续以 128 KiB 为上限，超长行和未知语言可使用原生
+无高亮代码视图。链接和 Markdown 控制字符在代码中按字面显示，历史敏感项仍在解析前拒绝。
+
+**Acceptance Criteria** 验证有语言标记的围栏、未识别语言、JSON、可确认的普通剪贴板代码、长行和纯文本。
+在隔离 X11 的浅色和深色主题下核对实际颜色、选择后复制和原始复制。低开销验证解析器首次装载、显示
+代码后关闭窗口及常驻内存。运行完整 Linux 本地门禁。其他平台使用同 SHA 安装包复测。
+
+**Out of Scope** 推断所有无语言信息的混合文本、执行代码、从剪贴板内容加载语法文件、网页 CSS 和远程资源。
+
 ### 阶段 7 · macOS Intel 冷构建时限
 
 **Goal** 让 Intel 安装包在无原生构建缓存时完成随包离线 OCR 的编译、烟测和签名校验。
@@ -2309,6 +2325,28 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   记录位于 `target/test-artifacts/slint-native-tables/` 的 `model-tests.log`、`light-final/` 和 `dark-final/`。
 - 同一源码的完整 Linux 门禁 11 项通过、0 失败、0 跳过，见同目录的 `ci-local.log`。随包跨平台测试、跨行合并
   和嵌套表格继续验收。
+
+#### 阶段 6 · 原生代码预览结果
+
+- Syntect 5.3.0 采用纯 Rust 正则后端。two-face 0.5.2 的扩展语法包含 TypeScript、Swift 和 Kotlin。
+  工作任务仅在需要高亮时解压语法，结束后释放语法和正则对象。输出两个主题的 Slint 可选文本。
+  QA 与正式包清单均包含嵌入语法的许可。无语言信息的纯文本继续使用原侧栏。
+- 七项文档解析测试通过，覆盖 Rust、TypeScript、shebang、表格、文字顺序、未知语法及超长行。
+  浅色和深色 X11 均验证历史 Rust 语法颜色与原样复制、Markdown TypeScript 选择复制和 JSON 格式化。
+  含 Unicode、制表符、空行和结尾换行的样本在剪贴板中逐字节一致。截图和运行日志见
+  `target/test-artifacts/slint-native-code/` 的 `gate-light/` 和 `verified/dark/`。
+  完整本地门禁 11 项通过、0 失败、0 跳过，见 `ci-local.log`。
+- 独立进程对 50 字节 Rust 样本执行三次冷解析，语法装载、高亮和生成双主题文本合计 35.2–47.0 毫秒。
+  销毁语法和文档后 PSS 仍约 11 MiB。探针请求 glibc 回收空闲堆页后回落约 4.8 MiB。
+  见同目录的 `highlighter-allocator.log`。应用关窗实测及正式 50 MiB 验收使用各自的进程树样本。
+- 复用同一门禁 QA 二进制补测 FemtoVG 软件 OpenGL 下的进程树 PSS。一次隔离 X11 样本从冷托盘
+  27.30 MiB 到普通预览 137.96 MiB、代码预览 153.97 MiB，关闭后 12/60 秒为 149.64/149.51 MiB。
+  有效代码通过实际选择复制确认。日志为 `memory-x11-resumed.log`，二进制以
+  `verified-qa-sha256.txt` 校验。正式桌面和正式渲染器的性能验收仍待完成。
+- 表格提交 `d188848` 的 Ubuntu 22.04 CI 在复制 Markdown 最后一列时出现断言失败。
+  夹具改为在滚动后按屏幕上实际的正文像素定位单元格，保留对实际剪贴板值的检查。新夹具通过
+  深浅两套 X11 回归。Windows、macOS 和本次 Jammy CI 按新提交核对。
+  [上一版 Ubuntu CI](https://github.com/51hhh/Clippy/actions/runs/46023370867/job/140588409931)
 
 ### 阶段 7 · macOS Intel 冷构建时限结果
 
