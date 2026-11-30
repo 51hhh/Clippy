@@ -1564,6 +1564,12 @@ msgstr "deb 软件包与该更新不匹配"
 msgid "Could not install the deb update"
 msgstr "无法安装 deb 更新"
 
+msgid "Could not prepare the macOS update"
+msgstr "无法准备 macOS 更新"
+
+msgid "Move Clippy to a writable folder to install updates"
+msgstr "请将 Clippy 移到有写入权限的文件夹，然后安装更新"
+
 msgid "Could not prepare the Windows update"
 msgstr "无法准备 Windows 更新"
 

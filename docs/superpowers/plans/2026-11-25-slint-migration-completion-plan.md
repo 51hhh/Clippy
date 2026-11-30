@@ -1074,6 +1074,26 @@ WiX 完成事务升级时才替换旧版，安装失败由 Windows Installer 回
 
 **Out of Scope** 修改 MSI 事务回滚策略、使用更新程序绕过系统授权或强制重启 Windows。
 
+##### macOS 应用内安装与启动回滚
+
+**Goal** 从正式 macOS 版关于页安装当前架构的签名更新。保留既有 `.app` 的路径、用户数据及恢复旧版的能力。
+需求 `SLINT-MIGRATION-CLOSURE-01`。
+
+**Requirements** 识别实际运行的正式 Slint `.app`，沿用稳定清单选择 Intel 或 Apple Silicon 的归档。下载后在
+安装目录同盘的私有目录展开并复验。归档只允许包内路径和普通文件及目录，限制解压体积。核对 `Info.plist`、
+签名内的 `BUILD-INFO.json`、主程序架构与 macOS 严格代码签名。运行中的录屏、截图与导出任务继续使用现有保护。
+原进程清理应用后原子交换两个应用目录，交接期间协调单实例启动。目标版本在事件循环确认启动后清理旧包。
+启动提前退出或超时则原子换回并重启旧版，回滚失败时保留旧包和恢复路径。当前目录拒绝写入时提示用户，
+避免修改已安装的包。
+[Darwin rename 手册](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2) ·
+[Apple 代码签名验证](https://developer.apple.com/library/archive/technotes/tn2206/)
+
+**Acceptance Criteria** 用 Intel 与 Apple Silicon 的系统签名夹具覆盖带空格路径、原子交换、重启确认、提前退出、
+无确认超时、数据保留和失败后的暂存回收。补包身份、架构、版本、篡改、路径越界及安装目录拒写用例。
+用同一 SHA 的实际 Slint 安装包复测关于页下载和安装、旧版可恢复、启动后设置与剪贴板历史可用。
+
+**Out of Scope** 改动发布密钥和公证政策，替挂载的 DMG 或只读位置获取管理员权限，以及改变用户数据结构。
+
 ## 实施记录
 
 ### 阶段 0 · Linux 基线
@@ -2814,6 +2834,25 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   随后串行跑完整门禁为 11 项通过、0 失败、0 跳过。日志为 `ci-local-handoff-final.log`、
   `shared-av-isolated.log` 和 `ci-local-handoff-serial.log`。应用内更新的原生 Windows 系统授权、
   安装拒绝、回滚和正式签名包界面继续验收。
+
+- 上一提交 `1aea79a` 的 Windows 原生 CI 在共享录屏测试报两帧背压丢失。该用例持续送合成帧，修改后
+  与清单共享测试一起等待首段提交，再送第四帧。继续检查真实共享句柄、零丢帧和文件内容。修订提交
+  `5408c31` 的 Windows GNU 会话测试在隔离 Wine 通过 12 项，原生 CI 继续复跑。
+  [原生失败日志](https://github.com/51hhh/Clippy/actions/runs/46432247446/job/141894782375)
+
+#### 阶段 7 · macOS 应用内安装与启动回滚结果
+
+- 正式应用走既有关于页检查、下载、取消和安装。按实际正在运行的包与架构取包，在原安装目录旁流式解压并复验
+  Minisign。检查签名内发布元数据、主程序架构和 macOS 严格代码签名，再进入交接。只读安装位置提示移到可写目录。
+- 退出前持有短期启动锁。应用清理后用 Darwin 原子交换保留旧包，从原路径启动新包；进入事件循环后确认启动。
+  提前退出或超时换回旧版。回滚失败时保留旧包的恢复路径。直接交换目录保留备份，无需复制一份旧应用。
+  [系统接口](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2)
+- Linux 更新模块 15 项通过，包含签名后篡改、路径和链接拒绝、解压上限、架构和版本核对。Linux 完整本地门禁
+  11 项通过、0 失败、0 跳过。双架构更新模块与测试代码在隔离副本关闭 TLS 依赖后通过严格交叉 Clippy，正式依赖
+  在 Linux 宿主因缺 Apple SDK 停在 ring 的 C 编译。日志在 `target/test-artifacts/slint-macos-update/`。
+- Intel 和 Apple Silicon 安装包 QA 均配置了原生签名夹具。夹具用实际 macOS 编译、签名与归档工具生成测试包，
+  通过真实进程验证交换、确认启动、提前退出、超时回滚、权限拒绝以及错误签名。该夹具使用一次性发布签名和
+  启动探针。原生测试结果、实际 Slint 安装包的关于页操作、数据升级与 Gatekeeper 首次启动继续验收。
 
 #### 阶段 7 · Linux 安装包的预览就绪检查
 

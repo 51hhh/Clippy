@@ -16,6 +16,13 @@ use tempfile::TempDir;
 pub mod appimage;
 #[cfg(target_os = "linux")]
 pub mod deb;
+#[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+#[path = "macos/bundle.rs"]
+mod macos_bundle;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix_launch;
 #[cfg(windows)]
 pub mod windows;
 
@@ -164,6 +171,8 @@ pub struct VerifiedInstaller {
     path: PathBuf,
     installer: Installer,
     version: Version,
+    #[cfg(target_os = "macos")]
+    signature: Signature,
     #[cfg(windows)]
     signature_envelope: String,
 }
@@ -314,6 +323,8 @@ fn verify_to_disk(
         path,
         installer: offer.installer,
         version: offer.version.clone(),
+        #[cfg(target_os = "macos")]
+        signature: offer.signature.clone(),
         #[cfg(windows)]
         signature_envelope: offer.signature_envelope.clone(),
     })

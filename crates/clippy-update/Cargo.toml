@@ -22,6 +22,17 @@ libc = "0.2"
 tokio = { version = "1", features = ["rt", "net", "time"] }
 zbus = "5"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+flate2 = "1"
+libc = "0.2"
+plist = "1"
+tar = "0.4"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+flate2 = "1"
+plist = "1"
+tar = "0.4"
+
 [target.'cfg(windows)'.dependencies]
 dirs = "7"
 windows-sys = { version = "0.61", features = [

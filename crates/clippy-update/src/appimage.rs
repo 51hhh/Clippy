@@ -1,4 +1,8 @@
-use crate::{Installer, VerifiedInstaller};
+pub use crate::unix_launch::StartError;
+use crate::{
+    unix_launch::{wait_for_startup, STARTUP_LIMIT},
+    Installer, VerifiedInstaller,
+};
 use std::{
     env,
     fs::{self, File, Metadata, Permissions},
@@ -8,9 +12,8 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
-    thread,
-    time::{Duration, Instant},
+    process::{Command, Stdio},
+    time::Duration,
 };
 use tempfile::TempDir;
 
@@ -19,7 +22,6 @@ const READY_DIR: &str = "CLIPPY_APPIMAGE_READY_DIR";
 const READY_VERSION: &str = "CLIPPY_APPIMAGE_READY_VERSION";
 const RESTORED: &str = "CLIPPY_APPIMAGE_RESTORED";
 const READY: &str = "ready";
-const STARTUP_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct CurrentAppImage {
@@ -49,16 +51,6 @@ pub enum InstallError {
         #[source]
         source: io::Error,
     },
-}
-
-#[derive(thiserror::Error, Debug)]
-pub enum StartError {
-    #[error("Could not start the replacement AppImage or sync its directory")]
-    Io(#[from] io::Error),
-    #[error("The replacement AppImage exited before confirming startup ({0})")]
-    Exited(ExitStatus),
-    #[error("The replacement AppImage did not confirm startup in time")]
-    Timeout,
 }
 
 pub enum InstallOutcome {
@@ -328,40 +320,10 @@ fn sync_directory(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
 }
 
-fn wait_for_startup(child: &mut Child, ready: &Path, timeout: Duration) -> Result<(), StartError> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Err(StartError::Exited(status)),
-            Ok(None) => {}
-            Err(error) => {
-                stop_launch(child);
-                return Err(error.into());
-            }
-        }
-        if ready.is_file() {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            stop_launch(child);
-            return Err(StartError::Timeout);
-        }
-        thread::sleep(Duration::from_millis(25));
-    }
-}
-
-fn stop_launch(child: &mut Child) {
-    // SAFETY: 进程组由 command() 为本次启动创建，子进程尚未被 wait 回收。
-    if unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) } != 0 {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Version;
+    use crate::{unix_launch::stop_launch, Version};
 
     const ORIGINAL: &[u8] = b"\x7fELF\x02\x01\x01\x00AI\x02old";
     const UPDATE: &[u8] = b"\x7fELF\x02\x01\x01\x00AI\x02new";

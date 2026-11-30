@@ -58,6 +58,8 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     }
     fs::create_dir_all(&paths.data_dir)?;
     restrict_directory(&paths.data_dir)?;
+    #[cfg(target_os = "macos")]
+    let macos_startup = update::begin_macos_startup(identity, &paths)?;
     let instance = Instance::acquire(
         &paths.data_dir,
         identity.current_platform().single_instance_key,
@@ -65,6 +67,9 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     if matches!(instance, Instance::Forwarded) {
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    let macos_acknowledgement =
+        macos_startup.and_then(clippy_update::macos::Startup::after_instance);
     if clippy_platform::session::is_wayland() {
         slint::BackendSelector::new()
             .with_winit_custom_application_handler(capture::CaptureWindowEvents)
@@ -133,7 +138,17 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
         .err()
         .map(|error| error.to_string())
         .unwrap_or_default();
+    #[cfg(not(target_os = "macos"))]
     let action_status = update::startup_status(identity);
+    #[cfg(target_os = "macos")]
+    let action_status = if macos_acknowledgement
+        .as_ref()
+        .is_some_and(clippy_update::macos::StartupAcknowledgement::restored)
+    {
+        "Update failed. The previous version is running."
+    } else {
+        ""
+    };
     APP.with(|app| {
         app.replace(Some(App {
             identity,
@@ -193,7 +208,12 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     if tray_result.is_err() || std::env::args_os().skip(1).any(|arg| arg == "--open") {
         handle(Event::Open(false));
     }
+    #[cfg(target_os = "linux")]
     update::acknowledge_startup_in_event_loop(identity);
+    #[cfg(target_os = "macos")]
+    if let Some(acknowledgement) = macos_acknowledgement {
+        update::acknowledge_macos_startup_in_event_loop(acknowledgement);
+    }
     let result = slint::run_event_loop_until_quit();
     timer.stop();
     let mut app = APP
@@ -202,14 +222,12 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     app.capture_shutdown.cancel();
     app.vision.shutdown();
     app.join_archive_export();
-    #[cfg(any(target_os = "linux", windows))]
     let prepared_update = app.update.take_restart();
     drop(app);
     drop(tray);
     // 单实例锁要保留到应用状态清理完，再交给启动的新进程。
     drop(timer);
     result?;
-    #[cfg(any(target_os = "linux", windows))]
     if let Some(prepared) = prepared_update {
         prepared.finish()?;
     }

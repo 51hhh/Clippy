@@ -4,16 +4,16 @@ use clippy_platform::identity::{DeploymentIdentity, DistributionChannel};
 use clippy_update::{Error, Release, Version};
 use std::thread;
 
-#[cfg(any(target_os = "linux", windows))]
 mod install;
 
-pub(super) fn startup_status(_identity: &DeploymentIdentity) -> &'static str {
+#[cfg(not(target_os = "macos"))]
+pub(super) fn startup_status(identity: &DeploymentIdentity) -> &'static str {
     #[cfg(windows)]
-    if _identity.channel == DistributionChannel::Production {
+    if identity.channel == DistributionChannel::Production {
         return clippy_update::windows::restart_status();
     }
     #[cfg(target_os = "linux")]
-    if _identity.channel == DistributionChannel::Production
+    if identity.channel == DistributionChannel::Production
         && clippy_update::appimage::previous_version_restarted()
         && clippy_update::appimage::CurrentAppImage::detect().is_some()
     {
@@ -52,9 +52,9 @@ pub(super) fn handle_windows_update(
     Ok(true)
 }
 
-pub(super) fn acknowledge_startup_in_event_loop(_identity: &DeploymentIdentity) {
-    #[cfg(target_os = "linux")]
-    if _identity.channel == DistributionChannel::Production
+#[cfg(target_os = "linux")]
+pub(super) fn acknowledge_startup_in_event_loop(identity: &DeploymentIdentity) {
+    if identity.channel == DistributionChannel::Production
         && clippy_update::appimage::startup_acknowledgement_pending()
     {
         slint::Timer::single_shot(std::time::Duration::ZERO, || {
@@ -67,15 +67,40 @@ pub(super) fn acknowledge_startup_in_event_loop(_identity: &DeploymentIdentity) 
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn begin_macos_startup(
+    identity: &'static DeploymentIdentity,
+    paths: &clippy_platform::paths::AppPaths,
+) -> std::io::Result<Option<clippy_update::macos::Startup>> {
+    (identity.channel == DistributionChannel::Production)
+        .then(|| {
+            clippy_update::macos::Startup::begin(
+                &paths.data_dir,
+                identity.current_platform().application_id,
+                env!("CARGO_PKG_VERSION"),
+            )
+        })
+        .transpose()
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn acknowledge_macos_startup_in_event_loop(
+    acknowledgement: clippy_update::macos::StartupAcknowledgement,
+) {
+    slint::Timer::single_shot(std::time::Duration::ZERO, || {
+        if let Err(error) = acknowledgement.confirm() {
+            eprintln!("Could not confirm macOS startup: {error}");
+        }
+    });
+}
+
 pub(super) enum Message {
     Checked(Result<Option<Box<Available>>, Error>),
-    #[cfg(any(target_os = "linux", windows))]
     Install(install::Message),
 }
 
 pub(super) struct Available {
     release: Release,
-    #[cfg(any(target_os = "linux", windows))]
     target: Option<install::Target>,
 }
 
@@ -92,7 +117,6 @@ enum Check {
 #[derive(Default)]
 pub(super) struct State {
     check: Check,
-    #[cfg(any(target_os = "linux", windows))]
     install: install::Install,
 }
 
@@ -115,7 +139,6 @@ impl State {
                 .collect::<String>()
                 .into();
         }
-        #[cfg(any(target_os = "linux", windows))]
         self.install.show(
             &mut view,
             matches!(&self.check, Check::Available(available) if available.target.is_some()),
@@ -123,7 +146,6 @@ impl State {
         window.set_update_view(view);
     }
 
-    #[cfg(any(target_os = "linux", windows))]
     pub(super) fn take_restart(&mut self) -> Option<install::Restart> {
         self.install.take_restart()
     }
@@ -136,7 +158,6 @@ impl State {
 
 pub(super) fn connect(window: &AppWindow) {
     window.on_check_for_updates(|| use_app(App::check_for_updates));
-    #[cfg(any(target_os = "linux", windows))]
     install::connect(window);
 }
 
@@ -147,24 +168,21 @@ impl App {
         {
             return;
         }
-        #[cfg(any(target_os = "linux", windows))]
-        {
-            if self.update.install.in_progress() {
-                return;
-            }
-            self.update.install = install::Install::default();
+        if self.update.install.in_progress() {
+            return;
         }
+        self.update.install = install::Install::default();
+        let identity = self.identity;
         let started = thread::Builder::new()
             .name("clippy-update-check".into())
-            .spawn(|| {
+            .spawn(move || {
                 let current =
                     Version::parse(env!("CARGO_PKG_VERSION")).expect("应用版本是合法 SemVer");
                 let result = clippy_update::check(&current).map(|release| {
                     release.map(|release| {
                         Box::new(Available {
                             release,
-                            #[cfg(any(target_os = "linux", windows))]
-                            target: install::Target::detect(),
+                            target: install::Target::detect(identity),
                         })
                     })
                 });
@@ -192,7 +210,6 @@ impl App {
                     }
                 };
             }
-            #[cfg(any(target_os = "linux", windows))]
             Message::Install(message) => self.install_message(message),
         }
         self.show_update();

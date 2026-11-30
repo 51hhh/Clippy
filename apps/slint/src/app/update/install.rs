@@ -1,5 +1,10 @@
 use super::{post, use_app, App, AppWindow, Check, Event, UpdateView};
 use crate::locale::{message, tr};
+use clippy_platform::identity::DeploymentIdentity;
+#[cfg(target_os = "macos")]
+use clippy_update::macos::{
+    CurrentMacApp, InstallError as MacError, InstallOutcome as MacOutcome, PreparedMacApp,
+};
 #[cfg(windows)]
 use clippy_update::windows::{self, CurrentWindows, InstallError as WindowsError, Prepared};
 #[cfg(target_os = "linux")]
@@ -27,19 +32,30 @@ pub(super) enum Target {
     Deb(CurrentDeb),
     #[cfg(windows)]
     Windows(CurrentWindows),
+    #[cfg(target_os = "macos")]
+    MacApp(CurrentMacApp),
 }
 
 impl Target {
-    #[cfg(target_os = "linux")]
-    pub(super) fn detect() -> Option<Self> {
-        CurrentAppImage::detect()
-            .map(Self::AppImage)
-            .or_else(|| CurrentDeb::detect().map(Self::Deb))
-    }
-
-    #[cfg(windows)]
-    pub(super) fn detect() -> Option<Self> {
-        CurrentWindows::detect().map(Self::Windows)
+    pub(super) fn detect(_identity: &DeploymentIdentity) -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            CurrentAppImage::detect()
+                .map(Self::AppImage)
+                .or_else(|| CurrentDeb::detect().map(Self::Deb))
+        }
+        #[cfg(windows)]
+        {
+            CurrentWindows::detect().map(Self::Windows)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            CurrentMacApp::detect(
+                _identity.current_platform().application_id,
+                env!("CARGO_PKG_VERSION"),
+            )
+            .map(Self::MacApp)
+        }
     }
 
     fn installer(&self) -> Installer {
@@ -50,6 +66,8 @@ impl Target {
             Self::Deb(_) => Installer::Deb,
             #[cfg(windows)]
             Self::Windows(current) => current.installer(),
+            #[cfg(target_os = "macos")]
+            Self::MacApp(current) => current.installer(),
         }
     }
 }
@@ -61,6 +79,8 @@ pub(in crate::app) enum Restart {
     Deb(InstalledDeb),
     #[cfg(windows)]
     Windows(Box<(Prepared, VerifiedInstaller)>),
+    #[cfg(target_os = "macos")]
+    MacApp(Box<(PreparedMacApp, VerifiedInstaller)>),
 }
 
 impl Restart {
@@ -79,6 +99,13 @@ impl Restart {
                 let (prepared, package) = *restart;
                 prepared.start(package)?;
             }
+            #[cfg(target_os = "macos")]
+            Self::MacApp(restart) => {
+                let (prepared, _) = *restart;
+                if let MacOutcome::PreviousVersion(reason) = prepared.install()? {
+                    eprintln!("The previous macOS app restarted after the update failed: {reason}");
+                }
+            }
         }
         Ok(())
     }
@@ -93,6 +120,8 @@ pub(in crate::app) enum Message {
     DebInstalled(Box<(VerifiedInstaller, Result<InstalledDeb, DebError>)>),
     #[cfg(windows)]
     WindowsPrepared(Box<(VerifiedInstaller, Result<Prepared, WindowsError>)>),
+    #[cfg(target_os = "macos")]
+    MacPrepared(Box<(VerifiedInstaller, Result<PreparedMacApp, MacError>)>),
 }
 
 #[derive(Default)]
@@ -206,6 +235,8 @@ impl Install {
             Restart::AppImage(_) => {}
             #[cfg(windows)]
             Restart::Windows(restart) => self.stage = Stage::Ready(restart.1),
+            #[cfg(target_os = "macos")]
+            Restart::MacApp(restart) => self.stage = Stage::Ready(restart.1),
         }
     }
 }
@@ -244,7 +275,7 @@ impl App {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         let parent = self.paths.data_dir.clone();
         let worker = thread::Builder::new()
             .name("clippy-update-download".into())
@@ -325,6 +356,8 @@ impl App {
         };
         let target = available.target.as_ref().expect("安装格式已识别").clone();
         let kind = target.installer();
+        #[cfg(target_os = "macos")]
+        let data_dir = self.paths.data_dir.clone();
         let worker = thread::Builder::new()
             .name("clippy-update-install".into())
             .spawn(move || match target {
@@ -343,6 +376,11 @@ impl App {
                     let prepared = current.prepare(&installer);
                     send(Message::WindowsPrepared(Box::new((installer, prepared))));
                 }
+                #[cfg(target_os = "macos")]
+                Target::MacApp(current) => {
+                    let prepared = current.prepare(&installer, &data_dir);
+                    send(Message::MacPrepared(Box::new((installer, prepared))));
+                }
             });
         match worker {
             Ok(_) => update.stage = Stage::Applying(kind),
@@ -360,6 +398,8 @@ impl App {
             Message::AppImagePrepared(_) | Message::DebInstalled(_) => self.restart_is_busy(),
             #[cfg(windows)]
             Message::WindowsPrepared(_) => self.restart_is_busy(),
+            #[cfg(target_os = "macos")]
+            Message::MacPrepared(_) => self.restart_is_busy(),
             _ => false,
         };
         let update = &mut self.update.install;
@@ -442,13 +482,39 @@ impl App {
                     }
                 }
             }
+            #[cfg(target_os = "macos")]
+            Message::MacPrepared(result) => {
+                let (installer, prepared) = *result;
+                match prepared {
+                    Ok(prepared) => update.request_restart(
+                        Restart::MacApp(Box::new((prepared, installer))),
+                        restart_is_busy,
+                    ),
+                    Err(error) => {
+                        eprintln!("Could not prepare the macOS update: {error:#}");
+                        update.stage = Stage::Ready(installer);
+                        update.notice = match error {
+                            MacError::Location(error)
+                                if matches!(
+                                    error.kind(),
+                                    std::io::ErrorKind::PermissionDenied
+                                        | std::io::ErrorKind::ReadOnlyFilesystem
+                                ) =>
+                            {
+                                "Move Clippy to a writable folder to install updates"
+                            }
+                            _ => "Could not prepare the macOS update",
+                        };
+                    }
+                }
+            }
         }
     }
 
     fn restart_is_busy(&self) -> bool {
         #[cfg(target_os = "linux")]
         let desktop_busy = self.gnome_helper_busy || self.gnome_settings_pending.is_some();
-        #[cfg(windows)]
+        #[cfg(not(target_os = "linux"))]
         let desktop_busy = false;
         self.busy
             || self.file_dialog_pending
