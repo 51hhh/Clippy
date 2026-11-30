@@ -2714,6 +2714,19 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - 更新模块 10 项、共享控制器的 AppImage 回归 7 项通过。每个场景的 `appimage-final.log` 含启动和回滚证据。
   最终 Linux 本地门禁 11 项通过、0 失败、0 跳过。证据见 `ci-local-serial.log`。
 
+#### 阶段 7 · Linux 安装包的预览就绪检查
+
+- `f65d284` 的 Linux 安装包 QA 重开剪贴板后发送 Tab，等待面板达到 780×500 超时。
+  本地用独立 X11 和同一 Skia 渲染路径验证就绪条件。空历史下按 Tab 时面板保持 380×500，
+  合成 PNG 写入数据库、重新开窗并显示图片行后，按一次 Tab 即达到 780×500。
+  [当次 CI 日志](https://github.com/51hhh/Clippy/actions/runs/46410110554/job/141818517015)
+- 用例现在等待重开后首屏图片行实际绘制，再发 Tab 并检查原有尺寸和像素。探针位于
+  `target/test-artifacts/slint-deb-update/qa-skia-repro/preview-readiness-rendered.log`。
+- 修订后的 `./scripts/ci-local.sh` 11 项通过，已有 Skia QA 二进制的串行完整桌面回归通过。
+  日志为 `ci-local-qa-readiness.log` 和 `qa-skia-repro/serial/run.log`。
+- 一轮并行 Skia 回归在快速输入 `nqacodepreview` 后仍显示上一次的表格结果，窗口状态报存储请求队列已满。
+  搜索每次编辑发送历史请求，共用队列容量为 8。照片和回溯位于 `qa-skia-repro/final/`，搜索请求合并另行修复。
+
 ## Acceptance Criteria
 
 - [ ] Linux 的 GNOME Wayland、X11、KDE/其他受支持 Wayland，以及 Windows 10/11、macOS Intel/Apple Silicon，

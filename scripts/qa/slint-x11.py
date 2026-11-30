@@ -382,12 +382,15 @@ def run(binary, root):
             abs(actual - expected) < 12 for actual, expected in zip(pixels[-3:], background)
         )
 
-    def row_thumbnail(box):
+    def row_thumbnail(box, *, top=119, height=1):
         x, y, _, _ = box
-        pixel = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x + 22, y + 119, 1, 1)
-        if pixel:
-            red, green, blue = pixel.get_pixels()[:3]
-            return red - max(green, blue) >= 90 and red > 120
+        sample = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x + 22, y + top, 1, height)
+        if sample:
+            pixels = sample.get_pixels()
+            for offset in range(0, len(pixels), sample.get_rowstride()):
+                red, green, blue = pixels[offset:offset + 3]
+                if red - max(green, blue) >= 90 and red > 120:
+                    return True
         return False
 
     def painted_pixels(x, y, width, height):
@@ -1279,7 +1282,9 @@ def run(binary, root):
         print("PASS launcher PNG export preserves alpha and pin creation opens the stored image", flush=True)
 
         tray.activate("Open Clipboard")
-        preview_id, _ = panel_width(380)
+        preview_id, compact = panel_width(380)
+        # 窗口已映射时历史查询仍可能在排队，Tab 要等可预览项进入列表。
+        wait_for(lambda: row_thumbnail(compact, top=0, height=152), "viewer fixture did not render in the reopened history")
         desktop.focus(preview_id)
         desktop.keys("Tab")
         _, (panel_x, panel_y, panel_w, panel_h) = panel_width(780)
