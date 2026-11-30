@@ -3320,6 +3320,22 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   与 `target/test-artifacts/slint-qa-libvpx-618/`。 [原生 CI](https://github.com/51hhh/Clippy/actions/runs/46521534437) ·
   [Intel Mac 源码准备](https://github.com/51hhh/Clippy/actions/runs/46521541115/job/142211339908)
 
+#### 阶段 7 · macOS OCR 构建工具下载
+
+- `c1000c4` 的 Apple Silicon QA 在配置固定 ONNX Runtime 1.24.2 时，CMake 下载 `protoc 21.12` 通用
+  ZIP 收到 HTTP 618。该归档的 SHA-1 与固定 ONNX Runtime 源码中的依赖清单匹配，并在本项目记录固定 SHA-256。
+  [Apple Silicon 构建日志](https://github.com/51hhh/Clippy/actions/runs/46528155512/job/142234655246) ·
+  [上游固定依赖清单](https://github.com/ROCm/onnxruntime/blob/058787ceead760166e3c50a0a4cba8a833a6f53f/cmake/deps.txt#L46)
+- 共用 OCR 打包脚本先获取并校验同一份归档，仅在 HTTP 618 时申请一次新下载地址。解出的构建工具通过
+  `FETCHCONTENT_SOURCE_DIR_PROTOC_BINARY` 交给上游工程。两架构均按既定 11.0 目标生成 ORT 库。
+- 8 个定向用例覆盖缓存复用、HTTP 618 恢复、摘要错误、错误重试上限和两架构 CMake 参数。用实际官方归档核对
+  Intel 与 ARM64 两个 Mach-O 切片。在本机 CMake 4.2.3 用固定上游逻辑复现归档不可用，改用本地
+  路径后配置通过，解析出的工具摘要与归档一致。双架构原生 DMG 与包内识字烟测继续验收。
+  修复候选的 Ubuntu 22.04 完整门禁 11 项通过、0 失败、0 跳过。更新后的脚本也核对了 `c1000c4`
+  的 Intel OCR 准备归档和 Linux deb、AppImage 的资源清单。Linux 两种包的 worker 对正向和旋转样图
+  返回相同文字及四点坐标。证据在 `target/test-artifacts/slint-macos-protoc-f01abb5/`。
+  [上游 CMake 入口](https://github.com/ROCm/onnxruntime/blob/058787ceead760166e3c50a0a4cba8a833a6f53f/cmake/external/onnxruntime_external_deps.cmake#L113-L128)
+
 ## Acceptance Criteria
 
 - [ ] Linux 的 GNOME Wayland、X11、KDE/其他受支持 Wayland，以及 Windows 10/11、macOS Intel/Apple Silicon，

@@ -12,6 +12,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -39,6 +41,10 @@ PADDLE_LICENSE = (
     "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/2661c7c0ef5c613e8f93c6e93b2e052399f0f854/LICENSE",
     "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e",
 )
+MACOS_PROTOC = (
+    "https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protoc-21.12-osx-universal_binary.zip",
+    "1acab3d1f774d120d5a38bccb78fd379d35226b254dc258978bc45593478ca4c",
+)
 WHEELS = {
     "linux-x64": (
         "https://files.pythonhosted.org/packages/0d/74/a1913b3a0fc2f27fe1751e9545745a3f35fd7833e3438a4208b4e215778f/onnxruntime-1.24.2-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
@@ -63,12 +69,21 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def fetch(cache, url, expected):
+def fetch(cache, url, expected, *, retry_stale_redirect=False):
     asset = cache / expected
     if not asset.exists():
         with tempfile.TemporaryDirectory(dir=cache) as download:
             partial = Path(download) / "asset"
-            with urllib.request.urlopen(url, timeout=45) as response, partial.open("wb") as output:
+            try:
+                response = urllib.request.urlopen(url, timeout=45)
+            except urllib.error.HTTPError as error:
+                if error.code != 618 or not retry_stale_redirect:
+                    raise
+                # 重新请求 GitHub Release 的临时下载地址，随后仍校验同一个归档摘要。
+                error.close()
+                print("GitHub returned HTTP 618. Requesting a fresh release download URL.", file=sys.stderr)
+                response = urllib.request.urlopen(f"{url}?clippy-retry={time.time_ns()}", timeout=45)
+            with response, partial.open("wb") as output:
                 remaining = MAX_ASSET
                 while chunk := response.read(1024 * 1024):
                     remaining -= len(chunk)
@@ -115,6 +130,22 @@ def verify_macos_binary(path, arch, maximum):
         raise ValueError(f"{path} exceeds macOS {maximum[0]}.{maximum[1]}: {minimums}")
 
 
+def stage_macos_protoc(cache):
+    source = cache / f"macos-protoc-{MACOS_PROTOC[1]}"
+    executable = source / "bin" / "protoc"
+    with zipfile.ZipFile(fetch(cache, *MACOS_PROTOC, retry_stale_redirect=True)) as archive:
+        compiler = archive.read("bin/protoc")
+    if os.access(executable, os.X_OK) and executable.read_bytes() == compiler:
+        return source
+    executable.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=executable.parent) as temporary:
+        staged = Path(temporary) / "protoc"
+        staged.write_bytes(compiler)
+        staged.chmod(0o755)
+        staged.replace(executable)
+    return source
+
+
 def build_macos_ort(cache, arch, bundle):
     # 上游二进制的部署目标是 14.0，源码构建保留两个架构的 11.0 合同。
     source = cache / f"onnxruntime-{ORT_SOURCE}"
@@ -127,6 +158,7 @@ def build_macos_ort(cache, arch, bundle):
     if run("git", "-C", str(source), "rev-parse", "HEAD", capture_output=True, text=True).stdout.strip() != ORT_SOURCE:
         raise ValueError("Cached ONNX Runtime source revision mismatch")
     run("git", "-C", str(source), "submodule", "update", "--init", "--depth", "1", "--", "cmake/external/onnx")
+    protoc_source = stage_macos_protoc(cache)
     build = cache / f"ort-{ORT_SOURCE}-{arch}"
     compiler_flags = []
     if arch == "x86_64":
@@ -136,6 +168,7 @@ def build_macos_ort(cache, arch, bundle):
     run("cmake", "-S", str(source / "cmake"), "-B", str(build),
         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_OSX_ARCHITECTURES={arch}",
         "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0", f"-DPython_EXECUTABLE={sys.executable}",
+        f"-DFETCHCONTENT_SOURCE_DIR_PROTOC_BINARY={protoc_source}",
         "-Donnxruntime_BUILD_SHARED_LIB=ON", "-Donnxruntime_BUILD_UNIT_TESTS=OFF", *compiler_flags)
     run("cmake", "--build", str(build), "--target", "onnxruntime", "--parallel", "3")
     dylib = build / "libonnxruntime.dylib"

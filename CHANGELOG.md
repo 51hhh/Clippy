@@ -124,6 +124,9 @@
 - macOS Intel 的 Slint QA 出包从独立的原生作业取得已验证的 OCR 资源。安装包继续核对来源 SHA、资源摘要
   和签名，并执行 OCR 烟测。Intel 冷构建待复验。（需求 `SLINT-MIGRATION-CLOSURE-01`）
 
+- macOS 构建离线 OCR 库时使用校验过的通用版 `protoc 21.12`。GitHub 返回 HTTP 618 时重新请求下载
+  地址一次，再把验证通过的本地文件交给 CMake。两个架构的原生出包继续复验。（需求 `SLINT-MIGRATION-CLOSURE-01`）
+
 ### Slint 区域录屏
 
 - 修复 KDE Wayland 区域录屏开始时的黑色淡出和继续录制后的画面停滞。选区窗口退场后沿用原系统授权，
