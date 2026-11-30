@@ -172,7 +172,7 @@ pub struct VerifiedInstaller {
     installer: Installer,
     version: Version,
     #[cfg(target_os = "macos")]
-    signature: Signature,
+    signature: Box<Signature>,
     #[cfg(windows)]
     signature_envelope: String,
 }
@@ -324,7 +324,7 @@ fn verify_to_disk(
         installer: offer.installer,
         version: offer.version.clone(),
         #[cfg(target_os = "macos")]
-        signature: offer.signature.clone(),
+        signature: Box::new(offer.signature.clone()),
         #[cfg(windows)]
         signature_envelope: offer.signature_envelope.clone(),
     })
