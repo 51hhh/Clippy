@@ -1289,6 +1289,35 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   `latency-gnome/v5-ready-pilot/`。这些结果支持把 Skia Software 作为 Linux 优先实机候选，
   最终发布仍按现有渲染器、截图及 PSS 门槛验收。
 
+#### 同一 QA 包的 Intel Arc Wayland 内存对照
+
+- `914b620` 的同一个 Ubuntu 22.04 QA deb 解包程序，在宿主 GNOME 50.1 的独立 1920×1080 Wayland
+  虚拟输出上测试。Wayland EGL 使用 Mesa Intel Arc Graphics。每项从实际托盘菜单打开设置，检查窗口
+  已绘制，关闭后确认桌面像素复原。两种 backend 各一次，应用进程树均只有一个进程。
+
+| 状态 | FemtoVG PSS | Skia Software PSS |
+| --- | ---: | ---: |
+| 托盘就绪 | 18.94 MiB | 18.94 MiB |
+| 设置已绘制 | 78.98 MiB | 32.56 MiB |
+| 关闭设置 12 秒 | 79.02 MiB | 31.04 MiB |
+| 关闭设置 60 秒 | 79.07 MiB | 30.80 MiB |
+
+- FemtoVG 从首次绘制开始持有 `/dev/dri/renderD128`，关窗样本仍持有该设备。Skia Software
+  全程没有打开 DRM 设备节点。日志在 `target/test-artifacts/slint-v5-compositor-baseline/gpu-memory-normal-914b620/`。
+  正式候选、实体显示器和连续五轮空闲 PSS 继续验收。
+
+#### GNOME v5 的框选和落盘基线
+
+- 独立 GNOME 的 `WindowReport` 显示旧版创建了全屏覆盖层，工作区窗口组此时被隐藏。`overview-trigger.log`
+  的堆栈追踪到 GNOME 热角触发概览。关闭测试会话的热角后，使用 `v0.1.21` 的原安装二进制和 `914b620` QA
+  deb 的 FemtoVG，在同一 1080p 场景用配置快捷键、合成指针和保存动作做端到端试跑。
+- `stable-desktop-wayland-pilot/run.log` 的旧版冷、热两张 PNG 与 Slint 冷态的 PNG 均为 1240×590，
+  解码后逐像素一致。该轮旧版冷、热首次画出蒙版分别为 615.0、837.7 毫秒，Slint 冷样本 1392.0 毫秒。
+  Slint 后续样本未能通过 AT-SPI 找到保存键。Skia 试跑映射并绘制了蒙版，见 `skia-1080p-checked/run.log`，
+  夹具在选区的预期位置未检测到工具栏，当前没有可对照的 Skia 落盘样本。
+- 记录在 `target/test-artifacts/slint-v5-compositor-baseline/`。这些是少量纯 Wayland 虚拟输出样本，
+  1080p/4K P95、剪贴板及正式包的实体桌面测试继续验收。
+
 ### 阶段 2 · Windows WGC 接入结果
 
 - Slint 的长截图和区域录屏经过共享区域读取器打开一个 WGC 会话。回调把最新原生帧留在容量为一的缓冲中，
@@ -2380,6 +2409,10 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   错误、归档改动和清单内文件改动分别被拦截。证据在 `target/test-artifacts/slint-intel-ocr-workflow/transport.log`。
 - 两份工作流通过 actionlint。发行脚本的三项测试和 Linux 完整门禁通过，门禁为 11 通过、0 失败、0 跳过，
   日志在同目录的 `ci-local.log`。Intel 与 Apple Silicon 的原生 QA 和正式路径继续验收。
+- `7aa300c` 首次运行的 Intel 准备作业在初始化时无法解析 `actions/checkout` 的固定提交。该提交在上游存在，
+  同轮 Linux、Windows 和 Apple Silicon 均已进入宿主测试。Intel 等本轮结束后单独重试。
+  [Intel 作业](https://github.com/51hhh/Clippy/actions/runs/46343142105/job/141599227191) ·
+  [固定 checkout 提交](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1)
 
 #### 阶段 7 · Linux deb 启动项验证
 
