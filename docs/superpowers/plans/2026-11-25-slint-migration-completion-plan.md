@@ -3169,11 +3169,31 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - 修正后分别复验两种包。AppImage 在未安装 deb 的独立容器用解包启动模式，通过启动、托盘、设置、快捷键
   截图和随包 OCR。截图为精确像素的 140×100 PNG。deb 复跑时，X11 夹具在文字标注粘贴并确认后
   未观察到选区文字。在相同包上单独再跑两轮主 X11 夹具均通过，偶发触发条件仍待定位。
+- 同一安装包又完成 24 轮文字标注追踪。每轮更换剪贴板所有者，取消一次文字框，再粘贴、确认、
+  撤销和重做。24 轮全部通过，偶发失败暂未复现。日志见 `linux/caption-trace/run.log`。
 - 同一提交的 Windows 原生 QA 作业完成 MSI 的 OCR 资源与烟测，以及基于夹具的旧 MSI 升级和回滚。
   下载的 NSIS、MSI 和清单逐一核对摘要，两个安装器归档完整性检查通过。目标 Windows 10/11
   的真实用户安装、设备和显示矩阵继续验收。
+- Apple Silicon 原生 QA 通过更新回滚夹具、包签名检查和 OCR 烟测。已核对 DMG 与 OCR 清单摘要，
+  `QA-BUILD.txt` 确认 `f2f1246`、`macos-aarch64`、临时签名和 Core Audio。当前 QA 的最低系统版本是 12.3。
+  后续用实际安装验证系统授权和正式入口的 11.0 部署目标。
+  [Apple Silicon QA](https://github.com/51hhh/Clippy/actions/runs/46485081613/job/142082362791)
 - 包标记、摘要和原始日志见 `target/test-artifacts/slint-qa-package-f2f1246/`。
   [同一 SHA 的 QA 构建](https://github.com/51hhh/Clippy/actions/runs/46485081613)
+
+#### 阶段 7 · 正式身份 deb 的贴图与密钥升级
+
+- 用 `f2f1246` 构建 Linux 正式入口，Cargo 树核对 Skia 和原生依赖。候选 deb 使用 `clippy` 包名、
+  `clippy-app` 入口和 `com.clippy.app` 数据目录。在独立 Ubuntu 26.04.1 容器从已发布的 `v0.1.21` deb
+  通过 APT 覆盖安装，校验实际存在的启动项、快捷键、配置、历史、备份内容与 SQLite 完整性。
+- 用真实旧版全局键打开合成图片，再从旧贴图右键菜单保存到工作区。Slint 打开同一条工作区记录，
+  显示具有原始颜色的缩略图。数据库和备份中的图片修订 ID、摘要和尺寸一致。
+- 用隔离 GNOME Keyring 按旧版服务名和用户名存入合成密钥。Slint 通过随包 OCR 识字，从原配置找到
+  本地翻译端点，提交正确片段和密钥并写入翻译历史。应用的配置、SQLite 和升级备份均未包含密钥。
+- APT 显式降回 `v0.1.21`。模拟配置与数据库损坏后从 Slint 备份恢复，原贴图、历史和配置可读取，
+  旧版还能接收新的剪贴板条目，原 Secret Service 条目也能重新读取。五项断言通过。
+- 正式身份候选在本机链接到 glibc 2.43。本次验证对应 Ubuntu 26.04.1，Jammy 正式包和签名客户端更新
+  继续按发布矩阵验收。脚本、摘要、日志和合成场景截图见 `target/test-artifacts/slint-production-upgrade-f2f1246/`。
 
 ## Acceptance Criteria
 
