@@ -3275,6 +3275,19 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   原始基线、像素、构建摘要、夹具和日志见 `target/test-artifacts/slint-sway-orientation/`。
   实体显示器热插拔、KDE 旋转屏以及其他桌面的安装包按发布清单继续验证。
 
+#### 阶段 7 · KDE Portal 旋转屏
+
+- 独立 KWin 6.6.7 的 OpenGL 虚拟输出配置为 1× 横屏和 2×、90° 旋转的副屏。原生 KDE 选屏器
+  选中 `Virtual-1` 后，Portal 回传逻辑位置 `(1280, 180)` 和大小 `400×640`。`d736752` 随后显示
+  “ScreenCast capture on a rotated display is unavailable”。同版本选择横屏能复制正确的 170×140 PNG。
+- KDE 路径按旋转后的原生像素尺寸协商 PipeWire，并保留授权时的输出方向供后续任务校验。候选在副屏
+  正确全屏，复制和保存的 340×280 PNG 与独立参考逐像素一致，横屏复制复测也通过。GNOME 与 Sway
+  各四项旋转屏截图回归通过。
+- 同一副屏上的手动长截图打开了控制器，也能保存首帧。背景滚动 33 逻辑像素后点 Add frame，
+  控制器重新显示并提示未加入新帧，保存仍为 340×280，预期拼接后为 340×346。追加时机和帧匹配
+  仍需区分。录屏、实体显示器与热插拔继续按发布清单验收。
+- 证据保存在 `target/test-artifacts/slint-kde-rotation/`，包括原生选屏回执、参考图、输出和长截图复现。
+
 ## Acceptance Criteria
 
 - [ ] Linux 的 GNOME Wayland、X11、KDE/其他受支持 Wayland，以及 Windows 10/11、macOS Intel/Apple Silicon，

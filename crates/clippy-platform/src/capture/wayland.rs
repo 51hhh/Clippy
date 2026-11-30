@@ -82,6 +82,7 @@ pub(super) fn freeze_selection(
             portal: Some(PortalHandoff {
                 claim,
                 fresh_from: None,
+                transform: portal.transform,
             }),
         };
         publish(Ok(frozen));
@@ -122,17 +123,19 @@ fn prepare_selection(
     let output = &outputs[index];
     let geometry = output.geometry;
     let name = output.name.clone();
-    let size = output.size;
+    let kde = crate::session::is_kde();
     ensure!(
-        output.transform == Transform::Normal,
+        output.transform == Transform::Normal || kde,
         "ScreenCast capture on a rotated display is unavailable"
     );
+    // KWin 的 Portal 流已按显示方向绘制，协商尺寸应对应旋转后的像素。
+    let size = output.desktop_pixel_size();
     ensure!(
         size.0 >= geometry.width && size.1 >= geometry.height,
         "ScreenCast output is smaller than its logical viewport"
     );
     let output_count = outputs.len();
-    if crate::session::is_kde() {
+    if kde {
         portal.wait_for_kwin_picker(cancellation)?;
     }
     let (stream, pixels) = portal.open_stream(
@@ -153,18 +156,24 @@ fn prepare_selection(
             output_count,
             source: CaptureSource::default(),
         },
-        Some(PortalCapture { stream, portal }),
+        Some(PortalCapture {
+            stream,
+            portal,
+            transform: output.transform,
+        }),
     ))
 }
 
 struct PortalCapture {
     stream: ScreenCastStream,
     portal: screencast::ScreenCast,
+    transform: Transform,
 }
 
 pub(super) struct PortalHandoff {
     claim: mpsc::SyncSender<mpsc::SyncSender<PortalCapture>>,
     fresh_from: Option<i64>,
+    transform: Transform,
 }
 
 impl PortalHandoff {
@@ -191,8 +200,8 @@ impl PortalHandoff {
             .context("Capture output is unavailable")?;
         ensure!(
             current.geometry == geometry
-                && current.transform == Transform::Normal
-                && current.size == source_size,
+                && current.transform == self.transform
+                && current.desktop_pixel_size() == source_size,
             "Capture output changed display mode"
         );
         let (reply, authorized) = mpsc::sync_channel(1);

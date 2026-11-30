@@ -66,6 +66,15 @@ pub(super) struct Display {
 }
 
 impl Display {
+    pub(super) fn desktop_pixel_size(&self) -> (u32, u32) {
+        match self.transform {
+            Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270 => {
+                (self.size.1, self.size.0)
+            }
+            _ => self.size,
+        }
+    }
+
     fn new(info: OutputInfo, single_output: bool) -> Result<Self> {
         let mode = info
             .modes
