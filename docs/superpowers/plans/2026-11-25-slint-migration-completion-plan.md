@@ -2466,6 +2466,10 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   3 个字符。修复采用同一完整提交，原生 runner 继续验证冷构建。
 - `slint-release.test.mjs` 的新用例在旧提交号上复现失败，修正后与预发布用例一并测试，六项通过。`actionlint` 核对了
   原生 QA、共用 macOS QA、发布和常规构建工作流。
+- `19c660c` 的原生 QA 已完成 Intel OCR 归档和 Intel DMG 出包。出包作业校验同次归档、签名并执行 OCR 烟测。
+  同一 SHA 的 Linux x64、Windows x64、macOS Intel 与 Apple Silicon 安装包都已上传，正式签名和实际安装仍按发布验收执行。
+  [四架构 QA](https://github.com/51hhh/Clippy/actions/runs/46353272874) ·
+  [Intel DMG](https://github.com/51hhh/Clippy/actions/runs/46353272874/job/141645526392)
 
 #### 阶段 7 · 旧客户端更新草稿结果
 
