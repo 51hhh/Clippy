@@ -584,7 +584,10 @@ jobs:
           trap 'rm -rf -- "$payload"' EXIT
           dpkg-deb -x "$DEB" "$payload/deb"
           unsquashfs -o "$VALID_OFFSET" -d "$payload/appimage" "$APPIMAGE" \
-            usr/lib/clippy-slint-qa/ocr usr/lib/clippy-slint-qa/licenses/Skia.txt
+            usr/lib/clippy-slint-qa/ocr usr/lib/clippy-slint-qa/licenses/Skia.txt \
+            usr/lib/clippy-slint-qa/licenses/X11-AppImage-Runtime.txt
+          cmp apps/slint/third-party-licenses/x11-appimage-runtime-notices.txt \
+            "$payload/appimage/usr/lib/clippy-slint-qa/licenses/X11-AppImage-Runtime.txt"
           for format in deb appimage; do
             OCR="$payload/$format/usr/lib/clippy-slint-qa/ocr"
             python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR"

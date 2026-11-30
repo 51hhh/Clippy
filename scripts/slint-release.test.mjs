@@ -145,6 +145,7 @@ test("Slint packages supply Winit's dynamically loaded X11 libraries", () => {
     const packager = readFileSync(new URL(`../apps/slint/${name}`, import.meta.url), "utf8");
     const deb = packager.split("\n[deb]\n")[1].split("\n[")[0];
     const appimage = packager.split("\n[appimage]\n")[1].split("\n[")[0];
+    assert.match(packager, /x11-appimage-runtime-notices\.txt" = "[^"\n]*\/X11-AppImage-Runtime\.txt"/);
     for (const library of ["libx11-6", "libx11-xcb1", "libxcursor1", "libxi6"]) {
       assert.ok(deb.includes(`"${library}"`), `${name} deb must depend on ${library}`);
     }

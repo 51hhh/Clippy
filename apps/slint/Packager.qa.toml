@@ -53,6 +53,7 @@ libs = ["libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libxcb-xkb.so.1", "libXcu
 
 [appimage.files]
 "../../target/packager/slint-skia/LICENSE-Skia.txt" = "/usr/lib/clippy-slint-qa/licenses/Skia.txt"
+"./third-party-licenses/x11-appimage-runtime-notices.txt" = "/usr/lib/clippy-slint-qa/licenses/X11-AppImage-Runtime.txt"
 
 [macos]
 minimum-system-version = "12.3"
