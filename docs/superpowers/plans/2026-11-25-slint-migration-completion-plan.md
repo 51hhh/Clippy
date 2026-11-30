@@ -3046,6 +3046,8 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   本机首次查询部分 crates.io 撤回状态超时。 [RustSec 官方产物](https://github.com/rustsec/rustsec/releases/tag/cargo-audit/v0.22.2)
 - `d556f35` 的 Ubuntu 22.04 作业完整通过，审计工具安装与依赖审计均为 success。
   [Ubuntu 复验](https://github.com/51hhh/Clippy/actions/runs/46461186619/job/141997554445)
+- 仓库原生 CI 校验器确认同一个 `d556f35` 上 Ubuntu、Windows 和 macOS 三个检查均为 `completed/success`。
+  结果记录在 `target/test-artifacts/slint-native-ci-d556f35/report.md`。 [三平台运行](https://github.com/51hhh/Clippy/actions/runs/46461186619)
 
 ## Acceptance Criteria
 
