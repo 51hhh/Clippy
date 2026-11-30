@@ -182,7 +182,8 @@
 ### Slint 设置、备份和安装包路由
 
 - 修复 Linux 安装包在精简 X11 会话无法打开托盘的问题。deb 显式声明 Winit 的 X11 运行库，
-  AppImage 自带 Xcursor、Xi 及 Xrender。（需求 `SLINT-MIGRATION-CLOSURE-01`）
+  AppImage 自带 Xcursor、Xi 及 Xrender，并附许可。两种包已在隔离 Ubuntu 22.04 验证。
+  真实桌面和 FUSE 挂载启动继续验收。（需求 `SLINT-MIGRATION-CLOSURE-01`）
 - macOS 正式安装可从关于页下载并安装当前架构的签名更新。新版确认启动后清理旧包，启动失败时在原路径恢复并
   重启旧版。Intel、Apple Silicon 的原生包和实际界面继续验收。（需求 `SLINT-MIGRATION-CLOSURE-01`）
 - Windows 的 NSIS 和 MSI 安装可从关于页安装已验签的更新。更新时正常退出应用，在原目录安装并重启。

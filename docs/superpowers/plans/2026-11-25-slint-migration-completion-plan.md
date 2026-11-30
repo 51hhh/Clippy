@@ -3178,6 +3178,12 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   `QA-BUILD.txt` 确认 `f2f1246`、`macos-aarch64`、临时签名和 Core Audio。当前 QA 的最低系统版本是 12.3。
   后续用实际安装验证系统授权和正式入口的 11.0 部署目标。
   [Apple Silicon QA](https://github.com/51hhh/Clippy/actions/runs/46485081613/job/142082362791)
+- macOS Intel 同提交 DMG 已通过原生签名检查、OCR 烟测和测试签名更新回滚。下载摘要和
+  Core Audio、x64 标记已核对。本次 `f2f1246` 的 Linux、Windows 和 macOS 双架构 QA 包均已生成。
+  [macOS Intel QA](https://github.com/51hhh/Clippy/actions/runs/46485081613/job/142103547730)
+- 同一 Windows MSI、NSIS 各在新建的 Wine 10.0 前缀完成安装、界面绘制、离线 OCR 和卸载。
+  两种安装器落盘的程序摘要相同，均实际绘制 380×500 剪贴板窗口，识字进程返回四点框。
+  目标 Windows 10/11 的实机安装继续验收。证据见 `target/test-artifacts/slint-qa-package-f2f1246/windows/installed-wine/`。
 - 包标记、摘要和原始日志见 `target/test-artifacts/slint-qa-package-f2f1246/`。
   [同一 SHA 的 QA 构建](https://github.com/51hhh/Clippy/actions/runs/46485081613)
 
@@ -3194,6 +3200,26 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   旧版还能接收新的剪贴板条目，原 Secret Service 条目也能重新读取。五项断言通过。
 - 正式身份候选在本机链接到 glibc 2.43。本次验证对应 Ubuntu 26.04.1，Jammy 正式包和签名客户端更新
   继续按发布矩阵验收。脚本、摘要、日志和合成场景截图见 `target/test-artifacts/slint-production-upgrade-f2f1246/`。
+
+#### 阶段 7 · Ubuntu 22.04 正式包与精简 X11
+
+- 在 Ubuntu 22.04.5 用 Rust 1.98.0 和固定 Skia 归档构建 `f2f1246` 正式入口。最高 glibc 符号为
+  `GLIBC_2.35`，依赖树只编入 Skia 渲染器。打包插件在无 FUSE 容器以默认模式启动返回 127，
+  传递 `APPIMAGE_EXTRACT_AND_RUN=1` 后生成 AppImage。
+- 两种 `f2f1246` 包在无 GTK 的精简 X11 启动失败。运行时跟踪显示找不到 Xcursor，只补 Xcursor 后
+  又找不到 Xi。补齐两项后原程序注册托盘。`5f5ae8f` 修正 deb 的声明和 AppImage 的随包运行库，
+  `2022cd2` 加入这三项库的许可。三个构建的 Rust 二进制摘要相同。
+- 在干净 Ubuntu 22.04 安装 `2022cd2` deb，完成从发布版 `v0.1.21` 的升级与回滚。旧版设置、
+  快捷键、历史和贴图保留，随包 OCR 正常识字，本地翻译读取原 Secret Service 条目。模拟损坏后旧版可从备份恢复，
+  并接收新剪贴板条目。复验使用临时密钥及本机翻译端点。
+- `2022cd2` AppImage 在无系统 Xcursor、Xi 和 Xrender 的 X11 环境启动。进程映射确认三项库来自
+  解包后的 AppImage。另在未安装 deb 的容器验证托盘、设置、快捷键截图、140×100 PNG 像素和随包离线 OCR。
+- 安装 `2022cd2` deb 后，隔离 X11 连续五次静置 60 秒的进程树总 PSS 为 **20.63–21.20 MiB**。
+  每轮只有一个进程，且没有开窗。最终候选的真实桌面 PSS、FUSE 启动与签名客户端升级仍需验收。
+- 复现、修复脚本和结果见 `target/test-artifacts/slint-jammy-x11-runtime-5f5ae8f/` 和
+  `target/test-artifacts/slint-jammy-x11-runtime-2022cd2/`。`2022cd2` 已启动同提交的新版 CI 和 QA 包构建。
+  [三平台门禁](https://github.com/51hhh/Clippy/actions/runs/46503329091) ·
+  [QA 构建](https://github.com/51hhh/Clippy/actions/runs/46503338007)
 
 ## Acceptance Criteria
 
