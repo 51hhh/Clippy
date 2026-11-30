@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, File};
+#[cfg(feature = "recording-playback-native-stream")]
+use std::io::Seek;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -781,25 +783,6 @@ pub fn resolve_library_thumbnail_source(
     app_data_dir: &Path,
     session_id: &str,
 ) -> Result<Option<RecordingThumbnailSource>, String> {
-    resolve_library_webm_source(app_data_dir, session_id, None)
-}
-
-#[cfg(feature = "recording-playback-native")]
-pub(super) fn resolve_library_playback_source(
-    app_data_dir: &Path,
-    session_id: &str,
-    artifact_id: &str,
-) -> Result<RecordingThumbnailSource, String> {
-    resolve_library_webm_source(app_data_dir, session_id, Some(artifact_id))?
-        .ok_or_else(|| "轻量播放器只支持 VP9 WebM 录屏产物".to_string())
-}
-
-#[cfg(feature = "recording-vp9-prototype")]
-fn resolve_library_webm_source(
-    app_data_dir: &Path,
-    session_id: &str,
-    artifact_id: Option<&str>,
-) -> Result<Option<RecordingThumbnailSource>, String> {
     let (session_directory, manifest) = load_library_manifest(app_data_dir, session_id)?;
     if manifest.video.encoder != "vp9-prototype" || manifest.video.container != "webm" {
         return Ok(None);
@@ -807,6 +790,41 @@ fn resolve_library_webm_source(
     if manifest.audio.is_some() && !cfg!(feature = "recording-opus-webm") {
         return Ok(None);
     }
+    describe_library_video(&session_directory, &manifest, None)
+}
+
+#[cfg(feature = "recording-playback-native")]
+pub(super) enum RecordingPlaybackFormat {
+    Vp9Webm,
+    MjpegAvi,
+}
+
+#[cfg(feature = "recording-playback-native")]
+pub(super) fn resolve_library_playback_source(
+    app_data_dir: &Path,
+    session_id: &str,
+    artifact_id: &str,
+) -> Result<(RecordingPlaybackFormat, RecordingThumbnailSource), String> {
+    let (session_directory, manifest) = load_library_manifest(app_data_dir, session_id)?;
+    let format = match (
+        manifest.video.encoder.as_str(),
+        manifest.video.container.as_str(),
+    ) {
+        ("vp9-prototype", "webm") => RecordingPlaybackFormat::Vp9Webm,
+        ("mjpeg-diagnostic", "avi") => RecordingPlaybackFormat::MjpegAvi,
+        _ => return Err("录屏格式不受支持".into()),
+    };
+    let source = describe_library_video(&session_directory, &manifest, Some(artifact_id))?
+        .ok_or_else(|| "录屏尚未完成写入".to_string())?;
+    Ok((format, source))
+}
+
+#[cfg(feature = "recording-vp9-prototype")]
+fn describe_library_video(
+    session_directory: &Path,
+    manifest: &RecordingManifest,
+    artifact_id: Option<&str>,
+) -> Result<Option<RecordingThumbnailSource>, String> {
     let (file_name, byte_length, sha256, duration_ns, frame_count, artifact_audio) =
         match manifest.state {
             RecordingState::Complete => {
@@ -829,7 +847,7 @@ fn resolve_library_webm_source(
             RecordingState::Interrupted => {
                 let segment = match artifact_id {
                     Some("final") => return Err("中断会话没有完整录屏产物".to_string()),
-                    Some(id) => library_segment(&manifest, id)?,
+                    Some(id) => library_segment(manifest, id)?,
                     None => match manifest.segments.first() {
                         Some(segment) => segment,
                         None => return Ok(None),
@@ -1049,6 +1067,22 @@ where
         return Err("录屏产物与恢复清单不一致".to_string());
     }
     Ok(())
+}
+
+#[cfg(feature = "recording-playback-native-stream")]
+pub(super) fn open_verified_library_artifact(
+    artifact: &ResolvedRecordingArtifact,
+    checkpoint: impl FnMut() -> Result<(), String>,
+) -> Result<BufReader<File>, String> {
+    let mut reader = BufReader::new(open_recording_file(&artifact.path)?);
+    let (byte_length, sha256) = hash_recording(&mut reader, artifact.byte_length, checkpoint)?;
+    if byte_length != artifact.byte_length || sha256 != artifact.sha256 {
+        return Err("录屏产物与恢复清单不一致".into());
+    }
+    reader
+        .rewind()
+        .map_err(|error| format!("重置录屏产物失败: {error}"))?;
+    Ok(reader)
 }
 
 /// 导出时只读受清单约束的源文件，先在目标目录写完整临时文件，核对哈希后再替换目标。
@@ -1920,11 +1954,19 @@ fn hash_file_with_limit(path: &Path, byte_limit: u64) -> Result<(u64, String), S
 fn hash_file_with_limit_and_checkpoint<F>(
     path: &Path,
     byte_limit: u64,
-    mut checkpoint: F,
+    checkpoint: F,
 ) -> Result<(u64, String), String>
 where
     F: FnMut() -> Result<(), String>,
 {
+    hash_recording(
+        &mut BufReader::new(open_recording_file(path)?),
+        byte_limit,
+        checkpoint,
+    )
+}
+
+fn open_recording_file(path: &Path) -> Result<File, String> {
     let file = File::open(path).map_err(|error| format!("打开分段失败: {error}"))?;
     if !file
         .metadata()
@@ -1933,7 +1975,14 @@ where
     {
         return Err("分段不是普通文件".to_string());
     }
-    let mut reader = BufReader::new(file);
+    Ok(file)
+}
+
+fn hash_recording(
+    reader: &mut BufReader<File>,
+    byte_limit: u64,
+    mut checkpoint: impl FnMut() -> Result<(), String>,
+) -> Result<(u64, String), String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     let mut byte_length = 0_u64;

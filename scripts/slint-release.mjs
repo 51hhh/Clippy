@@ -16,19 +16,19 @@ const assets = "target/packager/slint-release-assets";
 const platforms = {
   "linux-x64": {
     formats: ["deb", "AppImage"], updater: "linux-x86_64", identifier: "com.clippy.app",
-    minimumSystemVersion: "Ubuntu 22.04", platform: "linux",
+    minimumSystemVersion: "Ubuntu 22.04", platform: "linux", recordingPlayback: "pulseaudio",
   },
   "windows-x64": {
     formats: ["exe", "msi"], updater: "windows-x86_64", identifier: "com.clippy.app",
-    minimumSystemVersion: "Windows 10", platform: "windows",
+    minimumSystemVersion: "Windows 10", platform: "windows", recordingPlayback: "wasapi",
   },
   "macos-aarch64": {
     formats: ["dmg", "app.tar.gz"], updater: "darwin-aarch64", identifier: "com.clippy.desktop",
-    minimumSystemVersion: "11.0", platform: "macos",
+    minimumSystemVersion: "11.0", platform: "macos", recordingPlayback: "coreaudio",
   },
   "macos-x64": {
     formats: ["dmg", "app.tar.gz"], updater: "darwin-x86_64", identifier: "com.clippy.desktop",
-    minimumSystemVersion: "11.0", platform: "macos",
+    minimumSystemVersion: "11.0", platform: "macos", recordingPlayback: "coreaudio",
   },
 };
 
@@ -52,6 +52,7 @@ function packageInfo(tag, platform, sha, signing) {
     commit: sha, version: release.version, platform, signing,
     backend: release.backend, framework: release.framework, framework_version: release.frameworkVersion,
     tauri: "not included", renderer: "femtovg", identity: profile.identifier,
+    recording_playback: profile.recordingPlayback,
     minimum_system_version: profile.minimumSystemVersion, installer_versions: installVersions(tag),
     ocr_runtime: ocr.runtime,
   };
@@ -171,7 +172,8 @@ export async function verifyReleaseAssets(directory, version, sha) {
   for (const [platform, profile] of Object.entries(platforms)) {
     const info = JSON.parse(readFileSync(join(directory, `BUILD-INFO-${platform}.json`), "utf8"));
     if (info.commit !== sha || info.version !== version || info.backend !== "slint"
-        || info.platform !== platform || info.identity !== profile.identifier) {
+        || info.platform !== platform || info.identity !== profile.identifier
+        || info.recording_playback !== profile.recordingPlayback) {
       throw new Error(`Installer provenance mismatch for ${platform}`);
     }
     if (info.packages.length !== profile.formats.length) {

@@ -6,7 +6,7 @@ fn main() {
     let native = matches!(
         std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
         Ok("linux" | "windows" | "macos")
-    ) && std::env::var_os("CARGO_FEATURE_RECORDING_PLAYBACK_NATIVE_QA").is_some();
+    ) && std::env::var_os("CARGO_FEATURE_RECORDING_PLAYBACK_NATIVE").is_some();
     if native {
         println!("cargo:rustc-cfg=native_recording_playback");
     }

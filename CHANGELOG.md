@@ -110,6 +110,9 @@
 
 ### Slint 区域录屏
 
+- 正式安装包在录屏库内原生播放 VP9 WebM 和旧版生成的 MJPEG AVI，支持暂停、定位和已提交分段，无需 `ffplay`。
+  已用 Linux 本地 deb 和 AppImage 验证回放以及关窗回收。Windows、macOS 安装与实体设备长时音画同步继续验收。
+  （需求 `SLINT-MIGRATION-CLOSURE-01`）
 - Linux QA deb 和 AppImage 的录屏库通过系统 libpulse 回放。修复 PulseAudio 用本地用户认证且缺少客户端
   Cookie 时无法播放的问题。在干净 Ubuntu 22.04 验证两种包的有声原件、分段、恢复件、定位和关窗回收。
   真实设备和长时同步待验收。（需求 `SLINT-MIGRATION-CLOSURE-01`）
@@ -135,7 +138,7 @@
 - macOS 13 及以上的录屏库可选默认系统声。音频沿用本次选定的显示器，请求排除 Clippy 自身声音，
   并按原生时间戳写入可恢复的 VP9/Opus WebM。macOS 权限和实际设备的长时同步仍待验收。
   （需求 `SLINT-MIGRATION-CLOSURE-01`）
-- Linux QA 构建启用 `recording-playback-native-qa` 后，可在录屏库用轻量播放器查看有声原件、分段及恢复件。
+- Linux QA 构建启用 `recording-playback-native` 后，可在录屏库用轻量播放器查看有声原件、分段及恢复件。
   隔离 X11 已验证默认音频输出、暂停、定位、播放完成和关窗回收。长时同步、真实设备及正式打包待验收。
   （需求 `SLINT-MIGRATION-CLOSURE-01`）
 - 录屏库可以显示极窄 VP9 录屏的缩略图。已用实际编码出的 2×2 录像复测解码器行距。

@@ -25,22 +25,27 @@ test("Slint drafts require the legacy updater names and matching installer diges
   const commit = "a".repeat(40);
   const linuxPayload = `Clippy_${version}_amd64.AppImage`;
   const matrix = [
-    ["linux-x64", "com.clippy.app", [linuxPayload, `Clippy_${version}_linux-x64.deb`]],
-    ["windows-x64", "com.clippy.app", [`Clippy_${version}_x64-setup.exe`, `Clippy_${version}_windows-x64.msi`]],
-    ["macos-aarch64", "com.clippy.desktop", [`Clippy_${version}_aarch64.app.tar.gz`, `Clippy_${version}_macos-aarch64.dmg`]],
-    ["macos-x64", "com.clippy.desktop", [`Clippy_${version}_x64.app.tar.gz`, `Clippy_${version}_macos-x64.dmg`]],
+    ["linux-x64", "com.clippy.app", "pulseaudio", [linuxPayload, `Clippy_${version}_linux-x64.deb`]],
+    ["windows-x64", "com.clippy.app", "wasapi", [`Clippy_${version}_x64-setup.exe`, `Clippy_${version}_windows-x64.msi`]],
+    ["macos-aarch64", "com.clippy.desktop", "coreaudio", [`Clippy_${version}_aarch64.app.tar.gz`, `Clippy_${version}_macos-aarch64.dmg`]],
+    ["macos-x64", "com.clippy.desktop", "coreaudio", [`Clippy_${version}_x64.app.tar.gz`, `Clippy_${version}_macos-x64.dmg`]],
   ];
-  for (const [platform, identity, names] of matrix) {
+  for (const [platform, identity, recording_playback, names] of matrix) {
     const packages = names.map((name) => {
       const contents = `Installer fixture ${name}`;
       writeFileSync(join(directory, name), contents);
       return { name, sha256: createHash("sha256").update(contents).digest("hex") };
     });
-    const info = { commit, version, platform, identity, backend: "slint", packages };
+    const info = { commit, version, platform, identity, backend: "slint", recording_playback, packages };
     writeFileSync(join(directory, `BUILD-INFO-${platform}.json`), JSON.stringify(info));
   }
   await verifyReleaseAssets(directory, version, commit);
   await assert.rejects(verifyReleaseAssets(directory, version, "b".repeat(40)), /provenance mismatch/);
+  const linuxInfo = join(directory, "BUILD-INFO-linux-x64.json");
+  const originalInfo = readFileSync(linuxInfo, "utf8");
+  writeFileSync(linuxInfo, JSON.stringify({ ...JSON.parse(originalInfo), recording_playback: "external" }));
+  await assert.rejects(verifyReleaseAssets(directory, version, commit), /provenance mismatch for linux-x64/);
+  writeFileSync(linuxInfo, originalInfo);
   appendFileSync(join(directory, linuxPayload), "changed");
   await assert.rejects(verifyReleaseAssets(directory, version, commit), /Installer digest mismatch/);
 });
@@ -74,6 +79,15 @@ test("Slint QA workflows pass valid playback fields to the metadata builder", ()
     });
     assert.ok(report.split("\n").includes(`recording_playback=${player}`));
   }
+});
+
+test("Slint release builds the native player and includes its Linux runtime", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+  const release = workflow.split("\n  build-slint:\n")[1].split("\n  update-slint-release:\n")[0];
+  const packager = readFileSync(new URL("../apps/slint/Packager.toml", import.meta.url), "utf8");
+  assert.match(release, /cargo build .*--bin clippy-slint --features recording-playback-native\s/);
+  assert.match(release, /libpipewire-0\.3-dev libpulse-dev /);
+  assert.match(packager, /\[deb\]\n[^]*?^depends = \[[^\n]*"libpulse0"\]/m);
 });
 
 test("Intel OCR preparation pins the same full checkout SHA as macOS packaging", () => {

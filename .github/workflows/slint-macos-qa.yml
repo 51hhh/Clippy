@@ -55,12 +55,12 @@ jobs:
       - name: Test Slint QA host
         run: >-
           cargo test --locked -p clippy-platform -p clippy-media -p clippy-slint
-          --features clippy-slint/qa-build,clippy-slint/recording-playback-native-qa
+          --features clippy-slint/qa-build,clippy-slint/recording-playback-native
 
       - name: Build Slint QA binary
         run: >-
           cargo build --locked --release -p clippy-slint
-          --bin clippy-slint-qa --features qa-build,recording-playback-native-qa
+          --bin clippy-slint-qa --features qa-build,recording-playback-native
 
       - name: Download verified Intel OCR prerequisites
         if: inputs.asset_arch == 'x64'

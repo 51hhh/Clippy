@@ -11,7 +11,7 @@ use thiserror::Error;
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 const AVIIF_KEYFRAME: u32 = 0x10;
 const AVIF_HAS_INDEX: u32 = 0x10;
-const MAX_AVI_FRAMES: u64 = 18_000;
+pub(crate) const MAX_AVI_FRAMES: u64 = 18_000;
 
 #[derive(Debug, Error)]
 pub enum AviMjpegError {

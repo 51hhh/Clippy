@@ -1,6 +1,6 @@
 use super::{
     audio::{AUDIO_SAMPLE_RATE_HZ, DEFAULT_OPUS_FRAME_MS},
-    manifest::{self, RecordingThumbnailSource},
+    manifest::{self, RecordingPlaybackFormat, RecordingThumbnailSource},
     mux::webm_remux::{
         expected_opus_padding_ns,
         playback_index::{IndexedPacket, IndexedWebm},
@@ -44,11 +44,15 @@ impl NativeWebmDecoder {
         artifact: &str,
         checkpoint: impl FnMut() -> Result<(), String>,
     ) -> Result<Self, String> {
-        let source = manifest::resolve_library_playback_source(data_root, session, artifact)?;
+        let (format, source) =
+            manifest::resolve_library_playback_source(data_root, session, artifact)?;
+        if !matches!(format, RecordingPlaybackFormat::Vp9Webm) {
+            return Err("WebM 解码器需要 VP9 WebM 录屏产物".into());
+        }
         Self::open(source, checkpoint)
     }
 
-    fn open(
+    pub(super) fn open(
         source: RecordingThumbnailSource,
         mut checkpoint: impl FnMut() -> Result<(), String>,
     ) -> Result<Self, String> {

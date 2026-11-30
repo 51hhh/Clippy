@@ -1,7 +1,10 @@
+mod avi;
 mod output;
 
 use super::PlaybackUpdate;
+use crate::recording::manifest::{resolve_library_playback_source, RecordingPlaybackFormat};
 use crate::recording::native_playback::NativeWebmDecoder;
+use avi::AviMjpegDecoder;
 use output::{open_device, AudioOutput, OutputDevice};
 use std::{path::Path, time::Instant};
 
@@ -17,9 +20,14 @@ enum Timeline {
     },
 }
 
+enum RecordingDecoder {
+    Webm(Box<NativeWebmDecoder>),
+    Avi(Box<AviMjpegDecoder>),
+}
+
 pub struct NativeRecordingPlayer {
     timeline: Timeline,
-    decoder: NativeWebmDecoder,
+    decoder: RecordingDecoder,
     position_ns: u64,
     device: Option<OutputDevice>,
     device_target: Option<String>,
@@ -33,8 +41,15 @@ impl NativeRecordingPlayer {
         device_target: Option<String>,
         checkpoint: impl FnMut() -> Result<(), String>,
     ) -> Result<Self, String> {
-        let decoder =
-            NativeWebmDecoder::open_library_artifact(data_root, session, artifact, checkpoint)?;
+        let (format, source) = resolve_library_playback_source(data_root, session, artifact)?;
+        let decoder = match format {
+            RecordingPlaybackFormat::Vp9Webm => {
+                RecordingDecoder::Webm(Box::new(NativeWebmDecoder::open(source, checkpoint)?))
+            }
+            RecordingPlaybackFormat::MjpegAvi => {
+                RecordingDecoder::Avi(Box::new(AviMjpegDecoder::open(source, checkpoint)?))
+            }
+        };
         Ok(Self {
             decoder,
             timeline: Timeline::Starting,
@@ -48,7 +63,7 @@ impl NativeRecordingPlayer {
         &mut self,
         paused: bool,
         seek_ms: Option<u64>,
-        checkpoint: impl FnMut() -> Result<(), String>,
+        mut checkpoint: impl FnMut() -> Result<(), String>,
     ) -> Result<(), String> {
         let target = match (seek_ms, paused, &self.timeline) {
             (Some(ms), _, _) => ms.saturating_mul(NS_PER_MS),
@@ -68,7 +83,13 @@ impl NativeRecordingPlayer {
         } else {
             Timeline::Starting
         };
-        self.position_ns = self.decoder.seek(target, checkpoint)?;
+        self.position_ns = match &mut self.decoder {
+            RecordingDecoder::Webm(decoder) => decoder.seek(target, checkpoint)?,
+            RecordingDecoder::Avi(decoder) => {
+                checkpoint()?;
+                decoder.seek(target)
+            }
+        };
         Ok(())
     }
 
@@ -76,11 +97,16 @@ impl NativeRecordingPlayer {
         &mut self,
         mut checkpoint: impl FnMut() -> Result<(), String>,
     ) -> Result<PlaybackUpdate, String> {
-        if let Timeline::Audio(output) = &mut self.timeline {
-            output.fill(&mut self.decoder, &mut checkpoint)?;
+        if let (Timeline::Audio(output), RecordingDecoder::Webm(decoder)) =
+            (&mut self.timeline, &mut self.decoder)
+        {
+            output.fill(decoder, &mut checkpoint)?;
         }
         let now = Instant::now();
-        let duration_ns = self.decoder.duration_ns();
+        let duration_ns = match &self.decoder {
+            RecordingDecoder::Webm(decoder) => decoder.duration_ns(),
+            RecordingDecoder::Avi(decoder) => decoder.duration_ns(),
+        };
         let (position_ns, audio_drained) = self.progress(now)?;
         self.position_ns = position_ns.min(duration_ns);
         if audio_drained {
@@ -89,10 +115,15 @@ impl NativeRecordingPlayer {
                 started_at: now,
             };
         }
-        let frame = self
-            .decoder
-            .video_through(self.position_ns, &mut checkpoint)?
-            .map(|frame| frame.image);
+        let frame = match &mut self.decoder {
+            RecordingDecoder::Webm(decoder) => decoder
+                .video_through(self.position_ns, &mut checkpoint)?
+                .map(|frame| frame.image),
+            RecordingDecoder::Avi(decoder) => {
+                checkpoint()?;
+                decoder.video_through(self.position_ns)?
+            }
+        };
         if matches!(self.timeline, Timeline::Starting) {
             // 跳转时先从关键帧解出目标画面，避免此时耗尽已经开始播放的 PCM。
             self.timeline = self.start(&mut checkpoint)?;
@@ -116,20 +147,21 @@ impl NativeRecordingPlayer {
         &mut self,
         checkpoint: &mut impl FnMut() -> Result<(), String>,
     ) -> Result<Timeline, String> {
-        let first = self.decoder.next_pcm(&mut *checkpoint)?;
-        let Some(first) = first else {
-            return Ok(Timeline::Silent {
-                position_ns: self.position_ns,
-                started_at: Instant::now(),
-            });
-        };
-        if self.device.is_none() {
-            self.device = Some(open_device(self.device_target.as_deref())?);
+        if let RecordingDecoder::Webm(decoder) = &mut self.decoder {
+            if let Some(first) = decoder.next_pcm(&mut *checkpoint)? {
+                if self.device.is_none() {
+                    self.device = Some(open_device(self.device_target.as_deref())?);
+                }
+                checkpoint()?;
+                let device = self.device.as_ref().expect("播放设备已打开");
+                let output = AudioOutput::open(device, decoder, first, checkpoint)?;
+                return Ok(Timeline::Audio(Box::new(output)));
+            }
         }
-        checkpoint()?;
-        let device = self.device.as_ref().expect("播放设备已打开");
-        let output = AudioOutput::open(device, &mut self.decoder, first, checkpoint)?;
-        Ok(Timeline::Audio(Box::new(output)))
+        Ok(Timeline::Silent {
+            position_ns: self.position_ns,
+            started_at: Instant::now(),
+        })
     }
 
     fn progress(&self, now: Instant) -> Result<(u64, bool), String> {
