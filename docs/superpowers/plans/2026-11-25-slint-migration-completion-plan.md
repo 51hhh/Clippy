@@ -3264,6 +3264,17 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   原始差异、修复版源码摘要与输出在 `target/test-artifacts/slint-gnome-mixed-2022cd2/placement-exact/`。
   Ubuntu 22.04 完整本地门禁 11 项通过，0 失败，0 跳过。实体显示器、热插拔和其他 Wayland 桌面仍按发布清单验收。
 
+#### 阶段 7 · Sway 旋转和镜像双屏
+
+- 在 Sway 1.11 使用 1× 横屏和 2×、90° 旋转的副屏，`7b27d2f` 的两块截图覆盖层均在正确显示器上。
+  跨屏选区预期 800×640，实际保存 1067×853。协议日志显示副屏逻辑尺寸为 600×800，而
+  screencopy 返回的是 1600×1200 原始方向帧。
+- 单输出帧按 Wayland 输出变换还原展示方向，再用原生像素交给覆盖层和裁切。隔离 Sway 复测六种旋转或镜像
+  组合、单独水平镜像和正常方向，每种均验证跨屏保存、跨屏两向复制和副屏单屏复制，共 32 张 PNG 逐像素一致。
+  隔离 GNOME 的同类四项复测通过。Ubuntu 22.04 完整本地门禁 11 项通过，0 失败，0 跳过。
+  原始基线、像素、构建摘要、夹具和日志见 `target/test-artifacts/slint-sway-orientation/`。
+  实体显示器热插拔、KDE 旋转屏以及其他桌面的安装包按发布清单继续验证。
+
 ## Acceptance Criteria
 
 - [ ] Linux 的 GNOME Wayland、X11、KDE/其他受支持 Wayland，以及 Windows 10/11、macOS Intel/Apple Silicon，

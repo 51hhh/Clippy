@@ -7,6 +7,7 @@ use super::{
     RegionCancellation, RegionFrame,
 };
 use anyhow::{bail, ensure, Context, Result};
+use image::metadata::Orientation;
 use libwayshot_xcap::{output::OutputInfo, WayshotConnection};
 use std::{sync::mpsc, time::Instant};
 use wayland_client::protocol::wl_output::Transform;
@@ -207,10 +208,26 @@ impl PortalHandoff {
 }
 
 fn native_frame(connection: &WayshotConnection, output: &OutputInfo) -> Result<FrozenPixels> {
-    let image = connection
+    let mut image = connection
         .screenshot_single_output(output, false)
         .context("This Wayland compositor did not provide output capture")?;
+    image.apply_orientation(capture_orientation(output.transform)?);
     Ok(image.into_rgba8().into())
+}
+
+fn capture_orientation(transform: Transform) -> Result<Orientation> {
+    // 单屏 screencopy 交付的是原始扫描方向，选区使用桌面展示方向。
+    Ok(match transform {
+        Transform::Normal => Orientation::NoTransforms,
+        Transform::_90 => Orientation::Rotate90,
+        Transform::_180 => Orientation::Rotate180,
+        Transform::_270 => Orientation::Rotate270,
+        Transform::Flipped => Orientation::FlipHorizontal,
+        Transform::Flipped90 => Orientation::Rotate90FlipH,
+        Transform::Flipped180 => Orientation::FlipVertical,
+        Transform::Flipped270 => Orientation::Rotate270FlipH,
+        _ => bail!("Unsupported Wayland output transform: {transform:?}"),
+    })
 }
 
 fn logical_geometry(output: &OutputInfo) -> DesktopRect {
@@ -256,7 +273,7 @@ pub(super) fn with_region<T>(
         .iter()
         .find(|output| output.name == name && output.geometry == geometry)
         .context("Capture output changed geometry")?;
-    // wlr 流可能把旋转写进视频元数据；Wayshot 已对冻结图应用同一变换。
+    // 旋转输出走与冻结图相同的原生帧路径，避免把裁剪坐标用于未校正的 Portal 帧。
     if output.transform == Transform::Normal {
         if let Some(mut portal) = screencast::ScreenCast::connect(cancellation)? {
             let stream = portal.authorize(cancellation)?;
@@ -298,4 +315,36 @@ pub(super) fn with_region<T>(
         let pixels = frame.crop(left, top, right, bottom)?;
         Ok(Some(RegionFrame::observed(pixels, observed)))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{DynamicImage, Rgba, RgbaImage};
+
+    #[test]
+    fn screencopy_pixels_follow_output_orientation() {
+        let raw = DynamicImage::ImageRgba8(RgbaImage::from_fn(3, 2, |x, y| {
+            Rgba([(y * 3 + x + 1) as u8, 0, 0, 255])
+        }));
+        let cases = [
+            (Transform::Normal, (3, 2), [1, 2, 3, 4, 5, 6]),
+            (Transform::_90, (2, 3), [4, 1, 5, 2, 6, 3]),
+            (Transform::_180, (3, 2), [6, 5, 4, 3, 2, 1]),
+            (Transform::_270, (2, 3), [3, 6, 2, 5, 1, 4]),
+            (Transform::Flipped, (3, 2), [3, 2, 1, 6, 5, 4]),
+            (Transform::Flipped90, (2, 3), [1, 4, 2, 5, 3, 6]),
+            (Transform::Flipped180, (3, 2), [4, 5, 6, 1, 2, 3]),
+            (Transform::Flipped270, (2, 3), [6, 3, 5, 2, 4, 1]),
+        ];
+
+        for (transform, dimensions, expected) in cases {
+            let mut frame = raw.clone();
+            frame.apply_orientation(capture_orientation(transform).unwrap());
+            let frame = frame.into_rgba8();
+            assert_eq!(frame.dimensions(), dimensions, "{transform:?}");
+            let actual = frame.pixels().map(|pixel| pixel[0]).collect::<Vec<_>>();
+            assert_eq!(actual, expected, "{transform:?}");
+        }
+    }
 }
