@@ -15,7 +15,7 @@ use clippy_platform::{
     private_files::{commit_private_replacement, restrict_directory, write_private},
     shortcuts::{Activation, CaptureHandoff, Shortcuts, Status as ShortcutStatus},
 };
-use clippy_storage::{ClipListRequest, StorageError, StorageRuntime};
+use clippy_storage::{ClipListRequest, StorageDispatchError, StorageError, StorageRuntime};
 use slint::{
     winit_030::WinitWindowAccessor, CloseRequestResponse, ComponentHandle, ModelRc, SharedString,
     Timer, TimerMode, VecModel,
@@ -140,6 +140,8 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             clipboard,
             storage,
             generation: 0,
+            history_in_flight: false,
+            history_retry: Timer::default(),
             busy: false,
             file_dialog_pending: false,
             archive_export: None,
@@ -322,6 +324,8 @@ struct App {
     clipboard: clipboard::Worker,
     storage: StorageRuntime,
     generation: u64,
+    history_in_flight: bool,
+    history_retry: Timer,
     busy: bool,
     file_dialog_pending: bool,
     archive_export: Option<JoinHandle<()>>,
@@ -403,7 +407,12 @@ impl App {
             }
             Event::Hide => self.hide(),
             Event::HistoryChanged => self.reload(),
-            Event::History(generation, result) if generation == self.generation => {
+            Event::History(generation, result) => {
+                self.history_in_flight = false;
+                if generation != self.generation {
+                    self.request_history();
+                    return;
+                }
                 if let Some(window) = &self.window {
                     window.set_loading_history(false);
                     match result {
@@ -444,7 +453,6 @@ impl App {
                     }
                 }
             }
-            Event::History(_, _) => {}
             Event::ClipboardStatus(message) => self.status(message),
             Event::ShortcutStatus(ShortcutStatus::Message(message)) => {
                 self.shortcut_status = message;
@@ -766,6 +774,7 @@ impl App {
     }
 
     fn hide(&mut self) {
+        self.history_retry.stop();
         self.preview.select(None);
         self.thumbnails.clear();
         if let Some(window) = self.window.take() {
@@ -787,6 +796,13 @@ impl App {
         let Some(window) = &self.window else { return };
         window.set_loading_history(true);
         self.generation += 1;
+        if !self.history_in_flight && !self.history_retry.running() {
+            self.request_history();
+        }
+    }
+
+    fn request_history(&mut self) {
+        let Some(window) = &self.window else { return };
         let query = window.get_query();
         let result = ClipListRequest::new(
             self.generation,
@@ -802,9 +818,25 @@ impl App {
                     post(Event::History(generation, result))
                 })
         });
-        if let Err(error) = result {
-            window.set_loading_history(false);
-            self.status(message("History unavailable: {0}", &[&error]));
+        match result {
+            Ok(()) => {
+                self.history_in_flight = true;
+                self.history_retry.stop();
+            }
+            Err(StorageDispatchError::QueueFull) => {
+                if !self.history_retry.running() {
+                    self.history_retry.start(
+                        TimerMode::Repeated,
+                        Duration::from_millis(32),
+                        || use_app(App::request_history),
+                    );
+                }
+            }
+            Err(error) => {
+                self.history_retry.stop();
+                window.set_loading_history(false);
+                self.status(message("History unavailable: {0}", &[&error]));
+            }
         }
     }
 

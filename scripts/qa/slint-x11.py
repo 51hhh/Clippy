@@ -1123,7 +1123,14 @@ def run(binary, root):
         desktop.click(work_x + 78, work_y + 202)
         for letter in "review":
             desktop.keys(letter)
-        desktop.keys("Return")
+        # 分组提交时让 SQLite 线程等待真实写锁，期间连续输入超过请求队列容量的搜索词。
+        with sqlite3.connect(data_dir / "clips.db") as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            desktop.keys("Return")
+            tray.activate("Open Clipboard")
+            panel_id, search_bounds = panel_width(380)
+            desktop.focus(panel_id)
+            search("nqacodepreview")
 
         def workspace_group(moved):
             with sqlite3.connect(data_dir / "clips.db") as connection:
@@ -1135,6 +1142,16 @@ def run(binary, root):
                 ).fetchone())
 
         wait_for(lambda: workspace_group(False), "workspace did not create the group")
+        wait_for_single_search_result(search_bounds)
+        px, py, _, _ = search_bounds
+        desktop.click(px + 52, py + 79)
+        desktop.keys("Tab")
+        _, (px, py, _, _) = panel_width(780)
+        wait_for_code_palette(px + 410, py + 48, 345, 125)
+        desktop.request_close(panel_id)
+        wait_for(lambda: not titled_window(TITLE), "history did not close after the search burst")
+        desktop.focus(workspace_id)
+        print("PASS latest history search survives a busy database and preserves the group write", flush=True)
         time.sleep(0.2)
         desktop.click(work_x + 80, work_y + 193)
         def edited_thumbnail():
