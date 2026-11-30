@@ -3221,6 +3221,28 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   [三平台门禁](https://github.com/51hhh/Clippy/actions/runs/46503329091) ·
   [QA 构建](https://github.com/51hhh/Clippy/actions/runs/46503338007)
 
+#### 阶段 7 · `2022cd2` 候选的桌面、FUSE 与识字复验
+
+- Ubuntu 22.04 的本地完整门禁 11 项通过，0 失败，0 跳过。隔离 GNOME 用同一 deb 候选保留了日历、
+  快速设置、概览和托盘菜单，纯 Wayland 的 1080p 和 4K 各五次首次、十五次热态均收到完整等像素 PNG。
+  见 `target/test-artifacts/slint-jammy-x11-runtime-2022cd2/logs/jammy-ci-local.log` 和
+  `target/test-artifacts/slint-gnome-runtime-2022cd2/report.md`。
+- 同机隔离 GNOME 交替测试 v5 和候选，1080p 与 4K 共 200 次复制和保存，输出均与同场景参考逐像素一致。
+  4K 热态从按键到首次框选成立的 P95，保存从 1325.8 降至 320.0 毫秒，复制从 1183.4 降至 323.0 毫秒。
+  保存终点为 ext4 上的完整 PNG。4K 末段短时并行了一次隔离启动诊断。实机显示器、旋转和混合 DPI 继续验收。
+  见 `target/test-artifacts/slint-v5-runtime-2022cd2/report.md`。
+- Ubuntu 26.04 宿主的隔离 X11 实际 FUSE 启动了正式身份 AppImage。测试进程关闭 AppImageLauncher 整合提示，
+  从挂载点加载了三项随包 X11 库，托盘、设置、快捷键截图以及退出后卸载均通过。GitHub 同提交 Linux QA
+  归档的外层摘要和包内清单匹配，QA AppImage 同样通过 FUSE 验证，并核对了 X11 随包许可。
+  见 `target/test-artifacts/slint-fuse-runtime-2022cd2/` 和 `target/test-artifacts/slint-qa-package-2022cd2/linux/`。
+- 从 deb 读取随包 OCR worker，复测五组 23 张固定语料。浏览器 UI 四张的行框 Hmean 为 85.56%，原始 CER
+  为 16.58%，四向组文字全部正确。长文档首次、热态 P95 分别为 1373.2、1187.5 毫秒，回包时 worker PSS
+  最高 428.8 MiB。关闭输入后各 worker 正常退出。此处使用原始行框，界面段落、实际翻译服务和其他平台继续验收。
+  见 `target/test-artifacts/slint-ocr-2022cd2/report.md`。
+- 实机 GNOME 检查时处于锁屏且托盘服务未注册，五轮 PSS 尚未开始。测量脚本已在退出旧版前检查其托盘。
+  独立 D-Bus 验证托盘缺失时提前返回，并在托盘可用时验证旧版正常退出、重启和重新注册。
+  见 `target/test-artifacts/slint-idle-preflight-2022cd2/`。
+
 ## Acceptance Criteria
 
 - [ ] Linux 的 GNOME Wayland、X11、KDE/其他受支持 Wayland，以及 Windows 10/11、macOS Intel/Apple Silicon，
