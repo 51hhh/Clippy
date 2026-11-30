@@ -76,6 +76,16 @@ test("Slint QA workflows pass valid playback fields to the metadata builder", ()
   }
 });
 
+test("Intel OCR preparation pins the same full checkout SHA as macOS packaging", () => {
+  const native = readFileSync(new URL("../.github/workflows/native-qa.yml", import.meta.url), "utf8");
+  const macos = readFileSync(new URL("../.github/workflows/slint-macos-qa.yml", import.meta.url), "utf8");
+  const intel = native.split("\n  prepare-slint-intel-ocr:\n")[1].split("\n  build-slint-macos:\n")[0];
+  const checkout = /^\s*- uses: actions\/checkout@(\S+)/m;
+  const pin = intel.match(checkout)?.[1];
+  assert.match(pin ?? "", /^[a-f0-9]{40}$/);
+  assert.equal(pin, macos.match(checkout)?.[1]);
+});
+
 test("only the Linux x64 Slint comparison uses dual renderer metadata", () => {
   const base = [
     "--backend", "slint", "--platform", "linux-x64", "--signing", "test",

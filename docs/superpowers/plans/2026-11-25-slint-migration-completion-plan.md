@@ -888,6 +888,18 @@ DMG 的架构和签名校验，以及装包后的 OCR 烟测。Intel 两个作�
 
 **Out of Scope** 修改正式发布工作流、ORT 版本、算子集合、最低部署版本或签名策略。
 
+#### 阶段 7 · macOS Intel QA 的 checkout 固定提交
+
+**Goal** 修正 Intel OCR 准备作业的 checkout 固定提交，进入原生 OCR 冷构建。
+
+**Requirements** Intel OCR 准备和 macOS Slint QA 出包使用同一个已验证的完整 checkout 提交。
+保留对应架构的构建、OCR 归档、签名与烟测。
+
+**Acceptance Criteria** 回归测试拒绝截断的 checkout 提交。GitHub 的 Intel 准备作业完成初始化并进入编译，
+再验证后续 DMG 的签名与 OCR 烟测。
+
+**Out of Scope** 正式发布流程、Linux 和 Windows QA、构建时限及安装包合同。
+
 #### 阶段 7 · 正式草稿的旧客户端更新产物
 
 **Goal** 让 Slint 的正式发布草稿备齐 v0.1.21 客户端可识别的更新清单和签名资产。
@@ -2427,9 +2439,15 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - 两份工作流通过 actionlint。发行脚本的三项测试和 Linux 完整门禁通过，门禁为 11 通过、0 失败、0 跳过，
   日志在同目录的 `ci-local.log`。Intel 与 Apple Silicon 的原生 QA 和正式路径继续验收。
 - `7aa300c` 首次运行的 Intel 准备作业在初始化时无法解析 `actions/checkout` 的固定提交。该提交在上游存在，
-  同轮 Linux、Windows 和 Apple Silicon 均已进入宿主测试。Intel 等本轮结束后单独重试。
+  同轮 Linux、Windows 和 Apple Silicon 均已完成出包。其余作业完成后，Intel 单独重试仍在同一步失败，
+  两次均未进入 OCR 编译。
   [Intel 作业](https://github.com/51hhh/Clippy/actions/runs/46343142105/job/141599227191) ·
+  [Intel 重试](https://github.com/51hhh/Clippy/actions/runs/46343142105/job/141615300901) ·
   [固定 checkout 提交](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1)
+- 两次失败日志里的 checkout 提交号只有 37 个字符。与同轮成功的 macOS 出包固定提交比较，Intel 准备作业漏了
+  3 个字符。修复采用同一完整提交，原生 runner 继续验证冷构建。
+- `slint-release.test.mjs` 的新用例在旧提交号上复现失败，修正后与预发布用例一并测试，六项通过。`actionlint` 核对了
+  原生 QA、共用 macOS QA、发布和常规构建工作流。
 
 #### 阶段 7 · 旧客户端更新草稿结果
 
