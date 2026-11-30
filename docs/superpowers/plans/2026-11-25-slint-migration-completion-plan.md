@@ -3010,6 +3010,15 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - 一轮并行 Skia 回归在快速输入 `nqacodepreview` 后仍显示上一次的表格结果，窗口状态报存储请求队列已满。
   搜索每次编辑发送历史请求，共用队列容量为 8。照片和回溯位于 `qa-skia-repro/final/`，搜索请求合并另行修复。
 
+#### 阶段 7 · Ubuntu CI 依赖审计
+
+- `b21666e` 的 Ubuntu 22.04 已通过 Rust、原生 OCR 和 X11 回归。作业在冷编译 `cargo-audit 0.22.2` 时
+  耗尽 30 分钟预算，依赖审计跳过。 [当次 CI 日志](https://github.com/51hhh/Clippy/actions/runs/46453505405/job/141970101611)
+- Ubuntu 现校验并解包 RustSec 同版本的官方 x86_64 musl 二进制，沿用原有审计命令和作业时限。
+  按工作流提取的安装脚本通过摘要校验；安装所得二进制在 Ubuntu 22.04 容器报告 `cargo-audit 0.22.2`。
+  用当次拉取的 RustSec 公告库扫描当前 `Cargo.lock` 的 1,039 项依赖，退出码为 0，保留已有警告。
+  本机首次查询部分 crates.io 撤回状态超时，完整远端审计待在新提交上复验。 [RustSec 官方产物](https://github.com/rustsec/rustsec/releases/tag/cargo-audit/v0.22.2)
+
 ## Acceptance Criteria
 
 - [ ] Linux 的 GNOME Wayland、X11、KDE/其他受支持 Wayland，以及 Windows 10/11、macOS Intel/Apple Silicon，
