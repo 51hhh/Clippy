@@ -3043,7 +3043,9 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - Ubuntu 现校验并解包 RustSec 同版本的官方 x86_64 musl 二进制，沿用原有审计命令和作业时限。
   按工作流提取的安装脚本通过摘要校验；安装所得二进制在 Ubuntu 22.04 容器报告 `cargo-audit 0.22.2`。
   用当次拉取的 RustSec 公告库扫描当前 `Cargo.lock` 的 1,039 项依赖，退出码为 0，保留已有警告。
-  本机首次查询部分 crates.io 撤回状态超时，完整远端审计待在新提交上复验。 [RustSec 官方产物](https://github.com/rustsec/rustsec/releases/tag/cargo-audit/v0.22.2)
+  本机首次查询部分 crates.io 撤回状态超时。 [RustSec 官方产物](https://github.com/rustsec/rustsec/releases/tag/cargo-audit/v0.22.2)
+- `d556f35` 的 Ubuntu 22.04 作业完整通过，审计工具安装与依赖审计均为 success。
+  [Ubuntu 复验](https://github.com/51hhh/Clippy/actions/runs/46461186619/job/141997554445)
 
 ## Acceptance Criteria
 
