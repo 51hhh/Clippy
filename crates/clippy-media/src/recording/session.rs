@@ -350,6 +350,44 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    struct SharingSource {
+        inner: FixtureSource,
+        start: Option<std::sync::mpsc::Receiver<()>>,
+        progress: std::sync::mpsc::Sender<u64>,
+        committed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[cfg(target_os = "windows")]
+    impl RecordingFrameSource for SharingSource {
+        type Error = FixtureSourceError;
+        fn capture_next(&mut self) -> Result<CapturedFrame, Self::Error> {
+            if let Some(start) = self.start.take() {
+                start
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .map_err(|_| FixtureSourceError)?;
+            }
+            let frame = self.inner.capture_next().unwrap();
+            let _ = self.progress.send(frame.sequence);
+            Ok(frame)
+        }
+
+        fn capture_next_available(&mut self) -> Result<Option<CapturedFrame>, Self::Error> {
+            // 第三帧切出首段。等清单写完再送下一帧，避免把磁盘调度抖动混入共享句柄验证。
+            match self.inner.sequence {
+                0..=2 => self.capture_next().map(Some),
+                3 if self.committed.load(std::sync::atomic::Ordering::Acquire) => {
+                    self.capture_next().map(Some)
+                }
+                _ => Ok(None),
+            }
+        }
+
+        fn control_timestamp_ns(&mut self) -> Result<u64, Self::Error> {
+            Ok(self.inner.control_timestamp_ns().unwrap())
+        }
+    }
+
     #[derive(Debug, Clone, Copy)]
     struct FixtureSourceError;
 

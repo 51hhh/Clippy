@@ -1,45 +1,28 @@
 use super::*;
 use crate::recording::manifest::artifact_sharing_fixture::FileHold;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-
-struct ReleasedSource {
-    source: FixtureSource,
-    release: Option<mpsc::Receiver<()>>,
-}
-
-impl RecordingFrameSource for ReleasedSource {
-    type Error = FixtureSourceError;
-
-    fn capture_next(&mut self) -> Result<CapturedFrame, Self::Error> {
-        if let Some(release) = self.release.take() {
-            release
-                .recv_timeout(Duration::from_secs(5))
-                .map_err(|_| FixtureSourceError)?;
-        }
-        Ok(self.source.capture_next().unwrap())
-    }
-
-    fn control_timestamp_ns(&mut self) -> Result<u64, Self::Error> {
-        Ok(self.source.control_timestamp_ns().unwrap())
-    }
-}
 
 #[test]
 fn transient_partial_sharing_does_not_terminate_original_periodic_session() {
     let temporary = tempfile::tempdir().unwrap();
     let mut configuration = config("artifact-share-session");
     configuration.segment_duration_ns = 200_000_000;
-    let (start, release) = mpsc::channel();
+    let (release, start) = mpsc::channel();
+    let (progress, events) = mpsc::channel();
+    let first_commit = Arc::new(AtomicBool::new(false));
     let session = DiagnosticRecordingSession::start(
         temporary.path(),
         configuration,
-        ReleasedSource {
-            source: FixtureSource {
+        SharingSource {
+            inner: FixtureSource {
                 sequence: 0,
                 timestamp_ns: 100,
             },
-            release: Some(release),
+            start: Some(start),
+            progress,
+            committed: Arc::clone(&first_commit),
         },
     )
     .unwrap();
@@ -48,7 +31,7 @@ fn transient_partial_sharing_does_not_terminate_original_periodic_session() {
     let hold = FileHold::after_manifest(&partial, &directory, |manifest| {
         !manifest["segments"].as_array().unwrap().is_empty()
     });
-    start.send(()).unwrap();
+    release.send(()).unwrap();
     let deadline = Instant::now() + ASYNC_TEST_TIMEOUT;
     let committed = loop {
         if directory.join("segment-000000.avi").exists() {
@@ -60,6 +43,11 @@ fn transient_partial_sharing_does_not_terminate_original_periodic_session() {
         std::thread::sleep(Duration::from_millis(5));
     };
     let observed = hold.release();
+    if committed {
+        assert_eq!(events.try_iter().collect::<Vec<_>>(), [0, 1, 2]);
+        first_commit.store(true, Ordering::Release);
+        assert_eq!(events.recv_timeout(Duration::from_secs(5)).unwrap(), 3);
+    }
     let result = session.stop();
     assert!(
         committed,
@@ -68,6 +56,7 @@ fn transient_partial_sharing_does_not_terminate_original_periodic_session() {
     assert!(observed);
     let report = result.unwrap();
     assert_eq!(report.dropped_by_backpressure, 0);
+    assert_eq!(report.captured_frames, 4);
     assert_eq!(report.captured_frames, report.encoder_input_frames);
     assert_eq!(report.encoded_frames, report.encoder_input_frames);
     assert!(report.segment_paths.len() >= 2);
