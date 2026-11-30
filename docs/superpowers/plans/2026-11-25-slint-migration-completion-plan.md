@@ -2476,6 +2476,18 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   2,880,000 个解码 PCM 帧，原片仍可播放、定位和关窗。证据位于
   `target/test-artifacts/slint-audio-rt-d346eacd/physical-clock/`。取时变更仍处于隔离验证与审批阶段。
 
+#### Linux 录屏 · 帧头优先的双取时原型
+
+- 隔离 Release 二进制的 SHA-256 前缀为 `e5be3d3f`。流逐次校验 SPA 帧头，具备有效 PTS 时沿用原有映射，
+  缺少帧头时才使用已验证的 PipeWire 图时钟。畸形、重复或无效帧头仍会中止。每条流在首个有效缓冲固定
+  取时来源，暂停恢复后也不切换来源。23 项定向用例和严格 Clippy 通过，两项默认实体设备用例另行实跑通过。
+  有效帧头分支通过原始 SPA 缓冲夹具验证。本机测过的两个实体端点均走图时钟分支。
+- 隔离 0.3.48 和 1.6.2 分别通过 44.1、48、96 kHz 的六份双源混音成品校验，均无视频丢帧或音频缺样。
+  暂停 2.358 秒后续录，核对成品为 8.915 秒。录屏库定位时切换了原生播放流，关闭后释放。
+- 两次独立虚拟路由演练分别只录系统声和麦克风输入，成品各配对三个声画标记。实验源码与日志归档于
+  `target/test-artifacts/slint-audio-rt-d346eacd/timestamp-modes/`。正式采集继续要求有效 SPA 帧头。
+  取时规范变更和 30 分钟实体设备声画验收均待完成。
+
 ### 阶段 5 · PP-OCRv6 small 离线探针
 
 - `oar-ocr 0.7.0` 解出了不兼容的 ORT 和 core 版本，先后在会话创建和四点框裁切处编译失败。
@@ -3147,6 +3159,21 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   和 `target/test-artifacts/slint-native-ci-f2f1246/report.md`。
   [首次格式协商](https://github.com/51hhh/Clippy/actions/runs/46473027807) ·
   [旧序号兼容](https://github.com/51hhh/Clippy/actions/runs/46474549881)
+
+#### 阶段 7 · 同一提交的 Linux 安装验证与 Windows 产物
+
+- `f2f1246` 的 Linux x64 QA 归档通过包内 SHA-256 和提交标记核对。在干净 Ubuntu 22.04.5 容器用 APT
+  实际安装 deb。包内 OCR worker 返回预期文字和四点框，`ldd` 未显示 WebView 依赖。首轮 X11 运行完
+  八个夹具，记录 66 条通过断言。旧夹具随后要求两种包的 ELF 逐字节一致，导致退出非零。
+  两份 ELF 的 Build ID、`.text` 和 `.rodata` 一致，AppImage 增加了自身的 `RUNPATH`。
+- 修正后分别复验两种包。AppImage 在未安装 deb 的独立容器用解包启动模式，通过启动、托盘、设置、快捷键
+  截图和随包 OCR。截图为精确像素的 140×100 PNG。deb 复跑时，X11 夹具在文字标注粘贴并确认后
+  未观察到选区文字。在相同包上单独再跑两轮主 X11 夹具均通过，偶发触发条件仍待定位。
+- 同一提交的 Windows 原生 QA 作业完成 MSI 的 OCR 资源与烟测，以及基于夹具的旧 MSI 升级和回滚。
+  下载的 NSIS、MSI 和清单逐一核对摘要，两个安装器归档完整性检查通过。目标 Windows 10/11
+  的真实用户安装、设备和显示矩阵继续验收。
+- 包标记、摘要和原始日志见 `target/test-artifacts/slint-qa-package-f2f1246/`。
+  [同一 SHA 的 QA 构建](https://github.com/51hhh/Clippy/actions/runs/46485081613)
 
 ## Acceptance Criteria
 
