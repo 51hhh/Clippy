@@ -16,6 +16,8 @@ use tempfile::TempDir;
 pub mod appimage;
 #[cfg(target_os = "linux")]
 pub mod deb;
+#[cfg(windows)]
+pub mod windows;
 
 const RELEASE_ENDPOINT: &str = env!("CLIPPY_RELEASE_ENDPOINT");
 const RELEASE_ROOT: &str = env!("CLIPPY_RELEASE_ROOT");
@@ -93,6 +95,8 @@ pub struct Offer {
     version: Version,
     url: String,
     signature: Signature,
+    #[cfg(windows)]
+    signature_envelope: String,
 }
 
 impl Offer {
@@ -149,6 +153,8 @@ impl Release {
             version: version.clone(),
             url,
             signature,
+            #[cfg(windows)]
+            signature_envelope: asset.signature.trim().to_owned(),
         })
     }
 }
@@ -158,6 +164,8 @@ pub struct VerifiedInstaller {
     path: PathBuf,
     installer: Installer,
     version: Version,
+    #[cfg(windows)]
+    signature_envelope: String,
 }
 
 impl VerifiedInstaller {
@@ -306,6 +314,8 @@ fn verify_to_disk(
         path,
         installer: offer.installer,
         version: offer.version.clone(),
+        #[cfg(windows)]
+        signature_envelope: offer.signature_envelope.clone(),
     })
 }
 

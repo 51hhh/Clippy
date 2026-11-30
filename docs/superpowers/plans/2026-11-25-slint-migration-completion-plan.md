@@ -1057,6 +1057,23 @@ WiX 完成事务升级时才替换旧版，安装失败由 Windows Installer 回
 
 **Out of Scope** 本步骤固定安装包身份。应用内下载后的 NSIS/MSI 退出、安装和重启交接继续按本阶段验收。
 
+##### Windows 应用内 NSIS/MSI 安装交接
+
+**Goal** 正式 Windows 版从关于页下载并安装当前格式的签名更新，安装器结束后从原路径重启。
+需求 `SLINT-MIGRATION-CLOSURE-01`。
+
+**Requirements** 用 MSI 的安装系列或当前用户 NSIS 注册核对正在运行的程序路径，便携版继续提供检查更新。
+按发行脚本的数字版本核对签名包及已登记版本，拦截已由外部升级的候选和错包。更新期间沿用现有任务保护，
+正常清理应用后，由临时进程等到原进程退出，再让 Windows Installer 或 NSIS 安装。保留系统授权与取消流程，
+安装期间持单实例锁，成功时核对新版本登记；用户取消或安装失败时尽可能从仍登记的旧版本重启。系统要求重启时
+提示用户。临时进程独立复验下载签名，安装完毕后回收暂存文件。
+
+**Acceptance Criteria** 用实际安装的 NSIS/MSI 核对自定义目录识别、签名包、应用退出、安装结果和重启。
+覆盖未登记程序、篡改、安装格式或版本不符、拒绝或取消、外部已更新、活动任务等待和失败后数据保留。
+用同 SHA Windows 原生出包验证系统授权和安装器回滚。
+
+**Out of Scope** 修改 MSI 事务回滚策略、使用更新程序绕过系统授权或强制重启 Windows。
+
 ## 实施记录
 
 ### 阶段 0 · Linux 基线
@@ -2775,6 +2792,28 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   新增独立用例复测该失败场景和成功升级。正式签名包、实际应用启动和实机覆盖仍待验收。
   日志见 `rollback-failure.verbose.txt` 和 `rollback-poststate.log`。
   [WiX 事务调度](https://docs.firegiant.com/wix3/xsd/wix/majorupgrade/)
+- `09033ca` 的原生 Windows QA 通过了该测试。从官方 v0.1.21 MSI 安装后，故意中断能恢复旧文件和卸载记录，
+  正常升级保留自定义目录和数据并传递 `--open`。同一作业还验证了独立 QA MSI 的升级标识。
+  [原生 Windows 日志](https://github.com/51hhh/Clippy/actions/runs/46425270467/job/141870497608)
+
+#### 阶段 7 · Windows 应用内安装交接结果
+
+- Windows 更新共用检查、下载、取消、验签和退出入口。NSIS 核对当前用户的安装路径，MSI 核对产品系列和路径。
+  有正在执行的录屏、截图或导出操作时保留当前窗口与已下载包。取消下载结束后立刻刷新按钮和状态。
+- 临时进程通过父进程句柄等待退出，独立重验签名和包版本，交给现有格式的安装器。MSI 使用 Windows Installer，
+  NSIS 用末尾的 `/D=` 指定登记目录。安装后核对版本和目录，取消或失败时尝试启动仍登记的旧版本。单实例锁在
+  安装期间阻止另一个 Clippy 启动。下一次启动按进程标记回收暂存文件。
+  [Windows Installer 界面](https://learn.microsoft.com/en-us/windows/win32/msi/user-interface-levels) ·
+  [NSIS 命令行参数](https://nsis.sourceforge.io/Docs/Chapter3.html)
+- 隔离 Wine 使用同一代码的 Windows 探针和一次性测试签名。MSI 与 NSIS 从带空格的原目录完成安装和重启，
+  记录确认先退出旧进程再安装，替换程序与签名包内容一致，用户数据标记得到保留。另验证便携入口、取消后重启旧版、
+  交接时的文件篡改、已签名错版本包及交接进程崩溃后的回收。六个夹具见
+  `target/test-artifacts/slint-windows-update/handoff-validation-final.log` 和各自的 `*-handoff.log`。
+- Windows GNU 的 Slint 渲染器和 QA 入口严格 Clippy 通过，未编入录屏后端。更新 crate 的 Windows 目标测试
+  6 项通过。首轮 Linux 本地门禁的一项混音测试返回 `AudioCapture(ControlDisconnected)`，单独复测通过，
+  随后串行跑完整门禁为 11 项通过、0 失败、0 跳过。日志为 `ci-local-handoff-final.log`、
+  `shared-av-isolated.log` 和 `ci-local-handoff-serial.log`。应用内更新的原生 Windows 系统授权、
+  安装拒绝、回滚和正式签名包界面继续验收。
 
 #### 阶段 7 · Linux 安装包的预览就绪检查
 

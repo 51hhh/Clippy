@@ -4,10 +4,14 @@ use clippy_platform::identity::{DeploymentIdentity, DistributionChannel};
 use clippy_update::{Error, Release, Version};
 use std::thread;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod install;
 
 pub(super) fn startup_status(_identity: &DeploymentIdentity) -> &'static str {
+    #[cfg(windows)]
+    if _identity.channel == DistributionChannel::Production {
+        return clippy_update::windows::restart_status();
+    }
     #[cfg(target_os = "linux")]
     if _identity.channel == DistributionChannel::Production
         && clippy_update::appimage::previous_version_restarted()
@@ -16,6 +20,36 @@ pub(super) fn startup_status(_identity: &DeploymentIdentity) -> &'static str {
         return "Update failed. The previous version is running.";
     }
     ""
+}
+
+#[cfg(windows)]
+pub(super) fn handle_windows_update(
+    identity: &DeploymentIdentity,
+    paths: &clippy_platform::paths::AppPaths,
+) -> anyhow::Result<bool> {
+    use clippy_platform::instance::Instance;
+    use clippy_update::windows::{self, InstallError, UpdateHandoff};
+
+    if identity.channel != DistributionChannel::Production {
+        return Ok(false);
+    }
+    let Some(handoff) = UpdateHandoff::receive()? else {
+        windows::cleanup_finished();
+        return Ok(false);
+    };
+    let result = (|| {
+        handoff.wait_for_app()?;
+        let instance = Instance::acquire(
+            &paths.data_dir,
+            identity.current_platform().single_instance_key,
+        )?;
+        if matches!(instance, Instance::Forwarded) {
+            return Err(InstallError::Running);
+        }
+        handoff.install()
+    })();
+    handoff.finish(result)?;
+    Ok(true)
 }
 
 pub(super) fn acknowledge_startup_in_event_loop(_identity: &DeploymentIdentity) {
@@ -35,13 +69,13 @@ pub(super) fn acknowledge_startup_in_event_loop(_identity: &DeploymentIdentity) 
 
 pub(super) enum Message {
     Checked(Result<Option<Box<Available>>, Error>),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     Install(install::Message),
 }
 
 pub(super) struct Available {
     release: Release,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     target: Option<install::Target>,
 }
 
@@ -58,7 +92,7 @@ enum Check {
 #[derive(Default)]
 pub(super) struct State {
     check: Check,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     install: install::Install,
 }
 
@@ -81,7 +115,7 @@ impl State {
                 .collect::<String>()
                 .into();
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         self.install.show(
             &mut view,
             matches!(&self.check, Check::Available(available) if available.target.is_some()),
@@ -89,7 +123,7 @@ impl State {
         window.set_update_view(view);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub(super) fn take_restart(&mut self) -> Option<install::Restart> {
         self.install.take_restart()
     }
@@ -102,7 +136,7 @@ impl State {
 
 pub(super) fn connect(window: &AppWindow) {
     window.on_check_for_updates(|| use_app(App::check_for_updates));
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     install::connect(window);
 }
 
@@ -113,7 +147,7 @@ impl App {
         {
             return;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
             if self.update.install.in_progress() {
                 return;
@@ -129,7 +163,7 @@ impl App {
                     release.map(|release| {
                         Box::new(Available {
                             release,
-                            #[cfg(target_os = "linux")]
+                            #[cfg(any(target_os = "linux", windows))]
                             target: install::Target::detect(),
                         })
                     })
@@ -158,7 +192,7 @@ impl App {
                     }
                 };
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             Message::Install(message) => self.install_message(message),
         }
         self.show_update();

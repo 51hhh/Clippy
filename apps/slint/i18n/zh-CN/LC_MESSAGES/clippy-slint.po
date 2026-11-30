@@ -1564,6 +1564,18 @@ msgstr "deb 软件包与该更新不匹配"
 msgid "Could not install the deb update"
 msgstr "无法安装 deb 更新"
 
+msgid "Could not prepare the Windows update"
+msgstr "无法准备 Windows 更新"
+
+msgid "The Windows package does not match the update"
+msgstr "Windows 安装包与更新不匹配"
+
+msgid "Could not install the Windows update"
+msgstr "无法安装 Windows 更新"
+
+msgid "Update installation cancelled"
+msgstr "已取消安装更新"
+
 msgid "Wait for the system update to finish before quitting"
 msgstr "请等系统安装完更新再退出"
 

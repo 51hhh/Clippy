@@ -108,7 +108,7 @@ struct Job {
     cancellation: RegionCancellation,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 impl Recordings {
     pub(super) fn blocks_restart(&self) -> bool {
         self.job.is_some() || self.editing_library

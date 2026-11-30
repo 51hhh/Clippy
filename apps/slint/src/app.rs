@@ -52,6 +52,10 @@ thread_local! {
 
 pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     let paths = AppPaths::resolve(identity)?;
+    #[cfg(windows)]
+    if update::handle_windows_update(identity, &paths)? {
+        return Ok(());
+    }
     fs::create_dir_all(&paths.data_dir)?;
     restrict_directory(&paths.data_dir)?;
     let instance = Instance::acquire(
@@ -198,14 +202,14 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     app.capture_shutdown.cancel();
     app.vision.shutdown();
     app.join_archive_export();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let prepared_update = app.update.take_restart();
     drop(app);
     drop(tray);
     // 单实例锁要保留到应用状态清理完，再交给启动的新进程。
     drop(timer);
     result?;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if let Some(prepared) = prepared_update {
         prepared.finish()?;
     }

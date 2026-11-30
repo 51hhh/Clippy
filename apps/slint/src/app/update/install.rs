@@ -1,10 +1,13 @@
 use super::{post, use_app, App, AppWindow, Check, Event, UpdateView};
 use crate::locale::{message, tr};
+#[cfg(windows)]
+use clippy_update::windows::{self, CurrentWindows, InstallError as WindowsError, Prepared};
+#[cfg(target_os = "linux")]
 use clippy_update::{
     appimage::{CurrentAppImage, InstallError as AppImageError, InstallOutcome, PreparedAppImage},
     deb::{CurrentDeb, InstallError as DebError, InstalledDeb},
-    Error, Installer, VerifiedInstaller,
 };
+use clippy_update::{Error, Installer, VerifiedInstaller};
 use std::{
     mem,
     ops::ControlFlow,
@@ -18,39 +21,64 @@ use std::{
 
 #[derive(Clone)]
 pub(super) enum Target {
+    #[cfg(target_os = "linux")]
     AppImage(CurrentAppImage),
+    #[cfg(target_os = "linux")]
     Deb(CurrentDeb),
+    #[cfg(windows)]
+    Windows(CurrentWindows),
 }
 
 impl Target {
+    #[cfg(target_os = "linux")]
     pub(super) fn detect() -> Option<Self> {
         CurrentAppImage::detect()
             .map(Self::AppImage)
             .or_else(|| CurrentDeb::detect().map(Self::Deb))
     }
 
+    #[cfg(windows)]
+    pub(super) fn detect() -> Option<Self> {
+        CurrentWindows::detect().map(Self::Windows)
+    }
+
     fn installer(&self) -> Installer {
         match self {
+            #[cfg(target_os = "linux")]
             Self::AppImage(_) => Installer::AppImage,
+            #[cfg(target_os = "linux")]
             Self::Deb(_) => Installer::Deb,
+            #[cfg(windows)]
+            Self::Windows(current) => current.installer(),
         }
     }
 }
 
 pub(in crate::app) enum Restart {
+    #[cfg(target_os = "linux")]
     AppImage(Box<PreparedAppImage>),
+    #[cfg(target_os = "linux")]
     Deb(InstalledDeb),
+    #[cfg(windows)]
+    Windows(Box<(Prepared, VerifiedInstaller)>),
 }
 
 impl Restart {
     pub(in crate::app) fn finish(self) -> anyhow::Result<()> {
         match self {
+            #[cfg(target_os = "linux")]
             Self::AppImage(prepared) => {
                 if let InstallOutcome::PreviousVersion(reason) = prepared.install()? {
                     eprintln!("The previous AppImage restarted after the update failed: {reason}");
                 }
             }
+            #[cfg(target_os = "linux")]
             Self::Deb(installed) => installed.restart()?,
+            #[cfg(windows)]
+            Self::Windows(restart) => {
+                let (prepared, package) = *restart;
+                prepared.start(package)?;
+            }
         }
         Ok(())
     }
@@ -59,8 +87,12 @@ impl Restart {
 pub(in crate::app) enum Message {
     Progress(u64, Option<u64>),
     Downloaded(Result<VerifiedInstaller, Error>),
+    #[cfg(target_os = "linux")]
     AppImagePrepared(Box<(VerifiedInstaller, Result<PreparedAppImage, AppImageError>)>),
+    #[cfg(target_os = "linux")]
     DebInstalled(Box<(VerifiedInstaller, Result<InstalledDeb, DebError>)>),
+    #[cfg(windows)]
+    WindowsPrepared(Box<(VerifiedInstaller, Result<Prepared, WindowsError>)>),
 }
 
 #[derive(Default)]
@@ -80,6 +112,7 @@ enum Stage {
     },
     Ready(VerifiedInstaller),
     Applying(Installer),
+    #[cfg(target_os = "linux")]
     AwaitingRestart(InstalledDeb),
     Restart(Restart),
 }
@@ -89,6 +122,7 @@ impl Install {
         !matches!(self.stage, Stage::Idle | Stage::Ready(_))
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn system_installing(&self) -> bool {
         matches!(self.stage, Stage::Applying(Installer::Deb))
     }
@@ -96,7 +130,10 @@ impl Install {
     pub(super) fn show(&self, view: &mut UpdateView, has_target: bool) {
         view.operation_pending = self.in_progress();
         view.can_download = has_target && matches!(self.stage, Stage::Idle);
-        view.restart_only = matches!(self.stage, Stage::AwaitingRestart(_));
+        #[cfg(target_os = "linux")]
+        {
+            view.restart_only = matches!(self.stage, Stage::AwaitingRestart(_));
+        }
         view.can_install = matches!(self.stage, Stage::Ready(_)) || view.restart_only;
         view.install_status = if !self.notice.is_empty() {
             tr(self.notice).into()
@@ -126,6 +163,7 @@ impl Install {
                     tr("Installing with the system package manager…").into()
                 }
                 Stage::Applying(_) => tr("Preparing the update…").into(),
+                #[cfg(target_os = "linux")]
                 Stage::AwaitingRestart(_) => {
                     tr("Update installed. Restart Clippy to finish.").into()
                 }
@@ -161,8 +199,13 @@ impl Install {
                 }
             }
         };
-        if let Restart::Deb(installed) = restart {
-            self.stage = Stage::AwaitingRestart(installed);
+        match restart {
+            #[cfg(target_os = "linux")]
+            Restart::Deb(installed) => self.stage = Stage::AwaitingRestart(installed),
+            #[cfg(target_os = "linux")]
+            Restart::AppImage(_) => {}
+            #[cfg(windows)]
+            Restart::Windows(restart) => self.stage = Stage::Ready(restart.1),
         }
     }
 }
@@ -201,10 +244,19 @@ impl App {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
+        #[cfg(target_os = "linux")]
         let parent = self.paths.data_dir.clone();
         let worker = thread::Builder::new()
             .name("clippy-update-download".into())
             .spawn(move || {
+                #[cfg(windows)]
+                let parent = match windows::download_root() {
+                    Ok(parent) => parent,
+                    Err(error) => {
+                        send(Message::Downloaded(Err(error.into())));
+                        return;
+                    }
+                };
                 let mut previous = Instant::now();
                 let result = clippy_update::download(&offer, &parent, |received, total| {
                     if worker_cancel.load(Ordering::Relaxed) {
@@ -242,10 +294,13 @@ impl App {
     }
 
     fn install_update(&mut self) {
-        if !matches!(
-            self.update.install.stage,
-            Stage::Ready(_) | Stage::AwaitingRestart(_)
-        ) {
+        let ready = match &self.update.install.stage {
+            Stage::Ready(_) => true,
+            #[cfg(target_os = "linux")]
+            Stage::AwaitingRestart(_) => true,
+            _ => false,
+        };
+        if !ready {
             return;
         }
         if self.restart_is_busy() {
@@ -257,6 +312,7 @@ impl App {
         update.notice = "";
         let installer = match mem::take(&mut update.stage) {
             Stage::Ready(installer) => installer,
+            #[cfg(target_os = "linux")]
             Stage::AwaitingRestart(installed) => {
                 update.request_restart(Restart::Deb(installed), false);
                 self.show_update();
@@ -272,13 +328,20 @@ impl App {
         let worker = thread::Builder::new()
             .name("clippy-update-install".into())
             .spawn(move || match target {
+                #[cfg(target_os = "linux")]
                 Target::AppImage(image) => {
                     let prepared = image.prepare(&installer);
                     send(Message::AppImagePrepared(Box::new((installer, prepared))));
                 }
+                #[cfg(target_os = "linux")]
                 Target::Deb(deb) => {
                     let installed = deb.install(&installer);
                     send(Message::DebInstalled(Box::new((installer, installed))));
+                }
+                #[cfg(windows)]
+                Target::Windows(current) => {
+                    let prepared = current.prepare(&installer);
+                    send(Message::WindowsPrepared(Box::new((installer, prepared))));
                 }
             });
         match worker {
@@ -292,10 +355,13 @@ impl App {
     }
 
     pub(super) fn install_message(&mut self, message: Message) {
-        let restart_is_busy = matches!(
-            message,
-            Message::AppImagePrepared(_) | Message::DebInstalled(_)
-        ) && self.restart_is_busy();
+        let restart_is_busy = match &message {
+            #[cfg(target_os = "linux")]
+            Message::AppImagePrepared(_) | Message::DebInstalled(_) => self.restart_is_busy(),
+            #[cfg(windows)]
+            Message::WindowsPrepared(_) => self.restart_is_busy(),
+            _ => false,
+        };
         let update = &mut self.update.install;
         match message {
             Message::Progress(bytes, total) => {
@@ -309,16 +375,17 @@ impl App {
                 update.stage = Stage::Idle;
                 if cancelled {
                     update.notice = "Update download cancelled";
-                    return;
-                }
-                match result {
-                    Ok(installer) => update.stage = Stage::Ready(installer),
-                    Err(error) => {
-                        eprintln!("Update download or signature check failed: {error}");
-                        update.notice = "Could not download or verify the update";
+                } else {
+                    match result {
+                        Ok(installer) => update.stage = Stage::Ready(installer),
+                        Err(error) => {
+                            eprintln!("Update download or signature check failed: {error}");
+                            update.notice = "Could not download or verify the update";
+                        }
                     }
                 }
             }
+            #[cfg(target_os = "linux")]
             Message::AppImagePrepared(result) => {
                 let (installer, prepared) = *result;
                 update.stage = Stage::Ready(installer);
@@ -331,6 +398,7 @@ impl App {
                     }
                 }
             }
+            #[cfg(target_os = "linux")]
             Message::DebInstalled(result) => {
                 let (installer, installed) = *result;
                 match installed {
@@ -351,10 +419,37 @@ impl App {
                     }
                 }
             }
+            #[cfg(windows)]
+            Message::WindowsPrepared(result) => {
+                let (installer, prepared) = *result;
+                match prepared {
+                    Ok(prepared) => update.request_restart(
+                        Restart::Windows(Box::new((prepared, installer))),
+                        restart_is_busy,
+                    ),
+                    Err(error) => {
+                        eprintln!("Could not prepare the Windows update: {error:#}");
+                        update.stage = Stage::Ready(installer);
+                        update.notice = match error {
+                            WindowsError::NoUpgrade => {
+                                "The system package is already at or above the downloaded version"
+                            }
+                            WindowsError::Package => {
+                                "The Windows package does not match the update"
+                            }
+                            _ => "Could not prepare the Windows update",
+                        };
+                    }
+                }
+            }
         }
     }
 
     fn restart_is_busy(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        let desktop_busy = self.gnome_helper_busy || self.gnome_settings_pending.is_some();
+        #[cfg(windows)]
+        let desktop_busy = false;
         self.busy
             || self.file_dialog_pending
             || self.delayed_capture.running()
@@ -362,8 +457,7 @@ impl App {
             || self.capture_after_close.is_some()
             || self.longshot.is_some()
             || self.recordings.blocks_restart()
-            || self.gnome_helper_busy
-            || self.gnome_settings_pending.is_some()
+            || desktop_busy
             || self
                 .archive_export
                 .as_ref()
