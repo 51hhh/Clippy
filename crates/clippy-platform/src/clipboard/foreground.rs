@@ -303,6 +303,14 @@ impl State {
         seat.serial = serial;
     }
 
+    fn confirm_pending(&mut self) {
+        let pending = self.pending.take().expect("只确认当前剪贴板来源");
+        if let Some(old) = self.active.replace(pending.source) {
+            old.destroy();
+        }
+        self.result = Some(Ok(()));
+    }
+
     fn expire(&mut self) {
         if self
             .pending
@@ -479,11 +487,7 @@ impl Dispatch<WlDataDevice, u32> for State {
                     .as_ref()
                     .is_some_and(|pending| pending.id == id && pending.seat == *seat)
                 {
-                    let pending = state.pending.take().unwrap();
-                    if let Some(old) = state.active.replace(pending.source) {
-                        old.destroy();
-                    }
-                    state.result = Some(Ok(()));
+                    state.confirm_pending();
                 }
             }
             wl_data_device::Event::Enter {
@@ -537,6 +541,14 @@ impl Dispatch<WlDataSource, Source> for State {
                         mime: mime_type,
                         offer: source.offer.clone(),
                     });
+                    // 合成器可能先向 Winit 的数据设备发选区回显。实际读取本次来源也能确认发布。
+                    if state
+                        .pending
+                        .as_ref()
+                        .is_some_and(|pending| pending.id == source.id)
+                    {
+                        state.confirm_pending();
+                    }
                 }
             }
             wl_data_source::Event::Cancelled => {

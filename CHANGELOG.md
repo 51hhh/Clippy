@@ -4,6 +4,9 @@
 
 ### Slint 界面对齐
 
+- 修复纯 Wayland 下首次复制截图已被系统读取，界面却等待一秒并提示失败的问题。GNOME 隔离验证见迁移计划。
+  （需求 ID SLINT-MIGRATION-CLOSURE-01）
+
 - Linux x64 正式包和默认 QA 包采用 Skia 软件渲染，减少窗口关闭后仍占用的内存。deb 和 AppImage 都附带
   Skia 许可，正式包的构建信息和 QA 归档记录实际渲染器。QA 仍可选双渲染器对照包。实体桌面空闲 PSS
   和多屏继续验收。（需求 `SLINT-MIGRATION-CLOSURE-01`）
