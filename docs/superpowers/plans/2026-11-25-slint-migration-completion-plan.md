@@ -3243,6 +3243,21 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   独立 D-Bus 验证托盘缺失时提前返回，并在托盘可用时验证旧版正常退出、重启和重新注册。
   见 `target/test-artifacts/slint-idle-preflight-2022cd2/`。
 
+#### 阶段 7 · 同提交原生门禁与旋转屏问题
+
+- 仓库校验器确认 `2022cd2` 在 Ubuntu、Windows 和 macOS 三项原生 CI 全部通过，日志见
+  `target/test-artifacts/slint-native-ci-2022cd2/report.md`。 [三平台 CI](https://github.com/51hhh/Clippy/actions/runs/46503329091)
+- 同提交 Windows QA 的外层归档与内层安装器、OCR 清单摘要匹配。MSI 和 NSIS 各在新 Wine 10.0 前缀安装；
+  落盘的程序摘要一致，均绘制 380×500 剪贴板窗口，随包 OCR 返回正确文字与四点框，卸载均移除了程序。
+  Apple Silicon 的原生 QA 检查通过，下载的 DMG 与资源清单摘要匹配，最低 QA 系统版本标记为 12.3。
+  Windows 和 macOS 的目标实机继续验收。原始证据在 `target/test-artifacts/slint-qa-package-2022cd2/`。
+  [Windows QA](https://github.com/51hhh/Clippy/actions/runs/46503338007/job/142146921581) ·
+  [Apple Silicon QA](https://github.com/51hhh/Clippy/actions/runs/46503338007/job/142146921223)
+- 同一 deb 在独立 GNOME 50.1 使用 1× 横屏和 2×、90° 旋转的副屏。快捷键到达后，一次跨屏选择预期 800×640，
+  实际输出 113×640。另一次竖屏单屏选择预期 380×400，实际得到来自横屏图案的 406×201 PNG。合成器记录的
+  指针坐标正确，Wayland 追踪显示覆盖层在申请指定输出的全屏后，曾进入另一输出。只改初始逻辑尺寸仍可复现。
+  测试夹具、参考图、实际 PNG 和协议日志在 `target/test-artifacts/slint-gnome-mixed-2022cd2/`。
+
 ## Acceptance Criteria
 
 - [ ] Linux 的 GNOME Wayland、X11、KDE/其他受支持 Wayland，以及 Windows 10/11、macOS Intel/Apple Silicon，
