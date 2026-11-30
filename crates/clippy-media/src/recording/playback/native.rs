@@ -1,11 +1,16 @@
 mod avi;
-mod output;
 
 use super::PlaybackUpdate;
-use crate::recording::manifest::{resolve_library_playback_source, RecordingPlaybackFormat};
-use crate::recording::native_playback::NativeWebmDecoder;
+use crate::{
+    audio_output::{open_device, AudioOutput, OutputDevice, PcmQueue},
+    recording::{
+        audio::AUDIO_SAMPLE_RATE_HZ,
+        manifest::{resolve_library_playback_source, RecordingPlaybackFormat},
+        mux::webm_remux::OPUS_PACKET_FRAMES,
+        native_playback::{NativeWebmDecoder, PcmBlock},
+    },
+};
 use avi::AviMjpegDecoder;
-use output::{open_device, AudioOutput, OutputDevice};
 use std::{path::Path, time::Instant};
 
 const NS_PER_MS: u64 = 1_000_000;
@@ -100,7 +105,7 @@ impl NativeRecordingPlayer {
         if let (Timeline::Audio(output), RecordingDecoder::Webm(decoder)) =
             (&mut self.timeline, &mut self.decoder)
         {
-            output.fill(decoder, &mut checkpoint)?;
+            fill_audio(output.queue(), decoder, &mut checkpoint)?;
         }
         let now = Instant::now();
         let duration_ns = match &self.decoder {
@@ -154,7 +159,16 @@ impl NativeRecordingPlayer {
                 }
                 checkpoint()?;
                 let device = self.device.as_ref().expect("播放设备已打开");
-                let output = AudioOutput::open(device, decoder, first, checkpoint)?;
+                let (mut queue, callback) = PcmQueue::new(AUDIO_SAMPLE_RATE_HZ, first.first_frame);
+                let channels = decoder.audio_channels().expect("有 PCM 的录像带音轨");
+                push_audio(&mut queue, first, channels)?;
+                fill_audio(&mut queue, decoder, checkpoint)?;
+                let output = AudioOutput::start(
+                    device,
+                    c"Clippy recording playback",
+                    (queue, callback),
+                    checkpoint,
+                )?;
                 return Ok(Timeline::Audio(Box::new(output)));
             }
         }
@@ -180,4 +194,39 @@ impl NativeRecordingPlayer {
             Timeline::Paused | Timeline::Starting => Ok((self.position_ns, false)),
         }
     }
+}
+
+fn fill_audio(
+    queue: &mut PcmQueue,
+    decoder: &mut NativeWebmDecoder,
+    checkpoint: &mut impl FnMut() -> Result<(), String>,
+) -> Result<(), String> {
+    if queue.input_ended() {
+        return Ok(());
+    }
+    let channels = decoder.audio_channels().expect("有系统音频流的录像带音轨");
+    while queue.slots() >= OPUS_PACKET_FRAMES {
+        let Some(block) = decoder.next_pcm(&mut *checkpoint)? else {
+            queue.finish();
+            break;
+        };
+        push_audio(queue, block, channels)?;
+    }
+    Ok(())
+}
+
+fn push_audio(queue: &mut PcmQueue, block: PcmBlock, channels: u16) -> Result<(), String> {
+    if block.first_frame != queue.queued_until() {
+        return Err("待播 PCM 采样序号不连续".into());
+    }
+    let channels = usize::from(channels);
+    let mut stereo = [[0.0; 2]; OPUS_PACKET_FRAMES];
+    let count = block.samples.len() / channels;
+    for (target, source) in stereo[..count]
+        .iter_mut()
+        .zip(block.samples.chunks_exact(channels))
+    {
+        *target = [source[0], source[channels - 1]];
+    }
+    queue.push(&stereo[..count])
 }

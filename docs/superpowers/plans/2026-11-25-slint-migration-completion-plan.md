@@ -22,7 +22,7 @@ GitHub `dev` 仍指向 #27 的合入提交 `abfdeb5`。之前的安装包、三�
 | 冻结截图 | X11 root、GNOME Mutter 原始帧、其他 Wayland 的 wayshot、Windows xcap/WGC 单帧、macOS xcap/CoreGraphics。选区使用单输出源像素 | 复测 v5 速度与 GNOME 瞬时菜单。补窗口速选、旋转和混合 DPI 验收。跨屏选区和合成是原生计划中的新增目标，先固定输出坐标尺度。保留系统截图导入和延时截图。 [平台采集](../../../crates/clippy-platform/src/capture.rs) · [GNOME v5 合同](../specs/2026-10-23-gnome-capture-fast-path-rollback.md) |
 | 标注、查看器、贴图 | 截图层有五个内联工具。编辑器可做更多标注。查看器支持缩放拖动。贴图、修订、工作区分组和缩略图已接入 | 恢复高频内联笔、文字、马赛克等实际入口与撤销/重做。窗口速选和扫码结果交互按旧操作验证。贴图跨屏缩放、层级和重启位置恢复做原生验证。独立查看器持久化工程按现有修订合同接入。 [截图窗](../../../apps/slint/ui/capture.slint) · [编辑器控制](../../../apps/slint/src/app/editor.rs) · [贴图状态](../../../apps/slint/src/app/pins.rs) |
 | 长截图 | 手动追加、撤销、拼接、取消已验证，完成后进入编辑器 | 接自动滚动、到边界判停、目标丢失撤销输入，以及完成后快捷复制、保存、贴图。复用旧版自动输入与共享拼接算法。 [现有控制器](../../../apps/slint/src/app/longshot.rs) · [旧版自动滚动](../../../apps/legacy-tauri/native/src/capture/longshot/auto_scroll.rs) |
-| 区域录屏与回放 | VP9/WebM、暂停/继续、恢复与导出已接入。X11 有选区外浮窗，Windows 10 2004 和 macOS 12.3 起可用原生捕获排除。Wayland、WGC、ScreenCaptureKit 已接入原生帧时间。Linux/Windows 可选系统音源、麦克风或混音。macOS 13 起可选系统声，15 起可选麦克风或混音。正式包装配原生播放器，Linux 已验证 WebM 和旧版 MJPEG AVI | 验收各平台安装包与实际设备的长时同步，并确定朗读后端。验收 Windows/macOS 浮窗排除的实际像素、其他平台的排除能力、设备移除、macOS 授权和三平台有声长录。 [录屏入口](../../../apps/slint/src/app/recording.rs) · [媒体模块](../../../crates/clippy-media/src/recording/mod.rs) |
+| 区域录屏、回放与朗读 | VP9/WebM、暂停/继续、恢复与导出已接入。X11 有选区外浮窗，Windows 10 2004 和 macOS 12.3 起可用原生捕获排除。Wayland、WGC、ScreenCaptureKit 已接入原生帧时间。Linux/Windows 可选系统音源、麦克风或混音。macOS 13 起可选系统声，15 起可选麦克风或混音。原生音频输出供录屏回放和文本朗读共用，Linux 已验证 WebM 和旧版 MJPEG AVI | 验收各平台安装包、朗读取消和实际设备的长时同步。验收 Windows/macOS 浮窗排除的实际像素、其他平台的排除能力、设备移除、macOS 授权和三平台有声长录。 [录屏入口](../../../apps/slint/src/app/recording.rs) · [媒体模块](../../../crates/clippy-media/src/recording/mod.rs) |
 | OCR、扫码、图片翻译 | Tesseract TSV 有行框、置信度及段落。配置可用时调用旧增强引擎。打开图像文字窗后可选行、选段及翻译，合适的译文已有覆盖层，长译文留在侧栏 | 打包可分发的离线引擎、补可靠多栏/暗色/旋转排版。统一结果缓存和坐标，补快捷入口和多段按需翻译。扫码从结果文本扩展到共享模型已经提供的位置与逐项操作时，复用真实字段。 [OCR 接口](../../../crates/clippy-vision/src/lib.rs) · [译文回填](../../../apps/slint/src/app/vision.rs#L342) |
 | 预览、工具与归档 | 图片、有限 HTML/Markdown、编解码工具、翻译历史、手动 tmux 捕获、统计、归档导入导出 | 复验旧版实际使用的代码高亮、复杂表格、链接和译文管理。按对照结果补齐入口。归档沿用现有校验合同和 SQLite schema。 [预览解析](../../../apps/slint/src/app/preview_document.rs) · [工具窗口](../../../apps/slint/src/app/tools.rs) · [归档入口](../../../apps/slint/src/app/settings.rs#L509) |
 | 安装、更新与数据 | semver 分流已实现。Slint 有 QA 身份、安装器及草稿发版。首次正式启动会备份配置和数据库，Linux 早期已验证解包运行和备份恢复 | 真实安装器原位升级、旧 updater 取包验签、正式签名/公证策略、失败回滚以及新版自主更新。核对 QA 与生产身份、实际最低系统版本和无 WebView。 [升级备份](../../../apps/slint/src/app/upgrade.rs) · [发行草稿](../../../.github/workflows/release.yml#L813) |
@@ -609,6 +609,20 @@ WebM 继续使用现有 VP9/Opus 路径。AVI 沿用 Clippy 写出的 RIFF 和 `
 Windows/macOS 实装与实体设备长时音画同步继续按最终验收执行。
 
 **Out of Scope** 通用 AVI 导入、录制音频时间戳、文本朗读、签名策略和格式切换。
+
+#### 阶段 4 · 文本朗读原生输出
+
+**Goal** 让干净安装的 Slint 使用系统默认设备朗读选中文字，并在关闭文本工具时停止播放。
+
+**Requirements** 保留现有有道端点、敏感文字拦截、字数与响应上限。Slint 直接消费 MP3 字节，用 Symphonia
+的 MP3 特性逐包解码。朗读和录屏共用有界 PCM 队列以及 PulseAudio、WASAPI、Core Audio 输出。朗读按
+源采样率提交双声道 PCM，由系统完成设备采样率转换。取音、解码和播放由现有工作线程负责，关窗沿用取消令牌。
+安装包包含解码器许可及对应源码出处。 [Symphonia MP3 接口](https://docs.rs/symphonia-bundle-mp3/0.6.1/symphonia_bundle_mp3/)
+
+**Acceptance Criteria** 使用 24 kHz 单声道和 44.1 kHz 双声道 MP3 核对声道、音调和结束状态。损坏响应显示
+错误，再次朗读可恢复。以干净 `PATH` 验证播完及播放中关闭，确认音频流及时移除，录屏回放继续通过原有回归。
+Windows 和 macOS 的正式包分别验证默认输出和关窗。n+
+**Out of Scope** 服务商与端点切换、离线语音合成、朗读语言选择和录屏时间线调整。
 
 #### 阶段 5 · 按需离线识别进程
 
@@ -1919,6 +1933,18 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - `./scripts/ci-local.sh` 全部 11 项通过，0 失败、0 跳过。发布脚本 7 项测试通过，`actionlint` 核对四份工作流。
 - 证据在 `target/test-artifacts/slint-stage4-release-playback/` 的 `post-move-*` 日志。正式发布构建、
   Windows/macOS 安装和实体设备长时同步仍按最终门槛验收。
+
+#### 阶段 4 · 文本朗读原生输出结果
+
+- Slint 直接传递 HTTP 已校验的 MP3 字节，由 Symphonia 的 MP3 和 Core 模块按需解码。朗读保留源采样率，
+  与录屏复用有界立体声队列和系统输出。两个包配置附带所用版本的 MPL 2.0 许可及对应源码地址。
+- Linux 发布候选在隔离 X11、空 `PATH` 中，从文本工具点击朗读单词 `hello`。虚拟设备录得 540 ms 的有声片段。
+  再次朗读后关窗，单次测量 6.7 ms 内观察到音频流移除。合成 24 kHz 单声道和 44.1 kHz 双声道的实际输出
+  分别为 440/440 Hz 和约 442/882 Hz，取消用例 13.3 ms 内观察到释放。测试矩阵仍需 Windows/macOS 真实设备。
+- 同一候选复测有声 WebM 原件、独立分段、恢复件和旧版 AVI，通过播放、定位和关窗回收。定向媒体与翻译测试
+  共 483 项通过，严格 Clippy 通过。Linux 完整门禁 11 项通过，0 失败、0 跳过。
+- 现有在线端点的一条合成英文测试句返回 HTTP 500，单词成功。日志及合成设备验证见
+  `target/test-artifacts/slint-native-speech/`。
 
 ### 阶段 4 · Windows 轻量播放器结果
 

@@ -16,8 +16,9 @@ recording-macos-audio = ["clippy-platform/macos-recording-audio", "recording-mac
 recording-macos-resampling = ["dep:rubato"]
 recording-windows-audio = ["dep:windows"]
 recording-playback-native = ["recording-opus-webm"]
-recording-playback-native-stream = [
-    "recording-playback-native",
+recording-playback-native-stream = ["recording-playback-native", "native-audio-output"]
+speech-playback-native = ["native-audio-output", "dep:symphonia-bundle-mp3", "dep:symphonia-core"]
+native-audio-output = [
     "dep:coreaudio-rs",
     "dep:cpal",
     "dep:libpulse-sys",
@@ -46,6 +47,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 shiguredo_libvpx = { version = "=2026.2.0-canary.1", optional = true }
+symphonia-bundle-mp3 = { version = "=0.6.1", default-features = false, features = ["mp3"], optional = true }
+symphonia-core = { version = "=0.6.1", default-features = false, optional = true }
 thiserror = "2"
 webm = { version = "=2.2.1", optional = true }
 yuv = { version = "=0.8.19", default-features = false, features = ["avx", "sse", "rdm", "professional_mode"], optional = true }

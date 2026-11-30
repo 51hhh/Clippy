@@ -39,7 +39,7 @@ anyhow = "1"
 base64 = "0.22"
 clippy-capture = { path = "../../crates/clippy-capture" }
 clippy-core = { path = "../../crates/clippy-core" }
-clippy-media = { path = "../../crates/clippy-media" }
+clippy-media = { path = "../../crates/clippy-media", features = ["speech-playback-native"] }
 clippy-platform = { path = "../../crates/clippy-platform" }
 clippy-storage = { path = "../../crates/clippy-storage" }
 clippy-vision = { path = "../../crates/clippy-vision" }

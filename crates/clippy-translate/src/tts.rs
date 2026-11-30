@@ -31,14 +31,22 @@ pub struct SpokenText {
 /// 取回一段文本的发音。`language` 为 None 或 "auto" 时按英语发音，
 /// 因为 dictvoice 不做语种检测，必须给它一个具体值。
 pub fn fetch_audio(text: &str, language: Option<&str>) -> Result<SpokenText, TranslationError> {
-    fetch_audio_from(AUDIO_ENDPOINT, text, language)
+    Ok(SpokenText {
+        mime_type: AUDIO_MIME_TYPE.to_string(),
+        audio_base64: STANDARD.encode(fetch_mp3(text, language)?),
+    })
 }
 
-fn fetch_audio_from(
+/// 交给原生播放器的 MP3 字节，复用请求与响应上限。
+pub fn fetch_mp3(text: &str, language: Option<&str>) -> Result<Vec<u8>, TranslationError> {
+    fetch_mp3_from(AUDIO_ENDPOINT, text, language)
+}
+
+fn fetch_mp3_from(
     endpoint: &str,
     text: &str,
     language: Option<&str>,
-) -> Result<SpokenText, TranslationError> {
+) -> Result<Vec<u8>, TranslationError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(TranslationError::EmptyInput);
@@ -59,10 +67,7 @@ fn fetch_audio_from(
     if !is_mp3(&audio) {
         return Err(TranslationError::InvalidResponse);
     }
-    Ok(SpokenText {
-        mime_type: AUDIO_MIME_TYPE.to_string(),
-        audio_base64: STANDARD.encode(audio),
-    })
+    Ok(audio)
 }
 
 /// dictvoice 的 `le` 只认主语种码：中文的各种变体都发普通话，
@@ -96,7 +101,7 @@ mod tests {
     #[test]
     fn the_request_carries_the_text_language_and_accent() {
         let server = MockServer::new(vec![MockResponse::audio(FAKE_MP3)]);
-        let spoken = fetch_audio_from(&server.base_url, "  你好，世界  ", Some("zh-Hans")).unwrap();
+        let mp3 = fetch_mp3_from(&server.base_url, "  你好，世界  ", Some("zh-Hans")).unwrap();
 
         let request = server.recv();
         assert_eq!(request.method(), "GET");
@@ -106,11 +111,7 @@ mod tests {
         assert_eq!(query.get("audio").unwrap(), "你好，世界");
         assert_eq!(query.get("le").unwrap(), "zh");
         assert_eq!(query.get("type").unwrap(), "2");
-        assert_eq!(spoken.mime_type, "audio/mpeg");
-        assert_eq!(
-            STANDARD.decode(spoken.audio_base64).unwrap(),
-            FAKE_MP3.as_bytes()
-        );
+        assert_eq!(mp3, FAKE_MP3.as_bytes());
         server.finish();
     }
 
@@ -127,12 +128,12 @@ mod tests {
     #[test]
     fn blank_and_overlong_text_never_reaches_the_endpoint() {
         assert_eq!(
-            fetch_audio_from("https://dict.example.test", "   \n", None),
+            fetch_mp3_from("https://dict.example.test", "   \n", None),
             Err(TranslationError::EmptyInput)
         );
         let long_text = "字".repeat(MAX_SPOKEN_CHARS + 1);
         assert_eq!(
-            fetch_audio_from("https://dict.example.test", &long_text, None),
+            fetch_mp3_from("https://dict.example.test", &long_text, None),
             Err(TranslationError::InputTooLarge)
         );
     }
@@ -141,7 +142,7 @@ mod tests {
     fn an_error_page_is_rejected_instead_of_being_played_as_audio() {
         let server = MockServer::new(vec![MockResponse::html("<html>error</html>")]);
         assert_eq!(
-            fetch_audio_from(&server.base_url, "hello", Some("en")),
+            fetch_mp3_from(&server.base_url, "hello", Some("en")),
             Err(TranslationError::InvalidResponse)
         );
         server.recv();

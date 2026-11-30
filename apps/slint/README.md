@@ -27,8 +27,8 @@ cargo-packager --config apps/slint/Packager.qa.toml --formats deb,appimage
 ```
 
 Linux 构建机用 Python 3 准备模型和运行库，用 `patchelf` 固定 AppImage 与 deb 共用的加载路径。
-Linux 原生回放构建需安装 `libpulse-dev`。deb 声明 `libpulse0` 依赖，AppImage 包含 `libpulse.so.0`
-及对应的运行库。两种格式的有声回放都连接系统 PulseAudio 或 PipeWire-Pulse 服务。
+Linux 构建需安装 `libpulse-dev`。deb 声明 `libpulse0` 依赖，AppImage 包含 `libpulse.so.0`
+及对应的运行库。朗读和有声回放都连接系统 PulseAudio 或 PipeWire-Pulse 服务。
 Packager 配置直接读取已经构建的二进制和资源目录。Windows 的 Rust 编译同样在打包前执行，避免
 shell hook 在扩展长度工作目录下把路径解析为 UNC。
 

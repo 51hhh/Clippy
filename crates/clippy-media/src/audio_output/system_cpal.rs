@@ -1,4 +1,4 @@
-use super::{OutputCallback, AUDIO_SAMPLE_RATE_HZ};
+use super::OutputCallback;
 pub(crate) use cpal::Device as OutputDevice;
 pub(super) use cpal::Stream as OutputStream;
 use cpal::{
@@ -6,11 +6,10 @@ use cpal::{
     BufferSize, DeviceId, HostId, StreamConfig,
 };
 use std::{
+    ffi::CStr,
     sync::Arc,
     time::{Duration, Instant},
 };
-
-const DEVICE_BUFFER_FRAMES: u32 = 480;
 
 pub(crate) fn open_device(target: Option<&str>) -> Result<OutputDevice, String> {
     let host_id = HostId::Wasapi;
@@ -29,14 +28,15 @@ pub(crate) fn open_device(target: Option<&str>) -> Result<OutputDevice, String> 
 pub(super) fn prepare_stream(
     device: &OutputDevice,
     mut callback: OutputCallback,
+    _label: &CStr,
 ) -> Result<OutputStream, String> {
     let shared = Arc::clone(&callback.shared);
     device
         .build_output_stream(
             StreamConfig {
                 channels: 2,
-                sample_rate: AUDIO_SAMPLE_RATE_HZ,
-                buffer_size: BufferSize::Fixed(DEVICE_BUFFER_FRAMES),
+                sample_rate: callback.sample_rate_hz,
+                buffer_size: BufferSize::Fixed(callback.sample_rate_hz / 100),
             },
             move |output: &mut [f32], info| {
                 let at = Instant::now();

@@ -11,14 +11,11 @@ use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_AL
 use pulldown_cmark::{Event as Markdown, Parser, TagEnd};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, VecModel};
 use std::{
-    io::Write,
-    process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
     thread,
-    time::Duration,
 };
 
 const URL_ESCAPE: &AsciiSet = &NON_ALPHANUMERIC
@@ -188,30 +185,11 @@ fn play_spoken(text: &str, language: &str, cancel: &AtomicBool) -> Result<()> {
         !is_sensitive_text(text),
         "Sensitive text cannot be sent for speech"
     );
-    let audio = clippy_translate::tts::fetch_audio(text, Some(language))?;
     if cancel.load(Ordering::Acquire) {
         return Ok(());
     }
-    let mut file = tempfile::NamedTempFile::new()?;
-    file.write_all(&STANDARD.decode(audio.audio_base64)?)?;
-    let mut child = Command::new("ffplay")
-        .args(["-nodisp", "-autoexit", "-loglevel", "error", "-i"])
-        .arg(file.path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("Speech playback requires ffplay")?;
-    while !cancel.load(Ordering::Acquire) {
-        if let Some(status) = child.try_wait()? {
-            ensure!(status.success(), "Speech playback failed");
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    Ok(())
+    let mp3 = clippy_translate::tts::fetch_mp3(text, Some(language))?;
+    clippy_media::speech::play_mp3(mp3, cancel).map_err(anyhow::Error::msg)
 }
 
 impl App {

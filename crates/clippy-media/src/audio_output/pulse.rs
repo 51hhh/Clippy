@@ -1,4 +1,4 @@
-use super::{OutputCallback, AUDIO_SAMPLE_RATE_HZ, QUEUE_FRAMES};
+use super::{OutputCallback, QUEUE_FRAMES};
 use libpulse_sys as pa;
 use std::{
     cell::UnsafeCell,
@@ -12,7 +12,6 @@ use std::{
 
 const CHANNELS: usize = 2;
 const FRAME_BYTES: usize = CHANNELS * size_of::<f32>();
-const PERIOD_BYTES: u32 = 480 * FRAME_BYTES as u32;
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) struct OutputDevice(Option<CString>);
@@ -246,7 +245,10 @@ extern "C" fn stream_state_changed(stream: *mut pa::pa_stream, data: *mut c_void
 pub(super) fn prepare_stream(
     device: &OutputDevice,
     callback: OutputCallback,
+    label: &CStr,
 ) -> Result<OutputStream, String> {
+    let sample_rate_hz = callback.sample_rate_hz;
+    let period_bytes = sample_rate_hz / 100 * FRAME_BYTES as u32;
     let mut output = OutputStream {
         loop_: Mainloop::start()?,
         context: ptr::null_mut(),
@@ -287,14 +289,14 @@ pub(super) fn prepare_stream(
         let _guard = output.loop_.lock();
         let spec = pa::pa_sample_spec {
             format: pa::PA_SAMPLE_FLOAT32NE,
-            rate: AUDIO_SAMPLE_RATE_HZ,
+            rate: sample_rate_hz,
             channels: CHANNELS as u8,
         };
         let attr = pa::pa_buffer_attr {
-            maxlength: 2 * PERIOD_BYTES,
-            tlength: 2 * PERIOD_BYTES,
+            maxlength: 2 * period_bytes,
+            tlength: 2 * period_bytes,
             prebuf: u32::MAX,
-            minreq: PERIOD_BYTES,
+            minreq: period_bytes,
             fragsize: u32::MAX,
         };
         let mut flags = pa::PA_STREAM_START_CORKED
@@ -306,12 +308,7 @@ pub(super) fn prepare_stream(
             target.as_ptr()
         });
         unsafe {
-            output.stream = pa::pa_stream_new(
-                output.context,
-                c"Clippy recording playback".as_ptr(),
-                &spec,
-                ptr::null(),
-            );
+            output.stream = pa::pa_stream_new(output.context, label.as_ptr(), &spec, ptr::null());
             if output.stream.is_null()
                 || pa::pa_stream_connect_playback(
                     output.stream,

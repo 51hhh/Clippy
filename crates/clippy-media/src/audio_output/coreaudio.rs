@@ -1,4 +1,4 @@
-use super::{OutputCallback, AUDIO_SAMPLE_RATE_HZ};
+use super::OutputCallback;
 use coreaudio::audio_unit::{
     audio_format::LinearPcmFlags,
     render_callback::{data::Interleaved, Args},
@@ -7,6 +7,7 @@ use coreaudio::audio_unit::{
 use objc2_core_audio::{AudioConvertHostTimeToNanos, AudioGetCurrentHostTime};
 use objc2_core_audio_types::AudioTimeStampFlags;
 use std::{
+    ffi::CStr,
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
@@ -24,13 +25,14 @@ pub(crate) fn open_device(target: Option<&str>) -> Result<OutputDevice, String> 
 pub(super) fn prepare_stream(
     _device: &OutputDevice,
     mut callback: OutputCallback,
+    _label: &CStr,
 ) -> Result<OutputStream, String> {
     let prepare = || -> Result<_, coreaudio::Error> {
         let mut stream = AudioUnit::new_uninitialized(IOType::DefaultOutput)?;
         // 只配置本次播放的客户端格式，保留设备当前的采样率和缓冲大小。
         stream.set_stream_format(
             StreamFormat {
-                sample_rate: f64::from(AUDIO_SAMPLE_RATE_HZ),
+                sample_rate: f64::from(callback.sample_rate_hz),
                 sample_format: SampleFormat::F32,
                 flags: LinearPcmFlags::IS_FLOAT | LinearPcmFlags::IS_PACKED,
                 channels: 2,
