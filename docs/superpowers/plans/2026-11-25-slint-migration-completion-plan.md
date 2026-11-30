@@ -3111,6 +3111,11 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   [Ubuntu 复验](https://github.com/51hhh/Clippy/actions/runs/46461186619/job/141997554445)
 - 仓库原生 CI 校验器确认同一个 `d556f35` 上 Ubuntu、Windows 和 macOS 三个检查均为 `completed/success`。
   结果记录在 `target/test-artifacts/slint-native-ci-d556f35/report.md`。 [三平台运行](https://github.com/51hhh/Clippy/actions/runs/46461186619)
+- 首次音频格式协商修复 `c1b3559` 和旧 PipeWire 完成序号修复 `f2f1246` 各自在同一提交通过 Ubuntu
+  22.04、Windows 与 macOS 的原生检查。校验器输出见 `target/test-artifacts/slint-native-ci-c1b3559/report.md`
+  和 `target/test-artifacts/slint-native-ci-f2f1246/report.md`。
+  [首次格式协商](https://github.com/51hhh/Clippy/actions/runs/46473027807) ·
+  [旧序号兼容](https://github.com/51hhh/Clippy/actions/runs/46474549881)
 
 ## Acceptance Criteria
 
