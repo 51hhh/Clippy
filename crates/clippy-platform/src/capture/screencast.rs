@@ -118,7 +118,7 @@ impl ScreenCast {
         Ok((stream, wait_for_frame(&self.runtime, first, cancellation)?))
     }
 
-    pub fn wait_for_kwin_picker(&self, cancellation: &RegionCancellation) -> Result<()> {
+    pub fn wait_for_kwin_close_effects(&self, cancellation: &RegionCancellation) -> Result<()> {
         self.runtime
             .block_on(cancellable(cancellation, CALL_TIMEOUT, async {
                 let effects = zbus::proxy::Builder::<zbus::Proxy>::new(&self.connection)
@@ -132,7 +132,7 @@ impl ScreenCast {
                 loop {
                     let active: Vec<String> = effects.get_property("activeEffects").await?;
                     let settled = !active.iter().any(|name| is_kwin_close_effect(name));
-                    // 选屏回应和关闭特效的激活可以落在相邻两次合成更新。
+                    // 窗口关闭和特效的激活可以落在相邻两次合成更新。
                     if settled && idle {
                         return Ok(());
                     }
@@ -140,7 +140,7 @@ impl ScreenCast {
                     tokio::time::sleep(KWIN_EFFECT_INTERVAL).await;
                 }
             }))
-            .context("Waiting for the KDE screen sharing dialog to disappear")
+            .context("Waiting for window close effects in KDE")
     }
 
     pub fn resume_region(

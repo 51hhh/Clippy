@@ -171,7 +171,10 @@ fn run(
     commands: pw::channel::Receiver<Command>,
 ) -> Result<()> {
     init_pipewire();
-    let clock = NativeClock::monotonic()?;
+    // KWin 的帧头记录输出上一次呈现的时刻，静止后换画也可能沿用旧值。
+    let clock = (!crate::session::is_kde())
+        .then(NativeClock::monotonic)
+        .transpose()?;
     let mainloop = MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&mainloop, None)?;
     let core = context
@@ -286,7 +289,7 @@ struct Publisher {
     source_size: (u32, u32),
     mode: Cell<StreamMode>,
     fresh_from: Cell<Option<i64>>,
-    clock: NativeClock,
+    clock: Option<NativeClock>,
 }
 
 impl Publisher {
@@ -363,9 +366,10 @@ impl Publisher {
             }
         }
         if let Some((mut buffer, pts)) = latest {
-            let time = self
-                .clock
-                .timestamp(pts.and_then(|pts| pts.try_into().ok()), Instant::now());
+            let observed = Instant::now();
+            let time = self.clock.map_or(FrameTime::Observed(observed), |clock| {
+                clock.timestamp(pts.and_then(|pts| pts.try_into().ok()), observed)
+            });
             let frame = buffer.region(format, bounds)?;
             drop(buffer);
             let frame = FrozenPixels {

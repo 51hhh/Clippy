@@ -136,14 +136,11 @@ fn prepare_selection(
     );
     let output_count = outputs.len();
     if kde {
-        portal.wait_for_kwin_picker(cancellation)?;
+        portal.wait_for_kwin_close_effects(cancellation)?;
     }
-    let (stream, pixels) = portal.open_stream(
-        granted.pipe_wire_node_id(),
-        size,
-        StreamMode::Freeze(authorized_at),
-        cancellation,
-    )?;
+    let node = granted.pipe_wire_node_id();
+    let (stream, pixels) =
+        portal.open_stream(node, size, StreamMode::Freeze(authorized_at), cancellation)?;
     let outputs = vec![FrozenOutput {
         name,
         geometry,
@@ -159,6 +156,7 @@ fn prepare_selection(
         Some(PortalCapture {
             stream,
             portal,
+            node,
             transform: output.transform,
         }),
     ))
@@ -167,6 +165,7 @@ fn prepare_selection(
 struct PortalCapture {
     stream: ScreenCastStream,
     portal: screencast::ScreenCast,
+    node: u32,
     transform: Transform,
 }
 
@@ -208,11 +207,27 @@ impl PortalHandoff {
         self.claim
             .send(reply)
             .context("The shared screen is no longer available")?;
-        let mut capture = authorized.recv()?;
-        capture
-            .portal
-            .resume_region(&capture.stream, pixels, self.fresh_from, cancellation)?;
-        consume(&mut |demand| capture.stream.read_region(demand))
+        let PortalCapture {
+            portal,
+            mut stream,
+            node,
+            ..
+        } = authorized.recv()?;
+        if crate::session::is_kde() {
+            let closed_at = self.fresh_from.context("Capture overlay is still open")?;
+            portal.wait_for_kwin_close_effects(cancellation)?;
+            // 静止屏幕在关闭特效之后可能不再提交画面。重接原节点向 KWin 请求当前帧。
+            drop(stream);
+            (stream, _) = portal.open_stream(
+                node,
+                source_size,
+                StreamMode::RegionAfter(pixels, closed_at),
+                cancellation,
+            )?;
+        } else {
+            portal.resume_region(&stream, pixels, self.fresh_from, cancellation)?;
+        }
+        consume(&mut |demand| stream.read_region(demand))
     }
 }
 
