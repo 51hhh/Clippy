@@ -1930,6 +1930,12 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - AVI 和双轨测试实际轮询运行中清单的路径统一使用生产读取函数，保留 Stop 前提交及已提升产物的断言。
   原始证据位于 `target/test-artifacts/slint-stage4-windows-manifest/` 的 `manifest-overlap-before.log`、
   `manifest-overlap-verified.log` 和 `manifest-overlap-after.log`。
+- `28c1bf1` 的 Windows CI 已观察到首段和清单提交，随后无丢帧断言收到 1 次队列丢帧。夹具在清单写入期间
+  继续送帧，可能填满三帧队列。首个分段仍用三帧和真实共享句柄触发。分段提交后再发下一帧，并校验这帧进入最终
+  文件统计。保留原有共享重试预算、帧时间、零丢帧断言和文件摘要检查。
+  [Windows 断言](https://github.com/51hhh/Clippy/actions/runs/46381756689/job/141722285524)
+- 调整后的用例在 Windows GNU 构建下经 Wine 连续通过 12 次，交叉严格 Clippy 和完整 Linux 门禁均通过。
+  Windows 实机结果仍以原生 CI 为准。日志位于 `target/test-artifacts/slint-stage4-release-playback/windows-manifest-*.log`。
 
 #### 阶段 4 · 合成录屏音频的送样节奏
 

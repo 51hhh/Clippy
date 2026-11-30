@@ -1,6 +1,7 @@
 use super::*;
 use std::fs::OpenOptions;
 use std::os::windows::fs::OpenOptionsExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
@@ -9,6 +10,7 @@ struct SharingSource {
     inner: FixtureSource,
     start: Option<mpsc::Receiver<()>>,
     progress: mpsc::Sender<u64>,
+    committed: Arc<AtomicBool>,
 }
 
 impl RecordingFrameSource for SharingSource {
@@ -23,6 +25,16 @@ impl RecordingFrameSource for SharingSource {
         let _ = self.progress.send(frame.sequence);
         Ok(frame)
     }
+
+    fn capture_next_available(&mut self) -> Result<Option<CapturedFrame>, Self::Error> {
+        // 第三帧切出首段。等清单写完再送下一帧，避免把磁盘调度抖动混入共享句柄验证。
+        match self.inner.sequence {
+            0..=2 => self.capture_next().map(Some),
+            3 if self.committed.load(Ordering::Acquire) => self.capture_next().map(Some),
+            _ => Ok(None),
+        }
+    }
+
     fn control_timestamp_ns(&mut self) -> Result<u64, Self::Error> {
         Ok(self.inner.control_timestamp_ns().unwrap())
     }
@@ -35,6 +47,7 @@ fn transient_native_manifest_share_conflict_does_not_end_periodic_session() {
     configuration.segment_duration_ns = 200_000_000;
     let (release, start) = mpsc::channel();
     let (progress, events) = mpsc::channel();
+    let first_commit = Arc::new(AtomicBool::new(false));
     let session = DiagnosticRecordingSession::start(
         temporary.path(),
         configuration,
@@ -45,6 +58,7 @@ fn transient_native_manifest_share_conflict_does_not_end_periodic_session() {
             },
             start: Some(start),
             progress,
+            committed: Arc::clone(&first_commit),
         },
     )
     .unwrap();
@@ -59,6 +73,7 @@ fn transient_native_manifest_share_conflict_does_not_end_periodic_session() {
         while events.recv_timeout(Duration::from_secs(5)).unwrap() != 2 {}
         std::thread::sleep(Duration::from_millis(75));
         drop(held);
+        events
     });
     release.send(()).unwrap();
     let deadline = Instant::now() + ASYNC_TEST_TIMEOUT;
@@ -74,7 +89,11 @@ fn transient_native_manifest_share_conflict_does_not_end_periodic_session() {
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    locker.join().unwrap();
+    let events = locker.join().unwrap();
+    if committed {
+        first_commit.store(true, Ordering::Release);
+        assert_eq!(events.recv_timeout(Duration::from_secs(5)).unwrap(), 3);
+    }
     let result = session.stop();
     assert!(
         committed,
@@ -82,6 +101,7 @@ fn transient_native_manifest_share_conflict_does_not_end_periodic_session() {
     );
     let report = result.unwrap();
     assert_eq!(report.dropped_by_backpressure, 0);
+    assert_eq!(report.captured_frames, 4);
     assert_eq!(report.captured_frames, report.encoder_input_frames);
     assert_eq!(report.encoded_frames, report.encoder_input_frames);
     assert!(report.segment_paths.len() >= 2);
