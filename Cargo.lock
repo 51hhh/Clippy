@@ -1456,6 +1456,7 @@ dependencies = [
  "clippy-platform",
  "clippy-storage",
  "clippy-translate",
+ "clippy-update",
  "clippy-vision",
  "html5ever",
  "http",
@@ -1506,6 +1507,20 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "clippy-update"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "minisign-verify",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ureq",
 ]
 
 [[package]]

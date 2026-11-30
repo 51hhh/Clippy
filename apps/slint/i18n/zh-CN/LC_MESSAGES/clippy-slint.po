@@ -1476,3 +1476,21 @@ msgstr "{0} 小时前"
 
 msgid "{0}m ago"
 msgstr "{0} 分钟前"
+
+msgid "Software updates"
+msgstr "软件更新"
+
+msgid "Check for updates"
+msgstr "检查更新"
+
+msgid "Checking for updates…"
+msgstr "正在检查更新…"
+
+msgid "Clippy is up to date"
+msgstr "当前已是最新版本"
+
+msgid "Could not check for updates"
+msgstr "检查更新失败"
+
+msgid "Clippy {0} is available"
+msgstr "Clippy {0} 已发布"

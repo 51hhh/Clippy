@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { artifactName, selectUpdaterPlatforms, UPDATER_PLATFORMS } from "./generate-updater-manifest.mjs";
+import { artifactName, selectUpdaterPlatforms, SLINT_UPDATER_PLATFORMS } from "./generate-updater-manifest.mjs";
 import { resolveReleaseBackend, parseReleaseTag } from "./resolve-release-backend.mjs";
 
 const repository = new URL("../", import.meta.url);
@@ -15,19 +15,19 @@ const assets = "target/packager/slint-release-assets";
 
 const platforms = {
   "linux-x64": {
-    formats: ["deb", "AppImage"], updater: "linux-x86_64", identifier: "com.clippy.app",
+    formats: ["deb", "AppImage"], updaters: ["linux-x86_64", "slint-linux-x86_64-deb"], identifier: "com.clippy.app",
     minimumSystemVersion: "Ubuntu 22.04", platform: "linux", recordingPlayback: "pulseaudio", renderer: "skia-software",
   },
   "windows-x64": {
-    formats: ["exe", "msi"], updater: "windows-x86_64", identifier: "com.clippy.app",
+    formats: ["exe", "msi"], updaters: ["windows-x86_64", "slint-windows-x86_64-msi"], identifier: "com.clippy.app",
     minimumSystemVersion: "Windows 10", platform: "windows", recordingPlayback: "wasapi", renderer: "femtovg",
   },
   "macos-aarch64": {
-    formats: ["dmg", "app.tar.gz"], updater: "darwin-aarch64", identifier: "com.clippy.desktop",
+    formats: ["dmg", "app.tar.gz"], updaters: ["darwin-aarch64"], identifier: "com.clippy.desktop",
     minimumSystemVersion: "11.0", platform: "macos", recordingPlayback: "coreaudio", renderer: "femtovg",
   },
   "macos-x64": {
-    formats: ["dmg", "app.tar.gz"], updater: "darwin-x86_64", identifier: "com.clippy.desktop",
+    formats: ["dmg", "app.tar.gz"], updaters: ["darwin-x86_64"], identifier: "com.clippy.desktop",
     minimumSystemVersion: "11.0", platform: "macos", recordingPlayback: "coreaudio", renderer: "femtovg",
   },
 };
@@ -131,14 +131,13 @@ function prepare(tag, platform, sha, signing) {
   writeFileSync(config, template);
 }
 
-function updaterAssetName(platform, version) {
-  const [spec] = selectUpdaterPlatforms([platforms[platform].updater]);
-  return artifactName(spec, version);
+export function updaterAssetNames(platform, version) {
+  return selectUpdaterPlatforms(platforms[platform].updaters).map((spec) => artifactName(spec, version));
 }
 
 function releaseAssetName(platform, version, extension) {
-  const updater = updaterAssetName(platform, version);
-  return updater.endsWith(`.${extension}`) ? updater : `Clippy_${version}_${platform}.${extension}`;
+  return updaterAssetNames(platform, version).find((name) => name.endsWith(`.${extension}`))
+    ?? `Clippy_${version}_${platform}.${extension}`;
 }
 
 async function assetDigest(path) {
@@ -198,6 +197,15 @@ function decodeSigningEnvelope(contents, name) {
   return decoded;
 }
 
+export function decodeInstallerSignature(contents, name) {
+  const decoded = decodeSigningEnvelope(contents, name);
+  const comment = decoded.toString("utf8").split(/\r?\n/)[2];
+  if (comment?.match(/^trusted comment: timestamp:[0-9]+\tfile:(.+)$/)?.[1] !== name) {
+    throw new Error(`Signature names a different installer than ${name}`);
+  }
+  return decoded;
+}
+
 async function verifyDraft(tag, sha, directory) {
   const { version } = checkVersions(tag);
   await verifyReleaseAssets(directory, version, sha);
@@ -206,12 +214,12 @@ async function verifyDraft(tag, sha, directory) {
   try {
     const publicKey = join(temporary, "legacy.pub");
     writeFileSync(publicKey, decodeSigningEnvelope(legacy.plugins.updater.pubkey, "legacy public key"));
-    for (const spec of UPDATER_PLATFORMS) {
+    for (const spec of SLINT_UPDATER_PLATFORMS) {
       const name = artifactName(spec, version);
       const installer = join(directory, name);
       const signature = join(temporary, "installer.minisig");
       const encoded = readFileSync(`${installer}.sig`, "utf8");
-      writeFileSync(signature, decodeSigningEnvelope(encoded, name));
+      writeFileSync(signature, decodeInstallerSignature(encoded, name));
       execFileSync("minisign", ["-Vm", installer, "-p", publicKey, "-x", signature]);
       console.log(`Verified updater signature for ${name}`);
     }
@@ -225,7 +233,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (action === "check") checkVersions(tag);
   else if (action === "prepare") prepare(tag, ...args);
   else if (action === "collect") await collect(tag, ...args);
-  else if (action === "updater-name") console.log(updaterAssetName(args[0], checkVersions(tag).version));
+  else if (action === "updater-names") console.log(updaterAssetNames(args[0], checkVersions(tag).version).join("\n"));
+  else if (action === "updater-platforms") console.log(SLINT_UPDATER_PLATFORMS.map((spec) => spec.key).join(","));
   else if (action === "verify-draft") await verifyDraft(tag, ...args);
-  else throw new Error("Use check, prepare, collect, updater-name or verify-draft");
+  else throw new Error("Use check, prepare, collect, updater-names, updater-platforms or verify-draft");
 }

@@ -1,8 +1,8 @@
 import { ClipRow, HistoryPane } from "history.slint";
 import { ClipPreview, HistoryPreviewPane } from "history-preview.slint";
-import { FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, SettingsPane, ShortcutField, TranslationSettings } from "settings.slint";
+import { FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, SettingsPane, ShortcutField, TranslationSettings, UpdateView } from "settings.slint";
 import { ClippyTheme, WindowHeader } from "theme.slint";
-export { FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, TranslationSettings, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
+export { FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, TranslationSettings, UpdateView, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
 export { EditorWindow } from "editor.slint";
 export { PinnedWindow } from "pins.slint";
 export { WorkspaceWindow, WorkspaceRow, WorkspaceGroupRow } from "workspace.slint";
@@ -56,6 +56,7 @@ export component ClippyTray inherits SystemTrayIcon {
 export component AppWindow inherits Window {
     in property <string> product-name;
     in property <string> build-label;
+    in property <UpdateView> update-view;
     in property <string> history-status: @tr("Loading history…");
     in property <string> action-status;
     in property <string> shortcut-status;
@@ -120,6 +121,7 @@ export component AppWindow inherits Window {
     callback clear-clipboard-history();
     callback choose-path(FileChoice, string);
     callback refresh-ocr-status();
+    callback check-for-updates();
     callback edit-history-image(string);
     callback preview-item(string);
     callback show-preview(bool);
@@ -255,6 +257,7 @@ export component AppWindow inherits Window {
             auto-paste: root.auto-paste;
             busy: root.busy;
             build-label: root.build-label;
+            update-view: root.update-view;
             autostart: root.autostart;
             autostart-available: root.autostart-available;
             tmux-available: root.tmux-available;
@@ -274,6 +277,7 @@ export component AppWindow inherits Window {
             clear-clipboard-history => { root.clear-clipboard-history(); }
             choose-path(kind, path) => { root.choose-path(kind, path); }
             refresh-ocr-status => { root.refresh-ocr-status(); }
+            check-for-updates => { root.check-for-updates(); }
         }
 
         if root.action-status != "": Text {

@@ -7,6 +7,7 @@ members = [
     "crates/clippy-platform",
     "crates/clippy-storage",
     "crates/clippy-translate",
+    "crates/clippy-update",
     "crates/clippy-vision",
     "apps/legacy-tauri/native",
     "apps/legacy-tauri/native/vendor/arboard",
@@ -19,6 +20,7 @@ default-members = [
     "crates/clippy-platform",
     "crates/clippy-storage",
     "crates/clippy-translate",
+    "crates/clippy-update",
     "crates/clippy-vision",
     "apps/slint",
 ]

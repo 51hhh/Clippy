@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { buildQaBuildInfo, parseArguments } from "./qa-build-info.mjs";
 import { formatGitHubOutput, resolveReleaseBackend } from "./resolve-release-backend.mjs";
-import { installVersions, verifyReleaseAssets } from "./slint-release.mjs";
+import { artifactName, buildUpdaterManifest, SLINT_UPDATER_PLATFORMS, UPDATER_PLATFORMS } from "./generate-updater-manifest.mjs";
+import { decodeInstallerSignature, installVersions, updaterAssetNames, verifyReleaseAssets } from "./slint-release.mjs";
 
 test("native versions keep alpha, beta, RC and stable in the same upgrade order", () => {
   const tags = ["v0.2.0-alpha.1", "v0.2.0-beta.1", "v0.2.0-rc.1", "v0.2.0", "v0.2.1-alpha.1"];
@@ -64,6 +65,46 @@ test("Slint drafts keep SemVer prereleases out of the stable update feed", () =>
     const command = commands.find((line) => line.trimStart().startsWith(`gh release ${operation} `));
     assert.ok(command?.includes('--prerelease="$SLINT_RELEASE_PRERELEASE"'), `draft ${operation}`);
   }
+});
+
+test("the native update feed adds signed deb and MSI without changing legacy targets", () => {
+  const version = "0.2.1";
+  const specs = SLINT_UPDATER_PLATFORMS;
+  const platformKeys = specs.map((spec) => spec.key);
+  const baseUrl = "https://github.com/51hhh/Clippy/releases/download/v0.2.1";
+  const options = {
+    version, baseUrl, pubDate: "2026-11-30T10:00:00Z",
+    signatures: Object.fromEntries(specs.map(({ key }) => [key, `signature of ${key}`])),
+  };
+  const legacy = buildUpdaterManifest(options);
+  const native = buildUpdaterManifest({ ...options, platformKeys });
+  assert.deepEqual(Object.keys(legacy.platforms), UPDATER_PLATFORMS.map(({ key }) => key));
+  assert.deepEqual(Object.keys(native.platforms), platformKeys);
+  for (const spec of UPDATER_PLATFORMS) {
+    assert.deepEqual(native.platforms[spec.key], legacy.platforms[spec.key]);
+  }
+  for (const [legacyKey, suffix] of [["linux-x86_64", "deb"], ["windows-x86_64", "msi"]]) {
+    assert.equal(native.platforms[`${legacyKey}-${suffix}`], undefined);
+    assert.ok(native.platforms[`slint-${legacyKey}-${suffix}`]);
+  }
+  assert.deepEqual(updaterAssetNames("linux-x64", version), [
+    "Clippy_0.2.1_amd64.AppImage", "Clippy_0.2.1_linux-x64.deb",
+  ]);
+  assert.deepEqual(updaterAssetNames("windows-x64", version), [
+    "Clippy_0.2.1_x64-setup.exe", "Clippy_0.2.1_windows-x64.msi",
+  ]);
+  for (const spec of specs) {
+    assert.equal(native.platforms[spec.key].url, `${baseUrl}/${artifactName(spec, version)}`);
+  }
+});
+
+test("signer fixtures bind the versioned file name to the manifest asset", () => {
+  const signature = readFileSync(new URL(
+    "../crates/clippy-update/tests/fixtures/appimage-signature.txt", import.meta.url,
+  ), "utf8");
+  assert.ok(decodeInstallerSignature(signature, "Clippy_0.2.1_amd64.AppImage").length);
+  assert.throws(() => decodeInstallerSignature(signature, "Clippy_0.2.2_amd64.AppImage"), /different installer/);
+  assert.throws(() => decodeInstallerSignature(signature, "Clippy_0.2.1_linux-x64.deb"), /different installer/);
 });
 
 test("Slint QA workflows pass valid playback fields to the metadata builder", () => {

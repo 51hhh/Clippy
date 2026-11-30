@@ -42,6 +42,7 @@ mod recording;
 mod settings;
 mod thumbnails;
 mod tools;
+mod update;
 mod upgrade;
 mod vision;
 
@@ -144,6 +145,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             file_dialog_pending: false,
             archive_export: None,
             ocr_checks: settings::OcrChecks::default(),
+            update: update::State::default(),
             #[cfg(target_os = "linux")]
             gnome_helper_busy: false,
             #[cfg(target_os = "linux")]
@@ -244,6 +246,7 @@ enum Event {
     #[cfg(target_os = "linux")]
     TmuxCaptured(Result<String>),
     Settings(settings::Message),
+    UpdateChecked(Result<Option<clippy_update::Release>, clippy_update::Error>),
     Tools(tools::Message),
     Launcher(launcher::Message),
     Preview(preview::Message),
@@ -314,6 +317,7 @@ struct App {
     file_dialog_pending: bool,
     archive_export: Option<JoinHandle<()>>,
     ocr_checks: settings::OcrChecks,
+    update: update::State,
     #[cfg(target_os = "linux")]
     gnome_helper_busy: bool,
     #[cfg(target_os = "linux")]
@@ -486,6 +490,7 @@ impl App {
                 }
             }
             Event::Settings(message) => self.settings_message(message),
+            Event::UpdateChecked(result) => self.update_checked(result),
             Event::Tools(message) => self.tools_message(message),
             Event::Launcher(message) => self.launcher_message(message),
             Event::Preview(message) => self.preview_message(message),
@@ -665,6 +670,7 @@ impl App {
             if window.get_show_settings() == settings {
                 if settings {
                     settings::show(window, self.identity);
+                    self.update.show(window, self.identity);
                     window
                         .window()
                         .with_winit_window(|window| window.set_minimized(false));
@@ -692,6 +698,8 @@ impl App {
         settings::connect(&window, &self.config);
         if settings {
             settings::show(&window, self.identity);
+            self.update.show(&window, self.identity);
+            window.on_check_for_updates(|| use_app(App::check_for_updates));
         }
         window.on_reload_history(|| use_app(App::reload));
         window.on_close_panel(|| post(Event::Hide));

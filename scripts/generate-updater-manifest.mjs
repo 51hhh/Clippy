@@ -31,6 +31,12 @@ export const UPDATER_PLATFORMS = Object.freeze([
   }),
 ]);
 
+export const SLINT_UPDATER_PLATFORMS = Object.freeze([
+  ...UPDATER_PLATFORMS,
+  Object.freeze({ key: "slint-linux-x86_64-deb", artifactTemplate: "Clippy_{version}_linux-x64.deb" }),
+  Object.freeze({ key: "slint-windows-x86_64-msi", artifactTemplate: "Clippy_{version}_windows-x64.msi" }),
+]);
+
 const SEMVER_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const RFC3339_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
@@ -47,7 +53,7 @@ export function selectUpdaterPlatforms(platformKeys) {
     throw new Error("updater 平台不能重复");
   }
 
-  const specs = new Map(UPDATER_PLATFORMS.map((spec) => [spec.key, spec]));
+  const specs = new Map(SLINT_UPDATER_PLATFORMS.map((spec) => [spec.key, spec]));
   return requested.map((key) => {
     const spec = specs.get(key);
     if (!spec) throw new Error(`不支持的 updater 平台: ${key}`);

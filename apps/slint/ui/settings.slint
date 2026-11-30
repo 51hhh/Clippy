@@ -207,6 +207,15 @@ component ThemeCard inherits SurfaceButton {
     }
 }
 
+export struct UpdateView {
+    enabled: bool,
+    checking: bool,
+    current: bool,
+    failed: bool,
+    available: string,
+    notes: string,
+}
+
 export component SettingsPane inherits Rectangle {
     in property <GeneralSettings> general;
     in property <TranslationSettings> translation;
@@ -226,6 +235,7 @@ export component SettingsPane inherits Rectangle {
     in property <PortalShortcutView> portal-shortcuts;
     in property <OcrStatus> ocr-status;
     in property <string> build-label;
+    in property <UpdateView> update-view;
     in property <string> data-status;
     in-out property <ShortcutField> recording-shortcut;
     in-out property <string> panel-shortcut;
@@ -248,6 +258,7 @@ export component SettingsPane inherits Rectangle {
     callback clear-clipboard-history();
     callback choose-path(FileChoice, string);
     callback refresh-ocr-status();
+    callback check-for-updates();
     private property <int> page;
     private property <bool> confirm-history-clear;
     private property <bool> desktop-managed-shortcuts: root.wayland-session && !root.gnome-session;
@@ -647,6 +658,25 @@ export component SettingsPane inherits Rectangle {
                                 font-weight: 600; vertical-alignment: center; overflow: elide;
                             }
                         }
+                    }
+                    if root.update-view.enabled: VerticalLayout {
+                        spacing: 6px;
+                        SettingDivider { }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            FieldLabel { text: @tr("Software updates"); }
+                            Rectangle { horizontal-stretch: 1; }
+                            Button {
+                                text: @tr("Check for updates");
+                                enabled: !root.update-view.checking;
+                                clicked => { root.check-for-updates(); }
+                            }
+                        }
+                        if root.update-view.checking: SettingHint { text: @tr("Checking for updates…"); }
+                        if root.update-view.current: SettingHint { text: @tr("Clippy is up to date"); }
+                        if root.update-view.failed: SettingHint { text: @tr("Could not check for updates"); }
+                        if root.update-view.available != "": SettingHint { text: root.update-view.available; }
+                        if root.update-view.notes != "": SettingHint { text: root.update-view.notes; }
                     }
                     SettingDivider { }
                     FieldLabel { text: @tr("Platform Capabilities"); }
