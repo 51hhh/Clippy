@@ -320,11 +320,7 @@ impl Job {
                                 send(Message::Toggled(id, Ok(paused)));
                             }
                             Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => break,
-                            Err(RecvTimeoutError::Timeout) if session.terminated() => {
-                                anyhow::bail!(
-                                    "Capture source stopped. Committed segments can be recovered."
-                                );
-                            }
+                            Err(RecvTimeoutError::Timeout) if session.terminated() => break,
                             Err(RecvTimeoutError::Timeout) => {}
                         }
                     }

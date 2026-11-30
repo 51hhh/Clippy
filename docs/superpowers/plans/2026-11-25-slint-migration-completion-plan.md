@@ -2218,6 +2218,14 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   独立探针复现相同错误。使用独立 `/tmp` 目录后，源码相同的完整门禁 11 项通过、0 失败、0 跳过。
   记录为 `ci-local-manifest-pcm.log` 与 `ci-local-manifest-pcm-posix.log`。
 
+#### 阶段 4 · 录屏异常反馈
+
+- 隔离 X11 正式候选选择系统声时，PipeWire 提供有效的 48 kHz PCM，首个录制分段提交前中断。
+  原录屏库把提前退出统一显示为采集源停止。录屏任务现在经过已有的 stop/join，显示工作线程实际错误。
+- 修复后的 QA 界面从同一虚拟输出复现，显示缺少有效 SPA header metadata，会话仍为中断。
+  Linux 完整本地门禁 11 项通过、0 失败、0 跳过。具体错误、截图和完整门禁日志见
+  `target/test-artifacts/slint-audio-port-clock-28b031c/error-routing/`。原生 Windows/macOS 仍待同一提交验收。
+
 #### Linux 音频时间戳提案 · 待实测和审批
 
 - PipeWire 1.6.2 的虚拟系统输出持续播放 620 Hz 时，产品采集路径连上明确目标，首包缺少 SPA 帧头并中止。

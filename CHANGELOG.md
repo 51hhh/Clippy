@@ -117,6 +117,8 @@
 
 ### Slint 区域录屏
 
+- 录屏采集或编码提前退出时，录屏库显示具体失败原因，已提交分段仍可恢复。已在隔离 X11 验证
+  PipeWire 音频失败提示，其他平台继续验收。（需求 `SLINT-MIGRATION-CLOSURE-01`）
 - 正式安装包在录屏库内原生播放 VP9 WebM 和旧版生成的 MJPEG AVI，支持暂停、定位和已提交分段，无需 `ffplay`。
   已用 Linux 本地 deb 和 AppImage 验证回放以及关窗回收。Windows、macOS 安装与实体设备长时音画同步继续验收。
   （需求 `SLINT-MIGRATION-CLOSURE-01`）
