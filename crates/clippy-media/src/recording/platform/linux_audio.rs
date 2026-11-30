@@ -664,10 +664,14 @@ impl PipeWireAudioUserData {
         if id != spa::param::ParamType::Format.as_raw() {
             return;
         }
-        let result = param
-            .ok_or_else(|| "PipeWire 音频格式被清除".to_string())
-            .and_then(validate_audio_format)
-            .and_then(|()| request_header_metadata(stream));
+        let Some(param) = param else {
+            // 旧版 PipeWire 首次协商期间可能先复位端口格式。
+            if self.format_ready {
+                self.fail("PipeWire 音频格式被清除".to_string());
+            }
+            return;
+        };
+        let result = validate_audio_format(param).and_then(|()| request_header_metadata(stream));
         match result {
             Ok(()) => {
                 self.format_ready = true;
