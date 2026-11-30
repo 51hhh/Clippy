@@ -654,7 +654,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libclang-dev libfontconfig1-dev libfreetype6-dev \
             libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libxcb1-dev libgbm-dev libegl1-mesa-dev libdrm-dev \
-            libpipewire-0.3-dev libpulse-dev patchelf squashfs-tools
+            libpipewire-0.3-dev libpulse-dev patchelf squashfs-tools libxcursor1 libxi6
 
       - name: Prepare verified Skia Software archive
         if: runner.os == 'Linux'

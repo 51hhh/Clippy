@@ -479,7 +479,7 @@ jobs:
           sudo apt-get install -y \
             build-essential file libfontconfig1-dev libfreetype6-dev \
             pkg-config patchelf squashfs-tools libclang-dev libpipewire-0.3-dev libpulse-dev libxkbcommon-x11-0 \
-            libwayland-dev libgbm-dev libegl1-mesa-dev libdrm-dev
+            libwayland-dev libgbm-dev libegl1-mesa-dev libdrm-dev libxcursor1 libxi6
 
       - name: Install X11 regression dependencies
         run: |
@@ -553,7 +553,7 @@ jobs:
           [ -n "$APPIMAGE" ] || { echo '::error::Slint QA AppImage is missing'; exit 1; }
           [ "$(dpkg-deb -f "$DEB" Package)" = "clippy-slint-qa" ]
           [ "$(dpkg-deb -f "$DEB" Version)" = "0.2.0" ]
-          [ "$(dpkg-deb -f "$DEB" Depends)" = "libc6, libfontconfig1, libfreetype6, libgcc-s1, libstdc++6, libpipewire-0.3-0 | libpipewire-0.3-0t64, libgbm1, libegl1, libxkbcommon-x11-0, libpulse0" ]
+          [ "$(dpkg-deb -f "$DEB" Depends)" = "libc6, libfontconfig1, libfreetype6, libgcc-s1, libstdc++6, libpipewire-0.3-0 | libpipewire-0.3-0t64, libgbm1, libegl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, libpulse0" ]
           [ "$(dpkg-deb -f "$DEB" Maintainer)" = "zhongweixi2000" ]
           dpkg-deb -c "$DEB" | grep 'usr/bin/clippy-slint-qa$' >/dev/null
           dpkg-deb -c "$DEB" | grep 'LicenseRef-Slint-Royalty-free-2.0.md$' >/dev/null
@@ -576,7 +576,10 @@ jobs:
           [ -n "$VALID_OFFSET" ] || { echo '::error::Slint QA AppImage has no readable payload'; exit 1; }
           unsquashfs -o "$VALID_OFFSET" -lls "$APPIMAGE" | grep 'usr/bin/clippy-slint-qa$' >/dev/null
           unsquashfs -o "$VALID_OFFSET" -lls "$APPIMAGE" | grep 'LicenseRef-Slint-Royalty-free-2.0.md$' >/dev/null
-          unsquashfs -o "$VALID_OFFSET" -lls "$APPIMAGE" | grep 'libxkbcommon-x11\.so\.0$' >/dev/null
+          IMAGE_LIBRARIES=$(unsquashfs -o "$VALID_OFFSET" -ls "$APPIMAGE" | sed 's|.*/||')
+          for library in libxkbcommon-x11.so.0 libXcursor.so.1 libXi.so.6 libXrender.so.1; do
+            grep -Fx "$library" <<<"$IMAGE_LIBRARIES" >/dev/null
+          done
           payload=$(mktemp -d)
           trap 'rm -rf -- "$payload"' EXIT
           dpkg-deb -x "$DEB" "$payload/deb"
