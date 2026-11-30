@@ -1837,6 +1837,24 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   439.8、619.5、620.2 Hz，三次都正常播放至结束并断开音频流。使用本地虚拟设备，长时同步和物理设备继续验收。
   日志见 `target/test-artifacts/slint-stage4-playback/gst-pulse-output.log`。
 
+#### 阶段 4 · VP9/WebM 色彩标记
+
+- 原生 KDE 回归的 340×280 导出片采用 BT.709 有限范围的 I420。针对独立原生截图的稳定区域，FFmpeg
+  默认 RGB 解码平均绝对误差为 4.726，GStreamer 为 5.961。VP9 关键帧与 WebM 视频轨都缺少矩阵标记。
+- 单轨和双轨封装复用现有 libwebm API，声明矩阵、有限范围、8 bit 及 4:2:0。新录制用 libvpx 色彩控制
+  同步标记 VP9 帧头。用同一源像素从正式 writer 产出测试片，FFmpeg 默认误差降至 1.139，GStreamer
+  降至 2.284。Rust 用例分别检查关键帧头、轨道字段、静音与有声恢复。
+  [WebM Colour 字段](https://www.webmproject.org/docs/container/#colour) ·
+  [libvpx 色彩控制](https://github.com/webmproject/libvpx/blob/v1.16.0/vpx/vp8cx.h#L465-L477)
+- 对以前的真实 KDE 分段重新封装，31 个 VP9 包逐包一致。GStreamer 读取恢复后的轨道标记，平均误差
+  降至 2.284。FFmpeg 读取旧的未标记帧头，误差仍为 4.726。双轨合成夹具原件、恢复件解出 2,400 和
+  4,800 帧有效 PCM，所有 VP9 包逐包核对。实际音源和长时同步仍按发布清单验收。
+
+- 隔离 KDE 的正式 Release 从系统选屏到导出跑过默认和双倍动画。导出件与原件逐字节一致，共解码
+  31 帧与 29 帧，暂停画面未混入，继续录制后的新画面可见。未强制指定矩阵时 FFmpeg 两组首帧平均误差
+  均为 1.139，GStreamer 均为 2.284。Ubuntu 完整门禁 11 通过、0 失败、0 跳过。原始输出、像素
+  差异及日志见 `target/test-artifacts/slint-webm-color-966617e/`。
+
 ### 阶段 4 · Linux 显式音源路由
 
 - 隔离 PipeWire 的默认节点在线时，修改前对不存在的显式目标返回了连接成功。显式源现在禁止自动回退、

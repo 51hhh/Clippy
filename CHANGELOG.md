@@ -129,6 +129,9 @@
 
 ### Slint 区域录屏
 
+- 新录屏在 VP9 帧头和 WebM 视频轨标明实际使用的 BT.709 有限范围，修正部分播放器默认解码时的色偏。
+  新的静音和带声音录屏、分段及恢复件都沿用同一标记。隔离 Linux 上用 FFmpeg 和 GStreamer 验证，
+  Windows、macOS 原生播放器继续验收。（需求 `SLINT-MIGRATION-CLOSURE-01`）
 - 修复 KDE Wayland 区域录屏开始时的黑色淡出和继续录制后的画面停滞。选区窗口退场后沿用原系统授权，
   在默认、双倍和关闭动画的隔离 KWin 中验证了首帧像素、续录、导出和授权释放。实体 KDE 及长时音画同步
   仍待验收。（需求 `SLINT-MIGRATION-CLOSURE-01`）

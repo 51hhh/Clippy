@@ -5,7 +5,7 @@
 #![warn(missing_docs)]
 
 use std::{
-    ffi::{CStr, c_int, c_uint},
+    ffi::{c_int, c_uint, CStr},
     mem::MaybeUninit,
     num::NonZeroUsize,
 };
@@ -638,6 +638,9 @@ pub struct Vp9Config {
 
     /// コンテンツタイプ最適化
     pub tune_content: Option<ContentType>,
+
+    /// 在 VP9 帧头标注 BT.709 和有限范围。
+    pub bt709_limited_range: bool,
 }
 
 /// VP8 固有の設定
@@ -1136,6 +1139,23 @@ impl Encoder {
     }
 
     fn configure_vp9(&mut self, vp9_config: &Vp9Config) -> Result<(), Error> {
+        if vp9_config.bt709_limited_range {
+            for (control, value) in [
+                (
+                    sys::vp8e_enc_control_id_VP9E_SET_COLOR_SPACE,
+                    sys::vpx_color_space_VPX_CS_BT_709 as c_int,
+                ),
+                (
+                    sys::vp8e_enc_control_id_VP9E_SET_COLOR_RANGE,
+                    sys::vpx_color_range_VPX_CR_STUDIO_RANGE as c_int,
+                ),
+            ] {
+                let code =
+                    unsafe { sys::vpx_codec_control_(&mut self.ctx, control as c_int, value) };
+                Error::check(code, "vpx_codec_control_", Some(&self.ctx))?;
+            }
+        }
+
         // 適応的量子化モード
         if let Some(aq_mode) = vp9_config.aq_mode {
             let code = unsafe {

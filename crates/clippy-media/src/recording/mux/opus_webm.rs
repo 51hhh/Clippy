@@ -4,12 +4,12 @@
 //! A/V epoch 对齐 PCM，再把两轨 packet 按全局 timestamp 顺序交给 mux。
 
 use super::super::audio::{frames_to_ns, QueuedAudioChunk, AUDIO_SAMPLE_RATE_HZ};
+use super::vp9_webm::add_recording_video_track;
 use opusic_c::{Application, Bitrate, Channels, Encoder, SampleRate};
 use std::io::{Seek, Write};
 use thiserror::Error;
 use webm::mux::{
-    AudioCodecId, AudioTrack, Segment, SegmentBuilder, SegmentMode, VideoCodecId, VideoTrack,
-    Writer,
+    AudioCodecId, AudioTrack, Segment, SegmentBuilder, SegmentMode, VideoTrack, Writer,
 };
 
 const OPUS_FRAME_FRAMES: usize = 960;
@@ -442,9 +442,8 @@ impl<W: Write + Seek> AvWebmPacketMux<W> {
             .map_err(mux_error)?
             .set_timecode_scale(WEBM_TIMECODE_SCALE_NS)
             .map_err(mux_error)?;
-        let (builder, video_track) = builder
-            .add_video_track(width, height, VideoCodecId::VP9, Some(1))
-            .map_err(mux_error)?;
+        let (builder, video_track) =
+            add_recording_video_track(builder, width, height).map_err(mux_error)?;
         let (builder, audio_track) = builder
             .add_audio_track(
                 AUDIO_SAMPLE_RATE_HZ,

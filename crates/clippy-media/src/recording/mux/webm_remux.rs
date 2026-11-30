@@ -1442,6 +1442,41 @@ mod tests {
     use std::io::Cursor;
     use std::process::Command;
 
+    fn assert_bt709_limited_video(source: &WebmRemuxSource) {
+        const COLOUR: u32 = 0x55B0;
+        const MATRIX_COEFFICIENTS: u32 = 0x55B1;
+        const BITS_PER_CHANNEL: u32 = 0x55B2;
+        const CHROMA_SUBSAMPLING_HORZ: u32 = 0x55B3;
+        const CHROMA_SUBSAMPLING_VERT: u32 = 0x55B4;
+        const RANGE: u32 = 0x55B9;
+
+        let mut reader = StrictWebmReader::open_verified(source).unwrap();
+        let mut end = reader.file_len;
+        for id in [SEGMENT, TRACKS, TRACK_ENTRY, VIDEO, COLOUR] {
+            loop {
+                assert!(reader.position().unwrap() < end, "missing element {id:x}");
+                let child = reader.read_header(end, id == SEGMENT).unwrap();
+                if child.id == id {
+                    end = child.data_end;
+                    break;
+                }
+                reader.seek_to(child.data_end).unwrap();
+            }
+        }
+        let mut fields = std::collections::BTreeMap::new();
+        while reader.position().unwrap() < end {
+            let child = reader.read_header(end, false).unwrap();
+            assert!(fields
+                .insert(child.id, reader.read_uint(child).unwrap())
+                .is_none());
+        }
+        assert_eq!(fields[&MATRIX_COEFFICIENTS], 1);
+        assert_eq!(fields[&RANGE], 1);
+        assert_eq!(fields[&BITS_PER_CHANNEL], 8);
+        assert_eq!(fields[&CHROMA_SUBSAMPLING_HORZ], 1);
+        assert_eq!(fields[&CHROMA_SUBSAMPLING_VERT], 1);
+    }
+
     fn solid_rgba(width: u32, height: u32, color: [u8; 3]) -> Vec<u8> {
         (0..width * height)
             .flat_map(|_| [color[0], color[1], color[2], 255])
@@ -1641,16 +1676,19 @@ mod tests {
         let first_path = directory.path().join("first.webm");
         let second_path = directory.path().join("second.webm");
         let first = write_segment(&first_path, [16, 32, 64]);
+        assert_bt709_limited_video(&first);
         let spec = WebmRemuxSpec {
             width: 64,
             height: 48,
             fps_numerator: 10,
             fps_denominator: 1,
         };
-        assert_eq!(
-            first_vp9_keyframe(&first, spec, None).unwrap(),
-            packets(&first)[0]
-        );
+        let keyframe = first_vp9_keyframe(&first, spec, None).unwrap();
+        assert_eq!(keyframe, packets(&first)[0]);
+        // VP9 profile 0 关键帧同步码后，三个色彩空间位和一个范围位为 0100。
+        assert_eq!(keyframe[0] & 0xfc, 0x80);
+        assert_eq!(&keyframe[1..4], &[0x49, 0x83, 0x42]);
+        assert_eq!(keyframe[4] >> 4, 0b0100);
         let single =
             remux_vp9_segments(std::slice::from_ref(&first), Cursor::new(Vec::new()), spec)
                 .unwrap();
@@ -1680,6 +1718,7 @@ mod tests {
             frame_count: 4,
         };
         assert_eq!(packets(&recovered), expected_packets);
+        assert_bt709_limited_video(&recovered);
         if Command::new("ffprobe").arg("-version").output().is_ok() {
             let probe = Command::new("ffprobe")
                 .args([
@@ -1724,6 +1763,7 @@ mod tests {
             [160, 120, 80],
             50_000_000,
         );
+        assert_bt709_limited_video(&first.source);
         assert_eq!(first.audio.pcm_frame_count, 2_400);
         assert_eq!(second.audio.pcm_frame_count, 2_400);
         assert_eq!(expected_opus_padding_ns(first.audio).unwrap(), 3_500_000);
@@ -1762,6 +1802,7 @@ mod tests {
         };
         let (actual_video, actual_audio) = av_payloads(&recovered, spec);
         assert_eq!(actual_video, expected_video);
+        assert_bt709_limited_video(&recovered.source);
         assert_eq!(actual_audio.len() as u64, output.audio_packet_count);
 
         let mut decoder = Decoder::new(Channels::Stereo, SampleRate::Hz48000).unwrap();

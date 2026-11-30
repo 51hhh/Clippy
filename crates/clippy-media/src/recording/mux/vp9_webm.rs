@@ -11,7 +11,10 @@ use shiguredo_libvpx::{
 use std::io::{Seek, Write};
 use std::num::NonZeroUsize;
 use thiserror::Error;
-use webm::mux::{Segment, SegmentBuilder, SegmentMode, VideoCodecId, VideoTrack, Writer};
+use webm::mux::{
+    ColorRange, ColorSubsampling, MatrixCoefficients, Segment, SegmentBuilder, SegmentMode,
+    VideoCodecId, VideoTrack, Writer,
+};
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 const WEBM_TIMECODE_SCALE_NS: u64 = 1_000_000;
@@ -123,6 +126,7 @@ impl Vp9PacketEncoder {
         let vp9 = Vp9Config {
             row_mt: true,
             tune_content: Some(ContentType::Screen),
+            bt709_limited_range: true,
             ..Vp9Config::default()
         };
         let mut encoder_config = EncoderConfig::new(
@@ -454,6 +458,27 @@ fn frame_timestamp_ns(
         .ok_or(Vp9WebmError::FrameLimit)
 }
 
+pub(super) fn add_recording_video_track<W: Write>(
+    builder: SegmentBuilder<W>,
+    width: u32,
+    height: u32,
+) -> Result<(SegmentBuilder<W>, VideoTrack), webm::mux::Error> {
+    let (builder, track) = builder.add_video_track(width, height, VideoCodecId::VP9, Some(1))?;
+    // 这里声明录制端实际使用的 I420 颜色格式，让播放器能还原相同的 RGB。
+    let builder = builder
+        .set_color(
+            track,
+            8,
+            ColorSubsampling {
+                chroma_horizontal: 1,
+                chroma_vertical: 1,
+            },
+            ColorRange::Broadcast,
+        )?
+        .set_matrix_coefficients(track, MatrixCoefficients::Bt709)?;
+    Ok((builder, track))
+}
+
 pub struct WebmPacketMux<W: Write + Seek> {
     segment: Option<Segment<W>>,
     track: VideoTrack,
@@ -465,8 +490,7 @@ impl<W: Write + Seek> WebmPacketMux<W> {
         let builder = SegmentBuilder::new(Writer::new(writer))?
             .set_writing_app("Clippy")?
             .set_mode(SegmentMode::File)?;
-        let (builder, track) =
-            builder.add_video_track(width, height, VideoCodecId::VP9, Some(1))?;
+        let (builder, track) = add_recording_video_track(builder, width, height)?;
         Ok(Self {
             segment: Some(builder.build()),
             track,
