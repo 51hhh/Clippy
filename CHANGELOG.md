@@ -4,6 +4,10 @@
 
 ### Slint 界面对齐
 
+- 修复 GNOME Wayland 在混合缩放和旋转屏上截图覆盖层与冻结画面错配，以及整数像素边缘多裁一行的问题。
+  隔离 GNOME 已验证 1× 横屏和 2× 旋转屏上的跨屏复制、保存与单屏复制。实体多屏和其他桌面继续验收。
+  （需求 `SLINT-MIGRATION-CLOSURE-01`）
+
 - 修复纯 Wayland 下首次复制截图已被系统读取，界面却等待一秒并提示失败的问题。GNOME 隔离验证见迁移计划。
   （需求 ID SLINT-MIGRATION-CLOSURE-01）
 

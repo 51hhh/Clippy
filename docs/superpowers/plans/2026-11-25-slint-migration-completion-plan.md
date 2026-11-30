@@ -3258,6 +3258,12 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   指针坐标正确，Wayland 追踪显示覆盖层在申请指定输出的全屏后，曾进入另一输出。只改初始逻辑尺寸仍可复现。
   测试夹具、参考图、实际 PNG 和协议日志在 `target/test-artifacts/slint-gnome-mixed-2022cd2/`。
 
+- 修复版在 Winit 原生窗口创建前指定目标屏的全屏属性，Wayland 尺寸交由合成器确定。像素裁剪识别整数源像素的
+  归一化值，保留真实小数边缘的向外取整。相同 GNOME 布局的三个独立会话各跑四项，800×640 跨屏正向复制、
+  保存、反向复制以及 380×400 竖屏复制均与独立参考逐像素一致。日历、快速设置、概览和托盘的截图也复验通过。
+  原始差异、修复版源码摘要与输出在 `target/test-artifacts/slint-gnome-mixed-2022cd2/placement-exact/`。
+  Ubuntu 22.04 完整本地门禁 11 项通过，0 失败，0 跳过。实体显示器、热插拔和其他 Wayland 桌面仍按发布清单验收。
+
 ## Acceptance Criteria
 
 - [ ] Linux 的 GNOME Wayland、X11、KDE/其他受支持 Wayland，以及 Windows 10/11、macOS Intel/Apple Silicon，

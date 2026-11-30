@@ -73,6 +73,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     if clippy_platform::session::is_wayland() {
         slint::BackendSelector::new()
             .with_winit_custom_application_handler(capture::CaptureWindowEvents)
+            .with_winit_window_attributes_hook(capture::wayland_window_attributes)
             .select()
             .context("Cannot initialize the Wayland event loop")?;
     }
@@ -289,12 +290,12 @@ enum Event {
     CaptureReady {
         started: Instant,
         result: Result<FrozenCapture>,
+        monitors: Vec<slint::winit_030::winit::monitor::MonitorHandle>,
     },
     CaptureWindows {
         started: Instant,
         result: Result<Vec<Vec<clippy_platform::capture::window_pick::WindowTarget>>>,
     },
-    CapturePlacementFailed(slint::Weak<crate::CaptureWindow>, anyhow::Error),
     CaptureOverlayCleared(Instant),
     CaptureOverlayClearTimedOut(Instant),
     CaptureWindowDestroyed(slint::winit_030::winit::window::WindowId, Instant),
@@ -550,7 +551,11 @@ impl App {
                 self.reload();
             }
             Event::CaptureStart => self.start_capture(),
-            Event::CaptureReady { started, result } => {
+            Event::CaptureReady {
+                started,
+                result,
+                monitors,
+            } => {
                 let diagnostic = self.identity.channel == DistributionChannel::Qa;
                 if diagnostic {
                     eprintln!(
@@ -559,8 +564,9 @@ impl App {
                     );
                 }
                 let theme = settings::theme_index(&self.config.theme);
-                match result.and_then(|frozen| capture::present(frozen, started, diagnostic, theme))
-                {
+                match result.and_then(|frozen| {
+                    capture::present(frozen, started, diagnostic, theme, &monitors)
+                }) {
                     Ok(selection) => self.capture_selection = Some(selection),
                     Err(error) if error.is::<ScreenSharingCancelled>() => {
                         self.complete("Screenshot cancelled");
@@ -575,12 +581,6 @@ impl App {
                         result,
                         self.identity.channel == DistributionChannel::Qa,
                     );
-                }
-            }
-            Event::CapturePlacementFailed(window, error) => {
-                if window.upgrade().is_some() {
-                    self.capture_selection.take();
-                    self.capture_error(error);
                 }
             }
             Event::CaptureOverlayCleared(started) => {

@@ -22,10 +22,12 @@ use image::{
     ExtendedColorType, ImageBuffer, ImageEncoder, RgbaImage,
 };
 use slint::winit_030::{
+    invoke_from_active_event_loop,
     winit::{
         event::WindowEvent,
         event_loop::ActiveEventLoop,
-        window::{Fullscreen, WindowId, WindowLevel},
+        monitor::MonitorHandle,
+        window::{Fullscreen, WindowAttributes, WindowId, WindowLevel},
     },
     EventResult, WinitWindowAccessor,
 };
@@ -37,7 +39,7 @@ use slint::{LogicalPosition, LogicalSize};
 #[cfg(not(target_os = "macos"))]
 use slint::{PhysicalPosition, PhysicalSize};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fmt::Write as _,
     fs, io,
     path::PathBuf,
@@ -333,7 +335,21 @@ pub(super) fn start(
                             })
                             .collect::<Vec<_>>()
                     });
-                post(Event::CaptureReady { started, result });
+                if clippy_platform::session::is_wayland() {
+                    let _ = invoke_from_active_event_loop(move |event_loop| {
+                        super::handle(Event::CaptureReady {
+                            started,
+                            result,
+                            monitors: event_loop.available_monitors().collect(),
+                        });
+                    });
+                } else {
+                    post(Event::CaptureReady {
+                        started,
+                        result,
+                        monitors: Vec::new(),
+                    });
+                }
                 if let Some(outputs) = outputs {
                     post(Event::CaptureWindows {
                         started,
@@ -345,11 +361,44 @@ pub(super) fn start(
     Ok(())
 }
 
+thread_local! {
+    static CAPTURE_FULLSCREEN: Cell<Option<Fullscreen>> = const { Cell::new(None) };
+}
+
+pub(super) fn wayland_window_attributes(attributes: WindowAttributes) -> WindowAttributes {
+    match CAPTURE_FULLSCREEN.take() {
+        Some(fullscreen) => attributes.with_fullscreen(Some(fullscreen)),
+        None => attributes,
+    }
+}
+
+fn new_wayland_window(
+    name: &str,
+    single_output: bool,
+    monitors: &[MonitorHandle],
+) -> Result<CaptureWindow> {
+    let target = monitors
+        .iter()
+        .find(|monitor| monitor.name().as_deref() == Some(name));
+    if target.is_none() && (!single_output || monitors.len() > 1) {
+        anyhow::bail!("Cannot match Wayland output {name}");
+    }
+    // 首次提交窗口前指定输出，避免合成器根据临时尺寸将窗口分配给相邻屏幕。
+    CAPTURE_FULLSCREEN.set(Some(Fullscreen::Borderless(target.cloned())));
+    let window = CaptureWindow::new();
+    if let Ok(window) = &window {
+        let _ = window.window();
+    }
+    CAPTURE_FULLSCREEN.take();
+    Ok(window?)
+}
+
 pub(super) fn present(
     capture: FrozenCapture,
     started: Instant,
     diagnostics: bool,
     theme: i32,
+    monitors: &[MonitorHandle],
 ) -> Result<Selection> {
     let single_output = capture.output_count == 1;
     let portal_stream = capture.source.uses_portal();
@@ -359,7 +408,11 @@ pub(super) fn present(
         .enumerate()
         .map(|(index, output)| {
             let wayland = clippy_platform::session::is_wayland();
-            let window = CaptureWindow::new()?;
+            let window = if wayland {
+                new_wayland_window(&output.name, single_output, monitors)?
+            } else {
+                CaptureWindow::new()?
+            };
             window.global::<ClippyTheme>().set_index(theme);
             window.set_portal_stream(portal_stream);
             let frame = OverlayFrame::from(output);
@@ -384,13 +437,10 @@ pub(super) fn present(
             #[cfg(not(target_os = "macos"))]
             {
                 let window = view.window.window();
-                window.set_position(PhysicalPosition::new(geometry.x, geometry.y));
-                let (width, height) = if wayland {
-                    source_size
-                } else {
-                    (geometry.width, geometry.height)
-                };
-                window.set_size(PhysicalSize::new(width, height));
+                if !wayland {
+                    window.set_position(PhysicalPosition::new(geometry.x, geometry.y));
+                    window.set_size(PhysicalSize::new(geometry.width, geometry.height));
+                }
             }
             view.window.on_cancel(|| post(Event::CaptureCancel));
             view.window.on_window_at({
@@ -432,36 +482,11 @@ pub(super) fn present(
             });
             let ready_name = view.frame.name.clone();
             let placement_window = view.window.as_weak();
-            let mut needs_placement = wayland;
             let mut first_redraw = true;
             let mut blank_frame_submitted = false;
             view.window
                 .window()
                 .on_winit_window_event(move |window, event| {
-                    if needs_placement {
-                        // Wayland 的原生窗口由事件循环建立，show 返回时可能还没有。
-                        if let Some(result) = window.with_winit_window(|native| {
-                            let matching = native.available_monitors().find(|monitor| {
-                                monitor.name().as_deref() == Some(ready_name.as_str())
-                            });
-                            if matching.is_none()
-                                && (!single_output || native.available_monitors().count() > 1)
-                            {
-                                anyhow::bail!("Cannot match Wayland output {ready_name}");
-                            }
-                            native.set_fullscreen(Some(Fullscreen::Borderless(matching)));
-                            anyhow::Ok(())
-                        }) {
-                            needs_placement = false;
-                            if let Err(error) = result {
-                                post(Event::CapturePlacementFailed(
-                                    placement_window.clone(),
-                                    error,
-                                ));
-                                return EventResult::PreventDefault;
-                            }
-                        }
-                    }
                     if matches!(
                         event,
                         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }

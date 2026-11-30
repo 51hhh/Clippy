@@ -506,11 +506,22 @@ pub fn pixel_rect(width: u32, height: u32, bounds: [f32; 4]) -> Result<[u32; 4]>
         bounds.iter().all(|value| value.is_finite()),
         "Invalid screenshot selection"
     );
+    let source_edge = |fraction: f32, extent: u32| {
+        let extent = extent as f32;
+        let pixel = fraction * extent;
+        let integer = pixel.round();
+        // 若边缘与整数源像素的归一化值相同，往返运算后的误差不能扩展选区。
+        if integer / extent == fraction {
+            integer
+        } else {
+            pixel
+        }
+    };
     let [x1, y1, x2, y2] = bounds.map(|value| value.clamp(0.0, 1.0));
-    let left = (x1.min(x2) * width as f32).floor() as u32;
-    let top = (y1.min(y2) * height as f32).floor() as u32;
-    let right = (x1.max(x2) * width as f32).ceil() as u32;
-    let bottom = (y1.max(y2) * height as f32).ceil() as u32;
+    let left = source_edge(x1.min(x2), width).floor() as u32;
+    let top = source_edge(y1.min(y2), height).floor() as u32;
+    let right = source_edge(x1.max(x2), width).ceil() as u32;
+    let bottom = source_edge(y1.max(y2), height).ceil() as u32;
     ensure!(
         x1 != x2 && y1 != y2 && right > left && bottom > top,
         "Empty screenshot selection"
@@ -595,6 +606,12 @@ mod tests {
         assert_eq!(crop.get_pixel(0, 0).0, [1, 0, 0, 255]);
         assert_eq!(crop.get_pixel(3, 7).0, [4, 7, 0, 255]);
         assert!(pixels.crop(0.5, 0.4, 0.5, 0.7).is_err());
+    }
+
+    #[test]
+    fn integer_source_edges_survive_overlay_normalization() {
+        let bounds = [50.0 / 600.0, 40.0 / 800.0, 240.0 / 600.0, 240.0 / 800.0];
+        assert_eq!(pixel_rect(1200, 1600, bounds).unwrap(), [100, 80, 480, 480]);
     }
 
     #[cfg(target_os = "linux")]
