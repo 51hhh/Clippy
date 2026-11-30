@@ -1,11 +1,46 @@
-use super::{post, App, Event};
+use super::{post, use_app, App, Event};
 use crate::{locale::message, AppWindow, UpdateView};
 use clippy_platform::identity::{DeploymentIdentity, DistributionChannel};
 use clippy_update::{Error, Release, Version};
 use std::thread;
 
+#[cfg(target_os = "linux")]
+mod appimage;
+
+pub(super) fn startup_status(_identity: &DeploymentIdentity) -> &'static str {
+    #[cfg(target_os = "linux")]
+    if _identity.channel == DistributionChannel::Production
+        && clippy_update::appimage::previous_version_restarted()
+        && clippy_update::appimage::CurrentAppImage::detect().is_some()
+    {
+        return "Update failed. The previous version is running.";
+    }
+    ""
+}
+
+pub(super) fn acknowledge_startup_in_event_loop(_identity: &DeploymentIdentity) {
+    #[cfg(target_os = "linux")]
+    if _identity.channel == DistributionChannel::Production
+        && clippy_update::appimage::startup_acknowledgement_pending()
+    {
+        slint::Timer::single_shot(std::time::Duration::ZERO, || {
+            if let Err(error) =
+                clippy_update::appimage::acknowledge_startup(env!("CARGO_PKG_VERSION"))
+            {
+                eprintln!("Could not confirm AppImage startup: {error}");
+            }
+        });
+    }
+}
+
+pub(super) enum Message {
+    Checked(Result<Option<Release>, Error>),
+    #[cfg(target_os = "linux")]
+    AppImage(appimage::Message),
+}
+
 #[derive(Default)]
-pub(super) enum State {
+enum Check {
     #[default]
     Idle,
     Checking,
@@ -14,16 +49,23 @@ pub(super) enum State {
     Failed,
 }
 
+#[derive(Default)]
+pub(super) struct State {
+    check: Check,
+    #[cfg(target_os = "linux")]
+    appimage: appimage::Install,
+}
+
 impl State {
     pub(super) fn show(&self, window: &AppWindow, identity: &DeploymentIdentity) {
         let mut view = UpdateView {
             enabled: identity.channel == DistributionChannel::Production,
-            checking: matches!(self, Self::Checking),
-            current: matches!(self, Self::Current),
-            failed: matches!(self, Self::Failed),
+            checking: matches!(self.check, Check::Checking),
+            current: matches!(self.check, Check::Current),
+            failed: matches!(self.check, Check::Failed),
             ..Default::default()
         };
-        if let Self::Available(release) = self {
+        if let Check::Available(release) = &self.check {
             view.available = message("Clippy {0} is available", &[release.version()]).into();
             view.notes = release
                 .notes()
@@ -32,45 +74,79 @@ impl State {
                 .collect::<String>()
                 .into();
         }
+        #[cfg(target_os = "linux")]
+        self.appimage.show(&mut view);
         window.set_update_view(view);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn take_restart(&mut self) -> Option<clippy_update::appimage::PreparedAppImage> {
+        self.appimage.take_restart()
     }
 }
 
+pub(super) fn connect(window: &AppWindow) {
+    window.on_check_for_updates(|| use_app(App::check_for_updates));
+    #[cfg(target_os = "linux")]
+    appimage::connect(window);
+}
+
 impl App {
-    pub(super) fn check_for_updates(&mut self) {
+    fn check_for_updates(&mut self) {
         if self.identity.channel != DistributionChannel::Production
-            || matches!(self.update, State::Checking)
+            || matches!(self.update.check, Check::Checking)
         {
             return;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if self.update.appimage.in_progress() {
+                return;
+            }
+            self.update.appimage = appimage::Install::default();
         }
         let started = thread::Builder::new()
             .name("clippy-update-check".into())
             .spawn(|| {
                 let current =
                     Version::parse(env!("CARGO_PKG_VERSION")).expect("应用版本是合法 SemVer");
-                post(Event::UpdateChecked(clippy_update::check(&current)));
+                post(Event::Update(Message::Checked(clippy_update::check(
+                    &current,
+                ))));
             });
-        self.update = match started {
-            Ok(_) => State::Checking,
+        self.update.check = match started {
+            Ok(_) => Check::Checking,
             Err(error) => {
                 eprintln!("Could not start the update check: {error}");
-                State::Failed
+                Check::Failed
             }
         };
-        if let Some(window) = &self.window {
-            self.update.show(window, self.identity);
-        }
+        self.show_update();
     }
 
-    pub(super) fn update_checked(&mut self, result: Result<Option<Release>, Error>) {
-        self.update = match result {
-            Ok(None) => State::Current,
-            Ok(Some(release)) => State::Available(release),
-            Err(error) => {
-                eprintln!("Update check failed: {error}");
-                State::Failed
+    pub(super) fn update_message(&mut self, message: Message) {
+        match message {
+            Message::Checked(result) => {
+                self.update.check = match result {
+                    Ok(None) => Check::Current,
+                    Ok(Some(release)) => {
+                        #[cfg(target_os = "linux")]
+                        self.update.appimage.detect();
+                        Check::Available(release)
+                    }
+                    Err(error) => {
+                        eprintln!("Update check failed: {error}");
+                        Check::Failed
+                    }
+                };
             }
-        };
+            #[cfg(target_os = "linux")]
+            Message::AppImage(message) => self.appimage_message(message),
+        }
+        self.show_update();
+    }
+
+    fn show_update(&self) {
         if let Some(window) = &self.window {
             self.update.show(window, self.identity);
         }

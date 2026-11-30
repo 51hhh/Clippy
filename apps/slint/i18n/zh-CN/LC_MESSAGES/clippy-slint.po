@@ -1494,3 +1494,48 @@ msgstr "检查更新失败"
 
 msgid "Clippy {0} is available"
 msgstr "Clippy {0} 已发布"
+
+msgid "Download update"
+msgstr "下载更新"
+
+msgid "Cancel download"
+msgstr "取消下载"
+
+msgid "Install and restart"
+msgstr "安装并重启"
+
+msgid "Downloading update · {0}%"
+msgstr "正在下载更新 · {0}%"
+
+msgid "Downloading update · {0} MiB"
+msgstr "正在下载更新 · {0} MiB"
+
+msgid "Cancelling update download…"
+msgstr "正在取消下载…"
+
+msgid "Update download cancelled"
+msgstr "已取消下载"
+
+msgid "Update verified and ready to install"
+msgstr "更新已通过验签，可以安装"
+
+msgid "AppImage update is unavailable"
+msgstr "没有可用的 AppImage 更新包"
+
+msgid "Could not download or verify the update"
+msgstr "下载或验签失败"
+
+msgid "Finish the current task before restarting to update"
+msgstr "请先结束当前任务，再重启安装更新"
+
+msgid "Preparing the update…"
+msgstr "正在准备更新…"
+
+msgid "Could not prepare the AppImage update"
+msgstr "准备 AppImage 更新失败"
+
+msgid "Restarting Clippy…"
+msgstr "正在重启 Clippy…"
+
+msgid "Update failed. The previous version is running."
+msgstr "更新失败，已重新启动原版本。"

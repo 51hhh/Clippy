@@ -108,6 +108,13 @@ struct Job {
     cancellation: RegionCancellation,
 }
 
+#[cfg(target_os = "linux")]
+impl Recordings {
+    pub(super) fn blocks_restart(&self) -> bool {
+        self.job.is_some() || self.editing_library
+    }
+}
+
 #[cfg(not(embedded_recording_playback))]
 struct Playback {
     stop: Arc<AtomicBool>,

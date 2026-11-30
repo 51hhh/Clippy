@@ -122,6 +122,9 @@ export component AppWindow inherits Window {
     callback choose-path(FileChoice, string);
     callback refresh-ocr-status();
     callback check-for-updates();
+    callback download-update();
+    callback cancel-update-download();
+    callback install-update();
     callback edit-history-image(string);
     callback preview-item(string);
     callback show-preview(bool);
@@ -278,6 +281,9 @@ export component AppWindow inherits Window {
             choose-path(kind, path) => { root.choose-path(kind, path); }
             refresh-ocr-status => { root.refresh-ocr-status(); }
             check-for-updates => { root.check-for-updates(); }
+            download-update => { root.download-update(); }
+            cancel-update-download => { root.cancel-update-download(); }
+            install-update => { root.install-update(); }
         }
 
         if root.action-status != "": Text {

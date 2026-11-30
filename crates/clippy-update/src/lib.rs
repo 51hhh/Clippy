@@ -12,6 +12,9 @@ use std::{
 };
 use tempfile::TempDir;
 
+#[cfg(target_os = "linux")]
+pub mod appimage;
+
 const RELEASE_ENDPOINT: &str = env!("CLIPPY_RELEASE_ENDPOINT");
 const RELEASE_ROOT: &str = env!("CLIPPY_RELEASE_ROOT");
 const RELEASE_PUBLIC_KEY: &str = env!("CLIPPY_RELEASE_PUBLIC_KEY");
@@ -261,7 +264,13 @@ fn verify_to_disk(
     let mut verifier = key
         .verify_stream(&offer.signature)
         .map_err(|_| Error::Signature)?;
-    let directory = tempfile::Builder::new()
+    let mut staging = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        staging.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let directory = staging
         .prefix(".clippy-update-")
         .tempdir_in(staging_parent)?;
     let path = directory

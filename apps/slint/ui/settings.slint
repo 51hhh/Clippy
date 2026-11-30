@@ -214,6 +214,11 @@ export struct UpdateView {
     failed: bool,
     available: string,
     notes: string,
+    operation-pending: bool,
+    can-download: bool,
+    can-cancel: bool,
+    can-install: bool,
+    install-status: string,
 }
 
 export component SettingsPane inherits Rectangle {
@@ -259,6 +264,9 @@ export component SettingsPane inherits Rectangle {
     callback choose-path(FileChoice, string);
     callback refresh-ocr-status();
     callback check-for-updates();
+    callback download-update();
+    callback cancel-update-download();
+    callback install-update();
     private property <int> page;
     private property <bool> confirm-history-clear;
     private property <bool> desktop-managed-shortcuts: root.wayland-session && !root.gnome-session;
@@ -668,7 +676,7 @@ export component SettingsPane inherits Rectangle {
                             Rectangle { horizontal-stretch: 1; }
                             Button {
                                 text: @tr("Check for updates");
-                                enabled: !root.update-view.checking;
+                                enabled: !root.update-view.checking && !root.update-view.operation-pending;
                                 clicked => { root.check-for-updates(); }
                             }
                         }
@@ -676,6 +684,23 @@ export component SettingsPane inherits Rectangle {
                         if root.update-view.current: SettingHint { text: @tr("Clippy is up to date"); }
                         if root.update-view.failed: SettingHint { text: @tr("Could not check for updates"); }
                         if root.update-view.available != "": SettingHint { text: root.update-view.available; }
+                        if root.update-view.install-status != "": SettingHint { text: root.update-view.install-status; }
+                        if root.update-view.can-download || root.update-view.can-cancel || root.update-view.can-install: HorizontalLayout {
+                            spacing: 8px;
+                            if root.update-view.can-download: Button {
+                                text: @tr("Download update");
+                                clicked => { root.download-update(); }
+                            }
+                            if root.update-view.can-cancel: Button {
+                                text: @tr("Cancel download");
+                                clicked => { root.cancel-update-download(); }
+                            }
+                            if root.update-view.can-install: Button {
+                                text: @tr("Install and restart");
+                                clicked => { root.install-update(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
                         if root.update-view.notes != "": SettingHint { text: root.update-view.notes; }
                     }
                     SettingDivider { }

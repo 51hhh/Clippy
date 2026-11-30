@@ -992,6 +992,21 @@ deb、NSIS、MSI 和两种 macOS 架构安装一个实际签名的较新候选�
 
 **Out of Scope** 更换发布服务或信任密钥、自动后台轮询及改变操作系统安装授权。
 
+##### Linux AppImage 下载和原位替换
+
+**Goal** 从正式版设置下载已签名的较新 AppImage，在原路径安装并重启。新版启动失败时恢复原文件并重启旧版。
+需求 `SLINT-MIGRATION-CLOSURE-01`。
+
+**Requirements** 核对 AppImage runtime 和实际运行的包内入口，保留挂载或解包启动方式。后台下载可取消，只接受验签后的 AppImage。
+在原文件所在目录暂存新文件和旧文件，使用同文件系统原子替换。重启前等待应用退出并释放单实例锁，
+有录屏、长截图或归档等任务时留在当前版本。应用完成原生启动并进入事件循环后，由目标版本确认启动。
+
+**Acceptance Criteria** 用隔离的安装包、数据和签名测试较新版本的下载、取消、重启及数据保留。模拟目标进程
+提前退出和不确认启动，检查原 AppImage 原路径恢复、可执行权限及旧版重新启动。非 AppImage 入口不显示
+AppImage 的安装动作。
+
+**Out of Scope** 本次先验证 AppImage。deb、Windows 和 macOS 安装适配继续按本阶段原验收范围推进。
+
 ## 实施记录
 
 ### 阶段 0 · Linux 基线
@@ -2018,6 +2033,8 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - 真实句柄释放改为与重试同步后，Windows GNU 录屏用例在隔离 Wine 连续 12 次通过，Windows GNU 严格 Clippy
   和 Linux 本地门禁 11 项均通过、0 跳过。Wine 的七项清单底层测试有四项通过，三项在 Windows 私有 ACL 断言处
   失败，须在 Windows 原生门禁核对。日志见 `target/test-artifacts/slint-windows-manifest-sync/`。
+- `9b79179` 的 Windows 原生 Shared Rust tests 已通过，覆盖此前失败的真实清单共享用例。
+  [三平台门禁](https://github.com/51hhh/Clippy/actions/runs/46403841576)
 
 #### 阶段 4 · 合成录屏音频的送样节奏
 
@@ -2648,6 +2665,22 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - 更新模块 5 项、发布脚本 9 项通过，Linux 最终本地门禁 11 项通过、0 失败、0 跳过。
 - 设置内仍需接入格式识别、验证后的下载和安装进度、退出重启及回滚。正式平台签名、真实安装和用户数据验收
   继续按发布门槛执行。
+
+#### 阶段 7 · AppImage 原位安装与启动回滚结果
+
+- 设置页识别实际运行的 AppImage，提供下载进度、取消和安装。以 `APPIMAGE` 解析原文件，核对 `APPDIR` 内的运行入口。
+  原地替换前同步写入候选与回滚副本。退出清理完成后释放单实例锁，让目标版本在原生事件循环中确认启动。
+  [AppImage 运行时路径](https://docs.appimage.org/packaging-guide/environment-variables.html)
+- 隔离 X11 使用两份实际 Slint AppImage、临时本地更新源和一次性密钥。用 FUSE、显式解包参数及 NTFS 中的原包完成升级，
+  核对原路径、符号链接、可执行权限、设置、SQLite 历史和重启后新录入的剪贴板。普通独立二进制仍可检查更新。
+- 设置页演练中途取消和已签名文件被改动。安装目录限写时保留正在运行的应用和已验签的包，恢复权限后可重试。
+  有延时截图时推迟安装，截图退出后使用缓存中的更新。
+- 让目标 AppImage 提前退出或保持运行却不发启动确认，均恢复原文件并重新启动旧版。重新打开的面板显示更新失败，
+  新旧剪贴板内容和设置可读。更新进程等待确认的期限为 30 秒。
+- 更新模块 9 项、最终签名夹具 7 项以及 Linux 本地门禁 11 项通过，门禁 0 失败、0 跳过。
+  测试私钥随夹具构建销毁，包摘要见 `build-handoff-fixture.log`，桌面证据见各场景的 `run-handoff.log`，
+  本地门禁见 `ci-local-handoff.log`，均在 `target/test-artifacts/slint-appimage-install/`。
+  最终正式签名、其他格式及三平台实机结果继续按发布门槛验收。
 
 ## Acceptance Criteria
 

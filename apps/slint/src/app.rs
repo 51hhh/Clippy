@@ -131,6 +131,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
         .err()
         .map(|error| error.to_string())
         .unwrap_or_default();
+    let action_status = update::startup_status(identity);
     APP.with(|app| {
         app.replace(Some(App {
             identity,
@@ -157,7 +158,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
                 detail: "Waiting for the desktop shortcut service…".into(),
                 ..Default::default()
             },
-            action_status: SharedString::default(),
+            action_status: action_status.into(),
             capture_selection: None,
             capture_after_close: None,
             capture_clipboard_views: None,
@@ -188,16 +189,29 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     if tray_result.is_err() || std::env::args_os().skip(1).any(|arg| arg == "--open") {
         handle(Event::Open(false));
     }
+    update::acknowledge_startup_in_event_loop(identity);
     let result = slint::run_event_loop_until_quit();
     timer.stop();
-    APP.with(|app| {
-        if let Some(mut app) = app.borrow_mut().take() {
-            app.capture_shutdown.cancel();
-            app.vision.shutdown();
-            app.join_archive_export();
-        }
-    });
+    let mut app = APP
+        .with(|state| state.borrow_mut().take())
+        .expect("事件循环的应用状态已初始化");
+    app.capture_shutdown.cancel();
+    app.vision.shutdown();
+    app.join_archive_export();
+    #[cfg(target_os = "linux")]
+    let prepared_update = app.update.take_restart();
+    drop(app);
+    drop(tray);
+    // 单实例锁要保留到应用状态清理完，再交给启动的新进程。
+    drop(timer);
     result?;
+    #[cfg(target_os = "linux")]
+    if let Some(prepared) = prepared_update {
+        use clippy_update::appimage::InstallOutcome;
+        if let InstallOutcome::PreviousVersion(reason) = prepared.install()? {
+            eprintln!("The previous AppImage restarted after the update failed: {reason}");
+        }
+    }
     Ok(())
 }
 
@@ -246,7 +260,7 @@ enum Event {
     #[cfg(target_os = "linux")]
     TmuxCaptured(Result<String>),
     Settings(settings::Message),
-    UpdateChecked(Result<Option<clippy_update::Release>, clippy_update::Error>),
+    Update(update::Message),
     Tools(tools::Message),
     Launcher(launcher::Message),
     Preview(preview::Message),
@@ -490,7 +504,7 @@ impl App {
                 }
             }
             Event::Settings(message) => self.settings_message(message),
-            Event::UpdateChecked(result) => self.update_checked(result),
+            Event::Update(message) => self.update_message(message),
             Event::Tools(message) => self.tools_message(message),
             Event::Launcher(message) => self.launcher_message(message),
             Event::Preview(message) => self.preview_message(message),
@@ -699,7 +713,7 @@ impl App {
         if settings {
             settings::show(&window, self.identity);
             self.update.show(&window, self.identity);
-            window.on_check_for_updates(|| use_app(App::check_for_updates));
+            update::connect(&window);
         }
         window.on_reload_history(|| use_app(App::reload));
         window.on_close_panel(|| post(Event::Hide));
