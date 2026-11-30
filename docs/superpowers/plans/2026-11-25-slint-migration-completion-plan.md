@@ -1037,6 +1037,26 @@ D-Bus 事务中等候安装结果。只在 dpkg 确认目标版本已配置后�
 
 **Out of Scope** 系统 apt 降级和恢复使用已有管理员流程，Windows 与 macOS 按各自格式验收。
 
+##### Windows MSI 沿用正式安装升级系列
+
+**Goal** 从 v0.1.21 的正式 MSI 安装升级到 Slint MSI 时，由 Windows Installer 原位接管原安装。
+需求 `SLINT-MIGRATION-CLOSURE-01`。
+
+**Requirements** 正式 MSI 使用旧包的 `UpgradeCode`，保留每机器安装范围、主程序组件标识及文件名。
+WiX 完成事务升级时才替换旧版，安装失败由 Windows Installer 回滚。QA 包沿用自己的升级系列。
+发布和 QA 对实际生成的 MSI 检查产品属性及正常升级的 `Upgrade` 表行。
+
+**Proposal** 原方案只在清单提供 Slint 专用 MSI 键。v0.1.21 锁定的 Tauri updater 优先读取
+`windows-x86_64-msi`，缺少这个键时会取通用的 NSIS 包。Slint 清单补上这个 MSI 键，复用同一份 MSI
+和签名，保留通用 NSIS 条目。保留旧 updater 请求的安装后启动，使原 MSI 用户继续按原格式升级。
+[旧客户端的取包顺序](https://github.com/tauri-apps/plugins-workspace/blob/11211c30e71796cd737280303244552bb7f70797/plugins/updater/src/updater.rs#L693-L721)
+
+**Acceptance Criteria** 读取官方 v0.1.21 的 MSI 表作为基线。正式候选与其升级系列相同，QA 仍与正式隔离。
+核对旧客户端的 MSI 与 NSIS 选包。原生 Windows 使用安装在自定义目录的 v0.1.21 验证覆盖升级、安装后启动、
+唯一卸载记录、数据复用和失败后恢复。
+
+**Out of Scope** 本步骤固定安装包身份。应用内下载后的 NSIS/MSI 退出、安装和重启交接继续按本阶段验收。
+
 ## 实施记录
 
 ### 阶段 0 · Linux 基线
@@ -2738,6 +2758,23 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   证据见 `packagekit-jammy-desktop-probe.log`。Jammy 正式 Clippy 安装包和实体桌面授权提示继续按发布门槛验收。
 - 更新模块 10 项、共享控制器的 AppImage 回归 7 项通过。每个场景的 `appimage-final.log` 含启动和回滚证据。
   最终 Linux 本地门禁 11 项通过、0 失败、0 跳过。证据见 `ci-local-serial.log`。
+
+#### 阶段 7 · Windows MSI 旧安装接续结果
+
+- 发布的 v0.1.21 MSI 以 `{FD731BCF-0B99-5F17-9EEE-900E4DF2CB97}` 标识升级系列。用相同 WiX 3.11.2 和
+  Handlebars 渲染生产夹具时，默认模板生成另一个标识，实际安装在同一目录后仍有两条卸载记录。
+  [正式旧版](https://github.com/51hhh/Clippy/releases/tag/v0.1.21) ·
+  [Tauri 默认升级标识](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.12.3/crates/tauri-bundler/src/bundle/windows/msi/mod.rs#L582-L593)
+- 修订模板沿用旧标识、主程序组件和文件名。在隔离 Wine 从实际旧 MSI 覆盖到新模板的测试包，原带空格的自定义
+  安装目录保留，仅剩新版卸载记录。合成配置和 SQLite 完整，新程序收到 `--open`。QA 夹具保留独立升级标识。
+  证据在 `target/test-artifacts/slint-windows-update/` 的 `msi-identity-before.log`、`wix-compile-fixtures.log`、
+  `before-upgrade.log`、`candidate-upgrade.log` 和 `upgrade-data-preservation.log`。
+- 新版清单的两个 MSI 取包键指向同一签名和文件。发布脚本 9 项通过，Linux 本地门禁 11 项通过，0 失败、0 跳过。
+  本地 WiX 夹具只关闭 Wine 下无法完成的 ICE 检查，发布及 QA 打包继续走正常 WiX 校验。
+- 故意在结束事务前中断时，Wine 返回 1603，旧注册和程序文件未恢复。保留原 WiX 事务调度，Windows 原生 QA
+  新增独立用例复测该失败场景和成功升级。正式签名包、实际应用启动和实机覆盖仍待验收。
+  日志见 `rollback-failure.verbose.txt` 和 `rollback-poststate.log`。
+  [WiX 事务调度](https://docs.firegiant.com/wix3/xsd/wix/majorupgrade/)
 
 #### 阶段 7 · Linux 安装包的预览就绪检查
 

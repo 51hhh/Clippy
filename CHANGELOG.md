@@ -172,6 +172,9 @@
 
 ### Slint 设置、备份和安装包路由
 
+- 正式 Windows MSI 沿用旧版的升级标识。已通过 MSI 安装的 v0.1.21 可在更新清单选择签名 MSI，
+  安装完成后按原请求启动应用。已在隔离 Wine 验证覆盖安装和启动，原生 Windows 的升级及回滚继续验收。
+  （需求 `SLINT-MIGRATION-CLOSURE-01`）
 - 通过 deb 安装的 Linux 版可在关于页下载并验签更新，再由 PackageKit 请求系统授权。安装成功后重启，
   截图等任务进行时可稍后重启。已在隔离 Ubuntu 26.04 验证升级、系统拒绝和数据保留，实体桌面的授权提示继续验收。
   （需求 `SLINT-MIGRATION-CLOSURE-01`）

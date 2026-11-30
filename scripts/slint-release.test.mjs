@@ -67,7 +67,7 @@ test("Slint drafts keep SemVer prereleases out of the stable update feed", () =>
   }
 });
 
-test("the native update feed adds signed deb and MSI without changing legacy targets", () => {
+test("the Slint feed keeps legacy targets and routes existing MSI installs to the signed MSI", () => {
   const version = "0.2.1";
   const specs = SLINT_UPDATER_PLATFORMS;
   const platformKeys = specs.map((spec) => spec.key);
@@ -79,14 +79,13 @@ test("the native update feed adds signed deb and MSI without changing legacy tar
   const legacy = buildUpdaterManifest(options);
   const native = buildUpdaterManifest({ ...options, platformKeys });
   assert.deepEqual(Object.keys(legacy.platforms), UPDATER_PLATFORMS.map(({ key }) => key));
-  assert.deepEqual(Object.keys(native.platforms), platformKeys);
+  assert.deepEqual(Object.keys(native.platforms), [...platformKeys, "windows-x86_64-msi"]);
   for (const spec of UPDATER_PLATFORMS) {
     assert.deepEqual(native.platforms[spec.key], legacy.platforms[spec.key]);
   }
-  for (const [legacyKey, suffix] of [["linux-x86_64", "deb"], ["windows-x86_64", "msi"]]) {
-    assert.equal(native.platforms[`${legacyKey}-${suffix}`], undefined);
-    assert.ok(native.platforms[`slint-${legacyKey}-${suffix}`]);
-  }
+  assert.equal(native.platforms["linux-x86_64-deb"], undefined);
+  assert.ok(native.platforms["slint-linux-x86_64-deb"]);
+  assert.deepEqual(native.platforms["windows-x86_64-msi"], native.platforms["slint-windows-x86_64-msi"]);
   assert.deepEqual(updaterAssetNames("linux-x64", version), [
     "Clippy_0.2.1_amd64.AppImage", "Clippy_0.2.1_linux-x64.deb",
   ]);

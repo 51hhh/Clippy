@@ -107,6 +107,11 @@ export function buildUpdaterManifest({
       url: `${normalizedBaseUrl}/${artifact}`,
     };
   }
+  const msi = platforms["slint-windows-x86_64-msi"];
+  if (msi) {
+    // Tauri 已有的 MSI 安装优先读取这个键。
+    platforms["windows-x86_64-msi"] = msi;
+  }
 
   return {
     version,

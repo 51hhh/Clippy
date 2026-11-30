@@ -846,7 +846,8 @@ jobs:
             }
           $msi = @($installers | Where-Object Extension -eq '.msi')
           if ($msi.Count -ne 1) { throw 'Expected one Slint MSI package' }
-          ./scripts/verify-slint-ocr-msi.ps1 -Package $msi[0].FullName -Application clippy-app.exe
+          ./scripts/verify-slint-ocr-msi.ps1 -Package $msi[0].FullName -Application clippy-app.exe `
+            -UpgradeCode FD731BCF-0B99-5F17-9EEE-900E4DF2CB97
 
       - name: Verify the signed macOS updater archive
         if: runner.os == 'macOS'

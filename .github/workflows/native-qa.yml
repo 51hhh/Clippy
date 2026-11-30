@@ -702,7 +702,8 @@ jobs:
           if (-not (Test-Path target/release/clippy-slint-qa.exe -PathType Leaf)) {
             throw 'Slint QA executable is missing'
           }
-          ./scripts/verify-slint-ocr-msi.ps1 -Package $msi[0].FullName -Application clippy-slint-qa.exe
+          ./scripts/verify-slint-ocr-msi.ps1 -Package $msi[0].FullName -Application clippy-slint-qa.exe `
+            -UpgradeCode 7402CEFE-E4D1-5C34-A54F-10D5EB3BBB28
 
           New-Item -ItemType Directory -Force -Path qa-slint-artifacts | Out-Null
           Copy-Item $nsis[0].FullName qa-slint-artifacts/
@@ -723,6 +724,10 @@ jobs:
               $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
               "$hash  $($_.Name)"
             } | Set-Content qa-slint-artifacts/SHA256SUMS.txt -Encoding ascii
+
+      - name: Verify legacy MSI upgrade and rollback
+        shell: pwsh
+        run: ./scripts/qa/test-slint-msi-upgrade.ps1
 
       - name: Upload Slint Windows QA artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

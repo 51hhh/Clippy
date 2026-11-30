@@ -22,6 +22,7 @@ resources = [
   { src = "third-party-licenses/code-syntax-licenses.md", target = "licenses/code-syntax-licenses.md" },
   { src = "third-party-licenses/symphonia-0.6.1-NOTICE.txt", target = "licenses/symphonia-0.6.1-NOTICE.txt" },
   { src = "third-party-licenses/minisign-verify-0.3.0-MIT.txt", target = "licenses/minisign-verify-0.3.0-MIT.txt" },
+  { src = "third-party-licenses/cargo-packager-template-MIT.txt", target = "licenses/cargo-packager-template-MIT.txt" },
   { src = "../legacy-tauri/native/assets/fonts/OFL-1.1.txt", target = "licenses/NotoSansCJK-OFL-1.1.txt" },
   { src = "../legacy-tauri/native/third-party-licenses/shiguredo_libvpx-2026.2.0-canary.1.txt", target = "licenses/shiguredo_libvpx-2026.2.0-canary.1.txt" },
   { src = "../legacy-tauri/native/third-party-licenses/webm-2.2.1-MPL-2.0.txt", target = "licenses/webm-2.2.1-MPL-2.0.txt" },
@@ -56,3 +57,6 @@ libs = ["libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libxcb-xkb.so.1"]
 minimum-system-version = "12.3"
 signing-identity = "-"
 info-plist-path = "Info.macos.plist"
+
+[wix]
+template = "./package-assets/windows/wix-main.wxs"
