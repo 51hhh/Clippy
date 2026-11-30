@@ -1334,6 +1334,15 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - FemtoVG 从首次绘制开始持有 `/dev/dri/renderD128`，关窗样本仍持有该设备。Skia Software
   全程没有打开 DRM 设备节点。日志在 `target/test-artifacts/slint-v5-compositor-baseline/gpu-memory-normal-914b620/`。
   正式候选、实体显示器和连续五轮空闲 PSS 继续验收。
+- Linux 原生 QA 的 `7aa300c` 对照包通过测试并产出 deb、AppImage。核对归档摘要后，用同一独立 GNOME
+  夹具各测一轮。从托盘、打开设置、关闭 12 秒到关闭 60 秒，FemtoVG 为 19.38、80.11、80.22、80.27 MiB，
+  Skia Software 为 19.49、33.25、31.80、13.56 MiB。Skia 末次单样本低于冷托盘，等待重复测量确认回落水平。
+  日志在 `target/test-artifacts/slint-v5-compositor-baseline/gpu-memory-7aa300c/run.log`。
+  [同 SHA Linux QA](https://github.com/51hhh/Clippy/actions/runs/46343142105/job/141599227546)
+- 同一 QA 二进制再次在宿主 Intel Arc 的隔离 GNOME 会话各测一轮。关窗 60 秒时，FemtoVG 和 Skia 的 PSS
+  分别为 81.69 和 31.42 MiB。所有采样的 SwapPss 都为零，两个后端此时的匿名页 PSS 分别为 45.55 和
+  6.73 MiB。采样期间宿主在编译，本轮用于诊断，实体桌面的五次正式空闲验收仍待执行。
+  日志见 `target/test-artifacts/slint-v5-compositor-baseline/gpu-residency-7aa300c/run.log`。
 
 #### GNOME v5 的框选和落盘基线
 
@@ -1346,6 +1355,15 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   夹具在选区的预期位置未检测到工具栏，当前没有可对照的 Skia 落盘样本。
 - 记录在 `target/test-artifacts/slint-v5-compositor-baseline/`。这些是少量纯 Wayland 虚拟输出样本，
   1080p/4K P95、剪贴板及正式包的实体桌面测试继续验收。
+- `7aa300c` 的 Skia QA 包在同一宿主的隔离 GNOME 会话中使用合成 GTK 场景。夹具关闭启动告警横幅后，
+  1080p 和 4K 各执行 6 次 Shell 热键和 6 次 MediaKeys 热键。每次只有一个截图请求，保存的 1240×590 PNG
+  与同分辨率的直接 D-Bus 截图逐像素一致。宿主编译期间的采样只用于功能核对。证据在
+  `target/test-artifacts/slint-v5-compositor-baseline/skia-painted-smoke-7aa300c/`。
+- 同一夹具的旧 v5 MediaKeys 与 Skia QA Shell 路径各完成一次冷态和两次热态截图。两种分辨率中，图像尺寸
+  均为 1240×590，同组两版的 6 张 PNG 解码后逐像素相同。1080p 按键到蒙版绘出的热态中位数为
+  479.1→116.6 毫秒，4K 为 1027.6→234.2 毫秒。少量样本及宿主并发编译会影响时延结果，旧版使用
+  AT-SPI、Slint 使用指针点击保存。正式 P95 与确认到落盘的对照仍需同口径复测。记录见
+  `target/test-artifacts/slint-v5-compositor-baseline/compare-painted-7aa300c/` 的两份 `measurements.json`。
 
 ### 阶段 2 · Windows WGC 接入结果
 
