@@ -2,7 +2,8 @@ use std::{
     collections::HashMap,
     env, fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 // 依存ライブラリの名前
@@ -107,13 +108,26 @@ fn download_prebuilt(out_dir: &Path) -> PathBuf {
 
     // curl でアーカイブをダウンロード
     eprintln!("prebuilt ライブラリをダウンロード中: {}", archive_url);
-    let status = Command::new("curl")
-        .args(["-fsSL", "-o"])
-        .arg(&archive_path)
-        .arg(&archive_url)
-        .status()
-        .expect("failed to execute curl. Ensure curl is installed");
-    if !status.success() {
+    let download = |url: &str| {
+        Command::new("curl")
+            .args(["-fsSL", "--write-out", "%{http_code}", "-o"])
+            .arg(&archive_path)
+            .arg(url)
+            .stderr(Stdio::inherit())
+            .output()
+            .expect("failed to execute curl. Ensure curl is installed")
+    };
+    let mut result = download(&archive_url);
+    if !result.status.success() && result.stdout == b"618" {
+        // 重新请求 GitHub Release 的临时下载地址，绕过第一次请求命中的重定向缓存。
+        let request_id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is before the Unix epoch")
+            .as_nanos();
+        eprintln!("GitHub returned HTTP 618; requesting a fresh libvpx download URL");
+        result = download(&format!("{archive_url}?clippy-retry={request_id}"));
+    }
+    if !result.status.success() {
         panic!("failed to download prebuilt library: {}", archive_url);
     }
 

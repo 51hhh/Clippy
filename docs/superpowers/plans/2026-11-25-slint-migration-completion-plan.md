@@ -3288,6 +3288,22 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
   仍需区分。录屏、实体显示器与热插拔继续按发布清单验收。
 - 证据保存在 `target/test-artifacts/slint-kde-rotation/`，包括原生选屏回执、参考图、输出和长截图复现。
 
+#### 阶段 7 · QA 依赖下载与 Intel 安装包
+
+- `2022cd2` 的 Intel Mac 原生 QA 作业通过，下载的 ZIP、x64 DMG 和 OCR 清单均通过摘要核验。
+  QA 元数据标记 Slint 1.19.0、FemtoVG、最低 macOS 12.3 和 ad-hoc QA 签名。实际 Intel Mac
+  安装和稳定渠道签名仍待验收。 [Intel QA](https://github.com/51hhh/Clippy/actions/runs/46503338007/job/142173429611)
+- Linux Jammy 和 Apple Silicon 的两次 QA 构建分别在获取固定 libvpx Release 归档时收到 HTTP 618。
+  受影响的下载现在用一个新 URL 重新请求一次，解包仍要求同一个固定 SHA-256。Jammy 的实际构建脚本
+  通过正常响应、618 恢复、摘要错误、404 和重复 618 五个定向用例。用新 URL 实际下载两份上游归档，
+  摘要均匹配。包含 KDE 修复和下载重试的源码通过 Ubuntu 22.04 完整门禁，11 通过、0 失败、0 跳过。
+  [Linux 失败作业](https://github.com/51hhh/Clippy/actions/runs/46521541115/job/142211340576) ·
+  [Apple Silicon 失败作业](https://github.com/51hhh/Clippy/actions/runs/46516206706/job/142192379154)
+- `d736752` 的三平台常规原生检查通过，Intel Mac QA 在获取固定的 ONNX Runtime 源码时连接被重置。
+  最终 QA 包按当前提交继续复验。原始数据见 `target/test-artifacts/slint-qa-package-2022cd2/macos-x64/`
+  与 `target/test-artifacts/slint-qa-libvpx-618/`。 [原生 CI](https://github.com/51hhh/Clippy/actions/runs/46521534437) ·
+  [Intel Mac 源码准备](https://github.com/51hhh/Clippy/actions/runs/46521541115/job/142211339908)
+
 ## Acceptance Criteria
 
 - [ ] Linux 的 GNOME Wayland、X11、KDE/其他受支持 Wayland，以及 Windows 10/11、macOS Intel/Apple Silicon，
