@@ -203,6 +203,42 @@ fn fifteen_fps_adjacent_cfr_cuts_remain_strictly_readable() {
 }
 
 #[test]
+fn fractional_cut_recovers_when_source_skips_previous_slot() {
+    let temporary = tempfile::tempdir().unwrap();
+    let session_id = "fractional-cut-after-gap";
+    let (mut writer, session) = cfr_writer(temporary.path(), session_id, 15, 200_000_000);
+    writer.push_video(&rgba(1), 0).unwrap();
+    writer.push_video(&rgba(2), 67_000_000).unwrap();
+    writer.push_video(&rgba(3), 134_000_000).unwrap();
+    let rotation = writer.push_video(&rgba(4), 270_000_000);
+    drop(writer);
+
+    let value = manifest(&session);
+    assert_eq!(value["state"], "interrupted");
+    let segments = value["segments"].as_array().unwrap();
+    assert_eq!(segments.len(), 1);
+    let segment = &segments[0];
+    assert_eq!(segment["durationNs"], 266_666_666);
+    read_artifact(&session, &value, segment, 15);
+    rotation.unwrap();
+    assert_eq!(segment["frameCount"], 4);
+    assert_eq!(segment["audio"]["pcmFrameCount"], 12_800);
+
+    crate::recording::manifest::merge_interrupted_vp9_session(temporary.path(), session_id)
+        .unwrap();
+    let recovered = manifest(&session);
+    assert_eq!(recovered["state"], "complete");
+    let output = &recovered["finalOutput"];
+    assert_eq!(output["durationNs"], segment["durationNs"]);
+    assert_eq!(output["frameCount"], segment["frameCount"]);
+    assert_eq!(
+        output["audio"]["pcmFrameCount"],
+        segment["audio"]["pcmFrameCount"]
+    );
+    read_artifact(&session, &recovered, output, 15);
+}
+
+#[test]
 fn same_slot_native_frame_defers_rotation_until_cfr_progress_exists() {
     let temporary = tempfile::tempdir().unwrap();
     let (mut writer, session) = cfr_writer(temporary.path(), "cfr-one", 1, 200_000_000);

@@ -199,7 +199,7 @@ impl SegmentedAvRecordingWriter {
         presentation_at_ns: u64,
     ) -> Result<(), SegmentedAvRecordingError> {
         if let Some(boundary_ns) = self.next_segment_boundary(presentation_at_ns)? {
-            self.rotate_at(boundary_ns)?;
+            self.rotate_at(boundary_ns, presentation_at_ns)?;
         } else if timestamp_to_audio_frame(presentation_at_ns)? > self.audio_frame_cursor {
             // 下一真实帧给出了视频下界，先逐块填补音频空洞并交替推进视频，避免单轨突发。
             self.pad_audio_until(presentation_at_ns)?;
@@ -459,9 +459,14 @@ impl SegmentedAvRecordingWriter {
         })
     }
 
-    fn rotate_at(&mut self, boundary_ns: u64) -> Result<(), SegmentedAvRecordingError> {
+    fn rotate_at(
+        &mut self,
+        boundary_ns: u64,
+        presentation_at_ns: u64,
+    ) -> Result<(), SegmentedAvRecordingError> {
         self.pad_audio_until(boundary_ns)?;
-        self.flush_video_until(boundary_ns)?;
+        // CFR 边界已按纳秒向下取整。让编码器用触发切段的原始时间选 slot，避免退回上一帧。
+        self.flush_video_until(presentation_at_ns)?;
         self.complete_rotation(boundary_ns)
     }
 
