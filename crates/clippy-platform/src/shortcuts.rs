@@ -13,6 +13,24 @@ pub enum Action {
     Capture,
 }
 
+impl Action {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Open => "Open Clipboard",
+            Self::Pin => "Pin selected clipboard item",
+            Self::Capture => "Screenshot",
+        }
+    }
+
+    const fn portal_id_suffix(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Pin => "pin",
+            Self::Capture => "capture",
+        }
+    }
+}
+
 pub type CaptureHandoff = Box<dyn FnOnce() + Send>;
 
 pub enum Activation {
@@ -545,14 +563,10 @@ mod wayland {
             let mut closed = Box::pin(session.receive_closed().await?);
             let mut requested = Vec::new();
             for &(action, key) in bindings {
-                let (suffix, label) = match action {
-                    Action::Open => ("open", "Open Clipboard"),
-                    Action::Pin => ("pin", "Pin selected clipboard item"),
-                    Action::Capture => ("capture", "Screenshot"),
-                };
                 let preferred = trigger(key, false)?;
-                let id = format!("{}.{}", identity.shortcut_namespace, suffix);
-                let shortcut = NewShortcut::new(&id, label).preferred_trigger(Some(preferred.as_str()));
+                let id = format!("{}.{}", identity.shortcut_namespace, action.portal_id_suffix());
+                let shortcut =
+                    NewShortcut::new(&id, action.label()).preferred_trigger(Some(preferred.as_str()));
                 requested.push((action, id, shortcut));
             }
             let shortcuts = requested.iter().map(|(_, _, key)| key.clone()).collect::<Vec<_>>();

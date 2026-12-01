@@ -228,11 +228,12 @@ fn save_bindings(
 }
 
 fn method(action: Action) -> (&'static str, &'static str) {
-    match action {
-        Action::Open => ("Toggle", "Open Clipboard"),
-        Action::Pin => ("PinCurrent", "Pin selected clipboard item"),
-        Action::Capture => ("Capture", "Screenshot"),
-    }
+    let dbus_method = match action {
+        Action::Open => "Toggle",
+        Action::Pin => "PinCurrent",
+        Action::Capture => "Capture",
+    };
+    (dbus_method, action.label())
 }
 
 fn method_names(action: Action) -> &'static [&'static str] {
@@ -357,6 +358,12 @@ impl Change {
     }
 }
 
+fn has_capture_target(targets: &[Requested]) -> bool {
+    targets
+        .iter()
+        .any(|target| target.action == Action::Capture)
+}
+
 fn sync_startup_with(
     targets: &[Requested],
     mut apply: impl FnMut(&[Requested]) -> Result<()>,
@@ -366,9 +373,7 @@ fn sync_startup_with(
         return false;
     }
     if apply(targets).is_ok() {
-        return targets
-            .iter()
-            .any(|target| target.action == Action::Capture);
+        return has_capture_target(targets);
     }
     if targets.len() > 1 {
         // 先尝试剔除单项冲突，保留其余动作的原子互换；全失败时再退化为单项注册。
@@ -379,10 +384,16 @@ fn sync_startup_with(
                 .filter_map(|(i, target)| (i != skip).then_some(target.clone()))
                 .collect::<Vec<_>>();
             if apply(&subset).is_ok() {
-                if let Err(error) = apply(std::slice::from_ref(&targets[skip])) {
-                    report_error(&targets[skip], error);
-                }
-                return subset.iter().any(|target| target.action == Action::Capture);
+                let skipped = &targets[skip];
+                let skipped_ok = match apply(std::slice::from_ref(skipped)) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        report_error(skipped, error);
+                        false
+                    }
+                };
+                return has_capture_target(&subset)
+                    || (skipped_ok && skipped.action == Action::Capture);
             }
         }
     }
@@ -873,6 +884,43 @@ mod tests {
     }
 
     #[test]
+    fn startup_sync_reports_capture_if_retried_skipped_action_succeeds() {
+        let targets = vec![
+            requested_for(Action::Open, "Alt+V"),
+            requested_for(Action::Pin, "Ctrl+2"),
+            requested_for(Action::Capture, "Ctrl+1"),
+        ];
+        let mut errors = Vec::new();
+        let mut calls = 0usize;
+        let has_capture = sync_startup_with(
+            &targets,
+            |batch| {
+                calls += 1;
+                if batch.len() == 3 {
+                    bail!("needs staged release before capture");
+                }
+                if batch.len() == 2 && has_capture_target(batch) {
+                    bail!("capture needs open+pin applied first");
+                }
+                Ok(())
+            },
+            |target, error| errors.push((target.action, error.to_string())),
+        );
+        assert!(has_capture);
+        assert!(errors.is_empty());
+        assert!(calls >= 3);
+    }
+
+    fn activation_tag(activation: Activation) -> &'static str {
+        match activation {
+            Activation::Open => "open",
+            Activation::OpenWithToken(_) => "open_token",
+            Activation::Pin => "pin",
+            Activation::Capture(_) => "capture",
+        }
+    }
+
+    #[test]
     fn dbus_endpoint_exposes_and_dispatches_pin_current_and_legacy_pin() {
         use zbus::object_server::Interface;
 
@@ -881,13 +929,7 @@ mod tests {
         let (commands, _rx) = std::sync::mpsc::sync_channel(1);
         let endpoint = Endpoint {
             dispatch: Arc::new(move |activation| {
-                let tag = match activation {
-                    Activation::Open => "open",
-                    Activation::OpenWithToken(_) => "open_token",
-                    Activation::Pin => "pin",
-                    Activation::Capture(_) => "capture",
-                };
-                recorded.lock().unwrap().push(tag);
+                recorded.lock().unwrap().push(activation_tag(activation));
             }),
             service: "com.clippy.test.Shortcuts".into(),
             commands,
@@ -982,13 +1024,7 @@ mod tests {
             zbus::blocking::connection::Builder::address(address).unwrap(),
             "com.clippy.qa.slint.Shortcuts",
             Arc::new(move |activation| {
-                let tag = match activation {
-                    Activation::Open => "open",
-                    Activation::OpenWithToken(_) => "open_token",
-                    Activation::Pin => "pin",
-                    Activation::Capture(_) => "capture",
-                };
-                tx.send(tag).unwrap();
+                tx.send(activation_tag(activation)).unwrap();
             }),
             commands,
         )
