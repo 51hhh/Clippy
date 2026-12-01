@@ -534,6 +534,9 @@ jobs:
 
       - uses: ./.github/actions/slint-ocr-bundle
 
+      - name: Prepare verified AppImage runtime
+        run: bash scripts/prepare-slint-appimage-runtime.sh "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
       - name: Build Slint Linux QA bundles
         run: |
           rm -rf target/packager/slint-qa

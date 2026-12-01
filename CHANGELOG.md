@@ -4,6 +4,9 @@
 
 ### Slint 界面对齐
 
+- Linux Slint 的 AppImage 打包使用固定版本并校验运行时摘要，遇到 HTTP 618 时重新申请下载地址。
+  （需求 `SLINT-MIGRATION-CLOSURE-01`）
+
 - 修复有声录屏在视频跨过分段边界时偶发漏写末帧，导致录屏库无法合并已保存的分段。已用实际 VP9/Opus
   编码验证中断后的恢复，实体音源长录继续验收。（需求 `SLINT-MIGRATION-CLOSURE-01`）
 

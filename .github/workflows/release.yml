@@ -660,6 +660,10 @@ jobs:
         if: runner.os == 'Linux'
         run: bash scripts/prepare-slint-skia.sh "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
+      - name: Prepare verified AppImage runtime
+        if: runner.os == 'Linux'
+        run: bash scripts/prepare-slint-appimage-runtime.sh "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
       - name: Prepare libvpx source build on macOS
         if: runner.os == 'macOS'
         run: |
