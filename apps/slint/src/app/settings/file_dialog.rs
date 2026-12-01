@@ -129,6 +129,8 @@ pub(super) fn completed(
             }
             FileChoice::OcrManifest => {
                 window.set_ocr_manifest_draft(path.into());
+                let owner = window.as_weak();
+                super::ocr_status::refresh(app, owner);
                 Ok(())
             }
             FileChoice::ExportArchive => app.data_action(1, &path),

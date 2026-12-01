@@ -11,10 +11,10 @@ use clippy_core::{
 };
 use clippy_platform::{
     identity::{DeploymentIdentity, DistributionChannel},
-    shortcuts, startup,
+    shortcuts as platform_shortcuts, startup,
 };
 use clippy_storage::{read_archive, write_new_archive, ArchiveScope};
-use clippy_translate::{secrets, types::TranslationProvider};
+use clippy_translate::{secrets, service::validate_endpoint, types::TranslationProvider};
 use slint::{
     winit_030::{
         winit::{
@@ -25,12 +25,15 @@ use slint::{
     },
     ComponentHandle, Model, ModelRc, SharedString, VecModel,
 };
-use std::{path::PathBuf, sync::mpsc, thread};
+use std::{cell::RefCell, path::PathBuf, sync::mpsc, thread};
 
+mod capabilities;
+mod diagnostics;
 mod file_dialog;
 #[cfg(target_os = "linux")]
 mod gnome_helper;
 mod ocr_status;
+mod shortcuts;
 pub(super) use ocr_status::OcrChecks;
 
 const THEMES: [&str; 6] = [
@@ -42,13 +45,60 @@ const THEMES: [&str; 6] = [
     "midnight",
 ];
 
+struct SettingsUiState {
+    provider_drafts: Vec<TranslationServiceConfig>,
+    source_draft: Option<String>,
+    target_draft: Option<String>,
+    keychain_generation: u64,
+    keychain_status: Vec<Option<bool>>,
+    system_probe: capabilities::SystemProbe,
+    gnome_conflicts: Vec<(String, String)>,
+    export_scope: ArchiveScope,
+    export_include_sensitive: bool,
+    general_sync_token: i32,
+    translation_sync_token: i32,
+}
+
+impl Default for SettingsUiState {
+    fn default() -> Self {
+        Self {
+            provider_drafts: Vec::new(),
+            source_draft: None,
+            target_draft: None,
+            keychain_generation: 0,
+            keychain_status: Vec::new(),
+            system_probe: capabilities::SystemProbe::default(),
+            gnome_conflicts: Vec::new(),
+            export_scope: ArchiveScope::Full,
+            export_include_sensitive: false,
+            general_sync_token: 0,
+            translation_sync_token: 0,
+        }
+    }
+}
+
+thread_local! {
+    static SETTINGS_UI: RefCell<SettingsUiState> = RefCell::new(SettingsUiState::default());
+}
+
 pub(super) enum Message {
     Data(Result<String>),
     FileChosen(FileChoice, slint::Weak<AppWindow>, Result<Option<PathBuf>>),
     RefreshOcr(slint::Weak<AppWindow>),
     OcrChecked(slint::Weak<AppWindow>, OcrStatus),
-    Stats(Result<String>),
-    Credentials(Result<String>),
+    TesseractInstallFinished(slint::Weak<AppWindow>, std::result::Result<String, String>),
+    Stats(Result<capabilities::StatsFields>),
+    Credentials(usize, Result<String>),
+    KeychainChecked(
+        slint::Weak<AppWindow>,
+        u64,
+        usize,
+        std::result::Result<bool, String>,
+    ),
+    OpenSettingsRefresh(slint::Weak<AppWindow>),
+    SystemProbeReady(slint::Weak<AppWindow>, capabilities::SystemProbe),
+    GnomeConflictsReady(slint::Weak<AppWindow>, Vec<(String, String)>),
+    DiagnosticsReady(slint::Weak<AppWindow>, diagnostics::DiagnosticsReport),
     #[cfg(target_os = "linux")]
     GnomeHelper(Result<clippy_platform::gnome_extension::Status>),
     #[cfg(target_os = "linux")]
@@ -163,7 +213,8 @@ fn connect_app_inputs(window: &AppWindow) {
                         if let PhysicalKey::Code(key) = event.physical_key {
                             if key == KeyCode::Escape {
                                 window.set_recording_shortcut(ShortcutField::None);
-                            } else if let Some(chord) = recorded_shortcut(key, modifiers) {
+                            } else if let Some(chord) = shortcuts::recorded_shortcut(key, modifiers)
+                            {
                                 match window.get_recording_shortcut() {
                                     ShortcutField::Clipboard => {
                                         window.set_panel_shortcut_draft(chord.into())
@@ -179,6 +230,7 @@ fn connect_app_inputs(window: &AppWindow) {
                                     }
                                 }
                                 window.set_recording_shortcut(ShortcutField::None);
+                                refresh_shortcut_conflicts(window);
                             }
                         }
                     }
@@ -195,42 +247,8 @@ pub(super) fn choose_png(app: &mut App) -> Result<()> {
     file_dialog::start(app, FileChoice::OpenImage, "")
 }
 
-fn recorded_shortcut(key: KeyCode, modifiers: ModifiersState) -> Option<String> {
-    if !(modifiers.control_key() || modifiers.alt_key() || modifiers.super_key())
-        || matches!(
-            key,
-            KeyCode::CapsLock | KeyCode::NumLock | KeyCode::ScrollLock | KeyCode::Escape
-        )
-    {
-        return None;
-    }
-    let name = format!("{key:?}");
-    let key = name
-        .strip_prefix("Key")
-        .or_else(|| name.strip_prefix("Digit"))
-        .filter(|value| value.len() == 1)
-        .unwrap_or(&name);
-    let super_key = if cfg!(target_os = "macos") {
-        "Command"
-    } else {
-        "Super"
-    };
-    let keys = [
-        (modifiers.control_key(), "Ctrl"),
-        (modifiers.alt_key(), "Alt"),
-        (modifiers.shift_key(), "Shift"),
-        (modifiers.super_key(), super_key),
-        (true, key),
-    ];
-    let chord = keys
-        .into_iter()
-        .filter_map(|(active, key)| active.then_some(key))
-        .collect::<Vec<_>>()
-        .join("+");
-    shortcuts::can_parse(&chord).then_some(chord)
-}
-
 pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
+    init_ui_state(config);
     populate(window, config);
     let destination = config
         .enabled_translation_services()
@@ -291,8 +309,10 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
         use_app(|app| {
             let window = app.window.as_ref().expect("设置窗口已打开");
             window.set_provider_index(index);
-            if let Err(error) = translation(window, &app.config, index) {
+            if let Err(error) = show_provider_draft(window, &app.config, index) {
                 app.status(error.to_string());
+            } else {
+                start_keychain_check(app, index);
             }
         })
     });
@@ -303,6 +323,10 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
     });
     window.on_apply_translation(|index, value| {
         use_app(|app| {
+            if index < 0 {
+                stash_provider_draft((-1 - index) as usize, &value);
+                return;
+            }
             let result = app.apply_translation(index, value);
             app.settings_result(result);
         })
@@ -349,6 +373,7 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
                     .as_ref()
                     .expect("设置窗口已打开")
                     .set_autostart(enabled);
+                sync_overview(app);
                 "Login startup updated".into()
             });
             app.settings_result(message);
@@ -385,10 +410,42 @@ pub(super) fn show(window: &AppWindow, identity: &DeploymentIdentity) {
         }
         Err(_) => window.set_autostart_available(false),
     }
+    send(Message::OpenSettingsRefresh(window.as_weak()));
+}
+
+fn init_ui_state(config: &AppConfig) {
+    SETTINGS_UI.with(|state| {
+        let mut s = state.borrow_mut();
+        s.provider_drafts = merged_provider_drafts(config);
+        s.source_draft = Some(config.translation_source_language.clone());
+        s.target_draft = Some(config.translation_target_language.clone());
+        if s.keychain_status.len() != TranslationProvider::all().len() {
+            s.keychain_status = vec![None; TranslationProvider::all().len()];
+        }
+    });
+}
+
+fn merged_provider_drafts(config: &AppConfig) -> Vec<TranslationServiceConfig> {
+    TranslationProvider::all()
+        .into_iter()
+        .map(|provider| {
+            config
+                .translation_services
+                .iter()
+                .find(|entry| entry.provider == provider.as_str())
+                .cloned()
+                .unwrap_or_else(|| TranslationServiceConfig::new(provider.as_str(), false))
+        })
+        .collect()
 }
 
 fn populate(window: &AppWindow, config: &AppConfig) {
     let theme = theme_index(&config.theme);
+    let token = SETTINGS_UI.with(|state| {
+        let mut s = state.borrow_mut();
+        s.general_sync_token += 1;
+        s.general_sync_token
+    });
     window.set_general_settings(GeneralSettings {
         max_history: config.max_history.to_string().into(),
         panel_shortcut: config.global_shortcut.clone().into(),
@@ -400,13 +457,16 @@ fn populate(window: &AppWindow, config: &AppConfig) {
         filename_template: config.screenshot_filename_template.clone().into(),
         ocr_enabled: config.ocr_enabled,
         ocr_manifest: config.enhanced_ocr_manifest_path.clone().into(),
+        ocr_result_mode: i32::from(config.ocr_result_mode == "clipboard"),
+        save_scope: 0,
+        sync_token: token,
     });
     apply_theme(window, theme);
 }
 
 #[cfg(target_os = "linux")]
 pub(super) fn portal_shortcut_view(
-    bindings: Option<shortcuts::PortalBindings>,
+    bindings: Option<platform_shortcuts::PortalBindings>,
 ) -> crate::PortalShortcutView {
     let Some(bindings) = bindings else {
         return crate::PortalShortcutView {
@@ -445,37 +505,180 @@ fn provider(index: i32) -> Result<TranslationProvider> {
         .context(tr("Select a translation provider"))
 }
 
-fn translation(window: &AppWindow, config: &AppConfig, index: i32) -> Result<()> {
-    let provider = provider(index)?;
-    let service = config
-        .translation_services
+fn stash_provider_draft(index: usize, value: &TranslationSettings) {
+    SETTINGS_UI.with(|state| {
+        let mut s = state.borrow_mut();
+        if let Some(entry) = s.provider_drafts.get_mut(index) {
+            entry.enabled = value.enabled;
+            entry.endpoint = value.endpoint.to_string();
+            entry.model = value.model.to_string();
+            entry.region = value.region.to_string();
+            entry.project = value.project.to_string();
+        }
+        s.source_draft = Some(value.source.to_string());
+        s.target_draft = Some(value.target.to_string());
+    });
+}
+
+fn provider_display_name(provider: TranslationProvider) -> &'static str {
+    match provider {
+        TranslationProvider::LibreTranslate => tr("LibreTranslate-compatible"),
+        TranslationProvider::OpenAiCompatible => tr("OpenAI-compatible"),
+        TranslationProvider::DeepL => "DeepL",
+        TranslationProvider::Google => "Google",
+        TranslationProvider::Bing => "Bing",
+        TranslationProvider::Youdao => tr("Youdao"),
+    }
+}
+
+fn destination_summary(services: &[TranslationServiceConfig]) -> String {
+    let enabled: Vec<String> = services
         .iter()
-        .find(|entry| entry.provider == provider.as_str());
-    let active = config.enabled_translation_services();
+        .filter(|entry| entry.enabled)
+        .map(|entry| {
+            let name = entry
+                .provider
+                .parse::<TranslationProvider>()
+                .map(provider_display_name)
+                .unwrap_or(entry.provider.as_str());
+            if entry.endpoint.trim().is_empty() {
+                name.to_string()
+            } else {
+                format!("{name} ({})", entry.endpoint.trim())
+            }
+        })
+        .collect();
+    if enabled.is_empty() {
+        tr("No translation service enabled").to_string()
+    } else {
+        message("Active translation providers: {0}", &[&enabled.join(", ")])
+    }
+}
+
+fn keychain_status_text(
+    _provider: TranslationProvider,
+    known: Option<bool>,
+) -> (SharedString, bool, bool) {
+    match known {
+        None => ("".into(), false, true),
+        Some(true) => (tr("Stored in system keychain").into(), true, false),
+        Some(false) => (tr("No credentials stored").into(), false, false),
+    }
+}
+
+fn show_provider_draft(window: &AppWindow, config: &AppConfig, index: i32) -> Result<()> {
+    let provider = provider(index)?;
+    let idx = index as usize;
+    let (entry, source, target, known, summary, token) = SETTINGS_UI.with(|state| {
+        let mut s = state.borrow_mut();
+        if s.provider_drafts.is_empty() {
+            s.provider_drafts = merged_provider_drafts(config);
+        }
+        let entry = s
+            .provider_drafts
+            .get(idx)
+            .cloned()
+            .unwrap_or_else(|| TranslationServiceConfig::new(provider.as_str(), false));
+        let source = s
+            .source_draft
+            .clone()
+            .unwrap_or_else(|| config.translation_source_language.clone());
+        let target = s
+            .target_draft
+            .clone()
+            .unwrap_or_else(|| config.translation_target_language.clone());
+        let known = s.keychain_status.get(idx).copied().flatten();
+        let summary = destination_summary(&config.translation_services);
+        s.translation_sync_token += 1;
+        (
+            entry,
+            source,
+            target,
+            known,
+            summary,
+            s.translation_sync_token,
+        )
+    });
+    let (credentials_status, has_credentials, credentials_checking) =
+        keychain_status_text(provider, known);
+    let fallback_enabled = !provider.requires_credentials()
+        && provider != TranslationProvider::LibreTranslate
+        && !has_credentials;
     window.set_translation_settings(TranslationSettings {
-        enabled: active
-            .first()
-            .is_some_and(|entry| entry.provider == provider.as_str()),
-        endpoint: service
-            .map(|entry| entry.endpoint.as_str())
-            .unwrap_or_default()
-            .into(),
-        model: service
-            .map(|entry| entry.model.as_str())
-            .unwrap_or_default()
-            .into(),
-        project: service
-            .map(|entry| entry.project.as_str())
-            .unwrap_or_default()
-            .into(),
-        region: service
-            .map(|entry| entry.region.as_str())
-            .unwrap_or_default()
-            .into(),
-        source: config.translation_source_language.clone().into(),
-        target: config.translation_target_language.clone().into(),
+        enabled: entry.enabled,
+        endpoint: entry.endpoint.into(),
+        model: entry.model.into(),
+        project: entry.project.into(),
+        region: entry.region.into(),
+        source: source.into(),
+        target: target.into(),
+        has_credentials,
+        credentials_checking,
+        credentials_status,
+        fallback_enabled,
+        destination_summary: summary.into(),
+        sync_token: token,
     });
     Ok(())
+}
+
+fn refresh_translation_keychain_view(window: &AppWindow, config: &AppConfig, idx: usize) {
+    let Ok(provider) = provider(idx as i32) else {
+        return;
+    };
+    let (known, summary) = SETTINGS_UI.with(|state| {
+        let s = state.borrow();
+        (
+            s.keychain_status.get(idx).copied().flatten(),
+            destination_summary(&config.translation_services),
+        )
+    });
+    let (credentials_status, has_credentials, credentials_checking) =
+        keychain_status_text(provider, known);
+    let fallback_enabled = !provider.requires_credentials()
+        && provider != TranslationProvider::LibreTranslate
+        && !has_credentials;
+    let mut current = window.get_translation_settings();
+    current.has_credentials = has_credentials;
+    current.credentials_checking = credentials_checking;
+    current.credentials_status = credentials_status;
+    current.fallback_enabled = fallback_enabled;
+    current.destination_summary = summary.into();
+    window.set_translation_settings(current);
+}
+
+fn start_keychain_check(app: &App, index: i32) {
+    let Ok(prov) = provider(index) else {
+        return;
+    };
+    let Some(window) = &app.window else {
+        return;
+    };
+    let owner = window.as_weak();
+    let idx = index as usize;
+    let gen = SETTINGS_UI.with(|state| {
+        let mut s = state.borrow_mut();
+        s.keychain_generation += 1;
+        s.keychain_generation
+    });
+    let ns = namespace(app.identity);
+    let mut current = window.get_translation_settings();
+    current.credentials_checking = true;
+    window.set_translation_settings(current);
+    thread::Builder::new()
+        .name("clippy-keychain-probe".into())
+        .spawn(move || {
+            let result = secrets::get_credentials_in(&ns, prov)
+                .map(|creds| creds.complete_for(prov))
+                .map_err(|e| e.to_string());
+            send(Message::KeychainChecked(owner, gen, idx, result));
+        })
+        .ok();
+}
+
+fn translation(window: &AppWindow, config: &AppConfig, index: i32) -> Result<()> {
+    init_ui_state(config);
+    show_provider_draft(window, config, index)
 }
 
 fn alternate_language_options(preferred: &[String]) -> Vec<AlternateLanguage> {
@@ -561,17 +764,83 @@ fn language(value: &str, optional: bool) -> Result<String> {
     Ok(value.to_owned())
 }
 
+fn refresh_shortcut_conflicts(window: &AppWindow) {
+    let panel = window.get_panel_shortcut_draft();
+    let pin = window.get_pin_shortcut_draft();
+    let capture = window.get_capture_shortcut_draft();
+    let internal =
+        shortcuts::detect_internal_conflicts(panel.as_str(), pin.as_str(), capture.as_str());
+    let [p_c, pin_c, cap_c] = SETTINGS_UI.with(|state| {
+        let bindings = &state.borrow().gnome_conflicts;
+        let resolve = |i: usize, chord: &str| {
+            if !internal[i].is_empty() {
+                internal[i].clone()
+            } else {
+                shortcuts::match_system_conflict(chord, bindings)
+            }
+        };
+        [
+            resolve(0, panel.as_str()),
+            resolve(1, pin.as_str()),
+            resolve(2, capture.as_str()),
+        ]
+    });
+    let mut view = window.get_update_view();
+    view.overview.panel_conflict = p_c.into();
+    view.overview.pin_conflict = pin_c.into();
+    view.overview.capture_conflict = cap_c.into();
+    window.set_update_view(view);
+}
+
+pub(super) fn sync_overview(app: &App) {
+    let Some(window) = &app.window else {
+        return;
+    };
+    let ocr = window.get_ocr_status();
+    let gnome = window.get_gnome_helper();
+    let autostart_available = window.get_autostart_available();
+    let autostart_enabled = window.get_autostart();
+    let mut view = window.get_update_view();
+    view.overview = SETTINGS_UI.with(|state| {
+        let s = state.borrow();
+        capabilities::build_overview(
+            view.overview.clone(),
+            &app.config,
+            autostart_available,
+            autostart_enabled,
+            &ocr,
+            &gnome,
+            &s.system_probe,
+        )
+    });
+    window.set_update_view(view);
+}
+
 impl App {
     fn settings_result(&mut self, result: Result<String>) {
         self.status(result.unwrap_or_else(|error| error.to_string()));
     }
 
     fn apply_general(&mut self, value: GeneralSettings) -> Result<String> {
-        let max_history = value
-            .max_history
-            .trim()
-            .parse::<u32>()
-            .context(tr("Enter a history limit"))?;
+        let max_history = match value.max_history.trim().parse::<u32>() {
+            Ok(n) if n <= 100_000 => {
+                if let Some(window) = &self.window {
+                    let mut view = window.get_update_view();
+                    view.overview.history_error = Default::default();
+                    window.set_update_view(view);
+                }
+                n
+            }
+            _ => {
+                let msg = tr("Enter a non-negative integer up to 100000 for history limit.");
+                if let Some(window) = &self.window {
+                    let mut view = window.get_update_view();
+                    view.overview.history_error = msg.into();
+                    window.set_update_view(view);
+                }
+                anyhow::bail!("{msg}");
+            }
+        };
         let wayland = clippy_platform::session::is_wayland();
         let gnome = clippy_platform::session::is_gnome();
         let portal = wayland && !gnome;
@@ -589,7 +858,7 @@ impl App {
             )
         };
         let shortcuts = (!portal)
-            .then(|| shortcuts::validate(panel, pin, capture))
+            .then(|| platform_shortcuts::validate(panel, pin, capture))
             .transpose()?;
         let theme = THEMES
             .get(value.theme as usize)
@@ -599,17 +868,58 @@ impl App {
         let shortcuts_changed = self.config.global_shortcut != panel
             || self.config.pin_shortcut != pin
             || self.config.capture_shortcut != capture;
+
+        let save_general = value.save_scope == 0 || value.save_scope == 1;
+        let save_screenshot = value.save_scope == 0 || value.save_scope == 2;
+
         let next = AppConfig {
-            max_history,
+            max_history: if save_general {
+                max_history
+            } else {
+                self.config.max_history
+            },
             global_shortcut: panel.into(),
             pin_shortcut: pin.into(),
             capture_shortcut: capture.into(),
-            theme: (*theme).into(),
-            language: language.into(),
-            screenshot_save_dir: value.save_directory.trim().into(),
-            screenshot_filename_template: value.filename_template.trim().into(),
-            ocr_enabled: value.ocr_enabled,
-            enhanced_ocr_manifest_path: value.ocr_manifest.trim().into(),
+            theme: if save_general {
+                (*theme).into()
+            } else {
+                self.config.theme.clone()
+            },
+            language: if save_general {
+                language.into()
+            } else {
+                self.config.language.clone()
+            },
+            screenshot_save_dir: if save_screenshot {
+                value.save_directory.trim().into()
+            } else {
+                self.config.screenshot_save_dir.clone()
+            },
+            screenshot_filename_template: if save_screenshot {
+                value.filename_template.trim().into()
+            } else {
+                self.config.screenshot_filename_template.clone()
+            },
+            ocr_enabled: if save_screenshot {
+                value.ocr_enabled
+            } else {
+                self.config.ocr_enabled
+            },
+            ocr_result_mode: if save_screenshot {
+                if value.ocr_result_mode == 1 {
+                    "clipboard".into()
+                } else {
+                    "preview".into()
+                }
+            } else {
+                self.config.ocr_result_mode.clone()
+            },
+            enhanced_ocr_manifest_path: if save_screenshot {
+                value.ocr_manifest.trim().into()
+            } else {
+                self.config.enhanced_ocr_manifest_path.clone()
+            },
             ..self.config.clone()
         };
         if shortcuts_changed {
@@ -623,7 +933,7 @@ impl App {
                 .as_mut()
                 .context("Global shortcuts are unavailable on this desktop")?
                 .rebind_native(shortcuts, || Self::write_config(path, &next))?;
-            self.handle(Event::ShortcutStatus(shortcuts::Status::Message(
+            self.handle(Event::ShortcutStatus(platform_shortcuts::Status::Message(
                 String::new(),
             )));
         } else {
@@ -648,7 +958,7 @@ impl App {
     #[cfg(target_os = "linux")]
     fn apply_gnome_shortcuts(
         &mut self,
-        shortcuts: shortcuts::Bindings,
+        shortcuts: platform_shortcuts::Bindings,
         next: AppConfig,
     ) -> Result<String> {
         ensure!(
@@ -674,7 +984,10 @@ impl App {
     }
 
     fn apply_saved_general(&mut self, next: AppConfig) {
-        if next.language != self.config.language {
+        let language_changed = next.language != self.config.language;
+        let ocr_changed = next.ocr_enabled != self.config.ocr_enabled
+            || next.enhanced_ocr_manifest_path != self.config.enhanced_ocr_manifest_path;
+        if language_changed {
             self.recordings.remember_audio();
             locale::apply(&next.language);
             self.launcher.refresh_language();
@@ -690,43 +1003,71 @@ impl App {
         self.clipboard.set_limit(next.max_history);
         clippy_vision::set_manifest_setting(&next.enhanced_ocr_manifest_path);
         self.config = next;
-        if let Some(window) = &self.window {
-            populate(window, &self.config);
+        if let Some(owner) = self.window.as_ref().map(ComponentHandle::as_weak) {
+            if let Some(window) = owner.upgrade() {
+                let active_provider = window.get_provider_index();
+                populate(&window, &self.config);
+                refresh_shortcut_conflicts(&window);
+                if language_changed {
+                    let _ = show_provider_draft(&window, &self.config, active_provider);
+                    self.update.show(&window, self.identity);
+                    #[cfg(target_os = "linux")]
+                    if window.get_wayland_session() && window.get_gnome_session() {
+                        window.invoke_gnome_helper_action(crate::GnomeHelperAction::Refresh);
+                    }
+                }
+            }
+            if language_changed || ocr_changed {
+                ocr_status::refresh(self, owner);
+            }
+            if language_changed {
+                let _ = self.data_action(0, "");
+            }
         }
+        sync_overview(self);
     }
 
     fn apply_translation(&mut self, index: i32, value: TranslationSettings) -> Result<String> {
         let provider = provider(index)?;
         let source = language(value.source.as_str(), true)?;
         let target = language(value.target.as_str(), false)?;
+        let mut drafts = SETTINGS_UI.with(|state| {
+            let mut s = state.borrow_mut();
+            if s.provider_drafts.is_empty() {
+                s.provider_drafts = merged_provider_drafts(&self.config);
+            }
+            if let Some(entry) = s.provider_drafts.get_mut(index as usize) {
+                entry.enabled = value.enabled;
+                entry.endpoint = value.endpoint.trim().into();
+                entry.model = value.model.trim().into();
+                entry.region = value.region.trim().into();
+                entry.project = value.project.trim().into();
+            }
+            s.source_draft = Some(source.clone());
+            s.target_draft = Some(target.clone());
+            s.provider_drafts.clone()
+        });
+        validate_and_normalize_services(&mut drafts)?;
+
+        // 将当前编辑的活跃服务放在列表前部（沿用首条启用优先顺序），同时保留所有服务草稿配置。
+        let active_name = provider.as_str();
+        drafts.sort_by_key(|entry| usize::from(entry.provider != active_name));
+
         let mut next = self.config.clone();
-        let endpoint = value.endpoint.trim().to_owned();
-        if !endpoint.is_empty() {
-            let uri = endpoint
-                .parse::<http::Uri>()
-                .context("Enter a valid HTTP(S) endpoint")?;
-            ensure!(
-                matches!(uri.scheme_str(), Some("http" | "https")) && uri.host().is_some(),
-                "Enter a valid HTTP(S) endpoint"
-            );
-        }
-        let entry = TranslationServiceConfig {
-            provider: provider.as_str().into(),
-            enabled: value.enabled,
-            endpoint,
-            model: value.model.trim().into(),
-            region: value.region.trim().into(),
-            project: value.project.trim().into(),
-        };
-        next.translation_services
-            .retain(|saved| saved.provider != entry.provider);
-        next.translation_services.insert(0, entry);
+        next.translation_services = drafts;
         next.translation_source_language = source;
         next.translation_target_language = target;
         let window = self.window.as_ref().expect("设置窗口已打开");
         next.preferred_languages = selected_alternate_languages(&window.get_alternate_languages());
         self.save_config(&next)?;
         self.config = next;
+        let destination = self
+            .config
+            .enabled_translation_services()
+            .first()
+            .map(|service| service.provider.as_str())
+            .unwrap_or_default();
+        window.set_translation_destination(destination.into());
         translation(window, &self.config, index)?;
         Ok("Translation settings saved".into())
     }
@@ -738,19 +1079,22 @@ impl App {
     ) -> Result<()> {
         ensure!(!self.busy, "Wait for the current operation");
         let provider = provider(index)?;
+        validate_credentials_input(provider, &credentials)?;
         let namespace = namespace(self.identity);
+        let idx = index as usize;
         thread::Builder::new()
             .name("clippy-keychain".into())
             .spawn(move || {
                 let result = match credentials {
                     Some((key, secret)) => {
-                        secrets::set_credentials_in(&namespace, provider, &key, Some(&secret))
+                        let secret_arg = (!secret.trim().is_empty()).then_some(secret.trim());
+                        secrets::set_credentials_in(&namespace, provider, key.trim(), secret_arg)
                             .map(|()| "Credentials saved to the system keychain".into())
                     }
                     None => secrets::delete_credentials_in(&namespace, provider)
                         .map(|()| "Stored credentials removed".into()),
                 };
-                send(Message::Credentials(result.map_err(Into::into)));
+                send(Message::Credentials(idx, result.map_err(Into::into)));
             })?;
         self.set_busy(true);
         Ok(())
@@ -779,13 +1123,7 @@ impl App {
                 |result| {
                     send(Message::Stats(
                         result
-                            .map(|stats| {
-                                let size_mib = stats["db_size"].as_u64().unwrap_or(0) as f64 / 1024. / 1024.;
-                                message(
-                                    "{0} history items · {1} favorites · {2} images · {3} MiB database",
-                                    &[&stats["total"], &stats["favorites"], &stats["image_count"], &format_args!("{size_mib:.2}")],
-                                )
-                            })
+                            .map(|stats| capabilities::format_stats_fields(&stats))
                             .map_err(Into::into),
                     ));
                 },
@@ -795,7 +1133,21 @@ impl App {
                     !self.busy && self.archive_export.is_none(),
                     tr("Wait for the current operation")
                 );
-                let path = expand_user_path(path.trim());
+                let (parsed_scope, parsed_sensitive, raw_path) = if action == 1 {
+                    shortcuts::parse_export_payload(path)
+                } else {
+                    (ArchiveScope::Full, false, path)
+                };
+                let (scope, include_sensitive) =
+                    if action == 1 && path.starts_with("clippy-export:") {
+                        (parsed_scope, parsed_sensitive)
+                    } else {
+                        SETTINGS_UI.with(|state| {
+                            let s = state.borrow();
+                            (s.export_scope, s.export_include_sensitive)
+                        })
+                    };
+                let path = expand_user_path(raw_path.trim());
                 ensure!(
                     path.is_absolute() && path.to_string_lossy().ends_with(".clippy.zip"),
                     tr("Enter an absolute .clippy.zip path")
@@ -803,7 +1155,7 @@ impl App {
                 if action == 1 {
                     let (ready, snapshot) = mpsc::sync_channel(1);
                     client.execute(
-                        |storage| storage.export_archive_snapshot(ArchiveScope::Full, false),
+                        move |storage| storage.export_archive_snapshot(scope, include_sensitive),
                         move |result| {
                             // SQLite 只交付快照，大归档的校验和 I/O 不能挡住新入库。
                             let _ = ready.try_send(result);
@@ -847,19 +1199,198 @@ impl App {
             }
             #[cfg(target_os = "linux")]
             3 => self.capture_tmux()?,
-            4 => {
-                let message = message(
-                    "{0} / {1} · data directory {2}",
-                    &[&std::env::consts::OS, &std::env::consts::ARCH, &self.paths.data_dir.display()],
-                );
-                self.window
-                    .as_ref()
-                    .expect("设置窗口已打开")
-                    .set_data_status(message.into());
+            4 => self.start_diagnostics(),
+            5 => self.apply_theme_immediate(path)?,
+            6 => self.clear_ocr_manifest(path),
+            7 => self.start_install_tesseract(),
+            8 => self.refresh_ocr_candidate(path),
+            9 => self.clear_translation_history()?,
+            12 => self.handle_diagnostics_action(path)?,
+            13 => {
+                let url = path.trim();
+                if !url.is_empty() {
+                    open::that_detached(url).map_err(|e| {
+                        anyhow::anyhow!(message("Could not open release page: {0}", &[&e]))
+                    })?;
+                }
             }
+            14 => {
+                if let Some((scope_str, sens_str)) = path.split_once('|') {
+                    let scope = match scope_str {
+                        "favorites" => ArchiveScope::Favorites,
+                        "pin_workspace" => ArchiveScope::PinWorkspace,
+                        _ => ArchiveScope::Full,
+                    };
+                    let inc = sens_str == "1";
+                    SETTINGS_UI.with(|state| {
+                        let mut s = state.borrow_mut();
+                        s.export_scope = scope;
+                        s.export_include_sensitive = inc;
+                    });
+                }
+            }
+            15 => sync_overview(self),
             _ => {}
         }
         Ok(())
+    }
+
+    fn apply_theme_immediate(&mut self, payload: &str) -> Result<()> {
+        let index = payload
+            .trim()
+            .parse::<i32>()
+            .context(tr("Select a theme"))?;
+        let theme = THEMES.get(index as usize).context(tr("Select a theme"))?;
+        if let Some(window) = &self.window {
+            apply_theme(window, index);
+        }
+        let next = AppConfig {
+            theme: (*theme).into(),
+            ..self.config.clone()
+        };
+        self.save_config(&next)?;
+        self.config = next;
+        Ok(())
+    }
+
+    fn clear_ocr_manifest(&mut self, payload: &str) {
+        if let Some(window) = &self.window {
+            window.set_ocr_manifest_draft("".into());
+            let owner = window.as_weak();
+            ocr_status::refresh_for_candidate(self, owner, Some(payload));
+        }
+    }
+
+    fn refresh_ocr_candidate(&mut self, draft: &str) {
+        if let Some(window) = &self.window {
+            let owner = window.as_weak();
+            ocr_status::refresh_for_candidate(self, owner, Some(draft));
+        }
+    }
+
+    fn start_install_tesseract(&mut self) {
+        if self.busy {
+            self.status(tr("Wait for the current operation"));
+            return;
+        }
+        if let Some(window) = &self.window {
+            let owner = window.as_weak();
+            self.set_busy(true);
+            ocr_status::install_tesseract(owner);
+        }
+    }
+
+    fn clear_translation_history(&mut self) -> Result<()> {
+        ensure!(!self.busy, tr("Wait for the current operation"));
+        self.storage.client().execute(
+            clippy_storage::StorageEngine::clear_translation_history,
+            |result| {
+                send(Message::Data(
+                    result
+                        .map(|()| tr("Translation history cleared").to_string())
+                        .map_err(Into::into),
+                ));
+            },
+        )?;
+        self.set_busy(true);
+        Ok(())
+    }
+
+    fn start_diagnostics(&mut self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let mut view = window.get_update_view();
+        if view.overview.diagnostics_busy {
+            return;
+        }
+        view.overview.diagnostics_busy = true;
+        window.set_update_view(view);
+        let owner = window.as_weak();
+        let identity = self.identity;
+        let paths = self.paths.clone();
+        let config = self.config.clone();
+        let gnome_helper = window.get_gnome_helper();
+        let ocr_status = window.get_ocr_status();
+        let build_label = window.get_build_label().to_string();
+        thread::Builder::new()
+            .name("clippy-diagnostics".into())
+            .spawn(move || {
+                let report = diagnostics::collect_report(
+                    identity,
+                    &paths,
+                    &config,
+                    &gnome_helper,
+                    &ocr_status,
+                    &build_label,
+                );
+                send(Message::DiagnosticsReady(owner, report));
+            })
+            .ok();
+    }
+
+    fn handle_diagnostics_action(&mut self, action: &str) -> Result<()> {
+        match action.trim() {
+            "copy" => {
+                let Some(window) = &self.window else {
+                    return Ok(());
+                };
+                let report = window
+                    .get_update_view()
+                    .overview
+                    .diagnostics_report
+                    .to_string();
+                if report.trim().is_empty() {
+                    return Ok(());
+                }
+                self.clipboard
+                    .submit(super::clipboard::Request::WriteText {
+                        text: report,
+                        finish: Box::new(|result| {
+                            send(Message::Data(
+                                result.map(|()| tr("Diagnostics copied to clipboard").to_string()),
+                            ));
+                        }),
+                    })?;
+            }
+            "issue" => {
+                open::that_detached(diagnostics::CAPTURE_ISSUE_URL).map_err(|e| {
+                    anyhow::anyhow!(message("Could not open issue page: {0}", &[&e]))
+                })?;
+            }
+            _ => self.start_diagnostics(),
+        }
+        Ok(())
+    }
+
+    fn handle_open_settings_refresh(&mut self, owner: slint::Weak<AppWindow>) {
+        init_ui_state(&self.config);
+        if let Some(window) = owner.upgrade() {
+            let active = window.get_provider_index();
+            let _ = show_provider_draft(&window, &self.config, active);
+            refresh_shortcut_conflicts(&window);
+            start_keychain_check(self, active);
+        }
+        sync_overview(self);
+        let _ = self.data_action(0, "");
+
+        let probe_owner = owner.clone();
+        thread::Builder::new()
+            .name("clippy-system-probe".into())
+            .spawn(move || {
+                let probe = capabilities::collect_system_probe();
+                send(Message::SystemProbeReady(probe_owner, probe));
+            })
+            .ok();
+
+        let conflict_owner = owner;
+        thread::Builder::new()
+            .name("clippy-gnome-conflicts".into())
+            .spawn(move || {
+                let bindings = shortcuts::probe_gnome_system_bindings();
+                send(Message::GnomeConflictsReady(conflict_owner, bindings));
+            })
+            .ok();
     }
 
     pub(super) fn join_archive_export(&mut self) {
@@ -872,7 +1403,7 @@ impl App {
     fn capture_tmux(&mut self) -> Result<()> {
         use clippy_core::clipboard::MAX_CLIPBOARD_TEXT_BYTES;
         use std::{
-            io::Read,
+            io::{ErrorKind, Read},
             process::{Command, Stdio},
         };
         ensure!(!self.busy, "Wait for the current operation");
@@ -885,7 +1416,14 @@ impl App {
                         .stdin(Stdio::null())
                         .stdout(Stdio::piped())
                         .stderr(Stdio::null())
-                        .spawn()?;
+                        .spawn()
+                        .map_err(|err| {
+                            if err.kind() == ErrorKind::NotFound {
+                                anyhow::anyhow!(tr("tmux is not installed"))
+                            } else {
+                                err.into()
+                            }
+                        })?;
                     let mut text = String::new();
                     let mut output = child
                         .stdout
@@ -912,7 +1450,20 @@ impl App {
     pub(super) fn settings_message(&mut self, message: Message) {
         match message {
             Message::RefreshOcr(owner) => ocr_status::refresh(self, owner),
-            Message::OcrChecked(owner, status) => self.ocr_checks.complete(owner, status),
+            Message::OcrChecked(owner, status) => {
+                self.ocr_checks.complete(owner, status);
+                sync_overview(self);
+            }
+            Message::TesseractInstallFinished(owner, outcome) => {
+                self.set_busy(false);
+                match outcome {
+                    Ok(msg) => {
+                        self.status(msg);
+                        ocr_status::refresh(self, owner);
+                    }
+                    Err(err) => self.status(err),
+                }
+            }
             Message::FileChosen(kind, window, result) => {
                 file_dialog::completed(self, kind, window, result);
             }
@@ -924,13 +1475,90 @@ impl App {
                 let _ = self.data_action(0, "");
             }
             Message::Stats(result) => {
+                let summary = match &result {
+                    Ok(fields) => {
+                        if let Some(window) = &self.window {
+                            let mut view = window.get_update_view();
+                            view.overview.stats_total = fields.total.clone().into();
+                            view.overview.stats_favorites = fields.favorites.clone().into();
+                            view.overview.stats_text = fields.text.clone().into();
+                            view.overview.stats_rich = fields.rich.clone().into();
+                            view.overview.stats_images = fields.images.clone().into();
+                            view.overview.stats_db_size = fields.db_size.clone().into();
+                            window.set_update_view(view);
+                        }
+                        Ok(fields.summary.clone())
+                    }
+                    Err(error) => Err(error.to_string()),
+                };
                 if let Some(window) = &self.window {
-                    window.set_data_status(result.unwrap_or_else(|error| error.to_string()).into());
+                    window.set_data_status(summary.unwrap_or_else(|e| e).into());
                 }
             }
-            Message::Credentials(result) => {
+            Message::Credentials(idx, result) => {
                 self.set_busy(false);
+                let ok = result.is_ok();
+                if ok {
+                    let stored = result.as_ref().is_ok_and(|msg| msg.contains("saved"));
+                    SETTINGS_UI.with(|state| {
+                        let mut s = state.borrow_mut();
+                        if idx < s.keychain_status.len() {
+                            s.keychain_status[idx] = Some(stored);
+                        }
+                    });
+                    if let Some(window) = &self.window {
+                        refresh_translation_keychain_view(window, &self.config, idx);
+                    }
+                }
                 self.settings_result(result);
+            }
+            Message::KeychainChecked(owner, gen, idx, result) => {
+                let current = SETTINGS_UI.with(|state| {
+                    let mut s = state.borrow_mut();
+                    if let Ok(has) = result {
+                        if idx < s.keychain_status.len() {
+                            s.keychain_status[idx] = Some(has);
+                        }
+                    }
+                    s.keychain_generation == gen
+                });
+                if current {
+                    if let Some(window) = owner.upgrade() {
+                        if window.get_provider_index() == idx as i32 {
+                            refresh_translation_keychain_view(&window, &self.config, idx);
+                        }
+                    }
+                }
+            }
+            Message::OpenSettingsRefresh(owner) => self.handle_open_settings_refresh(owner),
+            Message::SystemProbeReady(owner, probe) => {
+                SETTINGS_UI.with(|state| {
+                    state.borrow_mut().system_probe = probe;
+                });
+                if owner
+                    .upgrade()
+                    .zip(self.window.as_ref())
+                    .is_some_and(|(o, w)| std::ptr::eq(o.window(), w.window()))
+                {
+                    sync_overview(self);
+                }
+            }
+            Message::GnomeConflictsReady(owner, bindings) => {
+                SETTINGS_UI.with(|state| {
+                    state.borrow_mut().gnome_conflicts = bindings;
+                });
+                if let Some(window) = owner.upgrade() {
+                    refresh_shortcut_conflicts(&window);
+                }
+            }
+            Message::DiagnosticsReady(owner, report) => {
+                if let Some(window) = owner.upgrade() {
+                    let mut view = window.get_update_view();
+                    view.overview.diagnostics_busy = false;
+                    view.overview.diagnostics_report = report.report.into();
+                    window.set_update_view(view);
+                    self.status(report.summary);
+                }
             }
             #[cfg(target_os = "linux")]
             Message::GnomeHelper(result) => gnome_helper::completed(self, result),
@@ -945,7 +1573,7 @@ impl App {
                 }
                 let result = result.map(|()| {
                     self.apply_saved_general(*next);
-                    self.handle(Event::ShortcutStatus(shortcuts::Status::Message(
+                    self.handle(Event::ShortcutStatus(platform_shortcuts::Status::Message(
                         String::new(),
                     )));
                     "Settings saved".into()
@@ -958,6 +1586,46 @@ impl App {
             }
         }
     }
+}
+
+fn validate_and_normalize_services(drafts: &mut [TranslationServiceConfig]) -> Result<()> {
+    for entry in drafts {
+        entry.endpoint = entry.endpoint.trim().into();
+        entry.model = entry.model.trim().into();
+        entry.region = entry.region.trim().into();
+        entry.project = entry.project.trim().into();
+        let prov = entry
+            .provider
+            .parse::<TranslationProvider>()
+            .context(tr("Select a translation provider"))?;
+        if entry.enabled && prov == TranslationProvider::OpenAiCompatible {
+            ensure!(
+                !entry.endpoint.is_empty(),
+                tr("Required endpoint URL for OpenAI-compatible services (HTTPS or loopback HTTP).")
+            );
+        }
+        if !entry.endpoint.is_empty() {
+            validate_endpoint(&entry.endpoint)
+                .map_err(|_| anyhow::anyhow!(tr("Enter a valid HTTP(S) endpoint")))?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_credentials_input(
+    provider: TranslationProvider,
+    credentials: &Option<(String, String)>,
+) -> Result<()> {
+    if let Some((key, secret)) = credentials {
+        ensure!(!key.trim().is_empty(), tr("API key"));
+        if provider.requires_api_secret() {
+            ensure!(
+                !secret.trim().is_empty(),
+                tr("Enter both App Key and API Secret for Youdao.")
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -990,21 +1658,67 @@ mod tests {
     fn physical_keys_produce_supported_portable_shortcuts() {
         let ctrl_alt = ModifiersState::CONTROL | ModifiersState::ALT;
         assert_eq!(
-            recorded_shortcut(KeyCode::KeyK, ctrl_alt).as_deref(),
+            shortcuts::recorded_shortcut(KeyCode::KeyK, ctrl_alt).as_deref(),
             Some("Ctrl+Alt+K")
         );
         assert_eq!(
-            recorded_shortcut(KeyCode::F8, ctrl_alt).as_deref(),
+            shortcuts::recorded_shortcut(KeyCode::F8, ctrl_alt).as_deref(),
             Some("Ctrl+Alt+F8")
         );
         assert_eq!(
-            recorded_shortcut(KeyCode::NumpadAdd, ModifiersState::CONTROL).as_deref(),
+            shortcuts::recorded_shortcut(KeyCode::NumpadAdd, ModifiersState::CONTROL).as_deref(),
             Some("Ctrl+NumpadAdd")
         );
-        assert!(recorded_shortcut(KeyCode::KeyK, ModifiersState::SHIFT).is_none());
-        assert!(recorded_shortcut(KeyCode::ControlLeft, ModifiersState::CONTROL).is_none());
-        assert!(recorded_shortcut(KeyCode::Escape, ctrl_alt).is_none());
-        assert!(shortcuts::validate("Ctrl+Alt+K", "Ctrl+2", "Alt+Control+KeyK").is_err());
-        assert!(shortcuts::validate("Ctrl+Alt+K", "Ctrl+2", "Control+Digit2").is_err());
+        assert!(shortcuts::recorded_shortcut(KeyCode::KeyK, ModifiersState::SHIFT).is_none());
+        assert!(
+            shortcuts::recorded_shortcut(KeyCode::ControlLeft, ModifiersState::CONTROL).is_none()
+        );
+        assert!(shortcuts::recorded_shortcut(KeyCode::Escape, ctrl_alt).is_none());
+        assert!(platform_shortcuts::validate("Ctrl+Alt+K", "Ctrl+2", "Alt+Control+KeyK").is_err());
+        assert!(platform_shortcuts::validate("Ctrl+Alt+K", "Ctrl+2", "Control+Digit2").is_err());
+    }
+
+    #[test]
+    fn translation_services_validation_enforces_endpoint_and_keeps_all_drafts() {
+        let config = AppConfig {
+            translation_services: vec![TranslationServiceConfig {
+                model: "gpt-4o-mini".into(),
+                ..TranslationServiceConfig::new("openai_compatible", true)
+            }],
+            ..Default::default()
+        };
+        let mut drafts = merged_provider_drafts(&config);
+        assert_eq!(drafts.len(), 6);
+        assert!(validate_and_normalize_services(&mut drafts).is_err());
+
+        drafts[1].endpoint = "http://remote.example.com/v1".into();
+        assert!(validate_and_normalize_services(&mut drafts).is_err());
+
+        drafts[1].endpoint = "http://127.0.0.1:11434/v1".into();
+        drafts[3].project = "my-gcp-project".into();
+        drafts[4].region = "eastasia".into();
+        assert!(validate_and_normalize_services(&mut drafts).is_ok());
+
+        let summary = destination_summary(&drafts);
+        assert!(summary.contains("127.0.0.1:11434"));
+    }
+
+    #[test]
+    fn youdao_credentials_require_both_key_and_secret() {
+        assert!(validate_credentials_input(
+            TranslationProvider::Youdao,
+            &Some(("app-key".into(), "".into())),
+        )
+        .is_err());
+        assert!(validate_credentials_input(
+            TranslationProvider::Youdao,
+            &Some(("app-key".into(), "secret".into())),
+        )
+        .is_ok());
+        assert!(validate_credentials_input(
+            TranslationProvider::DeepL,
+            &Some(("deepl-key".into(), "".into())),
+        )
+        .is_ok());
     }
 }

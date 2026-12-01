@@ -1,5 +1,44 @@
-import { AboutSlint, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
-import { ClippyTheme, FormButton, LanguageNames, PageTabs, SectionCard, SurfaceButton, SurfaceToggle, ToggleRow } from "components.slint";
+import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import {
+    ClippyTheme,
+    FormButton,
+    LanguageNames,
+    PageTabs,
+    SectionCard,
+    StatusBadge,
+    SurfaceButton,
+    SurfaceCard,
+    SurfaceToggle,
+    ToggleRow,
+} from "components.slint";
+
+export struct CapabilityItem {
+    label: string,
+    value: string,
+    detail: string,
+    tone: int,
+}
+
+export struct SettingsOverview {
+    paste-status: string,
+    paste-status-tone: int,
+    autostart-status: string,
+    capabilities-summary: string,
+    capability-items: [CapabilityItem],
+    portal-summary: string,
+    stats-total: string,
+    stats-favorites: string,
+    stats-text: string,
+    stats-rich: string,
+    stats-images: string,
+    stats-db-size: string,
+    diagnostics-report: string,
+    diagnostics-busy: bool,
+    panel-conflict: string,
+    pin-conflict: string,
+    capture-conflict: string,
+    history-error: string,
+}
 
 export struct GeneralSettings {
     max-history: string,
@@ -12,6 +51,9 @@ export struct GeneralSettings {
     filename-template: string,
     ocr-enabled: bool,
     ocr-manifest: string,
+    ocr-result-mode: int,
+    save-scope: int,
+    sync-token: int,
 }
 
 export struct TranslationSettings {
@@ -22,6 +64,12 @@ export struct TranslationSettings {
     project: string,
     source: string,
     target: string,
+    has-credentials: bool,
+    credentials-checking: bool,
+    credentials-status: string,
+    fallback-enabled: bool,
+    destination-summary: string,
+    sync-token: int,
 }
 
 export struct AlternateLanguage { code: string, priority: int }
@@ -30,13 +78,47 @@ export enum ShortcutField { none, clipboard, pin, screenshot }
 export enum FileChoice { screenshot-directory, ocr-manifest, export-archive, import-archive, open-image }
 export enum GnomeHelperAction { refresh, install, enable, disable, remove }
 export struct GnomeHelperView {
-    title: string, detail: string, action: GnomeHelperAction, action-label: string, removable: bool,
+    title: string,
+    detail: string,
+    action: GnomeHelperAction,
+    action-label: string,
+    removable: bool,
+    tone: int,
 }
 export struct PortalShortcutView {
     available: bool, configurable: bool, detail: string, open: string, pin: string, capture: string,
 }
 export struct OcrStatus {
-    title: string, detail: string, checking: bool,
+    title: string,
+    detail: string,
+    checking: bool,
+    available: bool,
+    tone: int,
+    engine: string,
+    pipeline: string,
+    enhanced-state: string,
+    config-source: string,
+    models-summary: string,
+    fallback-detail: string,
+    can-install-tesseract: bool,
+    unsaved-hint: string,
+}
+
+export struct UpdateView {
+    enabled: bool,
+    checking: bool,
+    current: bool,
+    failed: bool,
+    available: string,
+    notes: string,
+    operation-pending: bool,
+    can-download: bool,
+    can-cancel: bool,
+    can-install: bool,
+    restart-only: bool,
+    install-status: string,
+    release-url: string,
+    overview: SettingsOverview,
 }
 
 component FieldLabel inherits Text {
@@ -54,15 +136,50 @@ component SettingDivider inherits Rectangle {
     }
 }
 
+component SectionRule inherits Rectangle {
+    height: 1px;
+    background: ClippyTheme.border;
+}
+
 component SettingInput inherits LineEdit {
     height: 42px;
     font-size: 14px;
 }
 
 component SettingHint inherits Text {
-    color: ClippyTheme.subtle;
+    color: ClippyTheme.muted;
     font-size: 12px;
     wrap: word-wrap;
+}
+
+component StatTile inherits SurfaceCard {
+    in property <string> label;
+    in property <string> value;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    min-height: 52px;
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 2px;
+
+        Text {
+            text: root.label;
+            color: ClippyTheme.muted;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        Text {
+            text: root.value == "" ? "—" : root.value;
+            color: ClippyTheme.foreground;
+            font-size: 16px;
+            font-weight: 700;
+        }
+    }
 }
 
 component AlternateLanguages inherits VerticalLayout {
@@ -70,32 +187,27 @@ component AlternateLanguages inherits VerticalLayout {
     in property <int> columns: 7;
     callback toggle(int);
 
-    spacing: 6px;
-    FieldLabel { text: @tr("Alternate Languages"); }
-    for row in ceil(root.options.length / root.columns): HorizontalLayout {
-        height: 32px;
+    private property <int> rows: Math.ceil(root.options.length / root.columns);
+    spacing: 8px;
+    for row in root.rows: HorizontalLayout {
         spacing: 6px;
         for column in root.columns: Rectangle {
+            private property <int> index: row * root.columns + column;
             horizontal-stretch: 1;
-            property <int> index: row * root.columns + column;
-            if self.index < root.options.length: SurfaceButton {
-                property <AlternateLanguage> option: root.options[parent.index];
-                width: parent.width; height: parent.height;
-                label: LanguageNames.label(self.option.code);
-                caption: self.selected ? "" + self.option.priority + ". " + self.label : self.label;
+            min-height: 32px;
+            if index < root.options.length: SurfaceButton {
+                width: 100%;
+                height: 32px;
                 pill: true;
-                selected: self.option.priority > 0;
-                border-width: 1px;
-                border-color: self.focused || self.selected ? ClippyTheme.highlight : ClippyTheme.control-border;
-                accessible-role: checkbox;
-                accessible-checkable: true;
-                accessible-checked: self.selected;
-                accessible-description: self.selected ? @tr("Priority {0}", self.option.priority) : "";
-                clicked => { root.toggle(parent.index); }
+                outlined: true;
+                selected: root.options[index].priority > 0;
+                label: root.options[index].priority > 0
+                    ? root.options[index].priority + ". " + LanguageNames.label(root.options[index].code)
+                    : LanguageNames.label(root.options[index].code);
+                clicked => { root.toggle(index); }
             }
         }
     }
-    SettingHint { text: @tr("When the text is already in the target language, use the first alternate that is different. Select alternates in priority order."); }
 }
 
 component PastePermissionActions inherits HorizontalLayout {
@@ -107,11 +219,13 @@ component PastePermissionActions inherits HorizontalLayout {
 
     spacing: 8px;
     FormButton {
+        horizontal-stretch: 1;
         label: root.wayland-session ? @tr("Authorize Wayland access") : @tr("Authorize paste");
         enabled: (root.wayland-session || root.auto-paste) && !root.busy;
         clicked => { root.authorize(); }
     }
     FormButton {
+        horizontal-stretch: 1;
         label: root.wayland-session ? @tr("Forget Wayland permission") : @tr("Forget paste permission");
         enabled: !root.busy;
         clicked => { root.forget(); }
@@ -121,49 +235,98 @@ component PastePermissionActions inherits HorizontalLayout {
 component CapabilityLine inherits Rectangle {
     in property <string> label;
     in property <string> value;
-    in property <bool> desktop-permission;
-    height: 34px;
-    border-radius: 6px;
-    background: ClippyTheme.surface;
-    Rectangle {
-        width: 3px; height: parent.height; border-radius: 2px;
-        background: root.desktop-permission ? ClippyTheme.warning : ClippyTheme.success;
-    }
-    HorizontalLayout {
-        padding-left: 12px; padding-right: 10px; spacing: 8px;
-        Text { text: root.label; color: ClippyTheme.foreground; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
-        Text { text: root.value; color: ClippyTheme.foreground; vertical-alignment: center; font-size: 13px; font-weight: 650; }
-    }
-}
+    in property <string> detail;
+    in property <int> tone: 1;
+    in property <bool> desktop-permission: false;
 
-component SectionRule inherits Rectangle {
-    height: 1px;
-    background: ClippyTheme.border;
+    private property <color> stripe-color: root.desktop-permission || root.tone == 2 ? ClippyTheme.warning
+        : root.tone == 3 ? ClippyTheme.danger
+        : root.tone == 0 ? ClippyTheme.border
+        : ClippyTheme.success;
+
+    min-width: 0px;
+    preferred-width: 0px;
+    min-height: root.detail == "" ? 38px : 54px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: ClippyTheme.border;
+    background: ClippyTheme.surface;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 3px;
+        height: parent.height;
+        border-radius: 2px;
+        background: root.stripe-color;
+    }
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.label;
+                color: ClippyTheme.foreground;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                font-size: 12px;
+                overflow: elide;
+            }
+            Text {
+                text: root.value;
+                color: root.tone == 3 ? ClippyTheme.danger
+                    : root.tone == 2 ? ClippyTheme.warning
+                    : root.tone == 1 ? ClippyTheme.success
+                    : ClippyTheme.muted;
+                vertical-alignment: center;
+                font-size: 12px;
+                font-weight: 700;
+            }
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            color: ClippyTheme.muted;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+    }
 }
 
 component DesktopShortcuts inherits VerticalLayout {
     in property <PortalShortcutView> view;
     in property <bool> screenshot-only;
     callback configure();
+
     spacing: 8px;
-    FieldLabel { text: root.screenshot-only ? @tr("Screenshot Shortcut") : @tr("Global Shortcuts"); }
+    FieldLabel { text: @tr("Global Shortcuts"); }
     SettingHint { text: root.view.detail; }
-    if root.view.available && !root.screenshot-only: CapabilityLine {
-        label: @tr("Open Clipboard");
-        value: root.view.open == "" ? @tr("Not assigned") : root.view.open;
+    if !root.screenshot-only && root.view.available: CapabilityLine {
+        label: @tr("Global Shortcut");
+        value: root.view.open;
+        tone: 2;
         desktop-permission: true;
     }
-    if root.view.available && !root.screenshot-only: CapabilityLine {
-        label: @tr("Pin Item");
-        value: root.view.pin == "" ? @tr("Not assigned") : root.view.pin;
+    if !root.screenshot-only && root.view.available: CapabilityLine {
+        label: @tr("Pin Shortcut");
+        value: root.view.pin;
+        tone: 2;
         desktop-permission: true;
     }
-    if root.view.available: CapabilityLine {
-        label: @tr("Screenshot");
-        value: root.view.capture == "" ? @tr("Not assigned") : root.view.capture;
+    if root.screenshot-only && root.view.available: CapabilityLine {
+        label: @tr("Screenshot Shortcut");
+        value: root.view.capture;
+        tone: 2;
         desktop-permission: true;
     }
     if root.view.configurable: FormButton {
+        primary: true;
         label: @tr("Configure Desktop Shortcuts");
         clicked => { root.configure(); }
     }
@@ -172,89 +335,133 @@ component DesktopShortcuts inherits VerticalLayout {
 component ShortcutInput inherits VerticalLayout {
     in property <string> label;
     in property <string> hint;
+    in property <string> conflict;
     in property <string> reset-value;
     in property <bool> recording;
     in-out property <string> value;
     callback record();
 
-    spacing: 9px;
+    spacing: 6px;
     FieldLabel { text: root.label; }
     HorizontalLayout {
         spacing: 8px;
-        SettingInput { text <=> root.value; accessible-label: root.label; read-only: root.recording; }
-        SurfaceButton {
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 42px;
+            border-radius: 6px;
+            border-width: root.recording ? 2px : 0px;
+            border-color: ClippyTheme.accent;
+            SettingInput {
+                width: 100%;
+                height: 100%;
+                text <=> root.value;
+                accessible-label: root.label;
+                read-only: root.recording;
+                placeholder-text: root.recording ? @tr("Press keys…") : "";
+            }
+        }
+        FormButton {
+            height: 42px;
+            min-width: 76px;
+            primary: root.recording;
             label: root.recording ? @tr("Cancel") : @tr("Record");
-            selected: root.recording;
-            width: 71px; height: 42px;
             clicked => { root.record(); }
         }
-        SurfaceButton {
-            label: @tr("Reset"); width: 64px; height: 42px;
-            outlined: true; border-radius: 8px;
-            enabled: !root.recording;
+        FormButton {
+            height: 42px;
+            min-width: 76px;
+            label: @tr("Reset");
             clicked => { root.value = root.reset-value; }
         }
     }
     SettingHint {
         text: root.recording ? @tr("Press a shortcut. Esc cancels.") : root.hint;
-        color: root.recording ? ClippyTheme.accent : ClippyTheme.subtle;
+        color: root.recording ? ClippyTheme.accent : ClippyTheme.muted;
+    }
+    if root.conflict != "": SettingHint {
+        text: root.conflict;
+        color: ClippyTheme.warning;
     }
 }
 
 component ThemeCard inherits SurfaceButton {
     in property <int> theme;
-    caption: "";
-    height: 78px;
+    private property <string> theme-title: root.theme == 1 ? @tr("Dark") : root.theme == 2 ? @tr("Nord") : root.theme == 3 ? @tr("Solarized Light") : root.theme == 4 ? @tr("Rose") : root.theme == 5 ? @tr("Midnight") : @tr("Light");
+    private property <color> bg: root.theme == 1 ? #16181d : root.theme == 2 ? #2e3440 : root.theme == 3 ? #fdf6e3 : root.theme == 4 ? #fff5f7 : root.theme == 5 ? #0d1117 : #f7f7f9;
+    private property <color> surface-preview: root.theme == 1 ? #20232a : root.theme == 2 ? #3b4252 : root.theme == 3 ? #eee8d5 : root.theme == 4 ? #ffeded : root.theme == 5 ? #1c1b3a : #ffffff;
+    private property <color> ink: root.theme == 1 ? #ecedf1 : root.theme == 2 ? #eceff4 : root.theme == 3 ? #2a3a3f : root.theme == 4 ? #2a1a1f : root.theme == 5 ? #f1ecff : #1c1d22;
+    private property <color> accent-preview: root.theme == 1 ? #8aa4ff : root.theme == 2 ? #88c0d0 : root.theme == 3 ? #1f74b1 : root.theme == 4 ? #b62558 : root.theme == 5 ? #c084fc : #4453e0;
+
+    height: 82px;
     horizontal-stretch: 1;
-    border-radius: 10px;
-    border-width: root.focused ? 2px : 1px;
-    border-color: root.focused || root.selected ? ClippyTheme.highlight : ClippyTheme.border;
+    outlined: true;
+    label: root.theme-title;
+    caption: "";
 
-    Rectangle {
-        x: 8px; y: 8px; width: parent.width - 16px; height: 41px;
-        border-radius: 6px;
-        background: ClippyTheme.theme-background(root.theme);
-        border-color: ClippyTheme.border;
-        border-width: 1px;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
         Rectangle {
-            x: 8px; y: 7px; width: parent.width * 0.44; height: 4px;
-            border-radius: 2px;
-            background: ClippyTheme.theme-highlight(root.theme);
+            height: 40px;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: root.selected ? root.accent-preview : ClippyTheme.border;
+            background: root.bg;
+            VerticalLayout {
+                padding: 5px;
+                spacing: 4px;
+                Rectangle {
+                    height: 11px;
+                    border-radius: 3px;
+                    background: root.surface-preview;
+                    Rectangle {
+                        x: 4px;
+                        y: 3px;
+                        width: 45%;
+                        height: 5px;
+                        border-radius: 2px;
+                        background: root.accent-preview;
+                    }
+                }
+                Rectangle {
+                    height: 4px;
+                    width: 68%;
+                    border-radius: 2px;
+                    background: root.ink;
+                    opacity: 0.45;
+                }
+                Rectangle {
+                    height: 4px;
+                    width: 48%;
+                    border-radius: 2px;
+                    background: root.ink;
+                    opacity: 0.25;
+                }
+            }
         }
-        Rectangle {
-            x: 8px; y: 18px; width: parent.width * 0.65; height: 4px;
-            border-radius: 2px;
-            background: ClippyTheme.theme-highlight(root.theme).with-alpha(0.25);
-        }
-        Rectangle {
-            x: 8px; y: 28px; width: parent.width * 0.52; height: 4px;
-            border-radius: 2px;
-            background: ClippyTheme.theme-highlight(root.theme).with-alpha(0.16);
+        HorizontalLayout {
+            spacing: 5px;
+            Text {
+                text: root.theme-title;
+                color: root.selected ? ClippyTheme.accent : ClippyTheme.foreground;
+                font-size: 11px;
+                font-weight: root.selected ? 700 : 600;
+                horizontal-alignment: left;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: root.selected ? root.accent-preview : root.surface-preview;
+                border-width: root.selected ? 0px : 1px;
+                border-color: root.accent-preview;
+            }
         }
     }
-    Text {
-        x: 9px; y: 55px; width: parent.width - 18px;
-        text: root.label;
-        color: ClippyTheme.foreground;
-        font-size: 12px;
-        font-weight: 500;
-        overflow: elide;
-    }
-}
-
-export struct UpdateView {
-    enabled: bool,
-    checking: bool,
-    current: bool,
-    failed: bool,
-    available: string,
-    notes: string,
-    operation-pending: bool,
-    can-download: bool,
-    can-cancel: bool,
-    can-install: bool,
-    restart-only: bool,
-    install-status: string,
 }
 
 export component SettingsPane inherits Rectangle {
@@ -279,12 +486,13 @@ export component SettingsPane inherits Rectangle {
     in property <string> build-label;
     in property <UpdateView> update-view;
     in property <string> data-status;
-    in-out property <ShortcutField> recording-shortcut;
+    in-out property <ShortcutField> recording-shortcut: ShortcutField.none;
     in-out property <string> panel-shortcut;
     in-out property <string> pin-shortcut;
     in-out property <string> capture-shortcut;
     in-out property <string> save-directory-draft;
     in-out property <string> ocr-manifest-draft;
+    in-out property <bool> ocr-enabled-draft: true;
     callback paste-setting(bool);
     callback authorize-paste();
     callback forget-paste();
@@ -305,164 +513,346 @@ export component SettingsPane inherits Rectangle {
     callback download-update();
     callback cancel-update-download();
     callback install-update();
-    private property <int> page;
-    private property <bool> confirm-history-clear;
-    private property <bool> desktop-managed-shortcuts: root.wayland-session && !root.gnome-session;
-    private property <[string]> pages: [@tr("General"), @tr("Screenshot"), @tr("Translation"), @tr("About")];
-    private property <[string]> themes: [@tr("Light"), @tr("Dark"), "Nord", @tr("Solarized Light"), @tr("Rose"), @tr("Midnight")];
-    private property <int> selected-theme: root.general.theme;
-    private property <int> selected-language: root.general.language;
-    private property <int> theme-columns: root.width >= 590px ? 4 : 3;
+
+    private property <int> page: 0;
+    private property <int> selected-theme-draft: root.general.theme;
+    private property <int> selected-language-draft: root.general.language;
+    private property <string> history-limit-draft: root.general.max-history;
+    private property <string> filename-template-draft: root.general.filename-template;
+    private property <int> ocr-result-mode-draft: root.general.ocr-result-mode;
+    private property <int> last-general-sync-token: -1;
+
+    private property <int> active-provider-draft: root.provider-index;
+    private property <bool> translation-enabled-draft: root.translation.enabled;
+    private property <string> endpoint-draft: root.translation.endpoint;
+    private property <string> model-draft: root.translation.model;
+    private property <string> region-draft: root.translation.region;
+    private property <string> project-draft: root.translation.project;
+    private property <string> source-draft: root.translation.source;
+    private property <string> target-draft: root.translation.target;
+    private property <int> last-translation-sync-token: -1;
+
+    private property <string> key-draft;
     private property <string> youdao-secret;
+    private property <string> archive-path-draft;
+    private property <int> export-scope-draft: 0;
+    private property <bool> include-sensitive-draft: false;
+    private property <bool> confirm-history-clear: false;
+
+    private property <int> theme-columns: self.width < 560px ? 2 : 3;
+    private property <int> capability-columns: self.width < 580px ? 1 : 2;
+    private property <bool> desktop-managed-shortcuts: root.wayland-session && !root.gnome-session;
+
+    pure function theme-name(idx: int) -> string {
+        if idx == 1 { return @tr("Dark"); }
+        if idx == 2 { return @tr("Nord"); }
+        if idx == 3 { return @tr("Solarized Light"); }
+        if idx == 4 { return @tr("Rose"); }
+        if idx == 5 { return @tr("Midnight"); }
+        return @tr("Light");
+    }
+
+    pure function tone-color(tone: int) -> color {
+        if tone == 1 { return ClippyTheme.success; }
+        if tone == 2 { return ClippyTheme.warning; }
+        if tone == 3 { return ClippyTheme.danger; }
+        return ClippyTheme.border;
+    }
+
+    pure function endpoint-placeholder(provider: int) -> string {
+        if provider == 0 { return "https://libretranslate.com"; }
+        if provider == 1 { return "https://api.openai.com/v1"; }
+        if provider == 2 { return "https://api-free.deepl.com"; }
+        if provider == 3 { return "https://translation.googleapis.com"; }
+        if provider == 4 { return "https://api.cognitive.microsofttranslator.com"; }
+        if provider == 5 { return "https://openapi.youdao.com"; }
+        return @tr("Provider default");
+    }
+
+    pure function scope-code(idx: int) -> string {
+        if idx == 1 { return "favorites"; }
+        if idx == 2 { return "pin_workspace"; }
+        return "full";
+    }
+
     changed general => {
-        if root.page == 1 { root.refresh-ocr-status(); }
+        if root.general.sync-token != root.last-general-sync-token || root.last-general-sync-token < 0 {
+            root.last-general-sync-token = root.general.sync-token;
+            root.selected-theme-draft = root.general.theme;
+            root.selected-language-draft = root.general.language;
+            root.history-limit-draft = root.general.max-history;
+            root.filename-template-draft = root.general.filename-template;
+            root.ocr-enabled-draft = root.general.ocr-enabled;
+            root.ocr-result-mode-draft = root.general.ocr-result-mode;
+        }
+    }
+
+    changed translation => {
+        if root.translation.sync-token != root.last-translation-sync-token || root.last-translation-sync-token < 0 {
+            root.last-translation-sync-token = root.translation.sync-token;
+            root.active-provider-draft = root.provider-index;
+            root.translation-enabled-draft = root.translation.enabled;
+            root.endpoint-draft = root.translation.endpoint;
+            root.model-draft = root.translation.model;
+            root.region-draft = root.translation.region;
+            root.project-draft = root.translation.project;
+            root.source-draft = root.translation.source;
+            root.target-draft = root.translation.target;
+        }
     }
 
     VerticalLayout {
-        x: max(18px, (root.width - 616px) / 2);
+        x: max(18px, (parent.width - 616px) / 2);
         y: 0px;
-        width: root.width - self.x * 2;
-        height: root.height;
+        width: parent.width - self.x * 2;
+        height: parent.height;
         padding-top: 36px;
         padding-bottom: 14px;
         spacing: 28px;
+
         PageTabs {
-            tabs: root.pages;
+            tabs: [@tr("General"), @tr("Screenshot"), @tr("Translation"), @tr("About")];
             current-index: root.page;
             select(index) => {
-                root.page = index;
-                root.confirm-history-clear = false;
                 root.recording-shortcut = ShortcutField.none;
+                root.confirm-history-clear = false;
+                root.page = index;
                 page-scroll.content-y = 0px;
-                if index == 1 && root.wayland-session && root.gnome-session {
-                    root.gnome-helper-action(GnomeHelperAction.refresh);
+                if index == 1 {
+                    if root.gnome-session && root.wayland-session {
+                        root.gnome-helper-action(GnomeHelperAction.refresh);
+                    }
+                    root.data-action(8, (root.ocr-enabled-draft ? "1|" : "0|") + root.ocr-manifest-draft);
                 }
-                if index == 1 { root.refresh-ocr-status(); }
-                if index == 3 { root.data-action(0, ""); }
+                if index == 3 {
+                    root.data-action(0, "");
+                }
             }
         }
+
         page-scroll := ScrollView {
             vertical-stretch: 1;
             content-width: self.visible-width;
             VerticalLayout {
+                padding-right: 12px;
                 spacing: 8px;
+
                 if root.page == 0: VerticalLayout {
                     spacing: 7px;
+
                     if root.wayland-session: VerticalLayout {
                         spacing: 7px;
                         PastePermissionActions {
                             wayland-session: true;
                             busy: root.busy;
+                            auto-paste: root.auto-paste;
                             authorize => { root.authorize-paste(); }
                             forget => { root.forget-paste(); }
                         }
                         SettingHint { text: @tr("This permission also enables clipboard access when the desktop requires it. Forgetting it closes the session."); }
                         SectionRule { }
                     }
+
                     if root.desktop-managed-shortcuts: DesktopShortcuts {
                         view: root.portal-shortcuts;
+                        screenshot-only: false;
                         configure => { root.configure-portal-shortcuts(); }
                     }
+
                     if !root.desktop-managed-shortcuts: ShortcutInput {
                         label: @tr("Global Shortcut");
                         hint: @tr("Click Record, then press your desired key combination.");
-                        reset-value: root.shortcut-defaults[0];
-                        value <=> root.panel-shortcut;
+                        conflict: root.update-view.overview.panel-conflict;
+                        reset-value: root.shortcut-defaults.length > 0 ? root.shortcut-defaults[0] : "Alt+V";
                         recording: root.recording-shortcut == ShortcutField.clipboard;
-                        record => { root.recording-shortcut = self.recording ? ShortcutField.none : ShortcutField.clipboard; }
+                        value <=> root.panel-shortcut;
+                        record => {
+                            root.recording-shortcut = root.recording-shortcut == ShortcutField.clipboard
+                                ? ShortcutField.none : ShortcutField.clipboard;
+                        }
                     }
+
                     if !root.desktop-managed-shortcuts: SettingDivider { }
+
                     if !root.desktop-managed-shortcuts: ShortcutInput {
                         label: @tr("Pin Shortcut");
                         hint: @tr("Pin the focused clipboard item to the desktop.");
-                        reset-value: root.shortcut-defaults[1];
-                        value <=> root.pin-shortcut;
+                        conflict: root.update-view.overview.pin-conflict;
+                        reset-value: root.shortcut-defaults.length > 1 ? root.shortcut-defaults[1] : "Ctrl+2";
                         recording: root.recording-shortcut == ShortcutField.pin;
-                        record => { root.recording-shortcut = self.recording ? ShortcutField.none : ShortcutField.pin; }
-                    }
-                    SettingDivider { }
-                    FieldLabel { text: @tr("Theme"); }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        for index in root.theme-columns: ThemeCard {
-                            theme: index;
-                            label: root.themes[index];
-                            selected: root.selected-theme == index;
-                            clicked => { root.selected-theme = index; }
+                        value <=> root.pin-shortcut;
+                        record => {
+                            root.recording-shortcut = root.recording-shortcut == ShortcutField.pin
+                                ? ShortcutField.none : ShortcutField.pin;
                         }
                     }
+
+                    if !root.desktop-managed-shortcuts: SettingDivider { }
+
                     HorizontalLayout {
-                        spacing: 10px;
-                        for index in 6 - root.theme-columns: ThemeCard {
-                            theme: index + root.theme-columns;
-                            label: root.themes[index + root.theme-columns];
-                            selected: root.selected-theme == index + root.theme-columns;
-                            clicked => { root.selected-theme = index + root.theme-columns; }
+                        spacing: 8px;
+                        FieldLabel { text: @tr("Theme"); horizontal-stretch: 1; vertical-alignment: center; }
+                        SettingHint { text: root.theme-name(root.selected-theme-draft); vertical-alignment: center; }
+                    }
+                    SettingHint { text: @tr("Select a theme"); }
+                    VerticalLayout {
+                        spacing: 8px;
+                        for row in Math.ceil(6 / root.theme-columns): HorizontalLayout {
+                            spacing: 8px;
+                            for col in root.theme-columns: Rectangle {
+                                private property <int> idx: row * root.theme-columns + col;
+                                horizontal-stretch: 1;
+                                height: 82px;
+                                if idx < 6: ThemeCard {
+                                    width: 100%;
+                                    theme: idx;
+                                    selected: root.selected-theme-draft == idx;
+                                    clicked => {
+                                        root.selected-theme-draft = idx;
+                                        root.data-action(5, idx);
+                                    }
+                                }
+                            }
                         }
-                        for item in 2 * root.theme-columns - 6: Rectangle { horizontal-stretch: 1; }
                     }
+
                     SettingDivider { }
-                    FieldLabel { text: @tr("History Limit"); }
-                    history := SettingInput { text: root.general.max-history; input-type: number; accessible-label: @tr("History Limit"); }
-                    SettingHint { text: @tr("0 = unlimited. Favorites are kept."); }
-                    FieldLabel { text: @tr("Interface language"); }
-                    ComboBox {
-                        accessible-label: @tr("Interface language");
-                        model: [@tr("Follow system"), "English", "简体中文"];
-                        current-index <=> root.selected-language;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 6px;
+                            preferred-width: 0px;
+                            horizontal-stretch: 1;
+                            FieldLabel { text: @tr("History Limit"); }
+                            SettingInput {
+                                text <=> root.history-limit-draft;
+                                input-type: number;
+                            }
+                            SettingHint {
+                                text: root.update-view.overview.history-error != ""
+                                    ? root.update-view.overview.history-error
+                                    : @tr("0 = unlimited. Favorites are kept.");
+                                color: root.update-view.overview.history-error != "" ? ClippyTheme.danger : ClippyTheme.muted;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 6px;
+                            preferred-width: 0px;
+                            horizontal-stretch: 1;
+                            FieldLabel { text: @tr("Interface language"); }
+                            ComboBox {
+                                height: 42px;
+                                model: [@tr("Follow system"), "English", "简体中文"];
+                                current-index <=> root.selected-language-draft;
+                            }
+                        }
                     }
+
                     SettingDivider { }
+
                     ToggleRow {
                         label: @tr("Enable automatic paste");
+                        hint: @tr("Automatically paste into the previously focused window after selecting a clip.");
                         checked: root.auto-paste;
                         enabled: !root.busy && !root.save-pending;
-                        toggled => { root.paste-setting(self.checked); }
+                        toggled => {
+                            root.paste-setting(self.checked);
+                            root.data-action(15, "");
+                        }
                     }
+
+                    if root.update-view.overview.paste-status != "": HorizontalLayout {
+                        spacing: 6px;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 4px;
+                            background: root.update-view.overview.paste-status-tone == 1 ? ClippyTheme.success
+                                : root.update-view.overview.paste-status-tone == 2 ? ClippyTheme.warning
+                                : ClippyTheme.muted;
+                        }
+                        SettingHint {
+                            text: root.update-view.overview.paste-status;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
                     if !root.wayland-session: PastePermissionActions {
+                        wayland-session: false;
                         busy: root.busy;
                         auto-paste: root.auto-paste;
                         authorize => { root.authorize-paste(); }
                         forget => { root.forget-paste(); }
                     }
+
                     ToggleRow {
                         label: @tr("Start at login");
+                        hint: root.update-view.overview.autostart-status != ""
+                            ? root.update-view.overview.autostart-status
+                            : @tr("Launches Clippy automatically when you sign in");
                         checked: root.autostart;
                         enabled: root.autostart-available;
                         toggled => { root.set-autostart(self.checked); }
                     }
+
                     FormButton {
-                        primary: true; label: @tr("Save general settings");
+                        primary: true;
+                        label: @tr("Save general settings");
                         enabled: !root.save-pending;
                         clicked => {
                             root.recording-shortcut = ShortcutField.none;
                             root.apply-general({
-                                max-history: history.text, panel-shortcut: root.panel-shortcut,
+                                max-history: root.history-limit-draft,
+                                panel-shortcut: root.panel-shortcut,
                                 pin-shortcut: root.pin-shortcut,
-                                theme: root.selected-theme, capture-shortcut: root.general.capture-shortcut,
-                                language: root.selected-language,
-                                save-directory: root.general.save-directory, filename-template: root.general.filename-template,
-                                ocr-enabled: root.general.ocr-enabled, ocr-manifest: root.general.ocr-manifest,
+                                capture-shortcut: root.capture-shortcut,
+                                theme: root.selected-theme-draft,
+                                language: root.selected-language-draft,
+                                save-directory: root.save-directory-draft,
+                                filename-template: root.filename-template-draft,
+                                ocr-enabled: root.ocr-enabled-draft,
+                                ocr-manifest: root.ocr-manifest-draft,
+                                ocr-result-mode: root.ocr-result-mode-draft,
+                                save-scope: 1,
                             });
                         }
                     }
                 }
+
                 if root.page == 1: VerticalLayout {
                     spacing: 8px;
+
                     FieldLabel { text: @tr("Screen Capture Service"); }
                     SectionCard {
                         min-height: 113px;
-                        accent-bar: ClippyTheme.subtle;
+                        accent-bar: root.wayland-session ? ClippyTheme.subtle : ClippyTheme.success;
                         title: !root.wayland-session ? @tr("Not needed on this desktop")
                             : root.gnome-session ? @tr("GNOME capture is selected") : @tr("Using the desktop portal");
                         subtitle: !root.wayland-session ? @tr("Clippy reads the screen with the native desktop API.")
                             : @tr("The compositor provides the screen pixels. Your desktop controls capture permissions.");
-                        SurfaceButton {
-                            label: @tr("Diagnostics"); width: 88px; height: 28px;
-                            outlined: true;
-                            clicked => { root.page = 3; page-scroll.content-y = 0px; root.data-action(4, ""); }
+                        HorizontalLayout {
+                            alignment: start;
+                            FormButton {
+                                label: @tr("Diagnostics");
+                                width: 108px;
+                                height: 32px;
+                                clicked => {
+                                    root.page = 3;
+                                    page-scroll.content-y = 0px;
+                                    root.data-action(4, "");
+                                }
+                            }
                         }
                     }
-                    SettingHint { text: @tr("The screenshot shortcut uses the fast native capture path. System Screenshot opens the desktop’s own selector on Wayland."); }
+                    SettingHint {
+                        text: @tr("The screenshot shortcut uses the fast native capture path. System Screenshot opens the desktop’s own selector on Wayland.");
+                    }
+
                     if root.wayland-session && root.gnome-session: VerticalLayout {
                         spacing: 8px;
                         FieldLabel { text: @tr("GNOME Window Picking"); }
@@ -471,310 +861,693 @@ export component SettingsPane inherits Rectangle {
                             content-spacing: 6px;
                             title: root.gnome-helper-busy ? @tr("Checking helper…") : root.gnome-helper.title;
                             subtitle: root.gnome-helper.detail;
+                            accent-bar: root.tone-color(root.gnome-helper.tone);
                             HorizontalLayout {
-                                alignment: start; spacing: 8px;
-                                if root.gnome-helper.action-label != "": SurfaceButton {
-                                    label: root.gnome-helper.action-label; height: 28px;
-                                    primary: true; enabled: !root.gnome-helper-busy;
+                                alignment: start;
+                                spacing: 8px;
+                                if root.gnome-helper.action-label != "": FormButton {
+                                    label: root.gnome-helper.action-label;
+                                    height: 32px;
+                                    primary: true;
+                                    enabled: !root.gnome-helper-busy;
                                     clicked => { root.gnome-helper-action(root.gnome-helper.action); }
                                 }
-                                SurfaceButton {
-                                    label: @tr("Refresh"); height: 28px;
+                                FormButton {
+                                    label: @tr("Refresh");
+                                    height: 32px;
                                     enabled: !root.gnome-helper-busy;
                                     clicked => { root.gnome-helper-action(GnomeHelperAction.refresh); }
                                 }
-                                if root.gnome-helper.removable: SurfaceButton {
-                                    label: @tr("Remove"); height: 28px; danger: true;
+                                if root.gnome-helper.removable: FormButton {
+                                    label: @tr("Remove");
+                                    height: 32px;
+                                    danger: true;
                                     enabled: !root.gnome-helper-busy;
                                     clicked => { root.gnome-helper-action(GnomeHelperAction.remove); }
                                 }
                             }
                         }
                     }
+
                     SettingDivider { }
+
                     if root.desktop-managed-shortcuts: DesktopShortcuts {
                         view: root.portal-shortcuts;
                         screenshot-only: true;
                         configure => { root.configure-portal-shortcuts(); }
                     }
+
                     if !root.desktop-managed-shortcuts: ShortcutInput {
                         label: @tr("Screenshot Shortcut");
                         hint: @tr("Shortcut to start a screenshot.");
-                        reset-value: root.shortcut-defaults[2];
-                        value <=> root.capture-shortcut;
+                        conflict: root.update-view.overview.capture-conflict;
+                        reset-value: root.shortcut-defaults.length > 2 ? root.shortcut-defaults[2] : "Ctrl+Shift+S";
                         recording: root.recording-shortcut == ShortcutField.screenshot;
-                        record => { root.recording-shortcut = self.recording ? ShortcutField.none : ShortcutField.screenshot; }
+                        value <=> root.capture-shortcut;
+                        record => {
+                            root.recording-shortcut = root.recording-shortcut == ShortcutField.screenshot
+                                ? ShortcutField.none : ShortcutField.screenshot;
+                        }
                     }
-                    SettingDivider { }
+
+                    if !root.desktop-managed-shortcuts: SettingDivider { }
+
                     FieldLabel { text: @tr("Screenshots"); }
-                    FieldLabel { text: @tr("Screenshot directory"); }
+                    SettingHint { text: @tr("Screenshot directory"); color: ClippyTheme.muted; }
                     HorizontalLayout {
                         spacing: 8px;
+                        height: 42px;
                         SettingInput {
+                            horizontal-stretch: 1;
                             text <=> root.save-directory-draft;
-                            placeholder-text: @tr("System Pictures/Screenshots");
-                            enabled: !root.file-dialog-pending;
                         }
-                        SurfaceButton {
-                            label: @tr("Browse screenshot directory"); caption: @tr("Browse…");
-                            enabled: !root.file-dialog-pending && !root.save-pending;
+                        FormButton {
+                            height: 42px;
+                            min-width: 84px;
+                            label: @tr("Browse…");
+                            enabled: !root.file-dialog-pending;
                             clicked => { root.choose-path(FileChoice.screenshot-directory, root.save-directory-draft); }
                         }
                     }
-                    FieldLabel { text: @tr("Screenshot filename template"); }
-                    filename := SettingInput { text: root.general.filename-template; placeholder-text: "{prefix}-{date}-{time}"; }
-                    ocr := ToggleRow { label: @tr("Enable OCR"); checked: root.general.ocr-enabled; }
+                    SettingHint { text: @tr("Leave empty to use your default Pictures folder."); }
+
+                    SettingHint { text: @tr("Screenshot filename template"); color: ClippyTheme.muted; }
+                    SettingInput {
+                        text <=> root.filename-template-draft;
+                        placeholder-text: "{prefix}-{date}_{time}";
+                    }
+                    SettingHint {
+                        text: @tr("Available filename tokens:") + " {prefix}, {date}, {time}";
+                    }
+
+                    SettingDivider { }
+
+                    ToggleRow {
+                        label: @tr("Enable OCR");
+                        hint: @tr("Automatically extract text from captured screenshots and clipboard images.");
+                        checked <=> root.ocr-enabled-draft;
+                        toggled => { root.data-action(8, (self.checked ? "1|" : "0|") + root.ocr-manifest-draft); }
+                    }
+
                     HorizontalLayout {
-                        spacing: 8px;
+                        spacing: 10px;
                         FieldLabel {
-                            text: root.ocr-status.title;
-                            vertical-alignment: center; horizontal-stretch: 1;
+                            text: @tr("OCR result action");
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
                         }
-                        SurfaceButton {
-                            label: @tr("Recheck OCR");
-                            enabled: root.general.ocr-enabled && !root.ocr-status.checking;
-                            clicked => { root.refresh-ocr-status(); }
+                        ComboBox {
+                            width: 240px;
+                            height: 38px;
+                            model: [@tr("Show in preview panel"), @tr("Copy directly to clipboard")];
+                            current-index <=> root.ocr-result-mode-draft;
                         }
                     }
-                    if root.ocr-status.detail != "": SettingHint { text: root.ocr-status.detail; }
-                    FieldLabel { text: @tr("Enhanced OCR manifest"); }
+
+                    SectionCard {
+                        title: @tr("OCR status");
+                        subtitle: root.ocr-status.detail;
+                        accent-bar: root.tone-color(root.ocr-status.tone);
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            StatusBadge {
+                                label: root.ocr-status.engine != "" ? root.ocr-status.engine : root.ocr-status.title;
+                                ink: root.ocr-status.tone == 1 ? ClippyTheme.success
+                                    : root.ocr-status.tone == 2 ? ClippyTheme.warning
+                                    : root.ocr-status.tone == 3 ? ClippyTheme.danger
+                                    : ClippyTheme.muted;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            FormButton {
+                                label: @tr("Recheck OCR");
+                                enabled: root.ocr-enabled-draft && !root.ocr-status.checking;
+                                clicked => { root.data-action(8, (root.ocr-enabled-draft ? "1|" : "0|") + root.ocr-manifest-draft); }
+                            }
+                            if root.ocr-status.can-install-tesseract: FormButton {
+                                label: @tr("Install Tesseract");
+                                enabled: root.ocr-enabled-draft && !root.busy && !root.ocr-status.checking;
+                                clicked => { root.data-action(7, ""); }
+                            }
+                        }
+
+                        if root.ocr-status.pipeline != "": HorizontalLayout {
+                            spacing: 8px;
+                            SettingHint { text: @tr("Pipeline"); width: 92px; }
+                            SettingHint { text: root.ocr-status.pipeline; color: ClippyTheme.foreground; horizontal-stretch: 1; }
+                        }
+                        if root.ocr-status.enhanced-state != "": HorizontalLayout {
+                            spacing: 8px;
+                            SettingHint { text: @tr("Configuration"); width: 92px; }
+                            SettingHint {
+                                text: root.ocr-status.config-source != ""
+                                    ? root.ocr-status.enhanced-state + " · " + root.ocr-status.config-source
+                                    : root.ocr-status.enhanced-state;
+                                color: ClippyTheme.foreground;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        if root.ocr-status.models-summary != "": HorizontalLayout {
+                            spacing: 8px;
+                            SettingHint { text: @tr("Models"); width: 92px; }
+                            SettingHint { text: root.ocr-status.models-summary; color: ClippyTheme.foreground; horizontal-stretch: 1; }
+                        }
+                        if root.ocr-status.fallback-detail != "": HorizontalLayout {
+                            spacing: 8px;
+                            SettingHint { text: @tr("Details"); width: 92px; }
+                            SettingHint { text: root.ocr-status.fallback-detail; color: ClippyTheme.warning; horizontal-stretch: 1; }
+                        }
+                        if root.ocr-status.unsaved-hint != "": SettingHint {
+                            text: root.ocr-status.unsaved-hint;
+                            color: ClippyTheme.warning;
+                        }
+                    }
+
+                    SettingHint { text: @tr("Enhanced OCR manifest"); color: ClippyTheme.muted; }
                     HorizontalLayout {
                         spacing: 8px;
+                        height: 42px;
                         SettingInput {
+                            horizontal-stretch: 1;
                             text <=> root.ocr-manifest-draft;
                             placeholder-text: @tr("Optional path to model manifest");
-                            accessible-label: @tr("Enhanced OCR manifest");
-                            enabled: !root.file-dialog-pending;
                         }
-                        SurfaceButton {
-                            label: @tr("Browse OCR manifest"); caption: @tr("Browse…");
-                            enabled: !root.file-dialog-pending && !root.save-pending;
+                        FormButton {
+                            height: 42px;
+                            min-width: 82px;
+                            label: @tr("Browse…");
+                            enabled: !root.file-dialog-pending;
                             clicked => { root.choose-path(FileChoice.ocr-manifest, root.ocr-manifest-draft); }
                         }
+                        FormButton {
+                            height: 42px;
+                            min-width: 72px;
+                            label: @tr("Clear");
+                            enabled: root.ocr-manifest-draft != "" && !root.save-pending;
+                            clicked => {
+                                root.ocr-manifest-draft = "";
+                                root.data-action(6, root.ocr-enabled-draft ? "1|" : "0|");
+                            }
+                        }
                     }
-                    if ocr.checked != root.general.ocr-enabled || root.ocr-manifest-draft != root.general.ocr-manifest: SettingHint {
-                        text: @tr("Save to apply the OCR changes.");
-                    }
+
                     FormButton {
-                        primary: true; label: @tr("Save screenshot settings");
-                        enabled: !root.save-pending && !root.file-dialog-pending;
+                        primary: true;
+                        label: @tr("Save screenshot settings");
+                        enabled: !root.save-pending;
                         clicked => {
                             root.recording-shortcut = ShortcutField.none;
                             root.apply-general({
-                                max-history: root.general.max-history, panel-shortcut: root.general.panel-shortcut,
-                                pin-shortcut: root.general.pin-shortcut,
-                                theme: root.general.theme, capture-shortcut: root.capture-shortcut,
-                                language: root.general.language,
-                                save-directory: root.save-directory-draft, filename-template: filename.text,
-                                ocr-enabled: ocr.checked, ocr-manifest: root.ocr-manifest-draft,
+                                max-history: root.history-limit-draft,
+                                panel-shortcut: root.panel-shortcut,
+                                pin-shortcut: root.pin-shortcut,
+                                capture-shortcut: root.capture-shortcut,
+                                theme: root.selected-theme-draft,
+                                language: root.selected-language-draft,
+                                save-directory: root.save-directory-draft,
+                                filename-template: root.filename-template-draft,
+                                ocr-enabled: root.ocr-enabled-draft,
+                                ocr-manifest: root.ocr-manifest-draft,
+                                ocr-result-mode: root.ocr-result-mode-draft,
+                                save-scope: 2,
                             });
                         }
                     }
                 }
+
                 if root.page == 2: VerticalLayout {
-                    spacing: 11px;
+                    spacing: 12px;
+
                     HorizontalLayout {
-                        spacing: 14px;
+                        spacing: 12px;
                         VerticalLayout {
-                            spacing: 5px; horizontal-stretch: 1;
+                            spacing: 5px;
+                            width: 245px;
                             SettingHint { text: @tr("Provider"); color: ClippyTheme.muted; }
                             ComboBox {
                                 height: 42px;
                                 model: [@tr("LibreTranslate-compatible"), @tr("OpenAI-compatible"), "DeepL", "Google", "Bing", @tr("Youdao")];
-                                current-index: root.provider-index;
+                                current-index: root.active-provider-draft;
                                 selected => {
-                                    key.text = "";
-                                    root.youdao-secret = "";
-                                    root.select-provider(self.current-index);
+                                    if self.current-index != root.active-provider-draft {
+                                        root.apply-translation(-1 - root.active-provider-draft, {
+                                            enabled: root.translation-enabled-draft,
+                                            endpoint: root.endpoint-draft,
+                                            model: root.model-draft,
+                                            region: root.region-draft,
+                                            project: root.project-draft,
+                                            source: root.source-draft,
+                                            target: root.target-draft,
+                                        });
+                                        root.active-provider-draft = self.current-index;
+                                        root.key-draft = "";
+                                        root.youdao-secret = "";
+                                        root.select-provider(self.current-index);
+                                    }
                                 }
                             }
                         }
                         VerticalLayout {
-                            spacing: 5px; horizontal-stretch: 1;
+                            spacing: 5px;
+                            horizontal-stretch: 1;
                             SettingHint { text: @tr("Enable"); color: ClippyTheme.muted; }
                             HorizontalLayout {
-                                spacing: 8px; min-height: 42px;
-                                preferred := SurfaceToggle {
+                                spacing: 8px;
+                                min-height: 42px;
+                                SurfaceToggle {
                                     label: @tr("Enable translation service");
-                                    checked: root.translation.enabled;
+                                    checked <=> root.translation-enabled-draft;
                                     enabled: !root.save-pending;
                                     y: (parent.height - self.height) / 2;
                                 }
-                                SettingHint { text: @tr("Use this service for quick translation."); vertical-alignment: center; horizontal-stretch: 1; }
+                                SettingHint {
+                                    text: @tr("Use this service for quick translation.");
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
                             }
                         }
                     }
+
                     SettingHint { text: @tr("Endpoint"); color: ClippyTheme.muted; }
-                    endpoint := SettingInput { text: root.translation.endpoint; placeholder-text: @tr("Provider default"); }
-                    SettingHint { text: @tr("Requests are sent only to this service endpoint."); }
+                    SettingInput {
+                        text <=> root.endpoint-draft;
+                        placeholder-text: root.endpoint-placeholder(root.active-provider-draft);
+                    }
+                    SettingHint {
+                        text: root.active-provider-draft == 1
+                            ? @tr("Required endpoint URL for OpenAI-compatible services (HTTPS or loopback HTTP).")
+                            : @tr("Requests are sent only to this service endpoint.");
+                    }
+
+                    if root.active-provider-draft == 1: VerticalLayout {
+                        spacing: 6px;
+                        SettingHint { text: @tr("Model"); color: ClippyTheme.muted; }
+                        SettingInput {
+                            text <=> root.model-draft;
+                            placeholder-text: "gpt-4o-mini";
+                        }
+                    }
+
+                    if root.active-provider-draft == 3: VerticalLayout {
+                        spacing: 6px;
+                        SettingHint { text: @tr("Project ID"); color: ClippyTheme.muted; }
+                        SettingInput {
+                            text <=> root.project-draft;
+                            placeholder-text: @tr("Google Cloud project ID");
+                        }
+                        SettingHint { text: @tr("Optional Google Cloud project ID for v3 requests."); }
+                    }
+
+                    if root.active-provider-draft == 4: VerticalLayout {
+                        spacing: 6px;
+                        SettingHint { text: @tr("Resource Region"); color: ClippyTheme.muted; }
+                        SettingInput {
+                            text <=> root.region-draft;
+                            placeholder-text: @tr("Azure Translator region");
+                        }
+                        SettingHint { text: @tr("Required for regional Azure Translator resources (e.g. eastasia)."); }
+                    }
+
+                    if root.translation.fallback-enabled: SectionCard {
+                        accent-bar: ClippyTheme.warning;
+                        card-padding: 10px;
+                        content-spacing: 4px;
+                        SettingHint {
+                            text: @tr("Quick translation works via built-in web fallback when no API key is configured. Add a key below for dedicated API access.");
+                            color: ClippyTheme.foreground;
+                        }
+                    }
+
                     HorizontalLayout {
-                        spacing: 14px;
+                        spacing: 10px;
                         VerticalLayout {
-                            spacing: 6px;
+                            horizontal-stretch: 1;
+                            spacing: 5px;
                             SettingHint { text: @tr("Source Language"); color: ClippyTheme.muted; }
-                            source := SettingInput { text: root.translation.source; placeholder-text: @tr("Detect automatically"); }
+                            SettingInput {
+                                text <=> root.source-draft;
+                                placeholder-text: "auto";
+                            }
                         }
                         VerticalLayout {
-                            spacing: 6px;
+                            horizontal-stretch: 1;
+                            spacing: 5px;
                             SettingHint { text: @tr("Target Language"); color: ClippyTheme.muted; }
-                            target := SettingInput { text: root.translation.target; placeholder-text: @tr("English (en)"); }
+                            SettingInput {
+                                text <=> root.target-draft;
+                                placeholder-text: "en";
+                            }
                         }
                     }
                     SettingHint { text: @tr("Use a language code such as en, zh-Hans or ja."); }
+
+                    FieldLabel { text: @tr("Alternate Languages"); }
                     AlternateLanguages {
                         options: root.alternate-languages;
-                        columns: root.width >= 650px ? 7 : root.theme-columns;
+                        columns: root.width < 580px ? 4 : 7;
                         toggle(index) => { root.toggle-alternate-language(index); }
                     }
-                    SettingDivider { }
-                    if root.provider-index == 1: FieldLabel { text: @tr("Model"); }
-                    model := SettingInput {
-                        text: root.translation.model;
-                        visible: root.provider-index == 1;
-                        height: self.visible ? 42px : 0px;
-                    }
-                    if root.provider-index == 4 || root.provider-index == 5: FieldLabel { text: @tr("Region / project"); }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        region := SettingInput {
-                            text: root.translation.region; placeholder-text: @tr("Region");
-                            visible: root.provider-index == 4 || root.provider-index == 5;
-                            height: self.visible ? 42px : 0px;
-                        }
-                        project := SettingInput {
-                            text: root.translation.project; placeholder-text: @tr("Project");
-                            visible: region.visible;
-                            height: self.visible ? 42px : 0px;
-                        }
-                    }
+                    SettingHint { text: @tr("When the text is already in the target language, use the first alternate that is different. Select alternates in priority order."); }
+
                     FormButton {
-                        primary: true; label: @tr("Save provider settings");
+                        primary: true;
+                        label: @tr("Save provider settings");
                         enabled: !root.save-pending;
                         clicked => {
-                            root.apply-translation(root.provider-index, {
-                                enabled: preferred.checked, endpoint: endpoint.text, model: model.text, region: region.text,
-                                project: project.text, source: source.text, target: target.text,
+                            root.apply-translation(root.active-provider-draft, {
+                                enabled: root.translation-enabled-draft,
+                                endpoint: root.endpoint-draft,
+                                model: root.model-draft,
+                                region: root.region-draft,
+                                project: root.project-draft,
+                                source: root.source-draft,
+                                target: root.target-draft,
                             });
                         }
                     }
-                    FieldLabel { text: @tr("System keychain"); }
-                    key := LineEdit { placeholder-text: @tr("API key"); input-type: password; }
-                    if root.provider-index == 5: LineEdit {
-                        text <=> root.youdao-secret;
-                        placeholder-text: @tr("API secret · Youdao");
+
+                    SettingDivider { }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        FieldLabel { text: @tr("System keychain"); horizontal-stretch: 1; vertical-alignment: center; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 4px;
+                                background: root.translation.credentials-checking ? ClippyTheme.warning
+                                    : root.translation.has-credentials ? ClippyTheme.success
+                                    : ClippyTheme.muted;
+                            }
+                            SettingHint {
+                                text: root.translation.credentials-checking
+                                    ? @tr("Checking keychain…")
+                                    : root.translation.credentials-status;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    SettingInput {
+                        text <=> root.key-draft;
                         input-type: password;
+                        placeholder-text: root.active-provider-draft == 5 ? @tr("App Key (Youdao)") : @tr("API key");
+                    }
+                    if root.active-provider-draft == 5: SettingInput {
+                        text <=> root.youdao-secret;
+                        input-type: password;
+                        placeholder-text: @tr("API secret · Youdao");
+                    }
+                    if root.active-provider-draft == 5 && (root.key-draft != "" || root.youdao-secret != "") && (root.key-draft == "" || root.youdao-secret == ""): SettingHint {
+                        text: @tr("Enter both App Key and API Secret for Youdao.");
+                        color: ClippyTheme.warning;
                     }
                     HorizontalLayout {
-                        spacing: 6px;
+                        spacing: 8px;
                         FormButton {
-                            label: @tr("Store credentials"); enabled: !key.text.is-empty && !root.busy;
+                            horizontal-stretch: 1;
+                            label: @tr("Store credentials");
+                            enabled: !root.save-pending && !root.key-draft.is-empty && (root.active-provider-draft != 5 || !root.youdao-secret.is-empty);
                             clicked => {
-                                root.store-credentials(root.provider-index, key.text, root.provider-index == 5 ? root.youdao-secret : "");
-                                key.text = "";
+                                root.store-credentials(root.active-provider-draft, root.key-draft, root.youdao-secret);
+                                root.key-draft = "";
                                 root.youdao-secret = "";
                             }
                         }
-                        FormButton { danger: true; label: @tr("Delete stored credentials"); enabled: !root.busy; clicked => { root.delete-credentials(root.provider-index); } }
-                    }
-                }
-                if root.page == 3: VerticalLayout {
-                    spacing: 7px;
-                    FieldLabel { text: @tr("About"); }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Rectangle {
-                            height: 34px; border-radius: 6px; border-width: 1px;
-                            border-color: ClippyTheme.border; background: ClippyTheme.surface;
-                            Text {
-                                x: 10px; width: parent.width - 20px; height: parent.height;
-                                text: root.build-label; color: ClippyTheme.foreground; font-size: 13px;
-                                font-weight: 600; vertical-alignment: center; overflow: elide;
+                        FormButton {
+                            horizontal-stretch: 1;
+                            label: @tr("Delete stored credentials");
+                            danger: true;
+                            enabled: !root.save-pending && root.translation.has-credentials;
+                            clicked => {
+                                root.key-draft = "";
+                                root.youdao-secret = "";
+                                root.delete-credentials(root.active-provider-draft);
                             }
                         }
                     }
-                    if root.update-view.enabled: VerticalLayout {
-                        spacing: 6px;
-                        SettingDivider { }
+
+                    SettingDivider { }
+
+                    SectionCard {
+                        title: @tr("Active Services & Privacy");
+                        subtitle: root.translation.destination-summary != ""
+                            ? root.translation.destination-summary
+                            : @tr("No translation service enabled");
+                        accent-bar: ClippyTheme.accent;
+                        SettingHint {
+                            text: @tr("Only text you explicitly translate is sent to the active provider endpoint.");
+                        }
                         HorizontalLayout {
                             spacing: 8px;
-                            FieldLabel { text: @tr("Software updates"); }
-                            Rectangle { horizontal-stretch: 1; }
                             FormButton {
-                                label: @tr("Check for updates");
-                                enabled: !root.update-view.checking && !root.update-view.operation-pending;
-                                clicked => { root.check-for-updates(); }
+                                label: @tr("Clear translation history");
+                                enabled: !root.busy && !root.save-pending;
+                                clicked => { root.data-action(9, ""); }
                             }
                         }
-                        if root.update-view.checking: SettingHint { text: @tr("Checking for updates…"); }
-                        if root.update-view.current: SettingHint { text: @tr("Clippy is up to date"); }
-                        if root.update-view.failed: SettingHint { text: @tr("Could not check for updates"); }
-                        if root.update-view.available != "": SettingHint { text: root.update-view.available; }
-                        if root.update-view.install-status != "": SettingHint { text: root.update-view.install-status; }
-                        if root.update-view.can-download || root.update-view.can-cancel || root.update-view.can-install: HorizontalLayout {
+                    }
+                }
+
+                if root.page == 3: VerticalLayout {
+                    spacing: 12px;
+
+                    SectionCard {
+                        title: "Clippy";
+                        subtitle: @tr("Cross-platform lightweight clipboard manager");
+                        accent-bar: ClippyTheme.accent;
+                        card-padding: 12px;
+                        content-spacing: 6px;
+                        HorizontalLayout {
                             spacing: 8px;
-                            if root.update-view.can-download: FormButton {
-                                label: @tr("Download update");
-                                clicked => { root.download-update(); }
-                            }
-                            if root.update-view.can-cancel: FormButton {
-                                label: @tr("Cancel download");
-                                clicked => { root.cancel-update-download(); }
-                            }
-                            if root.update-view.can-install: FormButton {
-                                label: root.update-view.restart-only ? @tr("Restart Clippy") : @tr("Install and restart");
-                                clicked => { root.install-update(); }
+                            StatusBadge {
+                                label: root.build-label;
+                                ink: ClippyTheme.accent;
                             }
                             Rectangle { horizontal-stretch: 1; }
                         }
-                        if root.update-view.notes != "": SettingHint { text: root.update-view.notes; }
                     }
+
+                    SectionCard {
+                        title: @tr("Software updates");
+                        subtitle: root.update-view.enabled
+                            ? ""
+                            : @tr("Updates are managed outside packaged builds.");
+                        accent-bar: !root.update-view.enabled ? ClippyTheme.border
+                            : root.update-view.failed ? ClippyTheme.danger
+                            : root.update-view.available != "" ? ClippyTheme.accent
+                            : root.update-view.current ? ClippyTheme.success
+                            : ClippyTheme.border;
+                        card-padding: 12px;
+                        content-spacing: 8px;
+
+                        if root.update-view.enabled: VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                FormButton {
+                                    label: @tr("Check for updates");
+                                    enabled: !root.update-view.checking && !root.update-view.operation-pending;
+                                    clicked => { root.check-for-updates(); }
+                                }
+                                if root.update-view.can-download: FormButton {
+                                    primary: true;
+                                    label: @tr("Download update");
+                                    clicked => { root.download-update(); }
+                                }
+                                if root.update-view.can-cancel: FormButton {
+                                    label: @tr("Cancel download");
+                                    clicked => { root.cancel-update-download(); }
+                                }
+                                if root.update-view.can-install: FormButton {
+                                    primary: true;
+                                    label: root.update-view.restart-only ? @tr("Restart Clippy") : @tr("Install and restart");
+                                    clicked => { root.install-update(); }
+                                }
+                                if root.update-view.available != "" && !root.update-view.can-download && !root.update-view.can-install && root.update-view.release-url != "": FormButton {
+                                    primary: true;
+                                    label: @tr("Download manually");
+                                    clicked => { root.data-action(13, root.update-view.release-url); }
+                                }
+                            }
+                            if root.update-view.checking: SettingHint { text: @tr("Checking for updates…"); }
+                            if root.update-view.current: SettingHint { text: @tr("Clippy is up to date"); color: ClippyTheme.success; }
+                            if root.update-view.failed: SettingHint { text: @tr("Could not check for updates"); color: ClippyTheme.danger; }
+                            if root.update-view.available != "": SettingHint { text: root.update-view.available; color: ClippyTheme.foreground; }
+                            if root.update-view.install-status != "": SettingHint { text: root.update-view.install-status; }
+                            if root.update-view.notes != "": SurfaceCard {
+                                VerticalLayout {
+                                    padding: 10px;
+                                    SettingHint { text: root.update-view.notes; color: ClippyTheme.foreground; }
+                                }
+                            }
+                        }
+                    }
+
                     SettingDivider { }
-                    FieldLabel { text: @tr("Platform Capabilities"); }
-                    SettingHint { text: root.wayland-session ? @tr("Wayland · desktop permissions apply") : @tr("Native desktop session"); }
-                    CapabilityLine { label: @tr("Text clipboard"); value: @tr("Available"); }
-                    CapabilityLine { label: @tr("Image clipboard"); value: @tr("Available"); }
-                    CapabilityLine {
-                        label: @tr("Automatic paste"); value: root.wayland-session ? @tr("Desktop permission") : @tr("Native input");
-                        desktop-permission: root.wayland-session;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        FieldLabel { text: @tr("Platform Capabilities"); horizontal-stretch: 1; vertical-alignment: center; }
+                        if root.update-view.overview.capabilities-summary != "": SettingHint {
+                            text: root.update-view.overview.capabilities-summary;
+                            vertical-alignment: center;
+                        }
                     }
-                    CapabilityLine {
-                        label: @tr("Global shortcuts");
-                        value: root.wayland-session && !root.gnome-session ? @tr("Desktop permission") : @tr("Native registration");
-                        desktop-permission: root.wayland-session && !root.gnome-session;
+                    VerticalLayout {
+                        spacing: 6px;
+                        for row in Math.ceil(root.update-view.overview.capability-items.length / root.capability-columns): HorizontalLayout {
+                            spacing: 8px;
+                            for col in root.capability-columns: Rectangle {
+                                private property <int> idx: row * root.capability-columns + col;
+                                min-width: 0px;
+                                preferred-width: 0px;
+                                horizontal-stretch: 1;
+                                if idx < root.update-view.overview.capability-items.length: CapabilityLine {
+                                    width: 100%;
+                                    label: root.update-view.overview.capability-items[idx].label;
+                                    value: root.update-view.overview.capability-items[idx].value;
+                                    detail: root.update-view.overview.capability-items[idx].detail;
+                                    tone: root.update-view.overview.capability-items[idx].tone;
+                                }
+                            }
+                        }
                     }
-                    CapabilityLine { label: @tr("Screen capture"); value: @tr("Native capture"); }
+                    if root.update-view.overview.portal-summary != "": SettingHint {
+                        text: root.update-view.overview.portal-summary;
+                    }
+
                     SettingDivider { }
-                    AboutSlint { height: self.min-height; }
-                    SectionRule { }
+
+                    SectionCard {
+                        title: @tr("Screen Capture Diagnostics");
+                        subtitle: @tr("Inspect monitor geometry, scale factors, and desktop capture output.");
+                        accent-bar: ClippyTheme.border;
+                        card-padding: 12px;
+                        content-spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            FormButton {
+                                label: @tr("Run Diagnostics");
+                                enabled: !root.update-view.overview.diagnostics-busy;
+                                clicked => { root.data-action(4, ""); }
+                            }
+                            FormButton {
+                                label: @tr("Copy Report");
+                                enabled: root.update-view.overview.diagnostics-report != "";
+                                clicked => { root.data-action(12, "copy"); }
+                            }
+                            FormButton {
+                                label: @tr("Report Issue");
+                                clicked => { root.data-action(12, "issue"); }
+                            }
+                        }
+
+                        if root.update-view.overview.diagnostics-report != "": SurfaceCard {
+                            VerticalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: root.update-view.overview.diagnostics-report;
+                                    color: ClippyTheme.foreground;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    SettingDivider { }
+
                     FieldLabel { text: @tr("Data and Backups"); }
-                    FieldLabel { text: root.data-status; wrap: word-wrap; }
-                    archive := LineEdit {
-                        placeholder-text: @tr("Optional absolute .clippy.zip path");
-                        enabled: !root.file-dialog-pending;
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            StatTile { label: @tr("Total"); value: root.update-view.overview.stats-total; }
+                            StatTile { label: @tr("Favorites"); value: root.update-view.overview.stats-favorites; }
+                            StatTile { label: @tr("Text"); value: root.update-view.overview.stats-text; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            StatTile { label: @tr("Rich text"); value: root.update-view.overview.stats-rich; }
+                            StatTile { label: @tr("Images"); value: root.update-view.overview.stats-images; }
+                            StatTile { label: @tr("DB Size"); value: root.update-view.overview.stats-db-size; }
+                        }
                     }
+
+                    if root.data-status != "": SettingHint {
+                        text: root.data-status;
+                        color: ClippyTheme.foreground;
+                    }
+
+                    SettingInput {
+                        text <=> root.archive-path-draft;
+                        placeholder-text: @tr("Optional absolute .clippy.zip path");
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        SettingHint { text: @tr("Backup scope"); vertical-alignment: center; }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            height: 36px;
+                            model: [@tr("Full backup"), @tr("Favorites only"), @tr("Pinned workspace")];
+                            current-index <=> root.export-scope-draft;
+                            selected => {
+                                root.data-action(14, root.scope-code(self.current-index) + "|" + (root.include-sensitive-draft ? "1" : "0"));
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            SurfaceToggle {
+                                label: @tr("Include sensitive");
+                                checked <=> root.include-sensitive-draft;
+                                toggled => {
+                                    root.data-action(14, root.scope-code(root.export-scope-draft) + "|" + (self.checked ? "1" : "0"));
+                                }
+                            }
+                            SettingHint {
+                                text: @tr("Include sensitive");
+                                color: ClippyTheme.foreground;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
                     HorizontalLayout {
                         spacing: 8px;
                         FormButton {
-                            label: @tr("Export archive"); enabled: !root.busy && !root.file-dialog-pending;
+                            horizontal-stretch: 1;
+                            label: @tr("Export archive");
+                            enabled: !root.busy && !root.file-dialog-pending;
                             clicked => {
-                                if archive.text.is-empty {
+                                root.data-action(14, root.scope-code(root.export-scope-draft) + "|" + (root.include-sensitive-draft ? "1" : "0"));
+                                if root.archive-path-draft.is-empty {
                                     root.choose-path(FileChoice.export-archive, "");
                                 } else {
-                                    root.data-action(1, archive.text);
+                                    root.data-action(1, "clippy-export:" + root.scope-code(root.export-scope-draft) + "|" + (root.include-sensitive-draft ? "1" : "0") + "|" + root.archive-path-draft);
                                 }
                             }
                         }
                         FormButton {
-                            label: @tr("Import archive"); enabled: !root.busy && !root.file-dialog-pending;
+                            horizontal-stretch: 1;
+                            label: @tr("Import archive");
+                            enabled: !root.busy && !root.file-dialog-pending;
                             clicked => {
-                                if archive.text.is-empty {
+                                if root.archive-path-draft.is-empty {
                                     root.choose-path(FileChoice.import-archive, "");
                                 } else {
-                                    root.data-action(2, archive.text);
+                                    root.data-action(2, root.archive-path-draft);
                                 }
                             }
                         }
                     }
+
                     if !root.confirm-history-clear: FormButton {
                         label: @tr("Clear clipboard history");
                         enabled: !root.busy && !root.file-dialog-pending;
@@ -789,10 +1562,12 @@ export component SettingsPane inherits Rectangle {
                         }
                         FormButton {
                             label: @tr("Cancel");
+                            enabled: !root.busy && !root.file-dialog-pending;
                             clicked => { root.confirm-history-clear = false; }
                         }
                         FormButton {
-                            danger: true; label: @tr("Delete permanently");
+                            danger: true;
+                            label: @tr("Delete permanently");
                             enabled: !root.busy && !root.file-dialog-pending;
                             clicked => {
                                 root.confirm-history-clear = false;
@@ -800,8 +1575,15 @@ export component SettingsPane inherits Rectangle {
                             }
                         }
                     }
-                    if root.tmux-available: FormButton { label: @tr("Capture active tmux pane"); enabled: !root.busy; clicked => { root.data-action(3, ""); } }
-                    FormButton { label: @tr("Diagnostics"); clicked => { root.data-action(4, ""); } }
+                    if root.tmux-available: FormButton {
+                        label: @tr("Capture active tmux pane");
+                        enabled: !root.busy;
+                        clicked => { root.data-action(3, ""); }
+                    }
+                    FormButton {
+                        label: @tr("Diagnostics");
+                        clicked => { root.data-action(4, ""); }
+                    }
                 }
             }
         }

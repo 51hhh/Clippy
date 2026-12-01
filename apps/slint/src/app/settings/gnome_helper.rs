@@ -55,14 +55,29 @@ pub(super) fn completed(app: &mut App, result: Result<Status>) {
             Err(error) => GnomeHelperView {
                 title: tr("GNOME helper unavailable").into(),
                 detail: error.to_string().into(),
+                tone: 3,
                 ..Default::default()
             },
         });
+        super::sync_overview(app);
     }
 }
 
 fn view(status: Status) -> GnomeHelperView {
     use GnomeHelperAction::{Disable, Enable, Install, Refresh};
+
+    let tone = match status.state {
+        State::Ready => 1,
+        State::NotInstalled
+        | State::Disabled
+        | State::AwaitingLogin
+        | State::UpdateAvailable
+        | State::UserExtensionsOff => 2,
+        State::NeedsRepair
+        | State::Unavailable
+        | State::ManagedElsewhere
+        | State::UnsupportedShell => 3,
+    };
 
     let (title, detail, action, label) = match status.state {
         State::NotInstalled => (
@@ -138,5 +153,6 @@ fn view(status: Status) -> GnomeHelperView {
         action,
         action_label: tr(label).into(),
         removable: status.removable,
+        tone,
     }
 }

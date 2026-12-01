@@ -122,13 +122,19 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn show(&self, window: &AppWindow, identity: &DeploymentIdentity) {
-        let mut view = UpdateView {
-            enabled: identity.channel == DistributionChannel::Production,
-            checking: matches!(self.check, Check::Checking),
-            current: matches!(self.check, Check::Current),
-            failed: matches!(self.check, Check::Failed),
-            ..Default::default()
-        };
+        let mut view = window.get_update_view();
+        view.enabled = identity.channel == DistributionChannel::Production;
+        view.checking = matches!(self.check, Check::Checking);
+        view.current = matches!(self.check, Check::Current);
+        view.failed = matches!(self.check, Check::Failed);
+        view.available = Default::default();
+        view.notes = Default::default();
+        view.install_status = Default::default();
+        view.can_download = false;
+        view.can_cancel = false;
+        view.can_install = false;
+        view.restart_only = false;
+        view.release_url = "https://github.com/51hhh/Clippy/releases/latest".into();
         if let Check::Available(available) = &self.check {
             let release = &available.release;
             view.available = message("Clippy {0} is available", &[release.version()]).into();
