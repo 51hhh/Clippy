@@ -1,6 +1,6 @@
 use super::Command;
 use crate::clipboard::offer::{limit, Offer as Payload, HTML, PNG, TEXT};
-use crate::clipboard::{Content, ImageData};
+use crate::clipboard::{Content, ImageData, Snapshot};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use ashpd::desktop::clipboard::{Clipboard, SelectionOwnerChanged, SetSelectionOptions};
 use ashpd::desktop::remote_desktop::RemoteDesktop;
@@ -48,7 +48,19 @@ impl Client {
 
     pub(crate) fn read(&self) -> Result<Option<Content>> {
         self.call(Request::Read)?
-            .map(|payload| payload.decode())
+            .map(|read| read.payload.decode())
+            .transpose()
+    }
+
+    pub(crate) fn snapshot(&self) -> Result<Option<Snapshot>> {
+        self.call(Request::Read)?
+            .map(|read| {
+                // 只复用本会话已确认的编码，外部图片仍校验像素后标准化。
+                if let (true, Payload::Png(png)) = (read.owned, read.payload.as_ref()) {
+                    return Ok(Snapshot::PublishedPng(png.clone()));
+                }
+                read.payload.decode().map(Snapshot::Decoded)
+            })
             .transpose()
     }
 
@@ -82,8 +94,13 @@ impl Client {
 
 type Reply<T> = SyncSender<Result<T>>;
 
+pub(super) struct ReadResult {
+    payload: Arc<Payload>,
+    owned: bool,
+}
+
 pub(super) enum Request {
-    Read(Reply<Option<Arc<Payload>>>),
+    Read(Reply<Option<ReadResult>>),
     Publish(Payload, Reply<()>),
 }
 
@@ -192,9 +209,14 @@ impl Binding {
         }
     }
 
-    async fn read(&mut self, session: &Session<RemoteDesktop>) -> Result<Option<Arc<Payload>>> {
+    async fn read(&mut self, session: &Session<RemoteDesktop>) -> Result<Option<ReadResult>> {
         let mimes = match &self.selection {
-            Selection::Local(payload) => return Ok(Some(payload.clone())),
+            Selection::Local(payload) => {
+                return Ok(Some(ReadResult {
+                    payload: payload.clone(),
+                    owned: true,
+                }));
+            }
             Selection::External(mimes) => mimes,
         };
         let outcome = tokio::select! {
@@ -205,7 +227,10 @@ impl Binding {
         match outcome {
             Ok(result) => Ok(result
                 .context("Reading the Wayland clipboard timed out")??
-                .map(Arc::new)),
+                .map(|payload| ReadResult {
+                    payload: Arc::new(payload),
+                    owned: false,
+                })),
             Err(notice) => {
                 self.observe(session, notice).await;
                 // 调用方以原代次丢弃读结果，等下一次所有者一致的读取。
@@ -329,7 +354,7 @@ async fn read_external(
     }
     if has(PNG) {
         let png = read_format(clipboard, session, PNG).await?;
-        return Ok((!png.is_empty()).then_some(Payload::Png(png)));
+        return Ok((!png.is_empty()).then(|| Payload::Png(Arc::new(png))));
     }
     Ok(None)
 }

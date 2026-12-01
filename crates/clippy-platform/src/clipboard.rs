@@ -54,6 +54,12 @@ pub enum Content {
     Image(ImageData<'static>),
 }
 
+pub enum Snapshot {
+    Decoded(Content),
+    #[cfg(target_os = "linux")]
+    PublishedPng(Arc<Vec<u8>>),
+}
+
 pub struct Clipboard {
     handle: Backend,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -171,6 +177,14 @@ impl Clipboard {
                 Ok(read_flavor(handle.get_image())?.map(Content::Image))
             }
         }
+    }
+
+    pub fn snapshot(&mut self) -> Result<Option<Snapshot>, Error> {
+        #[cfg(target_os = "linux")]
+        if let Backend::Portal(handle) = &self.handle {
+            return handle.snapshot().map_err(portal_error);
+        }
+        self.read().map(|content| content.map(Snapshot::Decoded))
     }
 
     pub fn write(&mut self, content: Content) -> Result<(), Error> {

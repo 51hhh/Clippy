@@ -6,7 +6,7 @@ use clippy_core::clipboard::{
 };
 use clippy_core::models::{ClipItem, ContentType};
 use clippy_platform::{
-    clipboard::{Clipboard, ClipboardWake, Content, ImageData},
+    clipboard::{Clipboard, ClipboardWake, Content, ImageData, Snapshot},
     paste::{Paste, Target},
 };
 use clippy_storage::{BoundedImageData, StorageClient, StorageEngine, StorageError};
@@ -381,15 +381,15 @@ fn watch(
                         previous = None;
                     }
                     generation = current;
-                    retry = match system.read() {
-                        Ok(Some(content)) => {
+                    retry = match system.snapshot() {
+                        Ok(Some(snapshot)) => {
                             let now = system.generation();
                             if current.is_some() && current != now {
                                 true
                             } else {
                                 match store_snapshot(
                                     &storage,
-                                    content,
+                                    snapshot,
                                     &mut previous,
                                     limit.load(Ordering::Relaxed),
                                 ) {
@@ -554,30 +554,36 @@ enum Fingerprint {
     Text(String),
     Html(String),
     Image(u64),
+    #[cfg(target_os = "linux")]
+    PublishedPng(String),
 }
 
 fn store_snapshot(
     storage: &StorageClient,
-    content: Content,
+    snapshot: Snapshot,
     previous: &mut Option<Fingerprint>,
     limit: u32,
 ) -> Result<()> {
-    let identity = match &content {
-        Content::Text(text) => Fingerprint::Text(compute_hash(text.as_bytes())),
-        Content::Html { html, .. } => Fingerprint::Html(compute_hash(html.as_bytes())),
-        Content::Image(image) => {
+    let identity = match &snapshot {
+        Snapshot::Decoded(Content::Text(text)) => Fingerprint::Text(compute_hash(text.as_bytes())),
+        Snapshot::Decoded(Content::Html { html, .. }) => {
+            Fingerprint::Html(compute_hash(html.as_bytes()))
+        }
+        Snapshot::Decoded(Content::Image(image)) => {
             if validate_image_layout(image.width, image.height, image.bytes.len()).is_err() {
                 *previous = None;
                 return Ok(());
             }
             Fingerprint::Image(rgba_fingerprint(image.width, image.height, &image.bytes))
         }
+        #[cfg(target_os = "linux")]
+        Snapshot::PublishedPng(png) => Fingerprint::PublishedPng(compute_hash(png)),
     };
     if previous.as_ref() == Some(&identity) {
         return Ok(());
     }
-    let (kind, text, html, png, hash, size) = match content {
-        Content::Text(text) => {
+    let (kind, text, html, png, hash, size) = match snapshot {
+        Snapshot::Decoded(Content::Text(text)) => {
             let Fingerprint::Text(hash) = &identity else {
                 unreachable!()
             };
@@ -591,7 +597,7 @@ fn store_snapshot(
                 size,
             )
         }
-        Content::Html { html, text } => {
+        Snapshot::Decoded(Content::Html { html, text }) => {
             let Fingerprint::Html(hash) = &identity else {
                 unreachable!()
             };
@@ -605,11 +611,33 @@ fn store_snapshot(
                 size,
             )
         }
-        Content::Image(image) => {
+        Snapshot::Decoded(Content::Image(image)) => {
             let png = encode_png(&image.bytes, image.width as u32, image.height as u32)?;
             let size = png.len();
             let hash = compute_hash(&png);
-            (ContentType::Image, None, None, Some(png), hash, size)
+            (
+                ContentType::Image,
+                None,
+                None,
+                Some(Arc::new(png)),
+                hash,
+                size,
+            )
+        }
+        #[cfg(target_os = "linux")]
+        Snapshot::PublishedPng(png) => {
+            let Fingerprint::PublishedPng(hash) = &identity else {
+                unreachable!()
+            };
+            let size = png.len();
+            (
+                ContentType::Image,
+                None,
+                None,
+                Some(png),
+                hash.clone(),
+                size,
+            )
         }
     };
     let sensitive = text.as_deref().is_some_and(is_sensitive_text);
@@ -618,7 +646,7 @@ fn store_snapshot(
             &kind,
             text.as_deref(),
             html.as_deref(),
-            png.as_deref(),
+            png.as_deref().map(Vec::as_slice),
             &hash,
             size as i64,
             sensitive,
@@ -629,4 +657,27 @@ fn store_snapshot(
     *previous = Some(identity);
     post(Event::HistoryChanged);
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn published_png_matches_the_existing_history_encoding() {
+        let size = 136;
+        let pixels = (0..size * size * 4)
+            .map(|index| ((index * 31 + index / 17) % 256) as u8)
+            .collect::<Vec<_>>();
+        let Offer::Png(published) = Offer::encode_image(ImageData {
+            width: size,
+            height: size,
+            bytes: Cow::Borrowed(&pixels),
+        })
+        .unwrap() else {
+            unreachable!()
+        };
+        let existing = encode_png(&pixels, size as u32, size as u32).unwrap();
+        assert_eq!(published.as_slice(), existing.as_slice());
+    }
 }

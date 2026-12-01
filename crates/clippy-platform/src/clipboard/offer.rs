@@ -7,7 +7,7 @@ use image::{
     codecs::png::{CompressionType, FilterType, PngEncoder},
     ExtendedColorType, ImageEncoder, ImageFormat, ImageReader,
 };
-use std::{borrow::Cow, io::Cursor};
+use std::{borrow::Cow, io::Cursor, sync::Arc};
 
 pub(crate) const PNG: &str = "image/png";
 pub(crate) const HTML: &str = "text/html";
@@ -16,7 +16,7 @@ pub(crate) const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "
 pub enum Offer {
     Text(String),
     Html { html: String, text: String },
-    Png(Vec<u8>),
+    Png(Arc<Vec<u8>>),
 }
 
 impl Offer {
@@ -34,7 +34,7 @@ impl Offer {
         let mut png = Vec::with_capacity(image.bytes.len().min(1024 * 1024));
         PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
             .write_image(&image.bytes, width, height, ExtendedColorType::Rgba8)?;
-        Ok(Self::Png(png))
+        Ok(Self::Png(Arc::new(png)))
     }
 
     pub(crate) fn types(&self) -> &[&str] {
@@ -50,7 +50,7 @@ impl Offer {
             Self::Text(text) if TEXT.contains(&mime) => Some(text.as_bytes()),
             Self::Html { html, .. } if mime == HTML => Some(html.as_bytes()),
             Self::Html { text, .. } if TEXT.contains(&mime) => Some(text.as_bytes()),
-            Self::Png(png) if mime == PNG => Some(png),
+            Self::Png(png) if mime == PNG => Some(png.as_slice()),
             _ => None,
         }
     }
@@ -73,7 +73,8 @@ impl Offer {
                 text: text.clone(),
             },
             Self::Png(png) => {
-                let reader = || ImageReader::with_format(Cursor::new(png), ImageFormat::Png);
+                let reader =
+                    || ImageReader::with_format(Cursor::new(png.as_slice()), ImageFormat::Png);
                 let (width, height) = reader().into_dimensions()?;
                 let (width, height) = (width as usize, height as usize);
                 let bytes = width

@@ -310,6 +310,10 @@
 
 ### Slint 托盘、剪贴板和快速截图
 
+- 已授权的 Wayland Portal 将当前由 Clippy 发布的 PNG 直接用于历史入库。隔离 GNOME 的 4K 对照
+  从两次编码降到一次，每张截图的历史摘要保持一致，外部透明图像走原有处理流程。实体桌面待验收。
+  （需求 `SLINT-MIGRATION-CLOSURE-01`）
+
 - 修复系统剪贴板不可用时未收藏的敏感历史无法过期的问题。启动时和运行中均按原有期限清理。
   已在隔离 GNOME Wayland 与 X11 验证，Windows 和 macOS 继续验收。（需求 `SLINT-MIGRATION-CLOSURE-01`）
 - 在没有 XWayland 和 data-control 的 GNOME Wayland 上，即使拒绝 Portal 授权，也可从聚焦的 Clippy 窗口
