@@ -49,6 +49,11 @@ impl Endpoint {
         (self.dispatch)(Activation::Open);
     }
 
+    fn pin_current(&self) {
+        (self.dispatch)(Activation::Pin);
+    }
+
+    // 保留旧版 v0.2 写入的 Pin 方法名兼容，避免已保存槽位升级前失效。
     fn pin(&self) {
         (self.dispatch)(Activation::Pin);
     }
@@ -84,6 +89,26 @@ impl Endpoint {
     }
 }
 
+fn serve_endpoint(
+    builder: zbus::blocking::connection::Builder<'_>,
+    service: &str,
+    dispatch: Dispatch,
+    commands: SyncSender<Command>,
+) -> Result<Connection> {
+    Ok(builder
+        .method_timeout(Duration::from_millis(1200))
+        .name(service)?
+        .serve_at(
+            "/com/clippy/app",
+            Endpoint {
+                dispatch,
+                service: service.to_owned(),
+                commands,
+            },
+        )?
+        .build()?)
+}
+
 pub(super) fn run(
     identity: PlatformIdentity,
     bindings: &[(Action, HotKey)],
@@ -93,31 +118,34 @@ pub(super) fn run(
     commands: Receiver<Command>,
 ) -> Result<()> {
     let service = format!("{}.Shortcuts", identity.application_id);
-    let bus = zbus::blocking::connection::Builder::session()?
-        .method_timeout(Duration::from_millis(1200))
-        .name(service.as_str())?
-        .serve_at(
-            "/com/clippy/app",
-            Endpoint {
-                dispatch,
-                service: service.clone(),
-                commands: endpoint_commands,
-            },
-        )?
-        .build()?;
+    let bus = serve_endpoint(
+        zbus::blocking::connection::Builder::session()?,
+        &service,
+        dispatch,
+        endpoint_commands,
+    )?;
     let namespace = identity.shortcut_namespace.replace('.', "-");
     let requested = |binding: (Action, HotKey)| Requested::new(binding, &service, &namespace);
-    let mut has_capture = false;
+    let mut targets = Vec::new();
     for &binding in bindings {
-        let result = requested(binding).and_then(|target| replace(&[target], false, || Ok(())));
-        has_capture |= binding.0 == Action::Capture && result.is_ok();
-        if let Err(error) = result {
-            report(Status::Message(format!(
+        match requested(binding) {
+            Ok(target) => targets.push(target),
+            Err(error) => report(Status::Message(format!(
                 "{} shortcut: {error}",
                 method(binding.0).1
-            )));
+            ))),
         }
     }
+    let mut has_capture = sync_startup_with(
+        &targets,
+        |batch| replace(batch, false, || Ok(())),
+        |target, error| {
+            report(Status::Message(format!(
+                "{} shortcut: {error}",
+                target.label
+            )))
+        },
+    );
     if has_capture {
         claim_current(&bus, &service, report);
     }
@@ -202,12 +230,49 @@ fn save_bindings(
 fn method(action: Action) -> (&'static str, &'static str) {
     match action {
         Action::Open => ("Toggle", "Open Clipboard"),
-        Action::Pin => ("Pin", "Pin selected clipboard item"),
+        Action::Pin => ("PinCurrent", "Pin selected clipboard item"),
         Action::Capture => ("Capture", "Screenshot"),
     }
 }
 
+fn method_names(action: Action) -> &'static [&'static str] {
+    match action {
+        Action::Open => &["com.clippy.app.Toggle"],
+        // 兼容旧版 v0.1 (`PinCurrent`) 与早期 v0.2 (`Pin`) 槽位，避免升级时冲突。
+        Action::Pin => &["com.clippy.app.PinCurrent", "com.clippy.app.Pin"],
+        Action::Capture => &["com.clippy.app.Capture"],
+    }
+}
+
+fn command_matches_action(service: &str, action: Action, command: &str) -> bool {
+    let tokens = command
+        .trim()
+        .trim_matches('\'')
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let Some(first) = tokens.first() else {
+        return false;
+    };
+    let is_dbus_send = *first == "dbus-send" || first.ends_with("/dbus-send");
+    if !is_dbus_send {
+        return false;
+    }
+    let dest_flag = format!("--dest={service}");
+    let has_dest = tokens.contains(&dest_flag.as_str())
+        || tokens
+            .windows(2)
+            .any(|pair| pair[0] == "--dest" && pair[1] == service);
+    let has_path = tokens.contains(&"/com/clippy/app");
+    let Some(last) = tokens.last() else {
+        return false;
+    };
+    has_dest && has_path && method_names(action).contains(last)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Requested {
+    action: Action,
+    service: String,
     label: &'static str,
     command: String,
     binding: String,
@@ -218,6 +283,8 @@ impl Requested {
     fn new((action, key): (Action, HotKey), service: &str, namespace: &str) -> Result<Self> {
         let (method, label) = method(action);
         Ok(Self {
+            action,
+            service: service.to_owned(),
             label,
             command: format!(
                 "'dbus-send --session --type=method_call --dest={service} /com/clippy/app com.clippy.app.{method}'"
@@ -226,8 +293,13 @@ impl Requested {
             path: format!("{PREFIX}{namespace}-{}/", method.to_ascii_lowercase()),
         })
     }
+
+    fn matches_command(&self, command: &str) -> bool {
+        command == self.command || command_matches_action(&self.service, self.action, command)
+    }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Slot {
     path: String,
     command: String,
@@ -285,45 +357,99 @@ impl Change {
     }
 }
 
-fn replace(
+fn sync_startup_with(
     targets: &[Requested],
-    check_system: bool,
-    persist: impl FnOnce() -> Result<()>,
-) -> Result<()> {
-    let raw = gsettings(&["get", SCHEMA, LIST])?;
-    let mut paths = parse_entries(&raw)?;
-    let slots = paths
-        .iter()
-        .cloned()
-        .map(Slot::read)
-        .collect::<Result<Vec<_>>>()?;
-    let owners = targets
-        .iter()
-        .map(|target| {
-            slots
+    mut apply: impl FnMut(&[Requested]) -> Result<()>,
+    mut report_error: impl FnMut(&Requested, anyhow::Error),
+) -> bool {
+    if targets.is_empty() {
+        return false;
+    }
+    if apply(targets).is_ok() {
+        return targets
+            .iter()
+            .any(|target| target.action == Action::Capture);
+    }
+    if targets.len() > 1 {
+        // 先尝试剔除单项冲突，保留其余动作的原子互换；全失败时再退化为单项注册。
+        for skip in 0..targets.len() {
+            let subset = targets
                 .iter()
-                .rposition(|slot| slot.command == target.command)
+                .enumerate()
+                .filter_map(|(i, target)| (i != skip).then_some(target.clone()))
+                .collect::<Vec<_>>();
+            if apply(&subset).is_ok() {
+                if let Err(error) = apply(std::slice::from_ref(&targets[skip])) {
+                    report_error(&targets[skip], error);
+                }
+                return subset.iter().any(|target| target.action == Action::Capture);
+            }
+        }
+    }
+    let mut has_capture = false;
+    for target in targets {
+        match apply(std::slice::from_ref(target)) {
+            Ok(()) => has_capture |= target.action == Action::Capture,
+            Err(error) => report_error(target, error),
+        }
+    }
+    has_capture
+}
+
+enum SlotPlanTarget {
+    Existing(usize),
+    Create(String),
+}
+
+struct ReplacePlan {
+    assignments: Vec<(SlotPlanTarget, Option<(u8, String)>)>,
+    duplicates: Vec<usize>,
+    next_paths: Vec<String>,
+    triggers: Vec<Option<(u8, String)>>,
+}
+
+fn plan_replace(paths: &[String], slots: &[Slot], targets: &[Requested]) -> Result<ReplacePlan> {
+    let mut owners: Vec<Option<usize>> = Vec::with_capacity(targets.len());
+    for target in targets {
+        let exact = slots.iter().enumerate().rev().find_map(|(i, slot)| {
+            (!owners.contains(&Some(i)) && slot.command == target.command).then_some(i)
+        });
+        let matched = exact.or_else(|| {
+            slots.iter().enumerate().rev().find_map(|(i, slot)| {
+                (!owners.contains(&Some(i)) && target.matches_command(&slot.command)).then_some(i)
+            })
+        });
+        owners.push(matched);
+    }
+    let owned = owners.iter().flatten().copied().collect::<Vec<_>>();
+    let duplicates = slots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, slot)| {
+            (!owned.contains(&i)
+                && targets
+                    .iter()
+                    .any(|target| target.matches_command(&slot.command)))
+            .then_some(i)
         })
         .collect::<Vec<_>>();
-    let owned = owners.iter().flatten().copied().collect::<Vec<_>>();
     let triggers = targets
         .iter()
         .map(|target| normalize(&target.binding))
         .collect::<Vec<_>>();
     for (target, chord) in targets.iter().zip(&triggers) {
-        if slots
-            .iter()
-            .enumerate()
-            .any(|(i, slot)| !owned.contains(&i) && normalize(&slot.binding) == *chord)
+        if chord.is_some()
+            && slots.iter().enumerate().any(|(i, slot)| {
+                !owned.contains(&i)
+                    && !duplicates.contains(&i)
+                    && normalize(&slot.binding) == *chord
+            })
         {
             bail!(
                 "{} shortcut is already assigned in GNOME Settings",
                 target.label
             );
         }
-    }
-    if check_system {
-        check_system_shortcuts(targets, &triggers)?;
     }
 
     // 保留仍在使用的键，互换动作时只改媒体键服务分派的命令。
@@ -348,33 +474,94 @@ fn replace(
                 });
         }
     }
-    let previous_count = paths.len();
-    let mut changes = Vec::new();
-    for ((target, assigned), chord) in targets.iter().zip(assigned).zip(triggers) {
-        let slot = match assigned {
-            Some(i) => &slots[i],
-            None => {
-                let path = std::iter::once(&target.path)
-                    .chain(targets.iter().map(|other| &other.path))
-                    .find(|path| !paths.contains(*path))
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("The Clippy shortcut slots are already in use")
-                    })?;
-                let slot = Slot::read(path.clone())?;
-                paths.push(path.clone());
-                stage_slot(&mut changes, &slot, target, chord)?;
-                continue;
-            }
-        };
-        stage_slot(&mut changes, slot, target, chord)?;
+
+    let mut next_paths = paths
+        .iter()
+        .enumerate()
+        .filter_map(|(i, path)| (!duplicates.contains(&i)).then_some(path.clone()))
+        .collect::<Vec<_>>();
+    let mut assignments = Vec::with_capacity(targets.len());
+    for ((target, slot_index), chord) in targets.iter().zip(assigned).zip(triggers.iter().cloned())
+    {
+        if let Some(index) = slot_index {
+            assignments.push((SlotPlanTarget::Existing(index), chord));
+        } else {
+            let base = target.path.trim_end_matches('/');
+            let path = std::iter::once(target.path.clone())
+                .chain(targets.iter().map(|other| other.path.clone()))
+                .chain((1..=3).map(|n| format!("{base}-{n}/")))
+                .find(|candidate| !next_paths.contains(candidate))
+                .ok_or_else(|| anyhow::anyhow!("The Clippy shortcut slots are already in use"))?;
+            next_paths.push(path.clone());
+            assignments.push((SlotPlanTarget::Create(path), chord));
+        }
     }
-    if paths.len() != previous_count {
+
+    Ok(ReplacePlan {
+        assignments,
+        duplicates,
+        next_paths,
+        triggers,
+    })
+}
+
+fn format_entries(paths: &[String]) -> String {
+    if paths.is_empty() {
+        "@as []".to_owned()
+    } else {
+        format!("['{}']", paths.join("', '"))
+    }
+}
+
+fn replace(
+    targets: &[Requested],
+    check_system: bool,
+    persist: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let raw = gsettings(&["get", SCHEMA, LIST])?;
+    let paths = parse_entries(&raw)?;
+    let slots = paths
+        .iter()
+        .cloned()
+        .map(Slot::read)
+        .collect::<Result<Vec<_>>>()?;
+    let plan = plan_replace(&paths, &slots, targets)?;
+    if check_system {
+        check_system_shortcuts(targets, &plan.triggers)?;
+    }
+
+    let mut changes = Vec::new();
+    for index in plan.duplicates {
+        let slot = &slots[index];
+        if normalize(&slot.binding).is_some() {
+            let schema = slot_schema(&slot.path);
+            Change::stage(
+                &mut changes,
+                &schema,
+                "binding",
+                slot.binding.clone(),
+                "''".to_owned(),
+            );
+        }
+    }
+    for (target, (assignment, chord)) in targets.iter().zip(plan.assignments) {
+        match assignment {
+            SlotPlanTarget::Existing(index) => {
+                stage_slot(&mut changes, &slots[index], target, chord)?;
+            }
+            SlotPlanTarget::Create(path) => {
+                let slot = Slot::read(path)?;
+                stage_slot(&mut changes, &slot, target, chord)?;
+            }
+        }
+    }
+    if plan.next_paths != paths {
         Change::stage(
             &mut changes,
             SCHEMA,
             LIST,
             raw,
-            format!("['{}']", paths.join("', '")),
+            format_entries(&plan.next_paths),
         );
     }
 
@@ -471,7 +658,7 @@ fn check_system_shortcuts(targets: &[Requested], triggers: &[Option<(u8, String)
 }
 
 fn normalize(raw: &str) -> Option<(u8, String)> {
-    let mut key = raw.trim_matches('\'');
+    let mut key = raw.trim().trim_matches('\'');
     let mut modifiers = 0;
     while let Some(prefix) = key.strip_prefix('<') {
         let (modifier, rest) = prefix.split_once('>')?;
@@ -484,7 +671,10 @@ fn normalize(raw: &str) -> Option<(u8, String)> {
         };
         key = rest;
     }
-    (!key.is_empty()).then(|| (modifiers, key.to_ascii_lowercase()))
+    if key.is_empty() || (modifiers == 0 && key.eq_ignore_ascii_case("disabled")) {
+        return None;
+    }
+    Some((modifiers, key.to_ascii_lowercase()))
 }
 
 fn parse_entries(value: &str) -> Result<Vec<String>> {
@@ -518,6 +708,16 @@ fn parse_entries(value: &str) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn requested_for(action: Action, key: &str) -> Requested {
+        Requested::new(
+            (action, key.parse().unwrap()),
+            "com.clippy.app.Shortcuts",
+            "com-clippy-app-shortcuts",
+        )
+        .unwrap()
+    }
 
     #[test]
     fn gnome_paths_and_accelerator_aliases() {
@@ -533,9 +733,302 @@ mod tests {
         );
         assert_ne!(normalize("<Super>F8"), normalize("<Ctrl>F8"));
         assert!(normalize("<Primary>").is_none());
+        assert!(normalize("'disabled'").is_none());
         assert_eq!(
             trigger("Ctrl+Shift+S".parse().unwrap(), true).unwrap(),
             "<Control><Shift>s"
         );
+    }
+
+    #[test]
+    fn matches_and_reclaims_legacy_pin_current_and_alias_slots() {
+        let service = "com.clippy.app.Shortcuts";
+        assert!(command_matches_action(
+            service,
+            Action::Pin,
+            "'dbus-send --session --type=method_call --dest=com.clippy.app.Shortcuts /com/clippy/app com.clippy.app.PinCurrent'"
+        ));
+        assert!(command_matches_action(
+            service,
+            Action::Pin,
+            "'dbus-send --session --type=method_call --dest=com.clippy.app.Shortcuts /com/clippy/app com.clippy.app.Pin'"
+        ));
+        assert!(!command_matches_action(
+            service,
+            Action::Pin,
+            "'dbus-send --session --type=method_call --dest=com.clippy.qa.slint.Shortcuts /com/clippy/app com.clippy.app.PinCurrent'"
+        ));
+
+        let paths = vec![
+            format!("{PREFIX}custom0/"),
+            format!("{PREFIX}custom1/"),
+            format!("{PREFIX}custom2/"),
+        ];
+        let slots = vec![
+            Slot {
+                path: paths[0].clone(),
+                command: "'dbus-send --session --type=method_call --dest=com.clippy.app.Shortcuts /com/clippy/app com.clippy.app.Toggle'".into(),
+                binding: "'<Alt>v'".into(),
+            },
+            Slot {
+                path: paths[1].clone(),
+                command: "'dbus-send --session --type=method_call --dest=com.clippy.app.Shortcuts /com/clippy/app com.clippy.app.PinCurrent'".into(),
+                binding: "'<Control>2'".into(),
+            },
+            Slot {
+                path: paths[2].clone(),
+                command: "'dbus-send --session --type=method_call --dest=com.clippy.app.Shortcuts /com/clippy/app com.clippy.app.Capture'".into(),
+                binding: "'<Control>1'".into(),
+            },
+        ];
+        let targets = vec![
+            requested_for(Action::Open, "Alt+V"),
+            requested_for(Action::Pin, "Ctrl+2"),
+            requested_for(Action::Capture, "Ctrl+1"),
+        ];
+
+        let plan = plan_replace(&paths, &slots, &targets).unwrap();
+        assert!(plan.duplicates.is_empty());
+        assert_eq!(plan.next_paths, paths);
+        assert!(matches!(plan.assignments[0].0, SlotPlanTarget::Existing(0)));
+        assert!(matches!(plan.assignments[1].0, SlotPlanTarget::Existing(1)));
+        assert!(matches!(plan.assignments[2].0, SlotPlanTarget::Existing(2)));
+    }
+
+    #[test]
+    fn dedupes_legacy_and_v02_pin_slots_and_allows_atomic_swaps() {
+        let paths = vec![
+            format!("{PREFIX}custom0/"),
+            format!("{PREFIX}custom1/"),
+            format!("{PREFIX}com-clippy-app-shortcuts-pin/"),
+            format!("{PREFIX}user0/"),
+        ];
+        let slots = vec![
+            Slot {
+                path: paths[0].clone(),
+                command: "'dbus-send --session --type=method_call --dest=com.clippy.app.Shortcuts /com/clippy/app com.clippy.app.Toggle'".into(),
+                binding: "'<Alt>v'".into(),
+            },
+            Slot {
+                path: paths[1].clone(),
+                command: "'dbus-send --session --type=method_call --dest=com.clippy.app.Shortcuts /com/clippy/app com.clippy.app.PinCurrent'".into(),
+                binding: "'<Control>2'".into(),
+            },
+            Slot {
+                path: paths[2].clone(),
+                command: "'dbus-send --session --type=method_call --dest=com.clippy.app.Shortcuts /com/clippy/app com.clippy.app.Pin'".into(),
+                binding: "'<Control>2'".into(),
+            },
+            Slot {
+                path: paths[3].clone(),
+                command: "'gnome-terminal'".into(),
+                binding: "'<Control><Alt>t'".into(),
+            },
+        ];
+        let swapped = vec![
+            requested_for(Action::Open, "Ctrl+2"),
+            requested_for(Action::Pin, "Alt+V"),
+        ];
+        let plan = plan_replace(&paths, &slots, &swapped).unwrap();
+        assert_eq!(plan.duplicates, vec![2]);
+        assert_eq!(
+            plan.next_paths,
+            vec![paths[0].clone(), paths[1].clone(), paths[3].clone()]
+        );
+
+        let conflicting = vec![requested_for(Action::Open, "Ctrl+Alt+T")];
+        let err = plan_replace(&paths, &slots, &conflicting).err().unwrap();
+        assert!(err
+            .to_string()
+            .contains("already assigned in GNOME Settings"));
+    }
+
+    #[test]
+    fn startup_sync_preserves_swapped_pairs_when_another_action_conflicts() {
+        let targets = vec![
+            requested_for(Action::Open, "Ctrl+2"),
+            requested_for(Action::Pin, "Alt+V"),
+            requested_for(Action::Capture, "Ctrl+Alt+T"),
+        ];
+        let mut errors = Vec::new();
+        let has_capture = sync_startup_with(
+            &targets,
+            |batch| {
+                // 模拟 Open 与 Pin 需要同时在 batch 中才能互换，而 Capture 与用户快捷键冲突。
+                if batch.iter().any(|target| target.action == Action::Capture) {
+                    bail!("Screenshot shortcut is already assigned");
+                }
+                ensure!(
+                    batch.iter().any(|target| target.action == Action::Open)
+                        && batch.iter().any(|target| target.action == Action::Pin),
+                    "swap requires batch"
+                );
+                Ok(())
+            },
+            |target, error| errors.push((target.action, error.to_string())),
+        );
+        assert!(!has_capture);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, Action::Capture);
+    }
+
+    #[test]
+    fn dbus_endpoint_exposes_and_dispatches_pin_current_and_legacy_pin() {
+        use zbus::object_server::Interface;
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&events);
+        let (commands, _rx) = std::sync::mpsc::sync_channel(1);
+        let endpoint = Endpoint {
+            dispatch: Arc::new(move |activation| {
+                let tag = match activation {
+                    Activation::Open => "open",
+                    Activation::OpenWithToken(_) => "open_token",
+                    Activation::Pin => "pin",
+                    Activation::Capture(_) => "capture",
+                };
+                recorded.lock().unwrap().push(tag);
+            }),
+            service: "com.clippy.test.Shortcuts".into(),
+            commands,
+        };
+
+        assert_eq!(Endpoint::name().as_str(), "com.clippy.app");
+        let mut xml = String::new();
+        endpoint.introspect_to_writer(&mut xml, 0);
+        for expected in [
+            r#"method name="Toggle""#,
+            r#"method name="PinCurrent""#,
+            r#"method name="Pin""#,
+            r#"method name="Capture""#,
+            r#"method name="ShellHelperReady""#,
+            r#"method name="CaptureFromShell""#,
+        ] {
+            assert!(xml.contains(expected), "missing {expected} in {xml}");
+        }
+
+        endpoint.toggle();
+        endpoint.pin_current();
+        endpoint.pin();
+        assert!(endpoint.capture());
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["open", "pin", "pin", "capture"]
+        );
+    }
+
+    #[test]
+    fn isolated_dbus_daemon_routes_toggle_pin_current_and_capture() {
+        use std::io::{BufRead, BufReader, Read};
+        use std::process::{Child, Command as ProcessCommand, Stdio};
+
+        struct DaemonGuard(Child);
+        impl Drop for DaemonGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let conf_path = dir.path().join("dbus.conf");
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::fs::write(
+            &conf_path,
+            format!(
+                "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\"\n\
+                 \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n\
+                 <busconfig>\n\
+                   <type>session</type>\n\
+                   <listen>unix:abstract=clippy-dbus-test-{}-{unique}</listen>\n\
+                   <policy context=\"default\">\n\
+                     <allow send_destination=\"*\" eavesdrop=\"true\"/>\n\
+                     <allow eavesdrop=\"true\"/>\n\
+                     <allow own=\"*\"/>\n\
+                     <allow user=\"*\"/>\n\
+                   </policy>\n\
+                 </busconfig>\n",
+                std::process::id(),
+            ),
+        )
+        .unwrap();
+
+        let mut child = ProcessCommand::new("dbus-daemon")
+            .args(["--nofork", "--print-address=1"])
+            .arg(format!("--config-file={}", conf_path.display()))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn isolated dbus-daemon");
+        let stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let _daemon = DaemonGuard(child);
+
+        let mut address = String::new();
+        BufReader::new(stdout).read_line(&mut address).unwrap();
+        let address = address.trim();
+        if !address.starts_with("unix:") {
+            let mut err = String::new();
+            let _ = stderr.read_to_string(&mut err);
+            panic!("unexpected bus address: {address:?} (stderr: {err})");
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (commands, _rx) = std::sync::mpsc::sync_channel(1);
+        let _bus = serve_endpoint(
+            zbus::blocking::connection::Builder::address(address).unwrap(),
+            "com.clippy.qa.slint.Shortcuts",
+            Arc::new(move |activation| {
+                let tag = match activation {
+                    Activation::Open => "open",
+                    Activation::OpenWithToken(_) => "open_token",
+                    Activation::Pin => "pin",
+                    Activation::Capture(_) => "capture",
+                };
+                tx.send(tag).unwrap();
+            }),
+            commands,
+        )
+        .unwrap();
+
+        for (method, expect_reply_true) in [
+            ("com.clippy.app.Toggle", false),
+            ("com.clippy.app.PinCurrent", false),
+            ("com.clippy.app.Pin", false),
+            ("com.clippy.app.Capture", true),
+        ] {
+            let output = ProcessCommand::new("dbus-send")
+                .env("DBUS_SESSION_BUS_ADDRESS", address)
+                .args([
+                    "--session",
+                    "--print-reply",
+                    "--type=method_call",
+                    "--dest=com.clippy.qa.slint.Shortcuts",
+                    "/com/clippy/app",
+                    method,
+                ])
+                .output()
+                .expect("run dbus-send against isolated bus");
+            assert!(
+                output.status.success(),
+                "{method} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            if expect_reply_true {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    stdout.contains("boolean true"),
+                    "expected Capture reply true, got: {stdout}"
+                );
+            }
+        }
+
+        let received = (0..4)
+            .map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(received, vec!["open", "pin", "pin", "capture"]);
     }
 }

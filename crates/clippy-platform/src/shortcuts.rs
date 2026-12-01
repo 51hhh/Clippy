@@ -17,6 +17,7 @@ pub type CaptureHandoff = Box<dyn FnOnce() + Send>;
 
 pub enum Activation {
     Open,
+    OpenWithToken(String),
     Pin,
     Capture(Option<CaptureHandoff>),
 }
@@ -273,10 +274,12 @@ mod wayland {
         ResponseError,
     };
     use futures_util::StreamExt;
-    use global_hotkey::hotkey::Modifiers;
+    use global_hotkey::hotkey::{Code, Modifiers};
+    use std::collections::HashMap;
     use std::time::Duration;
     use std::{sync::mpsc, thread};
     use tokio::sync::oneshot;
+    use zbus::zvariant::{OwnedValue, Value};
 
     type Configure = Box<dyn FnOnce(Result<()>) + Send>;
 
@@ -368,28 +371,123 @@ mod wayland {
         }
     }
 
-    pub(super) fn trigger(hotkey: HotKey, gnome: bool) -> Result<String> {
-        let code = hotkey.key.to_string();
-        let key = code
-            .strip_prefix("Key")
-            .or_else(|| code.strip_prefix("Digit"))
-            .unwrap_or(&code);
-        let key = match key {
-            "ArrowDown" => "Down",
-            "ArrowUp" => "Up",
-            "ArrowLeft" => "Left",
-            "ArrowRight" => "Right",
-            "Enter" => "Return",
-            "Space" => "space",
-            "Backquote" => "grave",
-            other
-                if other.len() == 1
-                    || other.starts_with('F') && other[1..].parse::<u8>().is_ok() =>
-            {
-                other
-            }
+    fn xkb_key_name(code: Code) -> Result<&'static str> {
+        let name = match code {
+            Code::KeyA => "a",
+            Code::KeyB => "b",
+            Code::KeyC => "c",
+            Code::KeyD => "d",
+            Code::KeyE => "e",
+            Code::KeyF => "f",
+            Code::KeyG => "g",
+            Code::KeyH => "h",
+            Code::KeyI => "i",
+            Code::KeyJ => "j",
+            Code::KeyK => "k",
+            Code::KeyL => "l",
+            Code::KeyM => "m",
+            Code::KeyN => "n",
+            Code::KeyO => "o",
+            Code::KeyP => "p",
+            Code::KeyQ => "q",
+            Code::KeyR => "r",
+            Code::KeyS => "s",
+            Code::KeyT => "t",
+            Code::KeyU => "u",
+            Code::KeyV => "v",
+            Code::KeyW => "w",
+            Code::KeyX => "x",
+            Code::KeyY => "y",
+            Code::KeyZ => "z",
+            Code::Digit0 => "0",
+            Code::Digit1 => "1",
+            Code::Digit2 => "2",
+            Code::Digit3 => "3",
+            Code::Digit4 => "4",
+            Code::Digit5 => "5",
+            Code::Digit6 => "6",
+            Code::Digit7 => "7",
+            Code::Digit8 => "8",
+            Code::Digit9 => "9",
+            Code::F1 => "F1",
+            Code::F2 => "F2",
+            Code::F3 => "F3",
+            Code::F4 => "F4",
+            Code::F5 => "F5",
+            Code::F6 => "F6",
+            Code::F7 => "F7",
+            Code::F8 => "F8",
+            Code::F9 => "F9",
+            Code::F10 => "F10",
+            Code::F11 => "F11",
+            Code::F12 => "F12",
+            Code::F13 => "F13",
+            Code::F14 => "F14",
+            Code::F15 => "F15",
+            Code::F16 => "F16",
+            Code::F17 => "F17",
+            Code::F18 => "F18",
+            Code::F19 => "F19",
+            Code::F20 => "F20",
+            Code::F21 => "F21",
+            Code::F22 => "F22",
+            Code::F23 => "F23",
+            Code::F24 => "F24",
+            Code::ArrowDown => "Down",
+            Code::ArrowUp => "Up",
+            Code::ArrowLeft => "Left",
+            Code::ArrowRight => "Right",
+            Code::Enter => "Return",
+            Code::Space => "space",
+            Code::Tab => "Tab",
+            Code::Escape => "Escape",
+            Code::Backspace => "BackSpace",
+            Code::Delete => "Delete",
+            Code::Insert => "Insert",
+            Code::Home => "Home",
+            Code::End => "End",
+            Code::PageUp => "Page_Up",
+            Code::PageDown => "Page_Down",
+            Code::PrintScreen => "Print",
+            Code::Pause => "Pause",
+            Code::ScrollLock => "Scroll_Lock",
+            Code::CapsLock => "Caps_Lock",
+            Code::NumLock => "Num_Lock",
+            Code::Backquote => "grave",
+            Code::Minus => "minus",
+            Code::Equal => "equal",
+            Code::BracketLeft => "bracketleft",
+            Code::BracketRight => "bracketright",
+            Code::Backslash => "backslash",
+            Code::Semicolon => "semicolon",
+            Code::Quote => "apostrophe",
+            Code::Comma => "comma",
+            Code::Period => "period",
+            Code::Slash => "slash",
+            Code::Numpad0 => "KP_0",
+            Code::Numpad1 => "KP_1",
+            Code::Numpad2 => "KP_2",
+            Code::Numpad3 => "KP_3",
+            Code::Numpad4 => "KP_4",
+            Code::Numpad5 => "KP_5",
+            Code::Numpad6 => "KP_6",
+            Code::Numpad7 => "KP_7",
+            Code::Numpad8 => "KP_8",
+            Code::Numpad9 => "KP_9",
+            Code::NumpadAdd => "KP_Add",
+            Code::NumpadSubtract => "KP_Subtract",
+            Code::NumpadMultiply => "KP_Multiply",
+            Code::NumpadDivide => "KP_Divide",
+            Code::NumpadDecimal => "KP_Decimal",
+            Code::NumpadEnter => "KP_Enter",
+            Code::NumpadEqual => "KP_Equal",
             _ => bail!("This key is unavailable in the desktop shortcuts backend"),
         };
+        Ok(name)
+    }
+
+    pub(super) fn trigger(hotkey: HotKey, gnome: bool) -> Result<String> {
+        let key = xkb_key_name(hotkey.key)?;
         let mut result = String::new();
         for (flag, name, portal) in [
             (Modifiers::CONTROL, "Control", "CTRL"),
@@ -406,12 +504,25 @@ mod wayland {
                 }
             }
         }
-        if key.len() == 1 {
-            result.push_str(&key.to_ascii_lowercase());
-        } else {
-            result.push_str(key);
-        }
+        result.push_str(key);
         Ok(result)
+    }
+
+    fn activation_for_portal(action: Action, options: &HashMap<String, OwnedValue>) -> Activation {
+        if action == Action::Open {
+            if let Some(token) = options
+                .get("activation_token")
+                .and_then(|value| match &**value {
+                    Value::Str(token) if !token.trim().is_empty() => {
+                        Some(token.as_str().to_owned())
+                    }
+                    _ => None,
+                })
+            {
+                return Activation::OpenWithToken(token);
+            }
+        }
+        action.into()
     }
 
     async fn portal_loop(
@@ -486,7 +597,7 @@ mod wayland {
                                 id == event.shortcut_id()
                                     && accepted.iter().any(|key| key.id() == id)
                             }) {
-                                dispatch((*action).into());
+                                dispatch(activation_for_portal(*action, event.options()));
                             }
                         }
                     }
@@ -525,11 +636,52 @@ mod wayland {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use zbus::zvariant::Str;
 
         #[test]
         fn portal_shortcut_syntax_matches_desktop_specification() {
             let key = "Ctrl+Shift+S".parse().unwrap();
             assert_eq!(trigger(key, false).unwrap(), "CTRL+SHIFT+s");
+            assert_eq!(
+                trigger("Alt+BracketLeft".parse().unwrap(), false).unwrap(),
+                "ALT+bracketleft"
+            );
+            assert_eq!(
+                trigger("Ctrl+Shift+Equal".parse().unwrap(), false).unwrap(),
+                "CTRL+SHIFT+equal"
+            );
+            assert_eq!(
+                trigger("Ctrl+PrintScreen".parse().unwrap(), true).unwrap(),
+                "<Control>Print"
+            );
+            assert_eq!(
+                trigger("Ctrl+NumpadAdd".parse().unwrap(), false).unwrap(),
+                "CTRL+KP_Add"
+            );
+            assert!(trigger("AudioVolumeUp".parse().unwrap(), false).is_err());
+        }
+
+        #[test]
+        fn portal_activation_preserves_non_empty_activation_token_for_open() {
+            let mut options = HashMap::new();
+            options.insert(
+                "activation_token".to_owned(),
+                OwnedValue::from(Str::from("xdg-token-123")),
+            );
+            assert!(matches!(
+                activation_for_portal(Action::Open, &options),
+                Activation::OpenWithToken(token) if token == "xdg-token-123"
+            ));
+            assert!(matches!(
+                activation_for_portal(Action::Pin, &options),
+                Activation::Pin
+            ));
+
+            let empty = HashMap::new();
+            assert!(matches!(
+                activation_for_portal(Action::Open, &empty),
+                Activation::Open
+            ));
         }
     }
 }
