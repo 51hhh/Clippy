@@ -408,12 +408,17 @@ impl App {
                 match action {
                     Activation::Open => self.handle(Event::Open(false)),
                     Activation::Pin => {
-                        if let Some(window) = self.window.as_ref().filter(|window| {
-                            !window.get_show_settings() && !window.get_loading_history()
-                        }) {
-                            if let Ok(id) = window.get_selected_id().parse() {
-                                self.pin_message(pins::Message::PinClip(id));
-                            }
+                        let selected = self
+                            .window
+                            .as_ref()
+                            .filter(|window| {
+                                !window.get_show_settings() && !window.get_loading_history()
+                            })
+                            .and_then(|window| window.get_selected_id().parse::<i64>().ok());
+                        if let Some(id) = selected {
+                            self.pin_message(pins::Message::PinClip(id));
+                        } else {
+                            self.pin_message(pins::Message::PinLatest);
                         }
                     }
                     Activation::Capture(handoff) => self.start_capture_with_handoff(handoff),

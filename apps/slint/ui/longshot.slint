@@ -1,4 +1,4 @@
-import { SurfaceButton } from "components.slint";
+import { ClippyTheme, SurfaceButton } from "components.slint";
 
 export enum LongshotDirection { down, up, left, right }
 
@@ -18,7 +18,7 @@ component LongshotButton inherits SurfaceButton {
     caption: "";
     height: 32px;
     border-radius: 6px; border-width: 1px;
-    border-color: self.enabled && self.hovered ? #5ca5ff : #424349;
+    border-color: self.focused ? ClippyTheme.highlight : self.enabled && self.hovered ? #5ca5ff : #424349;
     background: self.enabled && self.hovered ? #263c56 : #2b2d33;
     Text {
         text: root.label; font-size: 13px;

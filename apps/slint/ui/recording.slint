@@ -1,5 +1,5 @@
 import { ComboBox, LineEdit, ListView, Slider } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, EmptyState, LibraryHeader, StatusBadge, SurfaceButton, SurfaceCard } from "components.slint";
+import { ClippyIcon, ClippyTheme, ConfirmBar, EmptyState, LibraryHeader, StatusBadge, SurfaceButton, SurfaceCard } from "components.slint";
 
 export struct RecordingFile { key: string, title: string, detail: string }
 
@@ -77,7 +77,7 @@ export component RecordingLibrary inherits Window {
                 height: 34px; spacing: 10px;
                 SurfaceButton {
                     label: @tr("Back to recordings");
-                    border-width: 1px; border-color: ClippyTheme.control-border;
+                    outlined: true;
                     clicked => { root.back-to-recordings(); }
                 }
                 Text {
@@ -98,7 +98,7 @@ export component RecordingLibrary inherits Window {
                 SurfaceButton {
                     width: 76px; enabled: root.playback-ready;
                     label: root.playback-paused ? @tr("Resume") : @tr("Pause");
-                    border-width: 1px; border-color: ClippyTheme.control-border;
+                    outlined: true;
                     clicked => { root.toggle-playback(); }
                 }
                 Slider {
@@ -122,14 +122,14 @@ export component RecordingLibrary inherits Window {
                 spacing: 8px; height: 36px;
                 if root.recording: SurfaceButton {
                     label: root.paused ? @tr("Resume") : @tr("Pause"); width: 76px;
-                    border-width: 1px; border-color: ClippyTheme.control-border;
+                    outlined: true;
                     enabled: !root.toggle-pending && !root.finishing;
                     clicked => { root.pause(); }
                 }
                 if root.recording: SurfaceButton {
                     label: root.finishing ? @tr("Finalizing…") : @tr("Stop"); width: 96px;
                     danger: true; enabled: !root.finishing;
-                    border-width: 1px; border-color: ClippyTheme.control-border;
+                    outlined: true;
                     clicked => { root.stop(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -141,7 +141,7 @@ export component RecordingLibrary inherits Window {
             if root.recordings.length > 0: HorizontalLayout {
                 height: 32px; spacing: 8px;
                 LineEdit { text <=> root.export-directory; placeholder-text: @tr("Optional export destination directory"); }
-                SurfaceButton { label: @tr("Refresh"); border-width: 1px; border-color: ClippyTheme.control-border; clicked => { root.reload(); } }
+                SurfaceButton { label: @tr("Refresh"); outlined: true; clicked => { root.reload(); } }
             }
             if root.recordings.length == 0: EmptyState {
                 vertical-stretch: 1;
@@ -152,17 +152,17 @@ export component RecordingLibrary inherits Window {
             if root.recordings.length > 0: ListView {
                 vertical-stretch: 1;
                 for row in root.recordings: Rectangle {
-                    height: 140px + 58px * row.files.length
-                        + (row.can-merge ? 48px : 0px) + (root.confirm-delete == row.session ? 48px : 0px);
+                    height: card.preferred-height + ClippyTheme.card-gap;
                     init => { if row.can-preview { root.preview-recording(row.session); } }
-                    SurfaceCard {
-                        x: 0px; y: 0px; width: parent.width; height: parent.height - ClippyTheme.card-gap;
+                    card := SurfaceCard {
+                        x: 0px; y: 0px; width: parent.width; height: self.preferred-height;
                         VerticalLayout {
-                            padding: ClippyTheme.card-padding; spacing: 5px;
+                            padding: ClippyTheme.card-padding; spacing: 6px;
                             HorizontalLayout {
-                                height: 90px; spacing: ClippyTheme.card-gap;
+                                min-height: 90px; spacing: ClippyTheme.card-gap;
                                 Rectangle {
                                     width: root.compact ? 108px : 160px;
+                                    min-height: 90px;
                                     border-radius: ClippyTheme.media-radius; background: ClippyTheme.hover; clip: true;
                                     if row.thumbnail.width > 0: Image {
                                         width: parent.width; height: parent.height;
@@ -205,12 +205,12 @@ export component RecordingLibrary inherits Window {
                                         Text { text: file.title; font-size: 13px; font-weight: 650; color: ClippyTheme.foreground; overflow: elide; }
                                         Text { text: file.detail; font-size: 11px; color: ClippyTheme.subtle; overflow: elide; }
                                     }
-                                    SurfaceButton { label: @tr("Play"); width: 61px; border-width: 1px; border-color: ClippyTheme.control-border; clicked => { root.play(file.key); } }
+                                    SurfaceButton { label: @tr("Play"); width: 61px; outlined: true; clicked => { root.play(file.key); } }
                                     SurfaceButton {
                                         label: @tr("Open folder");
                                         caption: root.compact ? "" : self.label;
                                         width: root.compact ? 36px : self.preferred-width;
-                                        border-width: 1px; border-color: ClippyTheme.control-border;
+                                        outlined: true;
                                         if root.compact: ClippyIcon {
                                             drawing: "M3 7h7l2 2h9v10H3Z M3 7V5h7l2 2h7v2";
                                         }
@@ -222,14 +222,12 @@ export component RecordingLibrary inherits Window {
                                     }
                                 }
                             }
-                            if root.confirm-delete == row.session: HorizontalLayout {
-                                height: 43px; spacing: 6px;
-                                Text { text: @tr("Delete this recording and its saved segments?"); color: ClippyTheme.danger; font-size: 11px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                                SurfaceButton { label: @tr("Cancel"); clicked => { root.confirm-delete = ""; } }
-                                SurfaceButton {
-                                    label: @tr("Delete permanently"); caption: @tr("Delete"); danger: true; enabled: !root.recording;
-                                    clicked => { root.remove-recording(row.session + ":"); root.confirm-delete = ""; }
-                                }
+                            if root.confirm-delete == row.session: ConfirmBar {
+                                prompt: @tr("Delete this recording and its saved segments?");
+                                confirm-label: @tr("Delete");
+                                enabled: !root.recording;
+                                cancel => { root.confirm-delete = ""; }
+                                confirm => { root.remove-recording(row.session + ":"); root.confirm-delete = ""; }
                             }
                         }
                     }
@@ -243,7 +241,7 @@ export component RecordingLibrary inherits Window {
                 }
                 if root.recordings.length == 0: SurfaceButton {
                     label: @tr("Refresh audio devices"); caption: @tr("Refresh");
-                    border-width: 1px; border-color: ClippyTheme.control-border;
+                    outlined: true;
                     clicked => { root.reload(); }
                 }
                 Text { text: @tr("Next recording"); color: ClippyTheme.subtle; font-size: 11px; vertical-alignment: center; }
@@ -278,7 +276,7 @@ component RecordingControlButton inherits SurfaceButton {
     width: 36px; height: 36px; border-radius: 9px; border-width: 1px;
     background: root.danger ? (root.hovered && root.enabled ? #991b1b : #7f1d1d)
         : root.hovered && root.enabled ? #334155 : #1e293b;
-    border-color: root.danger ? #991b1b : #334155;
+    border-color: root.focused ? ClippyTheme.highlight : root.danger ? #991b1b : #334155;
     ClippyIcon { drawing: root.icon; ink: !root.enabled ? #8390a4 : root.danger ? #fecaca : #e2e8f0; }
 }
 

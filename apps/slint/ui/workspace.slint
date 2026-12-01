@@ -1,5 +1,5 @@
 import { LineEdit, ListView } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, LibraryHeader, SurfaceButton } from "components.slint";
+import { ClippyIcon, ClippyTheme, ConfirmBar, LibraryHeader, SurfaceButton } from "components.slint";
 import { WorkspaceGrid, WorkspaceRow } from "workspace-grid.slint";
 export { WorkspaceRow }
 
@@ -93,7 +93,7 @@ export component WorkspaceWindow inherits Window {
                         SurfaceButton {
                             label: @tr("Create group"); caption: "+";
                             width: 36px; enabled: name.text != "";
-                            border-width: 1px; border-color: ClippyTheme.border;
+                            outlined: true;
                             clicked => { root.create-group(name.text); name.text = ""; }
                         }
                     }
@@ -111,23 +111,20 @@ export component WorkspaceWindow inherits Window {
                             spacing: 5px;
                             SurfaceButton {
                                 label: @tr("Rename"); enabled: rename.text != "" && rename.text != root.group-name;
-                                border-width: 1px; border-color: ClippyTheme.border;
+                                outlined: true;
                                 clicked => { root.rename-group(root.group-filter, rename.text); }
                             }
                             SurfaceButton {
                                 label: @tr("Delete"); danger: true;
-                                border-width: 1px; border-color: ClippyTheme.border;
+                                outlined: true;
                                 clicked => { root.confirm-group = true; }
                             }
                         }
-                        if root.confirm-group: VerticalLayout {
-                            spacing: 4px;
-                            Text { text: @tr("Delete this group? Its pins will be ungrouped."); color: ClippyTheme.danger; wrap: word-wrap; font-size: 11px; }
-                            HorizontalLayout {
-                                spacing: 4px;
-                                SurfaceButton { label: @tr("Cancel"); clicked => { root.confirm-group = false; } }
-                                SurfaceButton { label: @tr("Delete"); danger: true; clicked => { root.delete-group(root.group-filter); root.confirm-group = false; } }
-                            }
+                        if root.confirm-group: ConfirmBar {
+                            stacked: true;
+                            prompt: @tr("Delete this group? Its pins will be ungrouped.");
+                            cancel => { root.confirm-group = false; }
+                            confirm => { root.delete-group(root.group-filter); root.confirm-group = false; }
                         }
                     }
                 }

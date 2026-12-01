@@ -1,5 +1,5 @@
-import { CheckBox, ListView, TextEdit, VerticalBox } from "std-widgets.slint";
-import { ClippyTheme, SurfaceButton } from "components.slint";
+import { ListView, TextEdit, VerticalBox } from "std-widgets.slint";
+import { ClippyTheme, EmptyState, SurfaceButton, ToggleRow } from "components.slint";
 import { ClippyWindow } from "window.slint";
 
 export struct TextBox {
@@ -196,7 +196,13 @@ export component ImageTextWindow inherits ClippyWindow {
             if root.scan-limited: Text {
                 text: @tr("Some codes were omitted."); wrap: word-wrap; color: ClippyTheme.muted;
             }
-            if !root.scan-mode: ListView {
+            if !root.scan-mode && root.paragraphs.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: "M4 7V5h2m12 0h2v2M4 17v2h2m12 0h2v-2 M7 9h10M7 12h8M7 15h6";
+                title: root.busy ? @tr("Recognizing text…") : @tr("No text detected");
+                description: root.busy ? "" : @tr("Try capturing a clearer or higher-contrast area.");
+            }
+            if !root.scan-mode && root.paragraphs.length > 0: ListView {
                 for result in root.paragraphs: Rectangle {
                     height: max(53px, 12px + source-label.height + (translation-label.visible ? 4px + translation-label.height : 0px));
                     clip: true;
@@ -214,18 +220,27 @@ export component ImageTextWindow inherits ClippyWindow {
                     }
                 }
             }
-            if root.scan-mode: CodeMatchList {
+            if root.scan-mode && root.code-matches.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: "M4 4h6v6H4Z M14 4h6v6h-6Z M4 14h6v6H4Z M15 14v3h3m2-3v6h-6";
+                title: root.busy ? @tr("Scanning for codes…") : @tr("No codes detected");
+                description: root.busy ? "" : @tr("Try selecting an area with a clearer QR code or barcode.");
+            }
+            if root.scan-mode && root.code-matches.length > 0: CodeMatchList {
                 matches: root.code-matches; selected-code: root.selected-code;
                 select-code(id) => { root.select-code(id); }
                 copy-code(id) => { root.copy-code(id); }
             }
-            TextEdit {
+            if (!root.scan-mode && root.paragraphs.length > 0) || (root.scan-mode && root.code-matches.length > 0): TextEdit {
                 text: root.current-text == "" ? root.original : root.current-text;
                 read-only: true;
                 wrap: word-wrap;
                 height: 110px;
             }
-            if !root.scan-mode: CheckBox { text: @tr("Show translation on image"); checked <=> root.show-translation; }
+            if !root.scan-mode && root.paragraphs.length > 0: ToggleRow {
+                label: @tr("Show translation on image");
+                checked <=> root.show-translation;
+            }
             HorizontalLayout {
                 spacing: 7px;
                 SurfaceButton {

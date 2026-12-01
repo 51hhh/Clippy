@@ -1,5 +1,5 @@
 import { ComboBox, ListView } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, EmptyState, StatusBadge, SurfaceButton, SurfaceCard } from "components.slint";
+import { ClippyIcon, ClippyTheme, ConfirmBar, EmptyState, StatusBadge, SurfaceButton, SurfaceCard } from "components.slint";
 
 export struct WorkspaceRow {
     id: string, label: string, detail: string, group-key: string, group-index: int,
@@ -66,7 +66,7 @@ component WorkspaceCard inherits SurfaceCard {
             SurfaceButton { label: @tr("Show"); primary: true; horizontal-stretch: 1; clicked => { root.open(); } }
             SurfaceButton {
                 label: @tr("Remove pin"); caption: ""; danger: true; width: 38px;
-                border-width: 1px; border-color: ClippyTheme.control-border;
+                outlined: true;
                 ClippyIcon {
                     width: 14px; height: 14px;
                     ink: parent.hovered ? #ffffff : ClippyTheme.danger;
@@ -76,17 +76,12 @@ component WorkspaceCard inherits SurfaceCard {
             }
         }
     }
-    if root.confirm-remove: Rectangle {
-        x: 8px; y: parent.height - self.height - 8px; width: parent.width - 16px; height: 47px;
-        border-radius: ClippyTheme.control-radius; border-width: 1px; border-color: ClippyTheme.danger;
-        background: ClippyTheme.elevated;
-        TouchArea { }
-        HorizontalLayout {
-            padding: 6px; spacing: 4px;
-            Text { text: @tr("Remove pin?"); font-size: 11px; color: ClippyTheme.danger; vertical-alignment: center; horizontal-stretch: 1; }
-            SurfaceButton { label: @tr("Cancel"); clicked => { root.confirm-remove = false; } }
-            SurfaceButton { label: @tr("Remove"); danger: true; clicked => { root.remove(); } }
-        }
+    if root.confirm-remove: ConfirmBar {
+        x: 8px; y: parent.height - self.height - 8px; width: parent.width - 16px; min-height: 47px;
+        prompt: @tr("Remove pin?");
+        confirm-label: @tr("Remove");
+        cancel => { root.confirm-remove = false; }
+        confirm => { root.remove(); }
     }
 }
 

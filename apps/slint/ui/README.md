@@ -6,12 +6,16 @@
 | --- | --- |
 | `WindowHeader` / `LibraryHeader` | 标准应用窗口 / 带标题和简介的工作区、录屏库 |
 | `SurfaceButton` | 普通、描边、主操作、危险操作、胶囊式选择和纯图标按钮 |
+| `IconToolButton` | 继承 `SurfaceButton` 的纯图标工具按钮（支持选中、焦点环与自适应图标着色） |
+| `ColorSwatch` | 带外圈选中态与键盘焦点环的颜色选择圆点 |
 | `FormButton` | 可滚动表单内的操作按钮，交互高度至少 32 px |
-| `SurfaceToggle` | 用主题强调色呈现，提供键盘焦点和可访问选中状态的开关 |
+| `SurfaceToggle` / `ToggleRow` | 用主题强调色呈现的开关，以及带主文案/副说明的整行开关控件 |
 | `PageTabs` | 传入页签文案和选中索引，通过 `select(index)` 处理切页 |
-| `SurfaceCard` / `StatusBadge` | 资料卡片及状态标签 |
+| `SurfaceCard` / `SectionCard` / `StatusBadge` | 资料卡片、带标题与可选强调竖条的自适应分区卡片及状态标签 |
+| `ConfirmBar` | 内联危险操作二次确认条（支持横向与窄栏纵向堆叠） |
 | `EmptyState` | 列表空状态，也可传入加载中的文案 |
 | `ClippyIcon` / `Keycap` | 线性图标、键盘快捷键提示 |
+| `LanguageNames` | 统一把语言代码（如 `en`、`zh-Hans`、`ja`）映射为本地化语言名 |
 
 ## 页面接入
 

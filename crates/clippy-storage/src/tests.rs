@@ -1164,3 +1164,56 @@ fn zero_and_positive_history_limits_leave_all_favorites_intact() {
     }
     assert_eq!(engine.get_clips(None, true, 0, 10).unwrap().len(), 4);
 }
+
+#[test]
+fn latest_pinnable_clip_skips_sensitive_and_follows_use_order() {
+    let engine = StorageEngine::new_in_memory().unwrap();
+    assert_eq!(engine.get_latest_pinnable_clip_id().unwrap(), None);
+
+    let first = engine
+        .insert_clip(
+            &ContentType::Text,
+            Some("first"),
+            None,
+            None,
+            "hash-first",
+            5,
+            false,
+        )
+        .unwrap();
+    let html = engine
+        .insert_clip(
+            &ContentType::Html,
+            Some("html"),
+            Some("<p>html</p>"),
+            None,
+            "hash-html",
+            12,
+            false,
+        )
+        .unwrap();
+    let _sensitive = engine
+        .insert_clip(
+            &ContentType::Text,
+            Some("secret"),
+            None,
+            None,
+            "hash-secret",
+            6,
+            true,
+        )
+        .unwrap();
+
+    assert_eq!(
+        engine.get_latest_pinnable_clip_id().unwrap(),
+        Some(html.id),
+        "最新敏感条目应被跳过，返回次新的可贴图条目"
+    );
+
+    engine.touch_clip(first.id).unwrap();
+    assert_eq!(
+        engine.get_latest_pinnable_clip_id().unwrap(),
+        Some(first.id),
+        "touch_clip 提升使用顺序后应改选被提升的非敏感条目"
+    );
+}

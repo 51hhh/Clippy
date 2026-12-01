@@ -1591,6 +1591,34 @@ def run(binary, root):
         desktop.request_close(pin)
         wait_for(lambda: not titled_window(PIN_TITLE), "pin from the swapped shortcut did not close")
         close()
+        with sqlite3.connect(f"file:{data_dir / 'clips.db'}?mode=ro", uri=True) as connection:
+            before_tray_pin = connection.execute(
+                "SELECT COUNT(*) FROM pin_workspace_items"
+            ).fetchone()[0]
+        desktop.keys("Control_L", "F10")
+        pin, _ = wait_for(
+            lambda: titled_window(PIN_TITLE),
+            "tray pin shortcut did not pin latest item when panel was closed",
+        )
+
+        def tray_pin_row():
+            with sqlite3.connect(f"file:{data_dir / 'clips.db'}?mode=ro", uri=True) as connection:
+                return connection.execute(
+                    "SELECT COUNT(*), MAX(id) FROM pin_workspace_items"
+                ).fetchone()
+
+        _, tray_pin_id = wait_for(
+            lambda: (row := tray_pin_row()) if tray_pin_row()[0] == before_tray_pin + 1 else None,
+            "tray pin shortcut did not persist a new workspace item",
+        )
+        with sqlite3.connect(f"file:{data_dir / 'clips.db'}?mode=ro", uri=True) as connection:
+            pinned_text, = connection.execute(
+                "SELECT text_content FROM pin_workspace_items WHERE id = ?",
+                (tray_pin_id,),
+            ).fetchone()
+            assert pinned_text != SENSITIVE, "tray pin shortcut leaked a sensitive clipboard item"
+        desktop.request_close(pin)
+        wait_for(lambda: not titled_window(PIN_TITLE), "tray pin window did not close")
         print("PASS exchanging active clipboard and pin chords routes both keys to the new actions", flush=True)
 
         favorite, ordinary = "cleanupkeepfixture", "cleanupremovefixture"

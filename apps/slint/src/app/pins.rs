@@ -38,6 +38,8 @@ pub(super) enum Message {
     Ready(Result<Prepared>),
     Created(PinRequest, Result<Prepared>),
     PinClip(i64),
+    PinLatest,
+    LatestPinReady(Result<Option<i64>, StorageError>),
     ClipReady(i64, Result<PinInput, StorageError>),
     History(i64, ImageDestination),
     HistoryReady(ImageDestination, Result<(Arc<RgbaImage>, ImageProject)>),
@@ -556,6 +558,21 @@ impl App {
                 move |db| store_clip_pin(db, id),
                 move |result| send(Message::ClipReady(id, result)),
             )?,
+            Message::PinLatest => self.storage.client().execute(
+                |db| db.get_latest_pinnable_clip_id(),
+                |result| send(Message::LatestPinReady(result)),
+            )?,
+            Message::LatestPinReady(result) => match result? {
+                Some(id) => self.handle_pins(Message::PinClip(id))?,
+                None => {
+                    if self.window.is_some() {
+                        self.status("No pinnable clipboard item available");
+                    } else {
+                        self.pins
+                            .report(crate::locale::tr("No pinnable clipboard item available"));
+                    }
+                }
+            },
             Message::ClipReady(id, result) => match result? {
                 PinInput::Text(pin) => {
                     self.pins.show(*pin, theme)?;

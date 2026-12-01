@@ -1,7 +1,7 @@
 import { ClipRow, HistoryPane } from "history.slint";
 import { ClipPreview, HistoryPreviewPane } from "history-preview.slint";
 import { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, SettingsPane, ShortcutField, TranslationSettings, UpdateView } from "settings.slint";
-import { ClippyTheme, WindowHeader } from "components.slint";
+import { ClippyTheme, LanguageNames, WindowHeader } from "components.slint";
 export { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, TranslationSettings, UpdateView, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
 export { EditorWindow } from "editor.slint";
 export { PinnedWindow } from "pins.slint";
@@ -226,7 +226,7 @@ export component AppWindow inherits Window {
                     loading: root.loading-history;
                     busy: root.busy;
                     ocr-enabled: root.general-settings.ocr-enabled;
-                    target-language: root.translation-settings.target == "en" ? @tr("English") : root.translation-settings.target;
+                    target-language: LanguageNames.label(root.translation-settings.target);
                     destination: root.translation-destination == "" ? @tr("No provider configured")
                         : root.translation-destination;
                     dismiss => { root.show-preview(false); }

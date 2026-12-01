@@ -1,4 +1,4 @@
-import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+import { LineEdit, TextEdit } from "std-widgets.slint";
 import { ClippyIcon, ClippyTheme, SurfaceButton } from "components.slint";
 import { CodeMarker, CodeMarkerLayer, CodeMatch, CodeMatchList } from "vision.slint";
 
@@ -793,10 +793,10 @@ export component CaptureWindow inherits Window {
                 HorizontalLayout {
                     alignment: end;
                     spacing: 6px;
-                    if root.scan-matches.length > 0: Button {
-                        text: @tr("Copy all"); clicked => { root.copy-all-scan-codes(); }
+                    if root.scan-matches.length > 0: SurfaceButton {
+                        label: @tr("Copy all"); outlined: true; clicked => { root.copy-all-scan-codes(); }
                     }
-                    Button { text: @tr("Close"); clicked => { root.invalidate-scan(); keys.focus(); } }
+                    SurfaceButton { label: @tr("Close"); outlined: true; clicked => { root.invalidate-scan(); keys.focus(); } }
                 }
             }
         }
@@ -856,7 +856,7 @@ export component CaptureWindow inherits Window {
                         root.undo-mark();
                         return accept;
                     }
-                    let redo = (z && event.modifiers.shift) || event.text == "y";
+                    let redo = (z && event.modifiers.shift) || event.text == "y" || event.text == "Y";
                     if redo && root.undone-marks.length > 0 {
                         root.redo-mark();
                         return accept;

@@ -1,5 +1,5 @@
-import { AboutSlint, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
-import { ClippyTheme, FormButton, PageTabs, SurfaceButton, SurfaceToggle } from "components.slint";
+import { AboutSlint, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { ClippyTheme, FormButton, LanguageNames, PageTabs, SectionCard, SurfaceButton, SurfaceToggle, ToggleRow } from "components.slint";
 
 export struct GeneralSettings {
     max-history: string,
@@ -70,13 +70,6 @@ component AlternateLanguages inherits VerticalLayout {
     in property <int> columns: 7;
     callback toggle(int);
 
-    pure function language-name(code: string) -> string {
-        return code == "en" ? @tr("English") : code == "zh" ? @tr("Chinese")
-            : code == "ja" ? @tr("Japanese") : code == "ko" ? @tr("Korean")
-            : code == "es" ? @tr("Spanish") : code == "fr" ? @tr("French")
-            : code == "de" ? @tr("German") : code;
-    }
-
     spacing: 6px;
     FieldLabel { text: @tr("Alternate Languages"); }
     for row in ceil(root.options.length / root.columns): HorizontalLayout {
@@ -88,7 +81,7 @@ component AlternateLanguages inherits VerticalLayout {
             if self.index < root.options.length: SurfaceButton {
                 property <AlternateLanguage> option: root.options[parent.index];
                 width: parent.width; height: parent.height;
-                label: root.language-name(self.option.code);
+                label: LanguageNames.label(self.option.code);
                 caption: self.selected ? "" + self.option.priority + ". " + self.label : self.label;
                 pill: true;
                 selected: self.option.priority > 0;
@@ -134,7 +127,7 @@ component CapabilityLine inherits Rectangle {
     background: ClippyTheme.surface;
     Rectangle {
         width: 3px; height: parent.height; border-radius: 2px;
-        background: root.desktop-permission ? #d97706 : #16a34a;
+        background: root.desktop-permission ? ClippyTheme.warning : ClippyTheme.success;
     }
     HorizontalLayout {
         padding-left: 12px; padding-right: 10px; spacing: 8px;
@@ -197,7 +190,7 @@ component ShortcutInput inherits VerticalLayout {
         }
         SurfaceButton {
             label: @tr("Reset"); width: 64px; height: 42px;
-            border-width: 1px; border-color: ClippyTheme.border; border-radius: 8px;
+            outlined: true; border-radius: 8px;
             enabled: !root.recording;
             clicked => { root.value = root.reset-value; }
         }
@@ -214,8 +207,8 @@ component ThemeCard inherits SurfaceButton {
     height: 78px;
     horizontal-stretch: 1;
     border-radius: 10px;
-    border-width: 1px;
-    border-color: root.selected ? ClippyTheme.highlight : ClippyTheme.border;
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused || root.selected ? ClippyTheme.highlight : ClippyTheme.border;
 
     Rectangle {
         x: 8px; y: 8px; width: parent.width - 16px; height: 41px;
@@ -320,6 +313,7 @@ export component SettingsPane inherits Rectangle {
     private property <int> selected-theme: root.general.theme;
     private property <int> selected-language: root.general.language;
     private property <int> theme-columns: root.width >= 590px ? 4 : 3;
+    private property <string> youdao-secret;
     changed general => {
         if root.page == 1 { root.refresh-ocr-status(); }
     }
@@ -418,8 +412,8 @@ export component SettingsPane inherits Rectangle {
                         current-index <=> root.selected-language;
                     }
                     SettingDivider { }
-                    CheckBox {
-                        text: @tr("Enable automatic paste");
+                    ToggleRow {
+                        label: @tr("Enable automatic paste");
                         checked: root.auto-paste;
                         enabled: !root.busy && !root.save-pending;
                         toggled => { root.paste-setting(self.checked); }
@@ -430,8 +424,8 @@ export component SettingsPane inherits Rectangle {
                         authorize => { root.authorize-paste(); }
                         forget => { root.forget-paste(); }
                     }
-                    CheckBox {
-                        text: @tr("Start at login");
+                    ToggleRow {
+                        label: @tr("Start at login");
                         checked: root.autostart;
                         enabled: root.autostart-available;
                         toggled => { root.set-autostart(self.checked); }
@@ -455,58 +449,44 @@ export component SettingsPane inherits Rectangle {
                 if root.page == 1: VerticalLayout {
                     spacing: 8px;
                     FieldLabel { text: @tr("Screen Capture Service"); }
-                    Rectangle {
-                        height: 113px; border-radius: 12px; border-width: 1px;
-                        border-color: ClippyTheme.border; background: ClippyTheme.surface;
-                        Rectangle { x: 0px; y: 0px; width: 3px; height: parent.height; border-radius: 2px; background: ClippyTheme.subtle; }
-                        VerticalLayout {
-                            padding: 15px; spacing: 8px; alignment: start;
-                            FieldLabel {
-                                text: !root.wayland-session ? @tr("Not needed on this desktop")
-                                    : root.gnome-session ? @tr("GNOME capture is selected") : @tr("Using the desktop portal");
-                            }
-                            Text {
-                                color: ClippyTheme.muted; font-size: 13px; wrap: word-wrap;
-                                text: !root.wayland-session ? @tr("Clippy reads the screen with the native desktop API.")
-                                    : @tr("The compositor provides the screen pixels. Your desktop controls capture permissions.");
-                            }
-                            SurfaceButton {
-                                label: @tr("Diagnostics"); width: 88px; height: 28px;
-                                border-width: 1px; border-color: ClippyTheme.border;
-                                clicked => { root.page = 3; page-scroll.content-y = 0px; root.data-action(4, ""); }
-                            }
+                    SectionCard {
+                        min-height: 113px;
+                        accent-bar: ClippyTheme.subtle;
+                        title: !root.wayland-session ? @tr("Not needed on this desktop")
+                            : root.gnome-session ? @tr("GNOME capture is selected") : @tr("Using the desktop portal");
+                        subtitle: !root.wayland-session ? @tr("Clippy reads the screen with the native desktop API.")
+                            : @tr("The compositor provides the screen pixels. Your desktop controls capture permissions.");
+                        SurfaceButton {
+                            label: @tr("Diagnostics"); width: 88px; height: 28px;
+                            outlined: true;
+                            clicked => { root.page = 3; page-scroll.content-y = 0px; root.data-action(4, ""); }
                         }
                     }
                     SettingHint { text: @tr("The screenshot shortcut uses the fast native capture path. System Screenshot opens the desktop’s own selector on Wayland."); }
                     if root.wayland-session && root.gnome-session: VerticalLayout {
                         spacing: 8px;
                         FieldLabel { text: @tr("GNOME Window Picking"); }
-                        Rectangle {
-                            height: 116px; border-radius: 12px; border-width: 1px;
-                            border-color: ClippyTheme.border; background: ClippyTheme.surface;
-                            VerticalLayout {
-                                padding: 15px; spacing: 6px; alignment: start;
-                                FieldLabel {
-                                    text: root.gnome-helper-busy ? @tr("Checking helper…") : root.gnome-helper.title;
+                        SectionCard {
+                            min-height: 116px;
+                            content-spacing: 6px;
+                            title: root.gnome-helper-busy ? @tr("Checking helper…") : root.gnome-helper.title;
+                            subtitle: root.gnome-helper.detail;
+                            HorizontalLayout {
+                                alignment: start; spacing: 8px;
+                                if root.gnome-helper.action-label != "": SurfaceButton {
+                                    label: root.gnome-helper.action-label; height: 28px;
+                                    primary: true; enabled: !root.gnome-helper-busy;
+                                    clicked => { root.gnome-helper-action(root.gnome-helper.action); }
                                 }
-                                SettingHint { text: root.gnome-helper.detail; }
-                                HorizontalLayout {
-                                    alignment: start; spacing: 8px;
-                                    if root.gnome-helper.action-label != "": SurfaceButton {
-                                        label: root.gnome-helper.action-label; height: 28px;
-                                        primary: true; enabled: !root.gnome-helper-busy;
-                                        clicked => { root.gnome-helper-action(root.gnome-helper.action); }
-                                    }
-                                    SurfaceButton {
-                                        label: @tr("Refresh"); height: 28px;
-                                        enabled: !root.gnome-helper-busy;
-                                        clicked => { root.gnome-helper-action(GnomeHelperAction.refresh); }
-                                    }
-                                    if root.gnome-helper.removable: SurfaceButton {
-                                        label: @tr("Remove"); height: 28px; danger: true;
-                                        enabled: !root.gnome-helper-busy;
-                                        clicked => { root.gnome-helper-action(GnomeHelperAction.remove); }
-                                    }
+                                SurfaceButton {
+                                    label: @tr("Refresh"); height: 28px;
+                                    enabled: !root.gnome-helper-busy;
+                                    clicked => { root.gnome-helper-action(GnomeHelperAction.refresh); }
+                                }
+                                if root.gnome-helper.removable: SurfaceButton {
+                                    label: @tr("Remove"); height: 28px; danger: true;
+                                    enabled: !root.gnome-helper-busy;
+                                    clicked => { root.gnome-helper-action(GnomeHelperAction.remove); }
                                 }
                             }
                         }
@@ -543,7 +523,7 @@ export component SettingsPane inherits Rectangle {
                     }
                     FieldLabel { text: @tr("Screenshot filename template"); }
                     filename := SettingInput { text: root.general.filename-template; placeholder-text: "{prefix}-{date}-{time}"; }
-                    ocr := CheckBox { text: @tr("Enable OCR"); checked: root.general.ocr-enabled; }
+                    ocr := ToggleRow { label: @tr("Enable OCR"); checked: root.general.ocr-enabled; }
                     HorizontalLayout {
                         spacing: 8px;
                         FieldLabel {
@@ -604,7 +584,7 @@ export component SettingsPane inherits Rectangle {
                                 current-index: root.provider-index;
                                 selected => {
                                     key.text = "";
-                                    secret.text = "";
+                                    root.youdao-secret = "";
                                     root.select-provider(self.current-index);
                                 }
                             }
@@ -613,7 +593,7 @@ export component SettingsPane inherits Rectangle {
                             spacing: 5px; horizontal-stretch: 1;
                             SettingHint { text: @tr("Enable"); color: ClippyTheme.muted; }
                             HorizontalLayout {
-                                spacing: 8px; height: 42px;
+                                spacing: 8px; min-height: 42px;
                                 preferred := SurfaceToggle {
                                     label: @tr("Enable translation service");
                                     checked: root.translation.enabled;
@@ -679,15 +659,19 @@ export component SettingsPane inherits Rectangle {
                     }
                     FieldLabel { text: @tr("System keychain"); }
                     key := LineEdit { placeholder-text: @tr("API key"); input-type: password; }
-                    secret := LineEdit { placeholder-text: @tr("API secret · Youdao"); input-type: password; }
+                    if root.provider-index == 5: LineEdit {
+                        text <=> root.youdao-secret;
+                        placeholder-text: @tr("API secret · Youdao");
+                        input-type: password;
+                    }
                     HorizontalLayout {
                         spacing: 6px;
                         FormButton {
                             label: @tr("Store credentials"); enabled: !key.text.is-empty && !root.busy;
                             clicked => {
-                                root.store-credentials(root.provider-index, key.text, secret.text);
+                                root.store-credentials(root.provider-index, key.text, root.provider-index == 5 ? root.youdao-secret : "");
                                 key.text = "";
-                                secret.text = "";
+                                root.youdao-secret = "";
                             }
                         }
                         FormButton { danger: true; label: @tr("Delete stored credentials"); enabled: !root.busy; clicked => { root.delete-credentials(root.provider-index); } }
