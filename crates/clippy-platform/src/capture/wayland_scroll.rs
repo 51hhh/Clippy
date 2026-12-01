@@ -30,7 +30,6 @@ use tokio::{
     runtime::Runtime,
     sync::{oneshot, watch},
 };
-use wayland_client::protocol::wl_output::Transform;
 
 const INPUT_TIMEOUT: Duration = Duration::from_millis(200);
 const FRESH_FRAME_TIMEOUT: Duration = Duration::from_millis(500);
@@ -355,7 +354,7 @@ fn validate_monitor(stream: &Stream, region: &Region) -> Result<()> {
         "Share the same display that was used for the screenshot"
     );
     ensure!(
-        display.transform == Transform::Normal && display.size == region.source_size,
+        display.portal_pixel_size(crate::session::is_kde()) == Some(region.source_size),
         "The shared display has a different pixel mode than the screenshot"
     );
     Ok(())

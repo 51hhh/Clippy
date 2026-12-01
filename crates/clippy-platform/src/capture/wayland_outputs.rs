@@ -75,6 +75,11 @@ impl Display {
         }
     }
 
+    pub(super) fn portal_pixel_size(&self, kde: bool) -> Option<(u32, u32)> {
+        // KWin 的流按显示方向绘制，其他 Portal 的旋转像素坐标需要分别验证。
+        (self.transform == Transform::Normal || kde).then(|| self.desktop_pixel_size())
+    }
+
     fn new(info: OutputInfo, single_output: bool) -> Result<Self> {
         let mode = info
             .modes
@@ -140,3 +145,27 @@ impl ProvidesRegistryState for Outputs {
 
 delegate_registry!(Outputs);
 delegate_output!(Outputs);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kwin_portal_uses_display_oriented_pixels() {
+        let mut output = Display {
+            name: "Virtual-0".into(),
+            geometry: DesktopRect {
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 640,
+            },
+            size: (1280, 800),
+            transform: Transform::_90,
+        };
+        assert_eq!(output.portal_pixel_size(true), Some((800, 1280)));
+        assert_eq!(output.portal_pixel_size(false), None);
+        output.transform = Transform::Normal;
+        assert_eq!(output.portal_pixel_size(false), Some((1280, 800)));
+    }
+}

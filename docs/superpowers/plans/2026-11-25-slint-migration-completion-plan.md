@@ -21,7 +21,7 @@ GitHub `dev` 仍指向 #27 的合入提交 `abfdeb5`。之前的安装包、三�
 | 剪贴板和自动粘贴 | Unicode、HTML、透明 PNG、检索、收藏、删除、敏感项保护。X11 用 XFixes 唤醒入库，Windows 用系统剪贴板通知并保留序列号校验，macOS 继续轮询 `changeCount` | 核对 Wayland 原生应用间的读写和授权恢复。短时间多次复制、退出数据所有权、焦点失效和 Windows 通知时延要在安装包内验证。 [平台剪贴板](../../../crates/clippy-platform/src/clipboard.rs) · [剪贴板工作线程](../../../apps/slint/src/app/clipboard.rs) |
 | 冻结截图 | X11 root、GNOME Mutter 原始帧、其他 Wayland 的 wayshot、Windows xcap/WGC 单帧、macOS xcap/CoreGraphics。选区使用单输出源像素 | 复测 v5 速度与 GNOME 瞬时菜单。补窗口速选、旋转和混合 DPI 验收。跨屏选区和合成是原生计划中的新增目标，先固定输出坐标尺度。保留系统截图导入和延时截图。 [平台采集](../../../crates/clippy-platform/src/capture.rs) · [GNOME v5 合同](../specs/2026-10-23-gnome-capture-fast-path-rollback.md) |
 | 标注、查看器、贴图 | 截图层有五个内联工具。编辑器可做更多标注。查看器支持缩放拖动。贴图、修订、工作区分组和缩略图已接入 | 恢复高频内联笔、文字、马赛克等实际入口与撤销/重做。窗口速选和扫码结果交互按旧操作验证。贴图跨屏缩放、层级和重启位置恢复做原生验证。独立查看器持久化工程按现有修订合同接入。 [截图窗](../../../apps/slint/ui/capture.slint) · [编辑器控制](../../../apps/slint/src/app/editor.rs) · [贴图状态](../../../apps/slint/src/app/pins.rs) |
-| 长截图 | 手动追加、撤销、拼接、取消已验证，完成后进入编辑器 | 接自动滚动、到边界判停、目标丢失撤销输入，以及完成后快捷复制、保存、贴图。复用旧版自动输入与共享拼接算法。 [现有控制器](../../../apps/slint/src/app/longshot.rs) · [旧版自动滚动](../../../apps/legacy-tauri/native/src/capture/longshot/auto_scroll.rs) |
+| 长截图 | 手动追加、撤销、四向自动滚动、边界判停和取消已接入，控制窗可直接复制、保存、贴图或打开编辑器 | 继续验收原生 Windows、macOS 和实体 Wayland。KDE 支持单旋转屏自动滚动，工作区授权时可重新选屏手动追加。 [现有控制器](../../../apps/slint/src/app/longshot.rs) · [旧版自动滚动](../../../apps/legacy-tauri/native/src/capture/longshot/auto_scroll.rs) |
 | 区域录屏、回放与朗读 | VP9/WebM、暂停/继续、恢复与导出已接入。X11 有选区外浮窗，Windows 10 2004 和 macOS 12.3 起可用原生捕获排除。Wayland、WGC、ScreenCaptureKit 已接入原生帧时间。Linux/Windows 可选系统音源、麦克风或混音。macOS 13 起可选系统声，15 起可选麦克风或混音。原生音频输出供录屏回放和文本朗读共用，Linux 已验证 WebM 和旧版 MJPEG AVI | 验收各平台安装包、朗读取消和实际设备的长时同步。验收 Windows/macOS 浮窗排除的实际像素、其他平台的排除能力、设备移除、macOS 授权和三平台有声长录。 [录屏入口](../../../apps/slint/src/app/recording.rs) · [媒体模块](../../../crates/clippy-media/src/recording/mod.rs) |
 | OCR、扫码、图片翻译 | Tesseract TSV 有行框、置信度及段落。配置可用时调用旧增强引擎。打开图像文字窗后可选行、选段及翻译，合适的译文已有覆盖层，长译文留在侧栏 | 打包可分发的离线引擎、补可靠多栏/暗色/旋转排版。统一结果缓存和坐标，补快捷入口和多段按需翻译。扫码从结果文本扩展到共享模型已经提供的位置与逐项操作时，复用真实字段。 [OCR 接口](../../../crates/clippy-vision/src/lib.rs) · [译文回填](../../../apps/slint/src/app/vision.rs#L342) |
 | 预览、工具与归档 | 图片、有限 HTML/Markdown、编解码工具、翻译历史、手动 tmux 捕获、统计、归档导入导出 | 复验旧版实际使用的代码高亮、复杂表格、链接和译文管理。按对照结果补齐入口。归档沿用现有校验合同和 SQLite schema。 [预览解析](../../../apps/slint/src/app/preview_document.rs) · [工具窗口](../../../apps/slint/src/app/tools.rs) · [归档入口](../../../apps/slint/src/app/settings.rs#L509) |
@@ -1791,6 +1791,19 @@ Skia Software 进入 Linux 渲染器候选验证。发布选型还需要原生�
 - 同一 QA 二进制在隔离 GNOME 使用 Shell 停止共享处理函数触发实际撤权。Portal 发出 Closed，原画布
   可逐像素导出，没有滚轮调用，授权入口可重新打开。日志见
   `target/test-artifacts/slint-stage3-wayland/gnome-system-revoke-final.log`。
+
+#### 阶段 3 · KDE 旋转屏长截图
+
+- KWin 6.6.7 对 2×、90° 旋转的 400×640 逻辑输出提供 800×1280 像素流。自动滚动沿用冻结截图
+  的显示方向和尺寸校验。手动重新选屏后等待 KWin 选屏器收起，再从同一输出读取新区域帧。
+- 单旋转屏上下左右各有四次预期滚轮事件，指针保持在原逻辑选区中心。到页尾停止，纵向 340×472 和
+  横向 532×280 的 PNG 与参考图逐像素一致。普通横屏和双倍动画时长分别复跑。拒绝权限时可导出原图。
+- 双屏布局的组合授权返回没有输出位置的工作区流。应用关闭该授权，再次使用系统选屏器选择右侧旋转屏
+  后可手动追加，340×344 的导出图与参考一致，期间未发送自动输入。
+  [KDE 组合授权实现](https://github.com/KDE/xdg-desktop-portal-kde/blob/v6.6.7/src/remotedesktop.cpp#L179-L190)
+- 隔离原生会话 8 项全部完成，授权均按场景关闭，应用由托盘正常退出。Ubuntu 22.04 完整本地门禁
+  11 项通过、0 失败、0 跳过，实体 KDE 显示器仍待验收。
+  日志、协议跟踪和像素对照见 `target/test-artifacts/slint-kde-autoscroll-a86e2fa/`。
 
 ### 阶段 4 · Linux 原生帧时钟与静止分段
 

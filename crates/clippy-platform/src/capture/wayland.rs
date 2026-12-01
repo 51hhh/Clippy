@@ -124,12 +124,9 @@ fn prepare_selection(
     let geometry = output.geometry;
     let name = output.name.clone();
     let kde = crate::session::is_kde();
-    ensure!(
-        output.transform == Transform::Normal || kde,
-        "ScreenCast capture on a rotated display is unavailable"
-    );
-    // KWin 的 Portal 流已按显示方向绘制，协商尺寸应对应旋转后的像素。
-    let size = output.desktop_pixel_size();
+    let size = output
+        .portal_pixel_size(kde)
+        .context("ScreenCast capture on a rotated display is unavailable")?;
     ensure!(
         size.0 >= geometry.width && size.1 >= geometry.height,
         "ScreenCast output is smaller than its logical viewport"
@@ -297,10 +294,13 @@ pub(super) fn with_region<T>(
         .iter()
         .find(|output| output.name == name && output.geometry == geometry)
         .context("Capture output changed geometry")?;
-    // 旋转输出走与冻结图相同的原生帧路径，避免把裁剪坐标用于未校正的 Portal 帧。
-    if output.transform == Transform::Normal {
+    let kde = crate::session::is_kde();
+    if let Some(portal_size) = output.portal_pixel_size(kde) {
         if let Some(mut portal) = screencast::ScreenCast::connect(cancellation)? {
             let stream = portal.authorize(cancellation)?;
+            let authorized_at = kde
+                .then(super::screencast_stream::monotonic_ns)
+                .transpose()?;
             let current = Registry::connect()?.displays()?;
             let index =
                 screencast::monitor_index(&stream, current.iter().map(|output| output.geometry))?;
@@ -312,15 +312,18 @@ pub(super) fn with_region<T>(
             ensure!(
                 live.geometry == geometry
                     && live.transform == output.transform
-                    && live.size == output.size,
+                    && live.size == output.size
+                    && portal_size == source_size,
                 "Capture output changed display mode"
             );
-            let (mut stream, _) = portal.open_stream(
-                stream.pipe_wire_node_id(),
-                source_size,
-                StreamMode::Region(pixels),
-                cancellation,
-            )?;
+            let mode = if let Some(authorized_at) = authorized_at {
+                portal.wait_for_kwin_close_effects(cancellation)?;
+                StreamMode::RegionAfter(pixels, authorized_at)
+            } else {
+                StreamMode::Region(pixels)
+            };
+            let (mut stream, _) =
+                portal.open_stream(stream.pipe_wire_node_id(), source_size, mode, cancellation)?;
             return consume(&mut |demand| stream.read_region(demand));
         }
     }
