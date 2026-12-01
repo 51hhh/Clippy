@@ -4,6 +4,9 @@
 
 ### Slint 界面对齐
 
+- 修复双轨录屏在首帧刚产生就停止时偶发中断的问题。已有有效首帧时会正常封尾并保存录像。
+  已用合成双轨回归验证，实体音源继续验收。（需求 `SLINT-MIGRATION-CLOSURE-01`）
+
 - 修复 Slint AppImage 在新版 GNOME 上因随包 PipeWire 客户端与系统插件混载而无法截图的问题。
   包改用宿主 PipeWire。隔离 GNOME 50.1 已验证日历、快速设置、概览及托盘菜单截图，实体桌面待复验。（需求 `SLINT-MIGRATION-CLOSURE-01`）
 

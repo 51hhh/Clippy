@@ -120,6 +120,39 @@ fn gated_audio_starts_only_after_owner_release() {
 }
 
 #[test]
+fn gated_audio_finishes_when_stop_is_queued_before_start_is_read() {
+    let pipeline = Arc::new(AudioPipeline::new(0));
+    let (start, release) = mpsc::sync_channel(1);
+    let worker = AudioCaptureWorker::spawn_with_factory_gated(
+        |_| {
+            Ok(QueueSource {
+                chunks: VecDeque::new(),
+                stop_at_ns: CHUNK_NS,
+                fail_capture: false,
+                hooks: None,
+            })
+        },
+        RecordingSessionClock::new(),
+        Arc::clone(&pipeline),
+        release,
+    )
+    .unwrap();
+
+    assert!(worker.is_start_pending());
+    worker.request_stop();
+    start.send(()).unwrap();
+    drop(start);
+
+    let duration_ns = CHUNK_NS + 1_000_000_000;
+    assert_eq!(worker.wait().unwrap().duration_ns, Some(duration_ns));
+    assert!(matches!(
+        pipeline.pop_wait(),
+        Ok(crate::recording::audio::AudioPipelineDrain::Finished { duration_ns: finished })
+            if finished == duration_ns
+    ));
+}
+
+#[test]
 fn gated_audio_disconnect_reclaims_unpolled_source() {
     assert_gated_worker_settlement(Settlement::Disconnect);
 }

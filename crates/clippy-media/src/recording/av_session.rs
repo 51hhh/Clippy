@@ -329,7 +329,9 @@ impl AvRecordingSession {
             .ok_or(AvRecordingSessionError::AlreadySettled)?;
 
         let video_result = video_capture.stop();
-        let audio_result = audio_capture.stop();
+        // 视频线程已放行音频或关闭启动通道，音频线程可能尚未读到排队的放行信号。
+        audio_capture.request_stop();
+        let audio_result = audio_capture.wait();
         let encoder_result = encoder.wait();
         let (video, audio, encoder) = match (video_result, audio_result, encoder_result) {
             (Ok(video), Ok(audio), Ok(encoder)) => (video, audio, encoder),

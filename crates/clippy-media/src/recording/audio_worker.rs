@@ -246,10 +246,10 @@ impl AudioCaptureWorker {
     }
 
     pub fn stop(mut self) -> Result<AudioCaptureWorkerReport, AudioCaptureWorkerError> {
-        if self.startup_pending.load(Ordering::Acquire) {
-            self.stop_requested.store(true, Ordering::Release);
+        if self.is_start_pending() {
+            self.request_abort();
         } else {
-            let _ = self.control.send(ControlCommand::Stop);
+            self.request_stop();
         }
         self.join_inner()
     }
@@ -279,6 +279,11 @@ impl AudioCaptureWorker {
         result
             .recv()
             .map_err(|_| AudioCaptureWorkerError::ControlDisconnected)?
+    }
+
+    /// 已放行或关闭启动通道后，采集线程会处理 Stop 或返回原始错误。
+    pub(super) fn request_stop(&self) {
+        let _ = self.control.send(ControlCommand::Stop);
     }
 
     fn request_abort(&self) {
