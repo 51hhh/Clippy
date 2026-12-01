@@ -3398,6 +3398,16 @@ Release 对照。真实桌面空闲 PSS 按发布清单另测。证据在 `targe
   返回相同文字及四点坐标。证据在 `target/test-artifacts/slint-macos-protoc-f01abb5/`。
   [上游 CMake 入口](https://github.com/ROCm/onnxruntime/blob/058787ceead760166e3c50a0a4cba8a833a6f53f/cmake/external/onnxruntime_external_deps.cmake#L113-L128)
 
+#### 阶段 7 · Slint AppImage 的宿主 PipeWire
+
+- 在不启用 XWayland 的 GNOME 50.1 会话用 FUSE 启动 Ubuntu 22.04 构建的正式身份 AppImage。
+  六次截图请求都抵达应用，Mutter 采集因 PipeWire 上下文创建失败而没有建立覆盖层。包内有构建机
+  的 PipeWire 客户端，宿主有自己的配置和 SPA 插件。
+- 使用同一应用 ELF 对照，仅在 AppImage 排除构建机 PipeWire 和 SPA 库。实际进程加载宿主
+  PipeWire 1.6.2。普通截图两次与日历、快速设置、概览、托盘菜单各一次均逐像素等于参考图，
+  从托盘退出后 FUSE 挂载释放。正式和 QA 打包都加入排除项及包内检查。隔离测试和包摘要见
+  target/test-artifacts/slint-appimage-host-pipewire/，实体多屏和其他桌面继续按发布清单复验。
+
 ## Acceptance Criteria
 
 - [ ] Linux 的 GNOME Wayland、X11、KDE/其他受支持 Wayland，以及 Windows 10/11、macOS Intel/Apple Silicon，

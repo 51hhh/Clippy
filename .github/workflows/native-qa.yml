@@ -577,6 +577,10 @@ jobs:
           unsquashfs -o "$VALID_OFFSET" -lls "$APPIMAGE" | grep 'usr/bin/clippy-slint-qa$' >/dev/null
           unsquashfs -o "$VALID_OFFSET" -lls "$APPIMAGE" | grep 'LicenseRef-Slint-Royalty-free-2.0.md$' >/dev/null
           IMAGE_LIBRARIES=$(unsquashfs -o "$VALID_OFFSET" -ls "$APPIMAGE" | sed 's|.*/||')
+          if grep -E '^(libpipewire-|libspa-)[^/]+[.]so([.][^/]*)?$' <<<"$IMAGE_LIBRARIES" >/dev/null; then
+            echo '::error::Slint QA AppImage must use host PipeWire and SPA libraries'
+            exit 1
+          fi
           for library in libxkbcommon-x11.so.0 libXcursor.so.1 libXi.so.6 libXrender.so.1; do
             grep -Fx "$library" <<<"$IMAGE_LIBRARIES" >/dev/null
           done

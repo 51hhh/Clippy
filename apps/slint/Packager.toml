@@ -51,6 +51,8 @@ depends = ["libc6", "libfontconfig1", "libfreetype6", "libgcc-s1", "libstdc++6",
 "../../target/packager/slint-skia/LICENSE-Skia.txt" = "/usr/lib/clippy-app/licenses/Skia.txt"
 
 [appimage]
+# PipeWire 客户端与宿主的配置、模块和 SPA 插件必须匹配。
+excluded-libraries = ["libpipewire-*.so*", "libspa-*.so*"]
 # Winit 动态加载 Xcursor 和 Xi，Xcursor 还需要 Xrender。
 libs = ["libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libxcb-xkb.so.1", "libXcursor.so.1", "libXi.so.6", "libXrender.so.1"]
 

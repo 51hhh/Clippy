@@ -4,6 +4,9 @@
 
 ### Slint 界面对齐
 
+- 修复 Slint AppImage 在新版 GNOME 上因随包 PipeWire 客户端与系统插件混载而无法截图的问题。
+  包改用宿主 PipeWire。隔离 GNOME 50.1 已验证日历、快速设置、概览及托盘菜单截图，实体桌面待复验。（需求 `SLINT-MIGRATION-CLOSURE-01`）
+
 - 修复 GNOME Wayland 在混合缩放和旋转屏上截图覆盖层与冻结画面错配，以及整数像素边缘多裁一行的问题。
   隔离 GNOME 已验证 1× 横屏和 2× 旋转屏上的跨屏复制、保存与单屏复制。实体多屏和其他桌面继续验收。
   （需求 `SLINT-MIGRATION-CLOSURE-01`）

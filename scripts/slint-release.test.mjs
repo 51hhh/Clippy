@@ -155,6 +155,17 @@ test("Slint packages supply Winit's dynamically loaded X11 libraries", () => {
   }
 });
 
+test("Slint AppImages use the host PipeWire runtime", () => {
+  for (const name of ["Packager.toml", "Packager.qa.toml"]) {
+    const packager = readFileSync(new URL(`../apps/slint/${name}`, import.meta.url), "utf8");
+    const appimage = packager.split("\n[appimage]\n")[1].split("\n[")[0];
+    const exclusions = appimage.match(/^excluded-libraries = \[([^\n]+)\]$/m)?.[1] ?? "";
+    for (const library of ["libpipewire-*.so*", "libspa-*.so*"]) {
+      assert.ok(exclusions.includes(`"${library}"`), `${name} AppImage must exclude ${library}`);
+    }
+  }
+});
+
 test("Intel OCR preparation pins the same full checkout SHA as macOS packaging", () => {
   const native = readFileSync(new URL("../.github/workflows/native-qa.yml", import.meta.url), "utf8");
   const macos = readFileSync(new URL("../.github/workflows/slint-macos-qa.yml", import.meta.url), "utf8");

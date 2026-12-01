@@ -781,6 +781,11 @@ jobs:
               fi
             done < <(LC_ALL=C grep -aob 'hsqs' "$APPIMAGE")
             [ -n "$VALID_OFFSET" ] || { echo '::error::Slint AppImage has no readable payload'; exit 1; }
+            IMAGE_LIBRARIES=$(unsquashfs -o "$VALID_OFFSET" -ls "$APPIMAGE" | sed 's|.*/||')
+            if grep -E '^(libpipewire-|libspa-)[^/]+[.]so([.][^/]*)?$' <<<"$IMAGE_LIBRARIES" >/dev/null; then
+              echo '::error::Slint AppImage must use host PipeWire and SPA libraries'
+              exit 1
+            fi
             unsquashfs -o "$VALID_OFFSET" -lls "$APPIMAGE" | grep -E '/usr/lib/libpulse\.so\.0( -> .+)?$' >/dev/null
             payload=$(mktemp -d)
             trap 'rm -rf -- "$payload"' EXIT
