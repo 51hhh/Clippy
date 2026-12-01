@@ -1,5 +1,5 @@
 import { ComboBox, ListView, TextEdit } from "std-widgets.slint";
-import { ClippyTheme, SurfaceButton } from "theme.slint";
+import { ClippyTheme, EmptyState, SurfaceButton } from "components.slint";
 import { RichBlock, RichDocumentView } from "rich-document.slint";
 import { ClippyWindow } from "window.slint";
 
@@ -65,7 +65,12 @@ export component ToolsWindow inherits ClippyWindow {
                 }
             }
         }
-        if root.show-history: ListView {
+        if root.show-history && root.history.length == 0: EmptyState {
+            vertical-stretch: 1;
+            title: @tr("No saved translations");
+            icon: "M4 4h16v16H4Z M8 9h8 M8 13h8 M8 17h5";
+        }
+        if root.show-history && root.history.length > 0: ListView {
             for row in root.history: SurfaceButton {
                 height: 61px;
                 label: row.title + " " + row.source;
@@ -85,8 +90,9 @@ export component ToolsWindow inherits ClippyWindow {
                 }
             }
         }
-        if root.show-history: SurfaceButton {
+        if root.show-history && root.history.length > 0: SurfaceButton {
             label: root.confirm-clear ? @tr("Confirm clearing history") : @tr("Clear translation history");
+            danger: root.confirm-clear;
             clicked => {
                 if root.confirm-clear {
                     root.clear-history();
@@ -145,7 +151,7 @@ export component ToolsWindow inherits ClippyWindow {
             }
             SurfaceButton {
                 label: root.action-index == 0 ? @tr("Translate") : @tr("Run");
-                selected: true;
+                primary: true;
                 enabled: !root.busy && !root.source.is-empty;
                 clicked => { root.run-action(root.action-index, root.source); }
             }

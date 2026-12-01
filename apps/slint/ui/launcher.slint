@@ -1,5 +1,5 @@
 import { ListView } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, Keycap, SurfaceButton } from "theme.slint";
+import { ClippyIcon, ClippyTheme, EmptyState, Keycap, SurfaceButton, SurfaceCard } from "components.slint";
 
 export enum LauncherAction {
     capture, system-capture, edit-image, recognize, scan, pin-image, save-image,
@@ -122,8 +122,8 @@ export component LauncherWindow inherits Window {
                     }
                     Keycap { x: parent.width - 49px; y: 12px; width: 35px; caption: "Esc"; }
                 }
-                if root.source-title != "": Rectangle {
-                    height: 54px; border-radius: 9px; border-width: 1px;
+                if root.source-title != "": SurfaceCard {
+                    height: 54px;
                     border-color: ClippyTheme.highlight.with-alpha(0.45);
                     background: ClippyTheme.highlight.with-alpha(0.08);
                     HorizontalLayout {
@@ -180,11 +180,10 @@ export component LauncherWindow inherits Window {
                             }
                         }
                     }
-                    if root.actions.length == 0: Text {
-                        text: @tr("No matching actions");
-                        color: ClippyTheme.muted;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    if root.actions.length == 0: EmptyState {
+                        width: parent.width; height: parent.height;
+                        title: @tr("No matching actions");
+                        icon: "M17 10a7 7 0 1 1 -14 0a7 7 0 1 1 14 0 M15 15l6 6";
                     }
                 }
                 Rectangle {

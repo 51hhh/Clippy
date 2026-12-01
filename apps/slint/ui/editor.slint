@@ -1,7 +1,15 @@
-import { Button, CheckBox, ComboBox, LineEdit, Slider, VerticalBox } from "std-widgets.slint";
-import { ClippyTheme } from "theme.slint";
+import { CheckBox, ComboBox, LineEdit, Slider, VerticalBox } from "std-widgets.slint";
+import { ClippyTheme, SurfaceButton } from "components.slint";
 import { ClippyWindow } from "window.slint";
 import { ViewerPane } from "viewer.slint";
+
+component EditorOutputButton inherits SurfaceButton {
+    min-width: 80px;
+    preferred-width: 90px;
+    max-width: 90px;
+    height: 34px;
+    outlined: !root.primary;
+}
 
 export component EditorWindow inherits ClippyWindow {
     in property <image> picture;
@@ -70,12 +78,15 @@ export component EditorWindow inherits ClippyWindow {
         vertical-stretch: 1;
         HorizontalLayout {
             spacing: 8px;
-            tool := ComboBox { model: root.tools; current-index: 2; enabled: !root.busy; }
-            shade := ComboBox { model: [@tr("Red"), @tr("Orange"), @tr("Green"), @tr("Blue"), @tr("White"), @tr("Black")]; current-index: 0; enabled: !root.busy; }
+            tool := ComboBox { model: root.tools; current-index: 2; min-width: 120px; enabled: !root.busy; }
+            shade := ComboBox {
+                model: [@tr("Red"), @tr("Orange"), @tr("Green"), @tr("Blue"), @tr("White"), @tr("Black")];
+                current-index: 0; min-width: 90px; enabled: !root.busy;
+            }
             Text { text: @tr("Width"); vertical-alignment: center; color: ClippyTheme.foreground; }
             stroke := Slider { minimum: 1; maximum: 24; value: 3; min-width: 72px; enabled: !root.busy; }
-            Button { text: @tr("Undo"); enabled: root.can-undo && !root.busy; clicked => { root.undo(); } }
-            Button { text: @tr("Redo"); enabled: root.can-redo && !root.busy; clicked => { root.redo(); } }
+            SurfaceButton { outlined: true; label: @tr("Undo"); min-width: 54px; enabled: root.can-undo && !root.busy; clicked => { root.undo(); } }
+            SurfaceButton { outlined: true; label: @tr("Redo"); min-width: 54px; enabled: root.can-redo && !root.busy; clicked => { root.redo(); } }
         }
         entry := LineEdit {
             placeholder-text: @tr("Text to place on the image");
@@ -129,16 +140,16 @@ export component EditorWindow inherits ClippyWindow {
                 enabled: !root.busy;
                 released => { root.adjustments(gray.checked, self.value); }
             }
-            Button { text: @tr("Copy"); width: 90px; height: 34px; enabled: !root.busy && root.output-ready; clicked => { root.copy(); } }
-            Button { text: @tr("Save PNG"); width: 90px; enabled: !root.busy && root.output-ready; clicked => { root.save(); } }
-            Button { text: @tr("Close"); width: 90px; enabled: !root.busy; clicked => { root.close-editor(); } }
+            EditorOutputButton { label: @tr("Copy"); enabled: !root.busy && root.output-ready; clicked => { root.copy(); } }
+            EditorOutputButton { primary: true; label: @tr("Save PNG"); enabled: !root.busy && root.output-ready; clicked => { root.save(); } }
+            EditorOutputButton { label: @tr("Close"); enabled: !root.busy; clicked => { root.close-editor(); } }
         }
         HorizontalLayout {
             spacing: 8px;
             Text { text: root.status; color: ClippyTheme.muted; wrap: word-wrap; min-height: 18px; }
-            Button { text: @tr("OCR"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.recognize(); } }
-            Button { text: @tr("Scan code"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.scan-code(); } }
-            Button { text: @tr("Pin to desktop"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.pin(); } }
+            SurfaceButton { outlined: true; label: @tr("OCR"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.recognize(); } }
+            SurfaceButton { outlined: true; label: @tr("Scan code"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.scan-code(); } }
+            SurfaceButton { outlined: true; label: @tr("Pin to desktop"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.pin(); } }
         }
     }
 }

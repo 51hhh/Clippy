@@ -1,8 +1,8 @@
 import { Button, LineEdit, TextEdit } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, SurfaceButton } from "theme.slint";
+import { ClippyIcon, ClippyTheme, SurfaceButton } from "components.slint";
 import { CodeMarker, CodeMarkerLayer, CodeMatch, CodeMatchList } from "vision.slint";
 
-export enum CaptureAction { copy, save, edit, longshot, record }
+export enum CaptureAction { copy, save, edit, longshot, record, pin, recognize }
 export enum CaptureTool { select, rectangle, ellipse, line, arrow, highlight, pen, text, mosaic }
 export struct CaptureMark { x0: float, y0: float, x1: float, y1: float, tool: CaptureTool, ink: color, stroke: float }
 export struct CapturePoint { x: float, y: float }
@@ -98,6 +98,7 @@ component MarkVisual inherits Rectangle {
 }
 
 export component CaptureWindow inherits Window {
+    in property <bool> ocr-enabled;
     in property <image> frame;
     in property <bool> portal-stream;
     in property <bool> blank;
@@ -212,7 +213,11 @@ export component CaptureWindow inherits Window {
         { label: @tr("Edit image"), action: CaptureAction.edit, drawing: "M4 19l1-5L17 2l5 5L10 19Z M14 5l5 5 M3 22h18" },
         { label: @tr("Scrolling capture"), action: CaptureAction.longshot, drawing: "M4 4h16v16H4Z M8 8h8 M8 12h5 M14 16h4 M16 14v4" },
         { label: @tr("Record"), action: CaptureAction.record, drawing: "M3 5h13v14H3Z M16 10l5-4v12l-5-4Z" },
+        { label: @tr("Pin to desktop"), action: CaptureAction.pin, drawing: root.pin-icon },
+        { label: @tr("Recognize text"), action: CaptureAction.recognize, drawing: root.recognize-icon },
     ];
+    private property <string> pin-icon: "M9 4h6v3l-1 1v4l3 3v2H7v-2l3-3V8L9 7Z M12 17v5";
+    private property <string> recognize-icon: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5 M8 9h8 M8 12h8 M8 15h5";
     private property <[OverlayInk]> inks: [
         { ink: #ff3b30, label: @tr("Red") }, { ink: #ffcf36, label: @tr("Yellow") }, { ink: #38c875, label: @tr("Green") },
         { ink: #0a84ff, label: @tr("Blue") }, { ink: #ffffff, label: @tr("White") }, { ink: #17191f, label: @tr("Black") },
@@ -619,7 +624,7 @@ export component CaptureWindow inherits Window {
             for command[index] in root.commands: OverlayButton {
                 x: 15px + (root.tools.length + index) * root.tool-width; y: 4px; width: root.tool-width; height: 30px;
                 label: command.label; drawing: command.drawing;
-                enabled: !root.mosaic-pending;
+                enabled: !root.mosaic-pending && (command.action != CaptureAction.recognize || root.ocr-enabled);
                 clicked => { root.commit(command.action); }
             }
             OverlayButton {
@@ -706,7 +711,7 @@ export component CaptureWindow inherits Window {
             x: clamp(root.desktop-bounds.right - self.width, root.gap, root.width - self.width - root.gap);
             y: root.desktop-bounds.bottom + self.height + 2 * root.gap <= root.height
                 ? root.desktop-bounds.bottom + root.gap : max(root.gap, root.desktop-bounds.top - self.height - root.gap);
-            width: 176px; height: 46px; border-radius: 8px; background: #202124;
+            width: 240px; height: 46px; border-radius: 8px; background: #202124;
             TouchArea { }
             HorizontalLayout {
                 padding: 8px;
@@ -725,6 +730,14 @@ export component CaptureWindow inherits Window {
                 OverlayButton {
                     label: @tr("Scan code"); drawing: root.scan-icon; enabled: root.desktop-valid && !root.scan-busy;
                     clicked => { root.scan-desktop(); keys.focus(); }
+                }
+                OverlayButton {
+                    label: @tr("Pin to desktop"); drawing: root.pin-icon; enabled: root.desktop-valid;
+                    clicked => { root.confirm-desktop(CaptureAction.pin); }
+                }
+                OverlayButton {
+                    label: @tr("Recognize text"); drawing: root.recognize-icon; enabled: root.desktop-valid && root.ocr-enabled;
+                    clicked => { root.confirm-desktop(CaptureAction.recognize); }
                 }
                 OverlayButton { label: @tr("Cancel"); drawing: root.cancel-icon; clicked => { root.cancel(); } }
             }

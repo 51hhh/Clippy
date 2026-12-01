@@ -75,7 +75,8 @@ def assert_png(data, box, expected):
 
 def toolbar_click(desktop, output, index):
     x, y, width, height = output
-    left = max(x + 8 * SCALE, min(AREA[0] + AREA[2] - 176 * SCALE, x + width - 184 * SCALE))
+    toolbar_width = 240 * SCALE
+    left = max(x + 8 * SCALE, min(AREA[0] + AREA[2] - toolbar_width, x + width - toolbar_width - 8 * SCALE))
     bottom = AREA[1] + AREA[3]
     assert bottom + 62 * SCALE < y + height
     top = bottom + 8 * SCALE
@@ -179,6 +180,19 @@ def run(binary, root):
         wait_for(lambda: not qa["titled_window"](qa["EDITOR_TITLE"]), "editor did not close")
         print("PASS the editor received the same composed pixels", flush=True)
 
+        desktop.focus(open_capture()[LEFT])
+        drag_across(START, END)
+        toolbar_click(desktop, RIGHT, 4)
+        pin, (x, y, width, _) = wait_for(lambda: qa["titled_window"](qa["PIN_TITLE"]),
+                                        "cross-screen selection did not open as a pin")
+        wait_closed()
+        desktop.focus(pin)
+        desktop.click(round(x + width - 26 * SCALE), round(y + 288 * SCALE))
+        clipboard(AREA, expected)
+        desktop.request_close(pin)
+        wait_for(lambda: not qa["titled_window"](qa["PIN_TITLE"]), "cross-screen pin did not close")
+        print("PASS direct cross-screen pin preserves the composed pixels and transparent gap", flush=True)
+
         composed_codes = None
 
         def paint_scan_scene():
@@ -233,7 +247,7 @@ def run(binary, root):
         assert not qa["clipboard_png"]()
         desktop.focus(open_capture()[RIGHT])
         drag_across(END, START)
-        toolbar_click(desktop, LEFT, 4)
+        toolbar_click(desktop, LEFT, 6)
         wait_closed()
         assert not qa["clipboard_png"]()
         print("PASS Escape and the destination toolbar cancelled separate capture generations", flush=True)

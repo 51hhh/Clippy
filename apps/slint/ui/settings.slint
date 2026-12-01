@@ -1,5 +1,5 @@
-import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
-import { ClippyTheme, SurfaceButton } from "theme.slint";
+import { AboutSlint, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { ClippyTheme, FormButton, PageTabs, SurfaceButton, SurfaceToggle } from "components.slint";
 
 export struct GeneralSettings {
     max-history: string,
@@ -23,6 +23,8 @@ export struct TranslationSettings {
     source: string,
     target: string,
 }
+
+export struct AlternateLanguage { code: string, priority: int }
 
 export enum ShortcutField { none, clipboard, pin, screenshot }
 export enum FileChoice { screenshot-directory, ocr-manifest, export-archive, import-archive, open-image }
@@ -63,6 +65,46 @@ component SettingHint inherits Text {
     wrap: word-wrap;
 }
 
+component AlternateLanguages inherits VerticalLayout {
+    in property <[AlternateLanguage]> options;
+    in property <int> columns: 7;
+    callback toggle(int);
+
+    pure function language-name(code: string) -> string {
+        return code == "en" ? @tr("English") : code == "zh" ? @tr("Chinese")
+            : code == "ja" ? @tr("Japanese") : code == "ko" ? @tr("Korean")
+            : code == "es" ? @tr("Spanish") : code == "fr" ? @tr("French")
+            : code == "de" ? @tr("German") : code;
+    }
+
+    spacing: 6px;
+    FieldLabel { text: @tr("Alternate Languages"); }
+    for row in ceil(root.options.length / root.columns): HorizontalLayout {
+        height: 32px;
+        spacing: 6px;
+        for column in root.columns: Rectangle {
+            horizontal-stretch: 1;
+            property <int> index: row * root.columns + column;
+            if self.index < root.options.length: SurfaceButton {
+                property <AlternateLanguage> option: root.options[parent.index];
+                width: parent.width; height: parent.height;
+                label: root.language-name(self.option.code);
+                caption: self.selected ? "" + self.option.priority + ". " + self.label : self.label;
+                pill: true;
+                selected: self.option.priority > 0;
+                border-width: 1px;
+                border-color: self.focused || self.selected ? ClippyTheme.highlight : ClippyTheme.control-border;
+                accessible-role: checkbox;
+                accessible-checkable: true;
+                accessible-checked: self.selected;
+                accessible-description: self.selected ? @tr("Priority {0}", self.option.priority) : "";
+                clicked => { root.toggle(parent.index); }
+            }
+        }
+    }
+    SettingHint { text: @tr("When the text is already in the target language, use the first alternate that is different. Select alternates in priority order."); }
+}
+
 component PastePermissionActions inherits HorizontalLayout {
     in property <bool> wayland-session;
     in property <bool> auto-paste;
@@ -71,13 +113,13 @@ component PastePermissionActions inherits HorizontalLayout {
     callback forget();
 
     spacing: 8px;
-    Button {
-        text: root.wayland-session ? @tr("Authorize Wayland access") : @tr("Authorize paste");
+    FormButton {
+        label: root.wayland-session ? @tr("Authorize Wayland access") : @tr("Authorize paste");
         enabled: (root.wayland-session || root.auto-paste) && !root.busy;
         clicked => { root.authorize(); }
     }
-    Button {
-        text: root.wayland-session ? @tr("Forget Wayland permission") : @tr("Forget paste permission");
+    FormButton {
+        label: root.wayland-session ? @tr("Forget Wayland permission") : @tr("Forget paste permission");
         enabled: !root.busy;
         clicked => { root.forget(); }
     }
@@ -128,8 +170,8 @@ component DesktopShortcuts inherits VerticalLayout {
         value: root.view.capture == "" ? @tr("Not assigned") : root.view.capture;
         desktop-permission: true;
     }
-    if root.view.configurable: Button {
-        text: @tr("Configure Desktop Shortcuts");
+    if root.view.configurable: FormButton {
+        label: @tr("Configure Desktop Shortcuts");
         clicked => { root.configure(); }
     }
 }
@@ -225,6 +267,7 @@ export struct UpdateView {
 export component SettingsPane inherits Rectangle {
     in property <GeneralSettings> general;
     in property <TranslationSettings> translation;
+    in property <[AlternateLanguage]> alternate-languages;
     in property <int> provider-index;
     in property <bool> auto-paste;
     in property <bool> autostart;
@@ -257,6 +300,7 @@ export component SettingsPane inherits Rectangle {
     callback set-autostart(bool);
     callback apply-general(GeneralSettings);
     callback select-provider(int);
+    callback toggle-alternate-language(int);
     callback apply-translation(int, TranslationSettings);
     callback store-credentials(int, string, string);
     callback delete-credentials(int);
@@ -288,32 +332,19 @@ export component SettingsPane inherits Rectangle {
         padding-top: 36px;
         padding-bottom: 14px;
         spacing: 28px;
-        Rectangle {
-            height: 42px;
-            border-radius: 12px;
-            background: ClippyTheme.surface;
-            HorizontalLayout {
-                padding: 4px;
-                spacing: 4px;
-                for title[index] in root.pages: SurfaceButton {
-                    label: title;
-                    horizontal-stretch: 1;
-                    selected: root.page == index;
-                    background: self.selected ? ClippyTheme.background : ClippyTheme.surface;
-                    border-width: self.selected ? 1px : 0px;
-                    border-color: ClippyTheme.border;
-                    clicked => {
-                        root.page = index;
-                        root.confirm-history-clear = false;
-                        root.recording-shortcut = ShortcutField.none;
-                        page-scroll.content-y = 0px;
-                        if index == 1 && root.wayland-session && root.gnome-session {
-                            root.gnome-helper-action(GnomeHelperAction.refresh);
-                        }
-                        if index == 1 { root.refresh-ocr-status(); }
-                        if index == 3 { root.data-action(0, ""); }
-                    }
+        PageTabs {
+            tabs: root.pages;
+            current-index: root.page;
+            select(index) => {
+                root.page = index;
+                root.confirm-history-clear = false;
+                root.recording-shortcut = ShortcutField.none;
+                page-scroll.content-y = 0px;
+                if index == 1 && root.wayland-session && root.gnome-session {
+                    root.gnome-helper-action(GnomeHelperAction.refresh);
                 }
+                if index == 1 { root.refresh-ocr-status(); }
+                if index == 3 { root.data-action(0, ""); }
             }
         }
         page-scroll := ScrollView {
@@ -405,8 +436,8 @@ export component SettingsPane inherits Rectangle {
                         enabled: root.autostart-available;
                         toggled => { root.set-autostart(self.checked); }
                     }
-                    Button {
-                        text: @tr("Save general settings");
+                    FormButton {
+                        primary: true; label: @tr("Save general settings");
                         enabled: !root.save-pending;
                         clicked => {
                             root.recording-shortcut = ShortcutField.none;
@@ -544,8 +575,8 @@ export component SettingsPane inherits Rectangle {
                     if ocr.checked != root.general.ocr-enabled || root.ocr-manifest-draft != root.general.ocr-manifest: SettingHint {
                         text: @tr("Save to apply the OCR changes.");
                     }
-                    Button {
-                        text: @tr("Save screenshot settings");
+                    FormButton {
+                        primary: true; label: @tr("Save screenshot settings");
                         enabled: !root.save-pending && !root.file-dialog-pending;
                         clicked => {
                             root.recording-shortcut = ShortcutField.none;
@@ -562,7 +593,6 @@ export component SettingsPane inherits Rectangle {
                 }
                 if root.page == 2: VerticalLayout {
                     spacing: 11px;
-                    FieldLabel { text: @tr("Translation"); }
                     HorizontalLayout {
                         spacing: 14px;
                         VerticalLayout {
@@ -584,7 +614,12 @@ export component SettingsPane inherits Rectangle {
                             SettingHint { text: @tr("Enable"); color: ClippyTheme.muted; }
                             HorizontalLayout {
                                 spacing: 8px; height: 42px;
-                                preferred := Switch { checked: root.translation.enabled; }
+                                preferred := SurfaceToggle {
+                                    label: @tr("Enable translation service");
+                                    checked: root.translation.enabled;
+                                    enabled: !root.save-pending;
+                                    y: (parent.height - self.height) / 2;
+                                }
                                 SettingHint { text: @tr("Use this service for quick translation."); vertical-alignment: center; horizontal-stretch: 1; }
                             }
                         }
@@ -606,6 +641,11 @@ export component SettingsPane inherits Rectangle {
                         }
                     }
                     SettingHint { text: @tr("Use a language code such as en, zh-Hans or ja."); }
+                    AlternateLanguages {
+                        options: root.alternate-languages;
+                        columns: root.width >= 650px ? 7 : root.theme-columns;
+                        toggle(index) => { root.toggle-alternate-language(index); }
+                    }
                     SettingDivider { }
                     if root.provider-index == 1: FieldLabel { text: @tr("Model"); }
                     model := SettingInput {
@@ -627,8 +667,8 @@ export component SettingsPane inherits Rectangle {
                             height: self.visible ? 42px : 0px;
                         }
                     }
-                    Button {
-                        text: @tr("Save provider settings");
+                    FormButton {
+                        primary: true; label: @tr("Save provider settings");
                         enabled: !root.save-pending;
                         clicked => {
                             root.apply-translation(root.provider-index, {
@@ -642,15 +682,15 @@ export component SettingsPane inherits Rectangle {
                     secret := LineEdit { placeholder-text: @tr("API secret · Youdao"); input-type: password; }
                     HorizontalLayout {
                         spacing: 6px;
-                        Button {
-                            text: @tr("Store credentials"); enabled: !key.text.is-empty && !root.busy;
+                        FormButton {
+                            label: @tr("Store credentials"); enabled: !key.text.is-empty && !root.busy;
                             clicked => {
                                 root.store-credentials(root.provider-index, key.text, secret.text);
                                 key.text = "";
                                 secret.text = "";
                             }
                         }
-                        Button { text: @tr("Delete stored credentials"); enabled: !root.busy; clicked => { root.delete-credentials(root.provider-index); } }
+                        FormButton { danger: true; label: @tr("Delete stored credentials"); enabled: !root.busy; clicked => { root.delete-credentials(root.provider-index); } }
                     }
                 }
                 if root.page == 3: VerticalLayout {
@@ -675,8 +715,8 @@ export component SettingsPane inherits Rectangle {
                             spacing: 8px;
                             FieldLabel { text: @tr("Software updates"); }
                             Rectangle { horizontal-stretch: 1; }
-                            Button {
-                                text: @tr("Check for updates");
+                            FormButton {
+                                label: @tr("Check for updates");
                                 enabled: !root.update-view.checking && !root.update-view.operation-pending;
                                 clicked => { root.check-for-updates(); }
                             }
@@ -688,16 +728,16 @@ export component SettingsPane inherits Rectangle {
                         if root.update-view.install-status != "": SettingHint { text: root.update-view.install-status; }
                         if root.update-view.can-download || root.update-view.can-cancel || root.update-view.can-install: HorizontalLayout {
                             spacing: 8px;
-                            if root.update-view.can-download: Button {
-                                text: @tr("Download update");
+                            if root.update-view.can-download: FormButton {
+                                label: @tr("Download update");
                                 clicked => { root.download-update(); }
                             }
-                            if root.update-view.can-cancel: Button {
-                                text: @tr("Cancel download");
+                            if root.update-view.can-cancel: FormButton {
+                                label: @tr("Cancel download");
                                 clicked => { root.cancel-update-download(); }
                             }
-                            if root.update-view.can-install: Button {
-                                text: root.update-view.restart-only ? @tr("Restart Clippy") : @tr("Install and restart");
+                            if root.update-view.can-install: FormButton {
+                                label: root.update-view.restart-only ? @tr("Restart Clippy") : @tr("Install and restart");
                                 clicked => { root.install-update(); }
                             }
                             Rectangle { horizontal-stretch: 1; }
@@ -730,8 +770,8 @@ export component SettingsPane inherits Rectangle {
                     }
                     HorizontalLayout {
                         spacing: 8px;
-                        Button {
-                            text: @tr("Export archive"); enabled: !root.busy && !root.file-dialog-pending;
+                        FormButton {
+                            label: @tr("Export archive"); enabled: !root.busy && !root.file-dialog-pending;
                             clicked => {
                                 if archive.text.is-empty {
                                     root.choose-path(FileChoice.export-archive, "");
@@ -740,8 +780,8 @@ export component SettingsPane inherits Rectangle {
                                 }
                             }
                         }
-                        Button {
-                            text: @tr("Import archive"); enabled: !root.busy && !root.file-dialog-pending;
+                        FormButton {
+                            label: @tr("Import archive"); enabled: !root.busy && !root.file-dialog-pending;
                             clicked => {
                                 if archive.text.is-empty {
                                     root.choose-path(FileChoice.import-archive, "");
@@ -751,8 +791,8 @@ export component SettingsPane inherits Rectangle {
                             }
                         }
                     }
-                    if !root.confirm-history-clear: Button {
-                        text: @tr("Clear clipboard history");
+                    if !root.confirm-history-clear: FormButton {
+                        label: @tr("Clear clipboard history");
                         enabled: !root.busy && !root.file-dialog-pending;
                         clicked => { root.confirm-history-clear = true; }
                     }
@@ -763,12 +803,12 @@ export component SettingsPane inherits Rectangle {
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
-                        Button {
-                            text: @tr("Cancel");
+                        FormButton {
+                            label: @tr("Cancel");
                             clicked => { root.confirm-history-clear = false; }
                         }
-                        Button {
-                            text: @tr("Delete permanently");
+                        FormButton {
+                            danger: true; label: @tr("Delete permanently");
                             enabled: !root.busy && !root.file-dialog-pending;
                             clicked => {
                                 root.confirm-history-clear = false;
@@ -776,8 +816,8 @@ export component SettingsPane inherits Rectangle {
                             }
                         }
                     }
-                    if root.tmux-available: Button { text: @tr("Capture active tmux pane"); enabled: !root.busy; clicked => { root.data-action(3, ""); } }
-                    Button { text: @tr("Diagnostics"); clicked => { root.data-action(4, ""); } }
+                    if root.tmux-available: FormButton { label: @tr("Capture active tmux pane"); enabled: !root.busy; clicked => { root.data-action(3, ""); } }
+                    FormButton { label: @tr("Diagnostics"); clicked => { root.data-action(4, ""); } }
                 }
             }
         }

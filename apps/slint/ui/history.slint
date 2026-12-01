@@ -1,5 +1,5 @@
 import { LineEdit, ListView } from "std-widgets.slint";
-import { ClippyTheme, SurfaceButton } from "theme.slint";
+import { ClippyTheme, EmptyState, SurfaceButton } from "components.slint";
 
 export struct ClipRow {
     id: string,
@@ -221,8 +221,9 @@ export component HistoryPane inherits Rectangle {
                             padding-right: 8px;
                             spacing: 6px;
 
-                            Rectangle {
+                            row-content := Rectangle {
                                 horizontal-stretch: 1;
+                                property <bool> multiline: !clip.sensitive && clip.kind != "Image";
                                 if !clip.sensitive && clip.thumbnail.width > 0: Rectangle {
                                     x: 0px; y: 6px; width: parent.width; height: 62px;
                                     Rectangle {
@@ -244,10 +245,10 @@ export component HistoryPane inherits Rectangle {
                                 if clip.sensitive || clip.thumbnail.width == 0: VerticalLayout {
                                     width: parent.width;
                                     y: (parent.height - self.height) / 2;
-                                    height: 34px;
+                                    height: row-content.multiline ? 52px : 34px;
                                     spacing: 3px;
                                     HorizontalLayout {
-                                        height: 18px;
+                                        height: parent.height - 16px;
                                         spacing: 5px;
                                         if clip.favorite: Text {
                                             text: "★";
@@ -259,6 +260,10 @@ export component HistoryPane inherits Rectangle {
                                             color: clip.sensitive ? ClippyTheme.muted : ClippyTheme.foreground;
                                             font-size: 13px;
                                             overflow: elide;
+                                            wrap: row-content.multiline ? word-wrap : no-wrap;
+                                            max-lines: row-content.multiline ? 2 : 1;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
                                         }
                                     }
                                     Text {
@@ -301,13 +306,10 @@ export component HistoryPane inherits Rectangle {
                         }
                     }
                 }
-                if root.clips.length == 0: Text {
-                    text: root.status;
-                    y: 48px;
-                    width: parent.width;
-                    horizontal-alignment: center;
-                    color: ClippyTheme.muted;
-                    font-size: 13px;
+                if root.clips.length == 0: EmptyState {
+                    width: parent.width; height: parent.height;
+                    title: root.loading ? @tr("Loading history…") : root.status;
+                    icon: "M8 5H5v16h14V5h-3 M9 3h6v4H9Z M8 12h8 M8 16h5";
                 }
             }
             if root.can-load-more: SurfaceButton {

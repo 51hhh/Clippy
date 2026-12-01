@@ -1,0 +1,322 @@
+import { ClippyTheme } from "theme.slint";
+
+export { ClippyTheme }
+
+export component ClippyIcon inherits Rectangle {
+    in property <string> drawing;
+    in property <color> ink: ClippyTheme.foreground;
+    width: 18px;
+    height: 18px;
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.drawing;
+        stroke: root.ink;
+        stroke-width: 1.7px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}
+
+export component Keycap inherits Rectangle {
+    in property <string> caption;
+    preferred-width: keytext.preferred-width + 12px;
+    height: 21px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: ClippyTheme.border;
+    background: ClippyTheme.background;
+    keytext := Text {
+        text: root.caption;
+        color: ClippyTheme.muted;
+        font-size: 11px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component SurfaceButton inherits Rectangle {
+    in property <string> label;
+    in property <string> caption: label;
+    in property <bool> enabled: true;
+    in property <bool> selected;
+    in property <bool> primary;
+    in property <bool> outlined;
+    in property <bool> danger;
+    in property <bool> pill;
+    out property <bool> hovered: touch.has-hover;
+    out property <bool> focused: focus.has-focus;
+    callback clicked();
+
+    min-width: 28px;
+    preferred-width: text.preferred-width + 16px;
+    preferred-height: 30px;
+    border-radius: root.pill ? 200px : ClippyTheme.control-radius;
+    border-width: root.focused || root.outlined || (root.pill && root.selected) ? 1px : 0px;
+    border-color: root.focused || (root.pill && root.selected) ? ClippyTheme.highlight : ClippyTheme.control-border;
+    background: root.primary && root.enabled ? (touch.has-hover ? ClippyTheme.accent : ClippyTheme.highlight)
+                 : root.enabled && touch.has-hover ? (root.danger ? ClippyTheme.danger : ClippyTheme.hover)
+                 : root.selected ? (root.pill ? ClippyTheme.accent-soft : ClippyTheme.elevated)
+                 : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    text := Text {
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        text: root.caption;
+        font-size: 13px;
+        font-weight: root.selected ? 600 : 500;
+        color: !root.enabled ? ClippyTheme.muted.with-alpha(0.55)
+               : root.primary ? (ClippyTheme.dark ? #101018 : #ffffff)
+               : root.danger && touch.has-hover ? #ffffff
+               : root.danger && root.outlined ? ClippyTheme.danger
+               : root.selected && root.pill ? ClippyTheme.accent
+               : ClippyTheme.foreground;
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { focus.focus(); root.clicked(); }
+    }
+}
+
+export component FormButton inherits SurfaceButton {
+    min-width: 72px;
+    min-height: 32px;
+    preferred-height: 34px;
+    outlined: !root.primary;
+}
+
+export component SurfaceToggle inherits SurfaceButton {
+    in-out property <bool> checked;
+    callback toggled();
+
+    width: 44px;
+    height: 22px;
+    caption: "";
+    pill: true;
+    opacity: root.enabled ? 1 : 0.55;
+    background: root.checked ? ClippyTheme.highlight : root.hovered ? ClippyTheme.hover : ClippyTheme.surface;
+    border-width: 1px;
+    border-color: root.focused ? ClippyTheme.accent : root.checked ? ClippyTheme.highlight : ClippyTheme.control-border;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    clicked => {
+        root.checked = !root.checked;
+        root.toggled();
+    }
+
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.checked ? (ClippyTheme.dark ? #101018 : #ffffff) : ClippyTheme.subtle;
+    }
+}
+
+export component WindowHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> icon;
+    in property <bool> maximized;
+    callback minimize();
+    callback maximize();
+    callback dismiss();
+
+    height: ClippyTheme.titlebar-height;
+    background: ClippyTheme.elevated;
+    Rectangle { y: parent.height - 1px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+    Rectangle {
+        x: 0px;
+        width: parent.width - ClippyTheme.titlebar-drag-inset;
+        height: parent.height;
+        HorizontalLayout {
+            padding-left: 14px;
+            spacing: 9px;
+            if root.icon != "": Rectangle {
+                width: 18px;
+                ClippyIcon { drawing: root.icon; ink: ClippyTheme.highlight; }
+            }
+            if root.icon == "": Rectangle {
+                width: 18px;
+                Rectangle {
+                    x: 2px; y: (parent.height - 16px) / 2; width: 14px; height: 16px;
+                    for index in 3: Rectangle {
+                        x: 1px + index * 5px; y: 0px; width: 1px; height: 16px;
+                        background: ClippyTheme.accent;
+                        Rectangle {
+                            x: -1.5px; y: index == 1 ? 4px : 10px;
+                            width: 4px; height: 2px; border-radius: 1px;
+                            background: ClippyTheme.accent;
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: root.title;
+                    color: ClippyTheme.foreground;
+                    font-size: 14px;
+                    font-weight: 650;
+                    overflow: elide;
+                }
+                if root.subtitle != "": Text {
+                    text: root.subtitle; color: ClippyTheme.muted; font-size: 11px; overflow: elide;
+                }
+            }
+        }
+    }
+    controls := HorizontalLayout {
+        x: parent.width - self.width - 12px;
+        y: (parent.height - 32px) / 2;
+        width: 104px;
+        height: 32px;
+        spacing: 4px;
+        SurfaceButton { label: @tr("Minimize"); caption: "−"; width: 32px; height: 32px; clicked => { root.minimize(); } }
+        SurfaceButton { label: root.maximized ? @tr("Restore") : @tr("Maximize"); caption: root.maximized ? "▣" : "□"; width: 32px; height: 32px; clicked => { root.maximize(); } }
+        SurfaceButton { label: @tr("Close window"); caption: "×"; danger: true; width: 32px; height: 32px; clicked => { root.dismiss(); } }
+    }
+}
+
+export component LibraryHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    callback dismiss();
+    height: ClippyTheme.library-titlebar-height;
+    background: ClippyTheme.elevated;
+    Rectangle { y: parent.height - 1px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+    VerticalLayout {
+        x: 20px; y: 14px; width: parent.width - 75px; height: parent.height - 27px;
+        alignment: start; spacing: 4px;
+        Text { text: root.title; font-size: 20px; font-weight: 700; color: ClippyTheme.foreground; overflow: elide; }
+        Text { text: root.subtitle; font-size: 12px; color: ClippyTheme.muted; overflow: elide; }
+    }
+    SurfaceButton {
+        x: parent.width - 53px; y: 15px; width: 32px; height: 32px;
+        label: @tr("Close window"); caption: ""; danger: true;
+        ClippyIcon { ink: parent.hovered ? #ffffff : ClippyTheme.foreground; drawing: "M6 6l12 12M18 6 6 18"; }
+        clicked => { root.dismiss(); }
+    }
+}
+
+export component PageTabs inherits Rectangle {
+    in property <[string]> tabs;
+    in property <int> current-index;
+    callback select(int);
+
+    height: 42px;
+    border-radius: 12px;
+    background: ClippyTheme.surface;
+    accessible-role: tab-list;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 4px;
+        for title[index] in root.tabs: SurfaceButton {
+            label: title;
+            horizontal-stretch: 1;
+            selected: root.current-index == index;
+            background: self.selected ? ClippyTheme.background : self.hovered ? ClippyTheme.hover : transparent;
+            border-width: self.selected || self.focused ? 1px : 0px;
+            border-color: self.focused ? ClippyTheme.highlight : ClippyTheme.border;
+            accessible-role: tab;
+            accessible-item-index: index;
+            accessible-item-selectable: true;
+            accessible-item-selected: self.selected;
+            clicked => { root.select(index); }
+        }
+    }
+}
+
+export component SurfaceCard inherits Rectangle {
+    background: ClippyTheme.elevated;
+    border-radius: ClippyTheme.card-radius;
+    border-width: 1px;
+    border-color: ClippyTheme.border;
+}
+
+export component StatusBadge inherits Rectangle {
+    in property <string> label;
+    in property <color> ink: ClippyTheme.muted;
+
+    preferred-width: caption.preferred-width + 12px;
+    height: 20px;
+    border-radius: 10px;
+    background: root.ink.with-alpha(0.12);
+    caption := Text {
+        text: root.label;
+        color: root.ink;
+        font-size: 11px;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component EmptyState inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> description;
+
+    VerticalLayout {
+        x: (root.width - self.width) / 2;
+        y: 0px;
+        width: min(360px, max(0px, root.width - 24px));
+        height: root.height;
+        alignment: center;
+        spacing: 8px;
+        Rectangle {
+            height: 56px;
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 0px;
+                width: 52px; height: 52px;
+                background: ClippyTheme.accent-soft;
+                border-radius: ClippyTheme.card-radius;
+                ClippyIcon {
+                    width: 24px; height: 24px; ink: ClippyTheme.highlight;
+                    drawing: root.icon;
+                }
+            }
+        }
+        Text {
+            text: root.title;
+            color: ClippyTheme.foreground;
+            font-size: 16px;
+            font-weight: 650;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.description != "": Text {
+            text: root.description;
+            color: ClippyTheme.muted;
+            font-size: 12px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

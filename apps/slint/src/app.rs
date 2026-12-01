@@ -307,6 +307,8 @@ enum Event {
     CaptureScan(capture::ScanMessage),
     CaptureClipboard(Result<image::RgbaImage>, Instant, clipboard::Origin),
     CaptureFinished(Result<String>, Instant),
+    CapturePin(Result<capture::EditedCapture>),
+    CaptureRecognize(Result<Arc<image::RgbaImage>>),
     EditorOpen(Result<capture::EditedCapture>),
     EditorAction(editor::Action),
     EditorRendered(u64, Result<image::RgbaImage>),
@@ -464,7 +466,11 @@ impl App {
                             window.set_can_load_more(count == window.get_history_limit() as usize);
                             window.set_clips(ModelRc::new(VecModel::from(rows)));
                             window.set_history_status(match count {
-                                0 => tr("No matching items").into(),
+                                0 if !window.get_query().trim().is_empty() => {
+                                    tr("No matching items").into()
+                                }
+                                0 if window.get_favorites_only() => tr("No favorites yet").into(),
+                                0 => tr("Clipboard history is empty").into(),
                                 1 => tr("1 item").into(),
                                 _ => message("{0} items", &[&count]).into(),
                             });
@@ -565,7 +571,14 @@ impl App {
                 }
                 let theme = settings::theme_index(&self.config.theme);
                 match result.and_then(|frozen| {
-                    capture::present(frozen, started, diagnostic, theme, &monitors)
+                    capture::present(
+                        frozen,
+                        started,
+                        diagnostic,
+                        theme,
+                        self.config.ocr_enabled,
+                        &monitors,
+                    )
                 }) {
                     Ok(selection) => self.capture_selection = Some(selection),
                     Err(error) if error.is::<ScreenSharingCancelled>() => {
@@ -628,6 +641,8 @@ impl App {
                             selection.clipboard_origin(&self.clipboard),
                         )),
                         CaptureAction::Edit => Destination::Still(StillDestination::Editor),
+                        CaptureAction::Pin => Destination::Still(StillDestination::Pin),
+                        CaptureAction::Recognize => Destination::Still(StillDestination::Recognize),
                         CaptureAction::Longshot => Destination::Longshot,
                         CaptureAction::Record => Destination::Record,
                         CaptureAction::Save => {
@@ -686,6 +701,26 @@ impl App {
                         self.complete(format!("Screenshot copy unavailable: {error:#}"));
                     }
                     Err(error) => self.capture_error(error),
+                }
+            }
+            Event::CapturePin(result) => {
+                if let Err(error) = result.and_then(|(image, project)| {
+                    self.pins.create(
+                        pins::PinRequest::Capture,
+                        project,
+                        image,
+                        self.storage.client(),
+                    )
+                }) {
+                    self.capture_error(error);
+                }
+            }
+            Event::CaptureRecognize(result) => {
+                self.set_busy(false);
+                if let Err(error) =
+                    result.and_then(|image| self.analyze_image(image, vision::Mode::Recognize))
+                {
+                    self.capture_error(error);
                 }
             }
             Event::EditorOpen(result) => {

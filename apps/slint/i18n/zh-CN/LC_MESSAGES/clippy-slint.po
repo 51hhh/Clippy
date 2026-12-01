@@ -1587,3 +1587,51 @@ msgstr "请等系统安装完更新再退出"
 
 msgid "Update failed. The previous version is running."
 msgstr "更新失败，已重新启动原版本。"
+
+msgid "Alternate Languages"
+msgstr "备选语言"
+
+msgid "Chinese"
+msgstr "中文"
+
+msgid "Japanese"
+msgstr "日语"
+
+msgid "Korean"
+msgstr "韩语"
+
+msgid "Spanish"
+msgstr "西班牙语"
+
+msgid "French"
+msgstr "法语"
+
+msgid "German"
+msgstr "德语"
+
+msgid "Priority {0}"
+msgstr "优先级 {0}"
+
+msgid "When the text is already in the target language, use the first alternate that is different. Select alternates in priority order."
+msgstr "原文已经是目标语言时，使用第一个与原文语言不同的备选项。请按优先级顺序选择。"
+
+msgid "Open folder"
+msgstr "打开所在文件夹"
+
+msgid "Could not open recording folder"
+msgstr "无法打开录屏所在文件夹"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Enable translation service"
+msgstr "启用翻译服务"
+
+msgid "Clipboard history is empty"
+msgstr "剪贴板历史为空"
+
+msgid "No favorites yet"
+msgstr "暂无收藏"
+
+msgid "No saved translations"
+msgstr "暂无翻译记录"

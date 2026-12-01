@@ -1,8 +1,8 @@
 use super::{post, use_app, App, Event};
 use crate::locale::{message, tr};
 use crate::{
-    locale, AppWindow, ClippyTheme, FileChoice, GeneralSettings, OcrStatus, ShortcutField,
-    TranslationSettings,
+    locale, AlternateLanguage, AppWindow, ClippyTheme, FileChoice, GeneralSettings, OcrStatus,
+    ShortcutField, TranslationSettings,
 };
 use anyhow::{ensure, Context, Result};
 use clippy_core::{
@@ -23,7 +23,7 @@ use slint::{
         },
         EventResult, WinitWindowAccessor,
     },
-    ComponentHandle, ModelRc, SharedString, VecModel,
+    ComponentHandle, Model, ModelRc, SharedString, VecModel,
 };
 use std::{path::PathBuf, sync::mpsc, thread};
 
@@ -253,6 +253,9 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
     window.set_tmux_available(cfg!(target_os = "linux"));
     connect_app_inputs(window);
     if window.get_show_settings() {
+        window.set_alternate_languages(ModelRc::new(VecModel::from(alternate_language_options(
+            &config.preferred_languages,
+        ))));
         let defaults = AppConfig::default();
         window.set_shortcut_defaults(ModelRc::new(VecModel::from(vec![
             SharedString::from(defaults.global_shortcut),
@@ -292,6 +295,11 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
                 app.status(error.to_string());
             }
         })
+    });
+    let settings_window = window.as_weak();
+    window.on_toggle_alternate_language(move |index| {
+        let window = settings_window.upgrade().expect("设置窗口已打开");
+        toggle_alternate_language(&window.get_alternate_languages(), index as usize);
     });
     window.on_apply_translation(|index, value| {
         use_app(|app| {
@@ -468,6 +476,68 @@ fn translation(window: &AppWindow, config: &AppConfig, index: i32) -> Result<()>
         target: config.translation_target_language.clone().into(),
     });
     Ok(())
+}
+
+fn alternate_language_options(preferred: &[String]) -> Vec<AlternateLanguage> {
+    let mut options: Vec<_> = ["en", "zh", "ja", "ko", "es", "fr", "de"]
+        .into_iter()
+        .map(|code| AlternateLanguage {
+            code: code.into(),
+            priority: 0,
+        })
+        .collect();
+    let mut priority = 1;
+    for code in preferred {
+        if let Some(option) = options
+            .iter_mut()
+            .find(|option| option.code.as_str() == code)
+        {
+            if option.priority != 0 {
+                continue;
+            }
+            option.priority = priority;
+        } else {
+            options.push(AlternateLanguage {
+                code: code.as_str().into(),
+                priority,
+            });
+        }
+        priority += 1;
+    }
+    options
+}
+
+fn toggle_alternate_language(options: &ModelRc<AlternateLanguage>, index: usize) {
+    let mut selected = options.row_data(index).expect("备选语言来自设置页");
+    if selected.priority == 0 {
+        selected.priority = options
+            .iter()
+            .map(|option| option.priority)
+            .max()
+            .unwrap_or(0)
+            + 1;
+    } else {
+        for (row, mut option) in options.iter().enumerate() {
+            if option.priority > selected.priority {
+                option.priority -= 1;
+                options.set_row_data(row, option);
+            }
+        }
+        selected.priority = 0;
+    }
+    options.set_row_data(index, selected);
+}
+
+fn selected_alternate_languages(options: &ModelRc<AlternateLanguage>) -> Vec<String> {
+    let mut selected: Vec<_> = options
+        .iter()
+        .filter(|option| option.priority > 0)
+        .collect();
+    selected.sort_unstable_by_key(|option| option.priority);
+    selected
+        .into_iter()
+        .map(|option| option.code.to_string())
+        .collect()
 }
 
 fn language(value: &str, optional: bool) -> Result<String> {
@@ -653,13 +723,11 @@ impl App {
         next.translation_services.insert(0, entry);
         next.translation_source_language = source;
         next.translation_target_language = target;
+        let window = self.window.as_ref().expect("设置窗口已打开");
+        next.preferred_languages = selected_alternate_languages(&window.get_alternate_languages());
         self.save_config(&next)?;
         self.config = next;
-        translation(
-            self.window.as_ref().expect("设置窗口已打开"),
-            &self.config,
-            index,
-        )?;
+        translation(window, &self.config, index)?;
         Ok("Translation settings saved".into())
     }
 
@@ -893,8 +961,30 @@ impl App {
 }
 
 #[cfg(test)]
-mod shortcut_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn alternate_languages_save_in_selection_order() {
+        let options = ModelRc::new(VecModel::from(alternate_language_options(&[
+            "fr".into(),
+            "zh-Hant".into(),
+            "en".into(),
+            "fr".into(),
+        ])));
+        assert_eq!(
+            selected_alternate_languages(&options),
+            ["fr", "zh-Hant", "en"]
+        );
+
+        toggle_alternate_language(&options, 5);
+        toggle_alternate_language(&options, 2);
+        toggle_alternate_language(&options, 5);
+        assert_eq!(
+            selected_alternate_languages(&options),
+            ["zh-Hant", "en", "ja", "fr"]
+        );
+    }
 
     #[test]
     fn physical_keys_produce_supported_portable_shortcuts() {

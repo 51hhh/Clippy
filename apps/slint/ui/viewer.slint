@@ -1,5 +1,5 @@
 import { ComboBox, LineEdit, Slider } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, SurfaceButton } from "theme.slint";
+import { ClippyIcon, ClippyTheme, SurfaceButton } from "components.slint";
 
 component ViewerButton inherits SurfaceButton {
     in property <string> drawing;
@@ -172,8 +172,11 @@ export component ViewerPane inherits Rectangle {
                         visible: root.drawing;
                         height: root.drawing ? 48px : 0px;
                         spacing: 5px;
-                        tool := ComboBox { model: root.tools; current-index: 2; }
-                        shade := ComboBox { model: [@tr("Red"), @tr("Orange"), @tr("Green"), @tr("Blue"), @tr("White"), @tr("Black")]; }
+                        tool := ComboBox { model: root.tools; current-index: 2; min-width: 110px; }
+                        shade := ComboBox {
+                            model: [@tr("Red"), @tr("Orange"), @tr("Green"), @tr("Blue"), @tr("White"), @tr("Black")];
+                            min-width: 100px;
+                        }
                         stroke := Slider { minimum: 1; maximum: 24; value: 3; width: 60px; }
                         SurfaceButton { label: @tr("Undo"); caption: "↶"; enabled: root.can-undo && !root.busy; clicked => { root.undo(); } }
                         SurfaceButton { label: @tr("Redo"); caption: "↷"; enabled: root.can-redo && !root.busy; clicked => { root.redo(); } }

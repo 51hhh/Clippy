@@ -50,6 +50,7 @@ pub(super) enum PinRequest {
     Editor(u64),
     Launcher(u64),
     Longshot(u64),
+    Capture,
     History,
 }
 
@@ -533,6 +534,10 @@ impl App {
                     PinRequest::Launcher(generation) => {
                         self.launcher_pin_created(generation, result)
                     }
+                    PinRequest::Capture => match result {
+                        Ok(()) => self.complete("Pinned image added to workspace"),
+                        Err(error) => self.capture_error(error),
+                    },
                     PinRequest::History => result?,
                 }
                 self.refresh_pins();

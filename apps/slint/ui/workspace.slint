@@ -1,5 +1,5 @@
 import { LineEdit, ListView } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, LibraryHeader, SurfaceButton } from "theme.slint";
+import { ClippyIcon, ClippyTheme, LibraryHeader, SurfaceButton } from "components.slint";
 import { WorkspaceGrid, WorkspaceRow } from "workspace-grid.slint";
 export { WorkspaceRow }
 
@@ -35,15 +35,14 @@ export component WorkspaceWindow inherits Window {
     init => { ClippyTheme.sync-native-palette(); }
 
     public pure function titlebar-contains(x: length, y: length) -> bool {
-        return x >= root.resize-border-width && x < root.width - 61px
-            && y >= root.resize-border-width && y < titlebar.height;
+        return ClippyTheme.library-titlebar-contains(x, y, root.width, root.resize-border-width);
     }
 
     changed group-filter => { root.confirm-group = false; }
 
     VerticalLayout {
         x: 0px; y: 0px; width: root.width; height: root.height;
-        titlebar := LibraryHeader {
+        LibraryHeader {
             title: @tr("Pin Workspaces");
             subtitle: @tr("Return to saved pins and organize them without changing clipboard history.");
             dismiss => { root.close-workspace(); }
@@ -86,7 +85,9 @@ export component WorkspaceWindow inherits Window {
                     HorizontalLayout {
                         spacing: 6px; height: 36px;
                         name := LineEdit {
-                            placeholder-text: @tr("New group"); accessible-label: @tr("New group name");
+                            min-width: 1px; horizontal-stretch: 1;
+                            placeholder-text: root.width >= 560px ? @tr("New group") : @tr("Name");
+                            accessible-label: @tr("New group name");
                             accepted => { if self.text != "" { root.create-group(self.text); self.text = ""; } }
                         }
                         SurfaceButton {
@@ -101,6 +102,7 @@ export component WorkspaceWindow inherits Window {
                         Rectangle { height: 1px; background: ClippyTheme.border; }
                         Text { text: @tr("Manage group"); color: ClippyTheme.muted; font-size: 11px; }
                         rename := LineEdit {
+                            min-width: 1px;
                             text: root.group-name;
                             accessible-label: @tr("Group name");
                             accepted => { if self.text != "" { root.rename-group(root.group-filter, self.text); } }

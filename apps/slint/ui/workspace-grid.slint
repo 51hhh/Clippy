@@ -1,12 +1,12 @@
 import { ComboBox, ListView } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, SurfaceButton } from "theme.slint";
+import { ClippyIcon, ClippyTheme, EmptyState, StatusBadge, SurfaceButton, SurfaceCard } from "components.slint";
 
 export struct WorkspaceRow {
     id: string, label: string, detail: string, group-key: string, group-index: int,
     is-image: bool, thumbnail: image, opened: bool,
 }
 
-component WorkspaceCard inherits Rectangle {
+component WorkspaceCard inherits SurfaceCard {
     in property <WorkspaceRow> item;
     in property <[string]> destinations;
     callback open();
@@ -14,10 +14,6 @@ component WorkspaceCard inherits Rectangle {
     callback move-to(int);
     private property <bool> confirm-remove;
 
-    border-radius: 14px;
-    border-width: 1px;
-    border-color: ClippyTheme.border;
-    background: ClippyTheme.elevated;
     drop-shadow-color: #10152214;
     drop-shadow-blur: 12px;
     drop-shadow-offset-y: 2px;
@@ -26,7 +22,7 @@ component WorkspaceCard inherits Rectangle {
         padding: 11px; spacing: 9px;
         Rectangle {
             height: 145px;
-            border-radius: 9px;
+            border-radius: ClippyTheme.media-radius;
             background: ClippyTheme.hover;
             clip: true;
             if root.item.is-image && root.item.thumbnail.width > 0: Image {
@@ -55,7 +51,7 @@ component WorkspaceCard inherits Rectangle {
                 color: ClippyTheme.foreground; font-size: 13px;
                 font-weight: 650; overflow: elide; horizontal-stretch: 1;
             }
-            if root.item.opened: Text { text: @tr("Open"); color: ClippyTheme.accent; font-size: 11px; }
+            if root.item.opened: StatusBadge { label: @tr("Open"); ink: ClippyTheme.accent; }
         }
         Text { text: root.item.detail; color: ClippyTheme.subtle; font-size: 11px; overflow: elide; }
         ComboBox {
@@ -82,7 +78,7 @@ component WorkspaceCard inherits Rectangle {
     }
     if root.confirm-remove: Rectangle {
         x: 8px; y: parent.height - self.height - 8px; width: parent.width - 16px; height: 47px;
-        border-radius: 7px; border-width: 1px; border-color: ClippyTheme.danger;
+        border-radius: ClippyTheme.control-radius; border-width: 1px; border-color: ClippyTheme.danger;
         background: ClippyTheme.elevated;
         TouchArea { }
         HorizontalLayout {
@@ -117,9 +113,9 @@ export component WorkspaceGrid inherits Rectangle {
         for row in ceil(root.rows.length / root.columns): Rectangle {
             height: root.row-height;
             for column in root.columns: Rectangle {
-                x: column * (self.width + 13px); y: 0px;
-                width: (parent.width - (root.columns - 1) * 13px) / root.columns;
-                height: parent.height - 13px;
+                x: column * (self.width + ClippyTheme.card-gap); y: 0px;
+                width: (parent.width - (root.columns - 1) * ClippyTheme.card-gap) / root.columns;
+                height: parent.height - ClippyTheme.card-gap;
                 property <int> index: row * root.columns + column;
                 if self.index < root.rows.length: WorkspaceCard {
                     item: root.rows[parent.index];
@@ -131,23 +127,10 @@ export component WorkspaceGrid inherits Rectangle {
             }
         }
     }
-    if root.rows.length == 0: VerticalLayout {
-        alignment: center; spacing: 12px;
-        Rectangle {
-            width: 52px; height: 52px; x: (parent.width - self.width) / 2;
-            background: ClippyTheme.accent-soft; border-radius: 15px;
-            ClippyIcon {
-                width: 24px; height: 24px; ink: ClippyTheme.highlight;
-                drawing: "M9 4h6v3l-1 1v4l3 3v2H7v-2l3-3V8L9 7Z M12 17v5";
-            }
-        }
-        Text {
-            text: root.filter == "" ? @tr("No saved pins") : @tr("No pins in this group");
-            color: ClippyTheme.muted; font-size: 16px; font-weight: 650; horizontal-alignment: center;
-        }
-        Text {
-            text: root.filter == "" ? @tr("Pin an image or clipboard item to keep it here.") : @tr("Move a saved pin here using its group menu.");
-            color: ClippyTheme.muted; font-size: 12px; horizontal-alignment: center; wrap: word-wrap;
-        }
+    if root.rows.length == 0: EmptyState {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        icon: "M9 4h6v3l-1 1v4l3 3v2H7v-2l3-3V8L9 7Z M12 17v5";
+        title: root.filter == "" ? @tr("No saved pins") : @tr("No pins in this group");
+        description: root.filter == "" ? @tr("Pin an image or clipboard item to keep it here.") : @tr("Move a saved pin here using its group menu.");
     }
 }

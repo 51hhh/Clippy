@@ -288,12 +288,16 @@ def pixbuf_png(data):
     loader.close()
     return loader.get_pixbuf()
 
+CAPTURE_TOOL_COUNT = 9
+CAPTURE_COMMAND_COUNT = 5
+
+
 def capture_button_width(toolbar_width):
-    return min(32, (toolbar_width - 24) / 13)
+    return min(32, (toolbar_width - 24) / (CAPTURE_TOOL_COUNT + CAPTURE_COMMAND_COUNT + 1))
 
 
 def capture_command_x(left, width, index):
-    return round(left + 15 + (9 + index + 0.5) * capture_button_width(width))
+    return round(left + 15 + (CAPTURE_TOOL_COUNT + index + 0.5) * capture_button_width(width))
 
 
 

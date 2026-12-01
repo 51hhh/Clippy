@@ -30,7 +30,7 @@ def toolbar(area, window):
     bar_width = min(560 * SCALE, width - 2 * gap)
     left = max(gap, min(x + w - bar_width, width - bar_width - gap))
     top = y + h + gap if y + h + 76 * SCALE + 2 * gap <= height else max(gap, y - 76 * SCALE - gap)
-    button = min(32 * SCALE, (bar_width - 24 * SCALE) / 13)
+    button = qa["capture_button_width"](bar_width / SCALE) * SCALE
     return left, top, bar_width, button
 
 
@@ -69,7 +69,8 @@ def run(binary, root):
         left, top, _, button = toolbar(area, overlay[1])
         token = f"capture_scan finished codes=Some({count})"
         before = app_log.read_text().count(token)
-        desktop.click(round(left + 15 * SCALE + 12.5 * button), round(top + 19 * SCALE))
+        scan_slot = qa["CAPTURE_TOOL_COUNT"] + qa["CAPTURE_COMMAND_COUNT"]
+        desktop.click(round(left + 15 * SCALE + (scan_slot + 0.5) * button), round(top + 19 * SCALE))
         wait_for(lambda: app_log.read_text().count(token) > before, f"failed to display {count} codes")
         assert qa["titled_window"](qa["CAPTURE_TITLE"])[0] == overlay[0], "scan closed the screenshot"
 

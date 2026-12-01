@@ -153,6 +153,8 @@ pub(super) enum StillDestination {
     Clipboard(clipboard::Origin),
     File(SaveTarget),
     Editor,
+    Pin,
+    Recognize,
 }
 
 pub(super) enum Destination {
@@ -398,6 +400,7 @@ pub(super) fn present(
     started: Instant,
     diagnostics: bool,
     theme: i32,
+    ocr_enabled: bool,
     monitors: &[MonitorHandle],
 ) -> Result<Selection> {
     let single_output = capture.output_count == 1;
@@ -415,6 +418,7 @@ pub(super) fn present(
             };
             window.global::<ClippyTheme>().set_index(theme);
             window.set_portal_stream(portal_stream);
+            window.set_ocr_enabled(ocr_enabled);
             let frame = OverlayFrame::from(output);
             let view = View { window, frame };
             let geometry = view.frame.geometry;
@@ -928,6 +932,14 @@ fn finish_still(
         )),
         StillDestination::Editor => post(Event::EditorOpen(
             result.and_then(|image| edit_project(image, marks)),
+        )),
+        StillDestination::Pin => post(Event::CapturePin(
+            result.and_then(|image| edit_project(image, marks)),
+        )),
+        StillDestination::Recognize => post(Event::CaptureRecognize(
+            result
+                .and_then(|image| render_marks(image, marks))
+                .map(Arc::new),
         )),
     }
 }

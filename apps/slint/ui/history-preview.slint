@@ -1,5 +1,5 @@
 import { ScrollView, TextEdit } from "std-widgets.slint";
-import { ClippyTheme, SurfaceButton } from "theme.slint";
+import { ClippyTheme, EmptyState, StatusBadge, SurfaceButton, SurfaceCard } from "components.slint";
 import { RichBlock, RichDocumentView } from "rich-document.slint";
 
 export struct ClipPreview {
@@ -69,16 +69,10 @@ export component HistoryPreviewPane inherits Rectangle {
                 Rectangle { y: parent.height - 1px; height: 1px; background: ClippyTheme.border; }
                 HorizontalLayout {
                     padding-left: 12px; padding-right: 12px; spacing: 8px;
-                    if root.has-item: Rectangle {
-                        width: badge.preferred-width + 12px; height: 18px;
+                    if root.has-item: StatusBadge {
                         y: (parent.height - self.height) / 2;
-                        background: ClippyTheme.highlight; border-radius: 3px;
-                        badge := Text {
-                            text: root.is-image ? @tr("IMAGE") : root.preview.kind == "Rich text" ? "HTML" : @tr("TEXT");
-                            font-size: 10px; font-weight: 700;
-                            color: ClippyTheme.dark ? #101018 : #ffffff;
-                            horizontal-alignment: center; vertical-alignment: center;
-                        }
+                        label: root.is-image ? @tr("IMAGE") : root.preview.kind == "Rich text" ? "HTML" : @tr("TEXT");
+                        ink: ClippyTheme.accent;
                     }
                     Text {
                         text: root.has-item ? root.preview.metadata : @tr("Preview");
@@ -91,9 +85,11 @@ export component HistoryPreviewPane inherits Rectangle {
                     }
                 }
             }
-            if root.message != "": Text {
-                text: root.message; color: ClippyTheme.muted; vertical-stretch: 1;
-                vertical-alignment: center; horizontal-alignment: center; wrap: word-wrap;
+            if root.message != "": EmptyState {
+                title: root.message;
+                icon: root.sensitive ? "M5 10h14v11H5Z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3"
+                    : "M4 5h16v14H4Z M4 10h16 M9 10v9";
+                vertical-stretch: 1;
             }
             if root.has-item && root.message == "" && root.is-image: ScrollView {
                 vertical-stretch: 1;
@@ -108,7 +104,7 @@ export component HistoryPreviewPane inherits Rectangle {
                         Rectangle {
                             width: min(252px, parent.width); height: parent.height;
                             x: (parent.width - self.width) / 2; y: 0px;
-                            border-radius: 7px; background: ClippyTheme.hover; clip: true;
+                            border-radius: ClippyTheme.media-radius; background: ClippyTheme.hover; clip: true;
                             Image {
                                 source: root.preview.image; width: parent.width; height: parent.height;
                                 image-fit: contain; accessible-label: @tr("Clipboard image"); accessible-role: image;
@@ -116,25 +112,37 @@ export component HistoryPreviewPane inherits Rectangle {
                             TouchArea { mouse-cursor: pointer; double-clicked => { if !root.busy && !root.loading { root.open-image(); } } }
                         }
                     }
-                    Rectangle {
+                    SurfaceCard {
                         preferred-height: card.preferred-height;
-                        background: ClippyTheme.surface; border-radius: 5px;
-                        border-width: 1px; border-color: ClippyTheme.border;
+                        background: ClippyTheme.surface;
                         card := VerticalLayout {
                             padding: 12px; spacing: 8px;
-                            HorizontalLayout {
-                                spacing: 6px;
-                                PreviewLabel { text: @tr("Recognized text"); vertical-alignment: center; horizontal-stretch: 1; }
-                                SurfaceButton {
-                                    label: root.preview.translation-busy ? @tr("Translating…") : @tr("Translate");
-                                    selected: true;
-                                    enabled: root.preview.recognized != "" && !root.loading && !root.preview.translation-busy;
-                                    clicked => { root.translate(root.preview.recognized); }
+                            Rectangle {
+                                property <bool> compact: root.width < 305px;
+                                height: self.compact ? 52px : 30px;
+                                PreviewLabel {
+                                    x: 0px; y: 0px;
+                                    width: parent.compact ? parent.width : parent.width - actions.width - 6px;
+                                    height: parent.compact ? 18px : parent.height;
+                                    text: @tr("Recognized text");
+                                    vertical-alignment: center; overflow: elide;
                                 }
-                                SurfaceButton {
-                                    label: @tr("Copy text"); caption: @tr("Copy"); primary: true;
-                                    enabled: root.preview.recognized != "" && !root.loading;
-                                    clicked => { root.copy-text(root.preview.recognized); }
+                                actions := HorizontalLayout {
+                                    x: parent.width - self.width;
+                                    y: parent.height - self.height;
+                                    width: min(parent.width, self.preferred-width);
+                                    height: 30px; spacing: 6px;
+                                    SurfaceButton {
+                                        label: root.preview.translation-busy ? @tr("Translating…") : @tr("Translate");
+                                        selected: true;
+                                        enabled: root.preview.recognized != "" && !root.loading && !root.preview.translation-busy;
+                                        clicked => { root.translate(root.preview.recognized); }
+                                    }
+                                    SurfaceButton {
+                                        label: @tr("Copy text"); caption: @tr("Copy"); primary: true;
+                                        enabled: root.preview.recognized != "" && !root.loading;
+                                        clicked => { root.copy-text(root.preview.recognized); }
+                                    }
                                 }
                             }
                             Text {

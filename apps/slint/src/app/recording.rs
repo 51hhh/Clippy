@@ -67,6 +67,8 @@ pub(super) enum Message {
     Toggled(u64, Result<bool>),
     Finished(u64, Result<String>),
     Play(String),
+    OpenFolder(String),
+    FolderOpened(Result<()>),
     #[cfg(embedded_recording_playback)]
     BackToRecordings,
     #[cfg(embedded_recording_playback)]
@@ -369,6 +371,7 @@ impl Recordings {
         window.on_pause(|| send(Message::Control(Control::PauseResume)));
         window.on_stop(|| send(Message::Control(Control::Stop)));
         window.on_play(|key| send(Message::Play(key.to_string())));
+        window.on_open_folder(|key| send(Message::OpenFolder(key.to_string())));
         #[cfg(embedded_recording_playback)]
         {
             window.on_back_to_recordings(|| send(Message::BackToRecordings));
@@ -485,6 +488,16 @@ fn get_artifact(root: &Path, key: &str) -> Result<ResolvedRecordingArtifact> {
     manifest::resolve_library_artifact(root, session, artifact).map_err(anyhow::Error::msg)
 }
 
+fn recording_size(bytes: u64) -> String {
+    let (divisor, unit) = match bytes {
+        0..=1023 => return format!("{bytes} B"),
+        1024..=1_048_575 => (1024, "KiB"),
+        1_048_576..=1_073_741_823 => (1_048_576, "MiB"),
+        _ => (1_073_741_824, "GiB"),
+    };
+    format!("{:.1} {unit}", bytes as f64 / divisor as f64)
+}
+
 fn library_rows(items: Vec<RecordingLibraryItem>) -> Vec<RecordingRow> {
     items
         .into_iter()
@@ -496,9 +509,9 @@ fn library_rows(items: Vec<RecordingLibraryItem>) -> Vec<RecordingRow> {
                     key: format!("{}:{}", item.session_id, artifact.artifact_id).into(),
                     title: artifact.display_name.into(),
                     detail: format!(
-                        "{:.1} s · {:.1} MiB",
+                        "{:.1} s · {}",
                         artifact.duration_ms as f64 / 1000.0,
-                        artifact.byte_length as f64 / 1024.0 / 1024.0
+                        recording_size(artifact.byte_length)
                     )
                     .into(),
                 })
@@ -779,6 +792,25 @@ impl App {
                 self.begin_recording_preview()?;
             }
             Message::Play(key) => self.play_recording(key)?,
+            Message::OpenFolder(key) => {
+                let root = self.paths.data_dir.clone();
+                thread::Builder::new()
+                    .name("clippy-recording-folder".into())
+                    .spawn(move || {
+                        let result = (|| {
+                            let artifact = get_artifact(&root, &key)?;
+                            let directory = artifact.path.parent().expect("产物在录屏会话目录内");
+                            let opened = if cfg!(windows) {
+                                open::that_detached(directory)
+                            } else {
+                                open::that(directory)
+                            };
+                            opened.context(tr("Could not open recording folder"))
+                        })();
+                        send(Message::FolderOpened(result));
+                    })?;
+            }
+            Message::FolderOpened(result) => result?,
             #[cfg(embedded_recording_playback)]
             Message::BackToRecordings => self.recordings.stop_playback(),
             #[cfg(embedded_recording_playback)]
@@ -949,10 +981,19 @@ impl App {
     }
 }
 
-#[cfg(all(test, not(embedded_recording_playback)))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn small_recordings_display_in_bytes_or_kibibytes() {
+        assert_eq!(recording_size(768), "768 B");
+        assert_eq!(recording_size(6758), "6.6 KiB");
+        assert_eq!(recording_size(1_048_576), "1.0 MiB");
+        assert_eq!(recording_size(1_073_741_824), "1.0 GiB");
+    }
+
+    #[cfg(not(embedded_recording_playback))]
     #[test]
     fn dropping_recordings_waits_for_playback_cleanup() {
         let stop = Arc::new(AtomicBool::new(false));
