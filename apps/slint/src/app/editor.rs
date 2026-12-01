@@ -457,7 +457,7 @@ impl View {
         let id = self.id;
         self.set_busy(true);
         self.window.set_output_ready(false);
-        self.set_status("Rendering…".to_owned());
+        self.set_status(tr("Rendering…").to_owned());
         if let Err(error) = thread::Builder::new()
             .name("clippy-render".into())
             .spawn(move || {
@@ -479,7 +479,7 @@ impl View {
                 self.set_status(String::new());
                 self.window.set_output_ready(true);
             }
-            Err(error) => self.set_status(format!("Could not render image: {error}")),
+            Err(error) => self.set_status(message("Could not render image: {0}", &[&error])),
         }
         self.set_busy(false);
     }
@@ -647,8 +647,9 @@ impl App {
 
     pub(super) fn editor_output(&mut self, id: u64, result: Result<String>) {
         if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id == id) {
-            editor
-                .set_status(result.unwrap_or_else(|error| format!("Image output failed: {error}")));
+            editor.set_status(
+                result.unwrap_or_else(|error| message("Image output failed: {0}", &[&error])),
+            );
             editor.set_busy(false);
         }
     }
@@ -733,7 +734,7 @@ impl App {
                         finish: Box::new(move |result| {
                             post(Event::EditorOutput(
                                 id,
-                                result.map(|()| "Image copied".to_owned()),
+                                result.map(|()| tr("Image copied").to_owned()),
                             ))
                         }),
                     },
@@ -792,7 +793,7 @@ impl App {
                         self.storage.client(),
                     );
                     editor.set_status(match result {
-                        Ok(()) => "Adding to the pinned workspace…".into(),
+                        Ok(()) => tr("Adding to the pinned workspace…").to_owned(),
                         Err(error) => error.to_string(),
                     });
                 }
@@ -823,7 +824,7 @@ impl App {
                         finish: Box::new(move |result| {
                             post(Event::EditorOutput(
                                 id,
-                                result.map(|()| format!("Copied {color}")),
+                                result.map(|()| message("Copied {0}", &[&color])),
                             ));
                         }),
                     },

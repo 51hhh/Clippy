@@ -1,6 +1,7 @@
 use super::{editor, App, RecordingLibrary};
 #[cfg(not(native_recording_playback))]
 use super::{get_artifact, manifest};
+use crate::locale::{message, tr};
 use anyhow::{bail, Context, Result};
 #[cfg(native_recording_playback)]
 use clippy_media::recording::playback::NativeRecordingPlayer as Player;
@@ -58,7 +59,7 @@ impl Playback {
         window.set_playback_position(0.0);
         window.set_playback_duration(0.0);
         window.set_playback_time("".into());
-        window.set_playback_status("Opening recording…".into());
+        window.set_playback_status(tr("Opening recording…").into());
         window.set_playback_paused(false);
         window.set_playback_ready(false);
         window.set_playback_visible(true);
@@ -80,7 +81,8 @@ impl Playback {
                 }
                 if window.get_playback_ready() {
                     window.set_playback_paused(paused);
-                    window.set_playback_status(if paused { "Paused" } else { "Playing" }.into());
+                    window
+                        .set_playback_status(tr(if paused { "Paused" } else { "Playing" }).into());
                 }
                 if update.duration_ms > 0 {
                     window.set_playback_duration(update.duration_ms as f32);
@@ -98,8 +100,11 @@ impl Playback {
             if let Some(finished) = current.finished {
                 window.set_playback_ready(false);
                 let text = match finished {
-                    Ok(()) => "Playback finished".into(),
-                    Err(error) => format!("Could not play recording: {error:#}"),
+                    Ok(()) => tr("Playback finished").to_owned(),
+                    Err(error) => {
+                        let detail = format!("{error:#}");
+                        message("Could not play recording: {0}", &[&detail])
+                    }
                 };
                 window.set_playback_status(text.into());
                 if let Some(timer) = weak_timer.upgrade() {
@@ -179,7 +184,7 @@ fn run(
 
 fn checkpoint(stop: &AtomicBool) -> Result<(), String> {
     if stop.load(Ordering::Acquire) {
-        Err("Playback cancelled".into())
+        Err(tr("Playback cancelled").into())
     } else {
         Ok(())
     }
@@ -187,7 +192,9 @@ fn checkpoint(stop: &AtomicBool) -> Result<(), String> {
 
 #[cfg(native_recording_playback)]
 fn open_player(root: &Path, key: &str, stop: &AtomicBool) -> Result<Player> {
-    let (session, artifact) = key.split_once(':').context("Select a recording")?;
+    let (session, artifact) = key
+        .split_once(':')
+        .context(tr("Select a recording").to_owned())?;
     let device = cfg!(feature = "qa-build")
         .then(|| std::env::var("CLIPPY_QA_PLAYBACK_OUTPUT").ok())
         .flatten();
@@ -242,7 +249,7 @@ impl App {
             .recordings
             .window
             .as_ref()
-            .context("Open the recording library")?;
+            .context(tr("Open the recording library").to_owned())?;
         self.recordings.playback = Some(Playback::open(window, self.paths.data_dir.clone(), key)?);
         Ok(())
     }

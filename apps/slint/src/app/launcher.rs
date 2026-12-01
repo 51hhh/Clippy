@@ -1,6 +1,7 @@
 use super::{capture, pins, post, settings, tools, vision, App, Event};
 use crate::{
-    locale::tr, AppWindow, ClipRow, ClippyTheme, LauncherAction, LauncherRow, LauncherWindow,
+    locale::{message, tr},
+    AppWindow, ClipRow, ClippyTheme, LauncherAction, LauncherRow, LauncherWindow,
 };
 use anyhow::{bail, ensure, Context, Result};
 use clippy_capture::{editor::Editor, project};
@@ -302,7 +303,7 @@ impl App {
             if self.launcher.is_open() {
                 self.launcher.status(error.to_string(), false);
             } else {
-                self.status(format!("Action unavailable: {error}"));
+                self.status(crate::locale::message("Action unavailable: {0}", &[&error]));
             }
         }
     }
@@ -410,7 +411,7 @@ impl App {
         let selection = view.selection;
         match action {
             Capture => {
-                ensure!(!self.busy, "Wait for the current action");
+                ensure!(!self.busy, tr("Wait for the current action").to_owned());
                 self.start_capture();
             }
             SystemCapture =>
@@ -507,7 +508,7 @@ impl App {
             .name("clippy-image-save".into())
             .spawn(move || {
                 let result = capture::save_png(&image, &target)
-                    .map(|path| format!("Saved to {}", path.display()));
+                    .map(|path| message("Saved to {0}", &[&path.display()]));
                 send(Message::Saved(generation, result));
             })?;
         Ok(())
@@ -540,14 +541,14 @@ fn selected_row(window: &AppWindow) -> Option<ClipRow> {
 }
 
 fn image_bytes(snapshot: Option<BoundedImageSnapshot>) -> Result<Vec<u8>> {
-    let snapshot = snapshot.context("No image in clipboard history")?;
+    let snapshot = snapshot.context(tr("No image in clipboard history").to_owned())?;
     ensure!(
         !snapshot.is_sensitive,
-        "Sensitive clipboard image is hidden"
+        tr("Sensitive clipboard image is hidden").to_owned()
     );
     match snapshot.image {
         BoundedImageData::Bytes(bytes) => Ok(bytes),
-        BoundedImageData::TooLarge => bail!("Clipboard image is too large"),
+        BoundedImageData::TooLarge => bail!(tr("Clipboard image is too large").to_owned()),
         _ => bail!("Clipboard image is unavailable"),
     }
 }

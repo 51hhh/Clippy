@@ -1,5 +1,5 @@
 use super::{capture, clipboard, editor, pins, post, settings, App, Event};
-use crate::{LongshotDirection, LongshotWindow};
+use crate::{locale::tr, LongshotDirection, LongshotWindow};
 use anyhow::{anyhow, Context, Result};
 use clippy_capture::{editor::Editor, longshot::LongshotSession};
 use clippy_core::image_output::SaveTarget;
@@ -186,17 +186,17 @@ impl View {
                     .with_winit_window(|native| {
                         scroll::ControlWindow::from_handle(native.window_handle()?)
                     })
-                    .context("Could not identify the native scrolling controls")??;
+                    .context(tr("Could not identify the native scrolling controls").to_owned())??;
                 self.window.hide()?;
                 Command::Auto(request, control)
             }
             #[cfg(target_os = "linux")]
             AutoMode::Portal => Command::AutoPortal(request, self.hide_portal_controls()?),
-            _ => return Err(anyhow!("Automatic scrolling is unavailable")),
+            _ => return Err(anyhow!(tr("Automatic scrolling is unavailable").to_owned())),
         };
         self.commands
             .try_send(command)
-            .map_err(|_| anyhow!("Capture session closed"))?;
+            .map_err(|_| anyhow!(tr("Capture session closed").to_owned()))?;
         self.auto_scroll = Some(permit);
         self.busy = true;
         self.window.set_busy(true);
@@ -209,7 +209,7 @@ impl View {
             .window
             .window()
             .with_winit_window(|window| window.id())
-            .context("Could not identify the Wayland scrolling controls")?;
+            .context(tr("Could not identify the Wayland scrolling controls").to_owned())?;
         let (sender, closed) = close_signal::sync_channel(1);
         self.control_close = Some((window_id, sender));
         self.window.hide()?;
@@ -223,11 +223,13 @@ impl View {
         let commands = self.commands.clone();
         slint::spawn_local(async move {
             let result = async {
-                let controls = controls.upgrade().context("Scrolling capture closed")?;
+                let controls = controls
+                    .upgrade()
+                    .context(tr("Scrolling capture closed").to_owned())?;
                 let native = controls.window().winit_window().await?;
                 commands
                     .try_send(Command::Authorize(native))
-                    .map_err(|_| anyhow!("Scrolling capture closed"))
+                    .map_err(|_| anyhow!(tr("Scrolling capture closed").to_owned()))
             }
             .await;
             if let Err(error) = result {
@@ -237,7 +239,7 @@ impl View {
         self.busy = true;
         self.window.set_busy(true);
         self.window
-            .set_status("Waiting for screen and pointer permission…".into());
+            .set_status(tr("Waiting for screen and pointer permission…").into());
         Ok(())
     }
 }

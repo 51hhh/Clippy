@@ -1,4 +1,6 @@
 use super::{send, Control, Message};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::locale::tr;
 use crate::RecordingControlWindow;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use anyhow::Context;
@@ -237,7 +239,7 @@ impl View {
                     Ok(window)
                 }
             })
-            .context("Cannot access the native recording control")?
+            .context(tr("Cannot access the native recording control").to_owned())?
     }
 
     fn current_window_id(&self) -> Option<ControlWindowId> {

@@ -1,5 +1,8 @@
 use super::{editor, post, settings, App, Event};
-use crate::{locale::tr, ClippyTheme, RecordingFile, RecordingLibrary, RecordingRow};
+use crate::{
+    locale::{message, tr},
+    ClippyTheme, RecordingFile, RecordingLibrary, RecordingRow,
+};
 use anyhow::{Context, Result};
 #[cfg(feature = "native-recording-audio")]
 use audio::AudioPlan;
@@ -213,10 +216,10 @@ impl Session {
                         AvRecordingSession::start_with_factories(base, config, video, |clock| {
                             let system = system
                                 .connect(clock.clone())
-                                .map_err(|error| format!("System audio: {error}"))?;
+                                .map_err(|error| message("System audio: {0}", &[&error]))?;
                             let microphone = microphone
                                 .connect(clock)
-                                .map_err(|error| format!("Microphone: {error}"))?;
+                                .map_err(|error| message("Microphone: {0}", &[&error]))?;
                             Ok(MixedAudioSource::new(system, microphone))
                         })
                     }
@@ -336,10 +339,10 @@ impl Job {
                         }
                     }
                     let (duration, frames) = session.stop()?;
-                    Ok(format!(
-                        "Saved recording · {:.1} s · {} frames",
-                        duration as f64 / 1e9,
-                        frames
+                    let seconds = format!("{:.1}", duration as f64 / 1e9);
+                    Ok(message(
+                        "Saved recording · {0} s · {1} frames",
+                        &[&seconds, &frames],
                     ))
                 })();
                 send(Message::Finished(id, result));
@@ -493,7 +496,9 @@ impl Recordings {
 }
 
 fn get_artifact(root: &Path, key: &str) -> Result<ResolvedRecordingArtifact> {
-    let (session, artifact) = key.split_once(':').context("Select a recording")?;
+    let (session, artifact) = key
+        .split_once(':')
+        .context(tr("Select a recording").to_owned())?;
     manifest::resolve_library_artifact(root, session, artifact).map_err(anyhow::Error::msg)
 }
 
@@ -514,15 +519,14 @@ fn library_rows(items: Vec<RecordingLibraryItem>) -> Vec<RecordingRow> {
             let files = item
                 .artifacts
                 .into_iter()
-                .map(|artifact| RecordingFile {
-                    key: format!("{}:{}", item.session_id, artifact.artifact_id).into(),
-                    title: artifact.display_name.into(),
-                    detail: format!(
-                        "{:.1} s · {}",
-                        artifact.duration_ms as f64 / 1000.0,
-                        recording_size(artifact.byte_length)
-                    )
-                    .into(),
+                .map(|artifact| {
+                    let duration = format!("{:.1}", artifact.duration_ms as f64 / 1000.0);
+                    let size = recording_size(artifact.byte_length);
+                    RecordingFile {
+                        key: format!("{}:{}", item.session_id, artifact.artifact_id).into(),
+                        title: artifact.display_name.into(),
+                        detail: message("{0} s · {1}", &[&duration, &size]).into(),
+                    }
                 })
                 .collect::<Vec<_>>();
             let state = match item.state {
@@ -530,16 +534,20 @@ fn library_rows(items: Vec<RecordingLibraryItem>) -> Vec<RecordingRow> {
                 "interrupted" => "Interrupted",
                 state => state,
             };
+            let duration = format!("{:.1}", item.duration_ms as f64 / 1000.0);
+            let container = item.container.to_ascii_uppercase();
             RecordingRow {
                 session: item.session_id.into(),
                 title: SharedString::from(tr("Screen recording")),
-                detail: format!(
-                    "{} × {} · {:.1} s · {} frames · {}",
-                    item.width,
-                    item.height,
-                    item.duration_ms as f64 / 1000.0,
-                    item.frame_count,
-                    item.container.to_ascii_uppercase()
+                detail: message(
+                    "{0} × {1} · {2} s · {3} frames · {4}",
+                    &[
+                        &item.width,
+                        &item.height,
+                        &duration,
+                        &item.frame_count,
+                        &container,
+                    ],
                 )
                 .into(),
                 state: tr(state).into(),
@@ -556,7 +564,7 @@ fn library_rows(items: Vec<RecordingLibraryItem>) -> Vec<RecordingRow> {
 impl App {
     pub(super) fn start_recording(&mut self, input: Result<(Region, (u32, u32))>) {
         if self.recordings.job.is_some() || self.recordings.control.is_some() {
-            self.complete("A recording is already in progress");
+            self.complete(tr("A recording is already in progress"));
             return;
         }
         self.recordings.remember_audio();
@@ -701,9 +709,9 @@ impl App {
                     }
                 }
                 self.complete(if self.recordings.control.is_some() {
-                    "Recording"
+                    tr("Recording")
                 } else {
-                    "Recording · use the tray to pause or stop"
+                    tr("Recording · use the tray to pause or stop")
                 });
                 self.recordings.note(Ok("Recording".into()));
             }
@@ -759,7 +767,7 @@ impl App {
                     .recordings
                     .job
                     .as_ref()
-                    .context("No recording is in progress")?;
+                    .context(tr("No recording is in progress").to_owned())?;
                 job.control
                     .as_ref()
                     .expect("录屏控制器处于运行状态")
@@ -861,7 +869,10 @@ impl App {
                             let output = destination.join(&artifact.suggested_file_name);
                             manifest::export_new_library_artifact(&artifact, &output)
                                 .map_err(anyhow::Error::msg)?;
-                            Ok(format!("Exported to {}", output.display()))
+                            Ok(crate::locale::message(
+                                "Exported to {0}",
+                                &[&output.display()],
+                            ))
                         })();
                         send(Message::Mutation(result));
                     })
@@ -878,7 +889,9 @@ impl App {
                     Message::Merge(key) => (key, true),
                     _ => unreachable!(),
                 };
-                let (session, _) = key.split_once(':').context("Select a recording")?;
+                let (session, _) = key
+                    .split_once(':')
+                    .context(tr("Select a recording").to_owned())?;
                 let session = session.to_owned();
                 let root = self.paths.data_dir.clone();
                 self.recordings.stop_playback();
@@ -894,7 +907,7 @@ impl App {
                             }
                             #[cfg(not(feature = "vp9-recording"))]
                             {
-                                Err("Recording recovery requires VP9 support".into())
+                                Err(tr("Recording recovery requires VP9 support").to_owned())
                             }
                         } else {
                             manifest::delete_library_session(&root, &session)
@@ -957,7 +970,7 @@ impl App {
                     let artifact = get_artifact(&root, &key)?;
                     manifest::verify_library_artifact_with_checkpoint(&artifact, || {
                         if worker_stop.load(Ordering::Acquire) {
-                            Err("Playback cancelled".into())
+                            Err(tr("Playback cancelled").into())
                         } else {
                             Ok(())
                         }
@@ -973,15 +986,16 @@ impl App {
                         .stdout(Stdio::null())
                         .stderr(Stdio::null())
                         .spawn()
-                        .context("Native playback requires ffplay")?;
+                        .context(tr("Native playback requires ffplay").to_owned())?;
                     while !worker_stop.load(Ordering::Acquire) {
                         if let Some(status) = child.try_wait()? {
                             return if status.success() {
                                 Ok("Playback finished".into())
                             } else {
-                                Err(anyhow::anyhow!(
+                                Err(anyhow::anyhow!(tr(
                                     "Native player failed to open this recording"
-                                ))
+                                )
+                                .to_owned()))
                             };
                         }
                         thread::park_timeout(Duration::from_millis(100));

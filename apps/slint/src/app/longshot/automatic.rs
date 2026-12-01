@@ -1,4 +1,4 @@
-use crate::LongshotDirection;
+use crate::{locale::tr, LongshotDirection};
 #[cfg(target_os = "linux")]
 use anyhow::Context;
 use anyhow::{ensure, Result};
@@ -47,7 +47,7 @@ impl Permit {
     fn check(&self) -> Result<()> {
         ensure!(
             self.0.active.load(Ordering::Acquire),
-            "Automatic scrolling stopped"
+            tr("Automatic scrolling stopped").to_owned()
         );
         Ok(())
     }
@@ -96,7 +96,8 @@ impl Driver<'_> {
                 let verify = |portal: &mut AuthorizedScroll| {
                     ensure!(
                         portal.matches_view(_before)?,
-                        "The scroll target changed. Add a frame manually to continue."
+                        tr("The scroll target changed. Add a frame manually to continue.")
+                            .to_owned()
                     );
                     Ok(())
                 };
@@ -187,7 +188,8 @@ impl Request {
                     .unwrap_or_else(|| session.current_frame()),
                 #[cfg(target_os = "linux")]
                 Driver::Portal(_) => session.committed_view().context(
-                    "Move to new content and add a frame manually before automatic scrolling",
+                    tr("Move to new content and add a frame manually before automatic scrolling")
+                        .to_owned(),
                 )?,
             };
             target.step(&self.permit, native_direction, previous)?;
@@ -265,7 +267,10 @@ impl Request {
                 return Ok(candidate);
             }
             if now >= deadline {
-                ensure!(candidate.is_none(), "New content did not settle");
+                ensure!(
+                    candidate.is_none(),
+                    tr("New content did not settle").to_owned()
+                );
                 return Ok(None);
             }
             thread::sleep(SAMPLE_PERIOD.min(deadline - now));

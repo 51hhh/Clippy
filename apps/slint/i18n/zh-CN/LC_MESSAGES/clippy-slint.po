@@ -1818,3 +1818,555 @@ msgstr "二进制 (BIN)"
 
 msgid "Octal (8)"
 msgstr "八进制 (OCT)"
+
+msgid "A pin is being saved"
+msgstr "正在保存贴图"
+
+msgid "A recording is already in progress"
+msgstr "已有录屏正在进行"
+
+msgid "Action unavailable: {0}"
+msgstr "操作不可用：{0}"
+
+msgid "Adding to the pinned workspace…"
+msgstr "正在添加到贴图工作区…"
+
+msgid "Authorize scrolling or add a frame manually"
+msgstr "请授权自动滚动或手动添加帧"
+
+msgid "Automatic scrolling is unavailable"
+msgstr "无法使用自动滚动"
+
+msgid "Automatic scrolling stopped"
+msgstr "已停止自动滚动"
+
+msgid "Cannot access the native recording control"
+msgstr "无法访问原生录屏控制栏"
+
+msgid "Cannot read the system screenshot"
+msgstr "无法读取系统截图"
+
+msgid "Capture session closed"
+msgstr "采集会话已关闭"
+
+msgid "Choose a direction or use the tray to stop automatic scrolling"
+msgstr "请选择滚动方向，或通过托盘停止自动滚动"
+
+msgid "Clipboard image is too large"
+msgstr "剪贴板图片过大"
+
+msgid "Copied {0}"
+msgstr "已复制 {0}"
+
+msgid "Could not align the next frame"
+msgstr "无法对齐下一帧"
+
+msgid "Could not apply mosaic: {0}"
+msgstr "无法应用马赛克：{0}"
+
+msgid "Could not identify the Wayland scrolling controls"
+msgstr "无法识别 Wayland 滚动控制窗口"
+
+msgid "Could not identify the native scrolling controls"
+msgstr "无法识别原生滚动控制窗口"
+
+msgid "Could not play recording: {0}"
+msgstr "无法播放录屏：{0}"
+
+msgid "Could not render image: {0}"
+msgstr "无法渲染图片：{0}"
+
+msgid "Enable a translation provider in Settings"
+msgstr "请在设置中启用翻译服务"
+
+msgid "Enter a shorter annotation"
+msgstr "请输入更短的标注文本"
+
+msgid "Exported to {0}"
+msgstr "已导出到 {0}"
+
+msgid "Frame added"
+msgstr "已添加帧"
+
+msgid "Frame not added: {0}"
+msgstr "未能添加帧：{0}"
+
+msgid "Image copied"
+msgstr "已复制图片"
+
+msgid "Image output failed: {0}"
+msgstr "图片输出失败：{0}"
+
+msgid "Last frame removed"
+msgstr "已移除最后一帧"
+
+msgid "Loading clipboard image…"
+msgstr "正在读取剪贴板图片…"
+
+msgid "Microphone"
+msgstr "麦克风"
+
+msgid "Microphone: {0}"
+msgstr "麦克风：{0}"
+
+msgid "Move to new content and add a frame manually before automatic scrolling"
+msgstr "请滚动到新内容并先手动添加一帧，再开启自动滚动"
+
+msgid "Native playback requires ffplay"
+msgstr "原生播放需要 ffplay"
+
+msgid "Native player failed to open this recording"
+msgstr "原生播放器无法打开此录屏"
+
+msgid "New content did not settle"
+msgstr "新内容尚未稳定"
+
+msgid "No image in clipboard history"
+msgstr "剪贴板历史中没有图片"
+
+msgid "No movement detected. Scroll farther and try again."
+msgstr "未检测到画面移动，请多滚动一点再试。"
+
+msgid "No recording is in progress"
+msgstr "当前没有正在进行的录屏"
+
+msgid "OCR cancelled"
+msgstr "已取消文字识别"
+
+msgid "OCR · {0}"
+msgstr "OCR · {0}"
+
+msgid "Open the recording library"
+msgstr "请先打开录屏库"
+
+msgid "Opening recording…"
+msgstr "正在打开录屏…"
+
+msgid "Paused"
+msgstr "已暂停"
+
+msgid "Pin no longer exists"
+msgstr "该贴图已不存在"
+
+msgid "Pinned image added to workspace"
+msgstr "已将贴图图片添加到工作区"
+
+msgid "Playback cancelled"
+msgstr "已取消播放"
+
+msgid "Playing"
+msgstr "正在播放"
+
+msgid "Reached the end of the page"
+msgstr "已到达页面底部"
+
+msgid "Reached the scrolling capture size limit"
+msgstr "已达到长截图尺寸上限"
+
+msgid "Recording · use the tray to pause or stop"
+msgstr "正在录屏 · 可通过托盘暂停或停止"
+
+msgid "Recording recovery requires VP9 support"
+msgstr "恢复录屏需要 VP9 支持"
+
+msgid "Remove a mosaic area before adding another"
+msgstr "请先移除一个马赛克区域再添加"
+
+msgid "Rendering…"
+msgstr "正在渲染…"
+
+msgid "Saved recording · {0} s · {1} frames"
+msgstr "已保存录屏 · {0} 秒 · {1} 帧"
+
+msgid "Saved {0}"
+msgstr "已保存 {0}"
+
+msgid "Saved {0} screen(s). Could not save {1}"
+msgstr "已保存 {0} 个屏幕，未能保存 {1}"
+
+msgid "Scrolling capture closed"
+msgstr "长截图已关闭"
+
+msgid "Scrolling controls did not hide in time"
+msgstr "滚动控制栏未能及时隐藏"
+
+msgid "Scrolling is already authorized"
+msgstr "滚动已获授权"
+
+msgid "Scrolling permission ended"
+msgstr "滚动授权已结束"
+
+msgid "Select a line or paragraph"
+msgstr "请选择一行或一段文字"
+
+msgid "Select a recording"
+msgstr "请选择一条录屏"
+
+msgid "Select a text action"
+msgstr "请选择文本操作"
+
+msgid "Sensitive clipboard image is hidden"
+msgstr "敏感剪贴板图片已隐藏"
+
+msgid "Sensitive clipboard items cannot be pinned"
+msgstr "敏感剪贴板项目无法贴图"
+
+msgid "Sensitive text cannot be sent for speech"
+msgstr "敏感文本不能发送到语音朗读"
+
+msgid "Sensitive text cannot be sent to a translation provider"
+msgstr "敏感文本不能发送到翻译服务"
+
+msgid "System audio"
+msgstr "系统音频"
+
+msgid "System audio: {0}"
+msgstr "系统音频：{0}"
+
+msgid "Text exceeds the clipboard limit"
+msgstr "文本超出剪贴板长度限制"
+
+msgid "The page moved in a different direction"
+msgstr "页面朝相反方向移动了"
+
+msgid "The scroll target changed. Add a frame manually to continue."
+msgstr "滚动目标已变化，请手动添加一帧后继续。"
+
+msgid "The system screenshot is not a regular PNG within the size limit"
+msgstr "系统截图不是大小限制内的常规 PNG 文件"
+
+msgid "This part is already captured"
+msgstr "该区域已采集"
+
+msgid "Translated {0}"
+msgstr "已翻译{0}"
+
+msgid "Translating the selected {0}…"
+msgstr "正在翻译所选{0}…"
+
+msgid "Translation could not be added to history: {0}"
+msgstr "无法将译文写入历史记录：{0}"
+
+msgid "Unnamed device"
+msgstr "未命名设备"
+
+msgid "Wait for the current action"
+msgstr "请等待当前操作完成"
+
+msgid "Waiting for screen and pointer permission…"
+msgstr "正在等待屏幕与指针权限…"
+
+msgid "line"
+msgstr "行"
+
+msgid "paragraph"
+msgstr "段落"
+
+msgid "{0} s · {1}"
+msgstr "{0} 秒 · {1}"
+
+msgid "{0} × {1} · {2} s · {3} frames · {4}"
+msgstr "{0} × {1} · {2} 秒 · {3} 帧 · {4}"
+
+msgid "{0}. You can still add frames manually."
+msgstr "{0}。你仍可手动添加帧。"
+
+msgid "Accessibility"
+msgstr "辅助功能"
+
+msgid "Active Services & Privacy"
+msgstr "已启用服务与隐私"
+
+msgid "Active translation providers: {0}"
+msgstr "已启用的翻译服务：{0}"
+
+msgid "App Key (Youdao)"
+msgstr "应用 Key（有道）"
+
+msgid "Automatic Tesseract install is only available on Linux."
+msgstr "自动安装 Tesseract 仅支持 Linux。"
+
+msgid "Automatic paste is disabled"
+msgstr "已关闭自动粘贴"
+
+msgid "Automatically extract text from captured screenshots and clipboard images."
+msgstr "自动识别截图与剪贴板图片中的文字。"
+
+msgid "Automatically paste into the previously focused window after selecting a clip."
+msgstr "选中条目后自动粘贴到先前聚焦的窗口。"
+
+msgid "Available filename tokens:"
+msgstr "可用的文件名占位符："
+
+msgid "Azure Translator region"
+msgstr "Azure 翻译区域"
+
+msgid "Backup scope"
+msgstr "备份范围"
+
+msgid "Bundled"
+msgstr "内置"
+
+msgid "Checking keychain…"
+msgstr "正在检查密钥库…"
+
+msgid "Composite fallback"
+msgstr "合成回退"
+
+msgid "Configuration"
+msgstr "配置"
+
+msgid "Conflicts with {0}"
+msgstr "与 {0} 冲突"
+
+msgid "Copy Report"
+msgstr "复制报告"
+
+msgid "Copy directly to clipboard"
+msgstr "直接复制到剪贴板"
+
+msgid "Could not open issue page: {0}"
+msgstr "无法打开问题反馈页面：{0}"
+
+msgid "Could not open release page: {0}"
+msgstr "无法打开发布页面：{0}"
+
+msgid "Cross-platform lightweight clipboard manager"
+msgstr "跨平台轻量剪贴板管理器"
+
+msgid "DB Size"
+msgstr "数据库大小"
+
+msgid "Desktop portal"
+msgstr "桌面 Portal"
+
+msgid "Desktop portal service did not respond; screenshot and global shortcut permissions may be limited."
+msgstr "桌面 Portal 服务未响应；截图和全局快捷键权限可能受限。"
+
+msgid "Desktop portals"
+msgstr "桌面 Portal"
+
+msgid "Details"
+msgstr "详情"
+
+msgid "Diagnostics collected with capture error: {0}"
+msgstr "诊断收集完成（截图错误：{0}）"
+
+msgid "Diagnostics collected: {0} display(s) · {1} ms"
+msgstr "诊断收集完成：{0} 个显示器 · {1} ms"
+
+msgid "Diagnostics copied to clipboard"
+msgstr "诊断信息已复制到剪贴板"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Download manually"
+msgstr "手动下载"
+
+msgid "Enable and authorize Wayland input"
+msgstr "启用并授权 Wayland 输入"
+
+msgid "Enable to launch Clippy when you sign in"
+msgstr "启用后将在登录系统时启动 Clippy"
+
+msgid "Ensure Accessibility access is granted in System Settings if paste fails"
+msgstr "若粘贴失败，请确认已在系统设置中授予辅助功能权限"
+
+msgid "Enter a non-negative integer up to 100000 for history limit."
+msgstr "历史上限请输入不超过 100000 的非负整数。"
+
+msgid "Enter a valid HTTP(S) endpoint"
+msgstr "请输入有效的 HTTP(S) 接口地址"
+
+msgid "Enter both App Key and API Secret for Youdao."
+msgstr "有道翻译需同时填写应用 Key 与 API 密钥。"
+
+msgid "Environment (CLIPPY_OCR_MANIFEST)"
+msgstr "环境变量（CLIPPY_OCR_MANIFEST）"
+
+msgid "Favorites only"
+msgstr "仅收藏"
+
+msgid "Full backup"
+msgstr "完整备份"
+
+msgid "GNOME Wayland portal interfaces"
+msgstr "GNOME Wayland Portal 接口"
+
+msgid "Google Cloud project ID"
+msgstr "Google Cloud 项目 ID"
+
+msgid "Images"
+msgstr "图片"
+
+msgid "Include sensitive"
+msgstr "包含敏感内容"
+
+msgid "Inspect monitor geometry, scale factors, and desktop capture output."
+msgstr "检查显示器几何尺寸、缩放比例与桌面截图输出。"
+
+msgid "Install Tesseract"
+msgstr "安装 Tesseract"
+
+msgid "Install tesseract-ocr and tesseract-ocr-chi-sim with your package manager."
+msgstr "请使用系统包管理器安装 tesseract-ocr 和 tesseract-ocr-chi-sim。"
+
+msgid "Invalid"
+msgstr "无效"
+
+msgid "Launches Clippy automatically when you sign in"
+msgstr "登录系统时自动启动 Clippy"
+
+msgid "Leave empty to use your default Pictures folder."
+msgstr "留空则使用系统默认的图片文件夹。"
+
+msgid "Linux only"
+msgstr "仅支持 Linux"
+
+msgid "Login autostart is unavailable in this environment"
+msgstr "当前环境不支持开机自启动"
+
+msgid "Managed through XDG GlobalShortcuts portal"
+msgstr "通过 XDG GlobalShortcuts Portal 管理"
+
+msgid "May conflict with system shortcut ({0})"
+msgstr "可能与系统快捷键冲突（{0}）"
+
+msgid "Models"
+msgstr "模型"
+
+msgid "Native"
+msgstr "原生"
+
+msgid "No credentials stored"
+msgstr "未保存任何凭据"
+
+msgid "No translation service enabled"
+msgstr "未启用任何翻译服务"
+
+msgid "None"
+msgstr "无"
+
+msgid "Nord"
+msgstr "Nord"
+
+msgid "Not configured"
+msgstr "未配置"
+
+msgid "OCR engine"
+msgstr "OCR 引擎"
+
+msgid "OCR result action"
+msgstr "OCR 结果动作"
+
+msgid "OCR status"
+msgstr "OCR 状态"
+
+msgid "Only text you explicitly translate is sent to the active provider endpoint."
+msgstr "仅您主动请求翻译的文本会发送到当前启用的服务接口。"
+
+msgid "Optional Google Cloud project ID for v3 requests."
+msgstr "用于 v3 请求的可选 Google Cloud 项目 ID。"
+
+msgid "Per-window picking is supported on GNOME and X11"
+msgstr "GNOME 与 X11 支持按窗口点选"
+
+msgid "Pipeline"
+msgstr "流程"
+
+msgid "Press keys…"
+msgstr "请按下快捷键…"
+
+msgid "Project ID"
+msgstr "项目 ID"
+
+msgid "Quick translation works via built-in web fallback when no API key is configured. Add a key below for dedicated API access."
+msgstr "未配置 API 密钥时将通过内置网页接口提供快速翻译；填写下方密钥可使用专用 API。"
+
+msgid "Ready"
+msgstr "就绪"
+
+msgid "Report Issue"
+msgstr "反馈问题"
+
+msgid "Required endpoint URL for OpenAI-compatible services (HTTPS or loopback HTTP)."
+msgstr "OpenAI 兼容服务必填的接口 URL（HTTPS 或本地回环 HTTP）。"
+
+msgid "Required for regional Azure Translator resources (e.g. eastasia)."
+msgstr "区域性 Azure 翻译资源必填（例如 eastasia）。"
+
+msgid "Resource Region"
+msgstr "资源区域"
+
+msgid "Run Diagnostics"
+msgstr "运行诊断"
+
+msgid "Screen Capture Diagnostics"
+msgstr "截图诊断"
+
+msgid "Settings manifest"
+msgstr "设置清单"
+
+msgid "Show in preview panel"
+msgstr "在预览面板中显示"
+
+msgid "Stored in system keychain"
+msgstr "已存入系统密钥库"
+
+msgid "Terminal pane capture"
+msgstr "终端窗格抓取"
+
+msgid "Tesseract installation completed"
+msgstr "Tesseract 安装完成"
+
+msgid "Tesseract installation was cancelled or failed"
+msgstr "Tesseract 安装已取消或失败"
+
+msgid "Total"
+msgstr "总计"
+
+msgid "Translation history cleared"
+msgstr "翻译历史已清空"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Updates are managed outside packaged builds."
+msgstr "非打包版本需在外部手动管理更新。"
+
+msgid "Uses ScreenCast / Screenshot desktop portal"
+msgstr "使用 ScreenCast / Screenshot 桌面 Portal"
+
+msgid "Uses System Accessibility permission"
+msgstr "使用系统辅助功能权限"
+
+msgid "Wayland"
+msgstr "Wayland"
+
+msgid "Wayland (GNOME)"
+msgstr "Wayland (GNOME)"
+
+msgid "Wayland portal"
+msgstr "Wayland Portal"
+
+msgid "Wayland portal interfaces"
+msgstr "Wayland Portal 接口"
+
+msgid "Wayland requires window focus or portal authorization"
+msgstr "Wayland 需要窗口聚焦或 Portal 授权"
+
+msgid "Window highlight"
+msgstr "窗口高亮"
+
+msgid "X11"
+msgstr "X11"
+
+msgid "XWayland active"
+msgstr "已启用 XWayland"
+
+msgid "tmux binary not found"
+msgstr "未找到 tmux 可执行文件"
+
+msgid "tmux is not installed"
+msgstr "未安装 tmux"

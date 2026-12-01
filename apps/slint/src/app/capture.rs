@@ -1,5 +1,6 @@
 use super::{editor, post, Event};
 use crate::{
+    locale::{message, tr},
     CanvasBox, CaptureAnnotation, CaptureMark, CaptureMosaic, CapturePoint, CaptureTool,
     CaptureWindow, CaptureWindowTarget, ClippyTheme,
 };
@@ -776,14 +777,15 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
                     .map(|entry| entry.mosaic.work_pixels as u64)
                     .sum();
                 if work + mark.mosaic.work_pixels as u64 > MAX_EFFECT_WORK_PIXELS {
-                    window
-                        .set_annotation_error("Remove a mosaic area before adding another".into());
+                    window.set_annotation_error(
+                        tr("Remove a mosaic area before adding another").into(),
+                    );
                     return false;
                 }
             }
             if mark.geometry.tool == CaptureTool::Text {
                 if mark.text.len() > MAX_TEXT_BYTES {
-                    window.set_annotation_error("Enter a shorter annotation".into());
+                    window.set_annotation_error(tr("Enter a shorter annotation").into());
                     return false;
                 }
                 if mark.text.trim().is_empty() {
@@ -908,7 +910,7 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
                     Ok(mosaic) => moved.mosaic = mosaic,
                     Err(error) => {
                         window.set_annotation_error(
-                            format!("Could not apply mosaic: {error}").into(),
+                            message("Could not apply mosaic: {0}", &[&error]).into(),
                         );
                         sync_overlay_annotations(&window, &marks, &state);
                         return;
@@ -1004,7 +1006,8 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
                 [left, top, right, bottom],
             );
             if let Err(error) = start_mosaic(&window, &source, mark, bounds) {
-                window.set_annotation_error(format!("Could not apply mosaic: {error}").into());
+                window
+                    .set_annotation_error(message("Could not apply mosaic: {0}", &[&error]).into());
             }
         }
     });
@@ -1260,7 +1263,7 @@ fn finish_still(
             result.and_then(|image| {
                 let image = render_marks(image, marks)?;
                 let path = save_png(&image, &target)?;
-                Ok(format!("Saved to {}", path.display()))
+                Ok(message("Saved to {0}", &[&path.display()]))
             }),
             started,
         )),
@@ -1355,10 +1358,10 @@ pub(super) fn system_screenshot(
     }
     let metadata = path
         .metadata()
-        .context("Cannot read the system screenshot")?;
+        .context(tr("Cannot read the system screenshot").to_owned())?;
     anyhow::ensure!(
         metadata.is_file() && metadata.len() <= MAX_SOURCE_PNG_BYTES as u64,
-        "The system screenshot is not a regular PNG within the size limit"
+        tr("The system screenshot is not a regular PNG within the size limit").to_owned()
     );
     let mut png = Vec::new();
     fs::File::open(path)?
@@ -1380,15 +1383,14 @@ pub(super) fn save_screens(target: SaveTarget) -> io::Result<()> {
                     let image = screen.pixels;
                     let saved = save_rgba(&image.rgba, image.width, image.height, &target)
                         .with_context(|| {
-                            format!(
-                                "Saved {} screen(s). Could not save {}",
-                                paths.len(),
-                                screen.name
+                            message(
+                                "Saved {0} screen(s). Could not save {1}",
+                                &[&paths.len(), &screen.name],
                             )
                         })?;
                     paths.push(saved.display().to_string());
                 }
-                Ok(format!("Saved {}", paths.join(", ")))
+                Ok(message("Saved {0}", &[&paths.join(", ")]))
             });
             post(Event::CaptureFinished(result, started));
         })?;

@@ -206,7 +206,7 @@ fn run_local_action(action: i32, text: &str) -> Result<TextOutput> {
             fields: Vec::new(),
         });
     }
-    let op = CodecOp::from_tools_index(action).context("Select a text action")?;
+    let op = CodecOp::from_tools_index(action).context(tr("Select a text action").to_owned())?;
     let output = op.run(text).map_err(anyhow::Error::msg)?;
     let document = match op {
         CodecOp::FormatJson => preview_document::code_document(&output.primary, "json"),
@@ -222,7 +222,7 @@ fn run_local_action(action: i32, text: &str) -> Result<TextOutput> {
 fn play_spoken(text: &str, language: &str, cancel: &AtomicBool) -> Result<()> {
     ensure!(
         !is_sensitive_text(text),
-        "Sensitive text cannot be sent for speech"
+        tr("Sensitive text cannot be sent for speech").to_owned()
     );
     if cancel.load(Ordering::Acquire) {
         return Ok(());
@@ -326,7 +326,7 @@ impl App {
                 )?;
             }
             Message::ImageReady(id, result) if id == self.tools.serial => {
-                let clip = result?.context("No image in clipboard history")?;
+                let clip = result?.context(tr("No image in clipboard history").to_owned())?;
                 self.tools.close();
                 self.pin_message(pins::Message::History(clip, pins::ImageDestination::Editor));
             }
@@ -341,7 +341,10 @@ impl App {
                 })?;
             }
             Message::Speak(text) => {
-                ensure!(!self.tools.running, "Wait for the current action");
+                ensure!(
+                    !self.tools.running,
+                    tr("Wait for the current action").to_owned()
+                );
                 let language = self.config.translation_target_language.clone();
                 let id = self.tools.serial;
                 let cancel = Arc::new(AtomicBool::new(false));
@@ -422,10 +425,13 @@ impl App {
     }
 
     fn run_text_action(&mut self, action: i32, source: String) -> Result<()> {
-        ensure!(!self.tools.running, "Wait for the current action");
+        ensure!(
+            !self.tools.running,
+            tr("Wait for the current action").to_owned()
+        );
         ensure!(
             source.len() <= MAX_CLIPBOARD_TEXT_BYTES,
-            "Text exceeds the clipboard limit"
+            tr("Text exceeds the clipboard limit").to_owned()
         );
         let id = self.tools.serial;
         let cancel = Arc::new(AtomicBool::new(false));

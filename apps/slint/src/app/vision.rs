@@ -348,7 +348,7 @@ impl View {
         self.update_boxes();
         self.window.set_original(result.text.into());
         self.window
-            .set_status(format!("OCR · {}", result.pipeline.id).into());
+            .set_status(crate::locale::message("OCR · {0}", &[&result.pipeline.id]).into());
         self.update_paragraphs();
         if let Some(paragraph) = self.paragraphs.first() {
             self.window.set_selected_paragraph(paragraph.id);
@@ -512,7 +512,9 @@ impl App {
                 })?;
             }
             Message::Translate if !self.vision.translation_running => {
-                let selection = view.selection().context("Select a line or paragraph")?;
+                let selection = view
+                    .selection()
+                    .context(tr("Select a line or paragraph").to_owned())?;
                 let text = match selection {
                     Selection::Line(id) => view.lines[&id].1.clone(),
                     Selection::Paragraph(id) => view
@@ -535,15 +537,21 @@ impl App {
                     })?;
                 self.vision.translation_running = true;
                 view.window.set_busy(true);
-                view.window
-                    .set_status(format!("Translating the selected {}…", selection.name()).into());
+                view.window.set_status(
+                    crate::locale::message(
+                        "Translating the selected {0}…",
+                        &[&tr(selection.name())],
+                    )
+                    .into(),
+                );
             }
             Message::Translated(id, selection, source, result) if view.id == id => {
                 view.window.set_busy(false);
                 let result = result?;
                 view.remember_translation(selection, &result.translated_text);
-                view.window
-                    .set_status(format!("Translated {}", selection.name()).into());
+                view.window.set_status(
+                    crate::locale::message("Translated {0}", &[&tr(selection.name())]).into(),
+                );
                 self.storage.client().execute(
                     move |db| {
                         db.record_translation(&NewTranslation {
@@ -562,7 +570,10 @@ impl App {
                         if let Err(error) = result {
                             send(Message::Status(
                                 id,
-                                format!("Translation could not be added to history: {error}"),
+                                crate::locale::message(
+                                    "Translation could not be added to history: {0}",
+                                    &[&error],
+                                ),
                             ));
                         }
                     },
@@ -581,7 +592,7 @@ pub(super) fn recognize(
     cancelled: Arc<AtomicBool>,
 ) -> Result<StructuredOcr> {
     if cancelled.load(Ordering::Acquire) {
-        anyhow::bail!("OCR cancelled");
+        anyhow::bail!(tr("OCR cancelled").to_owned());
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -599,13 +610,13 @@ pub(super) fn recognize(
 
 pub(super) fn translation_request(config: &AppConfig, text: String) -> Result<TranslationRequest> {
     if is_sensitive_text(&text) {
-        anyhow::bail!("Sensitive text cannot be sent to a translation provider");
+        anyhow::bail!(tr("Sensitive text cannot be sent to a translation provider").to_owned());
     }
     let service = config
         .enabled_translation_services()
         .into_iter()
         .next()
-        .context("Enable a translation provider in Settings")?;
+        .context(tr("Enable a translation provider in Settings").to_owned())?;
     let provider = service.provider.parse::<TranslationProvider>()?;
     let languages = resolve_direction(config, &text, None, None);
     Ok(TranslationRequest::with_options(

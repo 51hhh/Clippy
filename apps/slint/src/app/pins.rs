@@ -1,5 +1,8 @@
 use super::{capture, clipboard, editor, image_project, post, settings, App, Event};
-use crate::{ClippyTheme, PinnedWindow};
+use crate::{
+    locale::{message, tr},
+    ClippyTheme, PinnedWindow,
+};
 use anyhow::{anyhow, Context, Result};
 use clippy_capture::{
     editor::{Editor, ImageProject},
@@ -134,7 +137,7 @@ impl Pins {
         rendered: Arc<RgbaImage>,
         storage: StorageClient,
     ) -> Result<()> {
-        anyhow::ensure!(!self.writing, "A pin is being saved");
+        anyhow::ensure!(!self.writing, tr("A pin is being saved").to_owned());
         thread::Builder::new()
             .name("clippy-pin-output".into())
             .spawn(move || {
@@ -265,7 +268,7 @@ fn store_clip_pin(db: &StorageEngine, id: i64) -> Result<PinInput, StorageError>
     let clip = db.get_clip_detail_by_id(id)?;
     if clip.is_sensitive {
         return Err(StorageError::PinWorkspaceInvariant(
-            "Sensitive clipboard items cannot be pinned".into(),
+            tr("Sensitive clipboard items cannot be pinned").into(),
         ));
     }
     if clip.content_type == ContentType::Image {
@@ -515,7 +518,7 @@ impl App {
                             .name("clippy-pin-restore".into())
                             .spawn(move || {
                                 let result = result.map_err(anyhow::Error::from).and_then(|item| {
-                                    prepare(item.context("Pin no longer exists")?)
+                                    prepare(item.context(tr("Pin no longer exists").to_owned())?)
                                 });
                                 send(Message::Ready(result));
                             })
@@ -682,7 +685,10 @@ impl App {
             }
             Action::Copy => {
                 let finish = Box::new(move |result: Result<()>| {
-                    send(Message::Status(id, result.map(|()| "Copied".into())))
+                    send(Message::Status(
+                        id,
+                        result.map(|()| tr("Copied").to_owned()),
+                    ))
                 });
                 self.clipboard.submit(match &view.content {
                     Content::Image { rendered, .. } => clipboard::Request::WriteImage {
@@ -708,7 +714,7 @@ impl App {
                             send(Message::Status(
                                 id,
                                 capture::save_png(&rendered, &target)
-                                    .map(|path| format!("Saved to {}", path.display())),
+                                    .map(|path| message("Saved to {0}", &[&path.display()])),
                             ));
                         })?;
                 }

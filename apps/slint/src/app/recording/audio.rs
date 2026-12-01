@@ -384,7 +384,7 @@ fn catalog_choices(devices: Vec<NativeRecordingAudioDevice>) -> Vec<Choice> {
                 .take(160)
                 .collect();
             if label.is_empty() {
-                label = "Unnamed device".into();
+                label = tr("Unnamed device").into();
             }
             let stem = label.clone();
             let mut suffix = 2;
@@ -400,7 +400,7 @@ fn catalog_choices(devices: Vec<NativeRecordingAudioDevice>) -> Vec<Choice> {
                     AudioTrack::Microphone(Some(device.native_id.clone()))
                 }
             };
-            choices.push(Choice::new(track, format!("{heading} · {label}")));
+            choices.push(Choice::new(track, format!("{} · {label}", tr(heading))));
         }
     }
     choices

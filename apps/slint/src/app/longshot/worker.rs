@@ -1,4 +1,5 @@
 use super::{capture, feedback, send, AutoMode, Command, Message};
+use crate::locale::{message, tr};
 use anyhow::Result;
 use clippy_capture::{
     longshot::{LongshotAppendOutcome, LongshotSession},
@@ -81,7 +82,7 @@ pub(super) fn run(
     };
     let ready = match worker.auto_mode() {
         #[cfg(target_os = "linux")]
-        AutoMode::PermissionRequired => "Authorize scrolling or add a frame manually".into(),
+        AutoMode::PermissionRequired => tr("Authorize scrolling or add a frame manually").into(),
         _ => ready,
     };
     worker.publish(ready)?;
@@ -101,7 +102,7 @@ pub(super) fn run(
             ),
             Command::Undo => {
                 worker.canvas.undo()?;
-                "Last frame removed".into()
+                tr("Last frame removed").into()
             }
             Command::Finish => {
                 send(Message::Finish(
@@ -138,7 +139,7 @@ pub(super) fn run(
                     .finish_pixels()
                     .map_err(anyhow::Error::from)
                     .and_then(|image| capture::save_png(&image, &target))
-                    .map(|path| format!("Saved to {}", path.display()));
+                    .map(|path| message("Saved to {0}", &[&path.display()]));
                 send(Message::Exported(id, result));
                 continue;
             }
@@ -181,7 +182,11 @@ impl Worker {
                     Ok(command) => return Ok(command),
                     Err(error) => {
                         portal.authorized.take();
-                        self.publish(format!("{error:#}. You can still add frames manually."))?;
+                        let detail = format!("{error:#}");
+                        self.publish(message(
+                            "{0}. You can still add frames manually.",
+                            &[&detail],
+                        ))?;
                     }
                 }
             }
@@ -206,7 +211,7 @@ impl Worker {
         let portal = self.portal.as_mut().expect("授权入口要求 Portal 可用");
         ensure!(
             portal.authorized.is_none(),
-            "Scrolling is already authorized"
+            tr("Scrolling is already authorized").to_owned()
         );
         portal.authorized = Some(AuthorizedScroll::authorize(
             &portal.region,
@@ -247,7 +252,7 @@ impl Worker {
         let authorized = portal
             .authorized
             .as_mut()
-            .context("Scrolling permission ended")?;
+            .context(tr("Scrolling permission ended").to_owned())?;
         let result = request.run_portal(hidden, authorized, &mut self.canvas);
         if result.is_err() {
             portal.authorized.take();
@@ -258,23 +263,23 @@ impl Worker {
 
 fn status(result: Result<&'static str>) -> String {
     result
-        .map(str::to_owned)
+        .map(|text| tr(text).to_owned())
         .unwrap_or_else(|error| format!("{error:#}"))
 }
 
 fn append_status(result: Result<LongshotAppendOutcome>) -> String {
     match result {
-        Ok(result) if result.committed => "Frame added".into(),
-        Ok(_) => "This part is already captured".into(),
+        Ok(result) if result.committed => tr("Frame added").into(),
+        Ok(_) => tr("This part is already captured").into(),
         Err(error)
             if matches!(
                 error.downcast_ref(),
                 Some(CaptureError::LongshotEstimateNoExtension)
             ) =>
         {
-            "No movement detected. Scroll farther and try again.".into()
+            tr("No movement detected. Scroll farther and try again.").into()
         }
-        Err(error) => format!("Frame not added: {error}"),
+        Err(error) => message("Frame not added: {0}", &[&error]),
     }
 }
 
@@ -282,7 +287,7 @@ fn append_status(result: Result<LongshotAppendOutcome>) -> String {
 fn hidden_at(close: ControlClose) -> Result<Instant> {
     close
         .recv_timeout(Duration::from_millis(500))
-        .context("Scrolling controls did not hide in time")
+        .context(tr("Scrolling controls did not hide in time").to_owned())
 }
 
 #[cfg(target_os = "linux")]
