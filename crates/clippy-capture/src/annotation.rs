@@ -38,7 +38,7 @@ impl Bounds {
         }
     }
 
-    pub fn limit_shift(self, [x, y]: Point, canvas: Self) -> Point {
+    fn limit_shift(self, [x, y]: Point, canvas: Self) -> Point {
         [
             x.clamp(
                 (canvas.left - self.left).min(0.0),

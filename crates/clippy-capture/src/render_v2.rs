@@ -1060,18 +1060,17 @@ fn render_vectors(
         return Ok(Rendered::Rgba(composited));
     }
 
-    let header = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{output_width}" height="{output_height}" viewBox="{} {} {output_width} {output_height}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">"#,
-        output_rect.x0, output_rect.y0
-    );
-    let mut svg = header.clone();
     let radius = corner_radius
         .round()
         .clamp(0.0, f64::from(output_width.min(output_height)) / 2.0);
-
     if radius > 0.0 {
         return render_rounded_pixels(&composited, annotations, radius, output_rect);
     }
+
+    let mut svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{output_width}" height="{output_height}" viewBox="{} {} {output_width} {output_height}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">"#,
+        output_rect.x0, output_rect.y0
+    );
     append_vectors(&mut svg, annotations)?;
     svg.push_str("</svg>");
 

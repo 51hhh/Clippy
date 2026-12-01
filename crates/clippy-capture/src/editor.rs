@@ -240,10 +240,6 @@ impl Editor {
         self.source.dimensions()
     }
 
-    pub fn has_annotations(&self) -> bool {
-        !self.annotations.is_empty()
-    }
-
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }
@@ -443,24 +439,8 @@ impl Editor {
         true
     }
 
-    pub fn adjust(&mut self, adjustments: Adjustments) {
-        self.set_adjustments(adjustments);
-    }
-
     pub fn adjustments(&self) -> Adjustments {
         Adjustments::from_value(&self.adjustments)
-    }
-
-    pub fn change_grayscale_and_corners(&mut self, grayscale: bool, corners: f32) -> bool {
-        let mut next = self.adjustments();
-        next.grayscale = grayscale;
-        next.corner_radius = corners;
-        self.set_adjustments(next)
-    }
-
-    pub fn grayscale_and_corners(&self) -> (bool, f32) {
-        let current = self.adjustments();
-        (current.grayscale, current.corner_radius)
     }
 
     pub fn annotate(

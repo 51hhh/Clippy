@@ -12,12 +12,14 @@ pub(super) struct Thumbnails {
     viewport: (usize, usize),
     images: HashMap<i64, Option<Image>>,
     in_flight: bool,
+    pending_reclaim: bool,
 }
 
 impl Thumbnails {
     pub(super) fn clear(&mut self) {
         self.viewport = (0, 0);
         self.images.clear();
+        self.pending_reclaim = false;
     }
 }
 
@@ -89,9 +91,13 @@ impl App {
             .into_iter()
             .find(|id| !self.thumbnails.images.contains_key(id))
         else {
+            if std::mem::take(&mut self.thumbnails.pending_reclaim) {
+                crate::memory::reclaim_unused();
+            }
             return;
         };
         self.thumbnails.in_flight = true;
+        self.thumbnails.pending_reclaim = true;
         let result = self.storage.client().execute(
             move |db| db.get_bounded_image_snapshot(id, preview::MAX_PNG_BYTES),
             move |snapshot| {
