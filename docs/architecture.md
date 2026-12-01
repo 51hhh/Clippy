@@ -5,12 +5,16 @@
 - `apps/legacy-tauri/` 是 v0.1.x 的完整产品实现，固定使用 Tauri 2.12.4；迁移期仍负责现有功能与
   必要的小修、安全修复。
 - `apps/slint/` 是 v0.2.0 的新入口，固定使用 Slint 1.19.0。生产版与 QA 版是两个显式宿主入口，
-  共用同一 Slint 应用库；当前能从隔离的数据目录异步读取并展示最近 50 条历史，敏感内容不会复制到
-  UI model。剪贴板监听、操作、托盘、截图等产品能力仍未接入，也没有启用 v0.2 正式发布打包。
-- `crates/clippy-core/` 承载剪贴板模型、产品标识和共享配置领域。`config` 拥有 `AppConfig`、默认值、
+  共用同一 Slint 应用库；已实现剪贴板监听与 SQLite/FTS5 列表/预览、敏感条目隔离、主面板键盘路由
+  （`w/s`、`Space`/`1-9`/`0`、`` ` ``、`Ctrl+P`、`Ctrl+Enter`）、托盘与全局快捷键（含托盘级最近可贴图
+  `Ctrl+2`）、启动器、截图/长截图/录屏、Pin 工作区、16 工具与 5 项调节画布编辑器/查看器、OCR/扫码、
+  21 项本地编解码工具箱及设置页，并在渲染与空闲周期执行字体页/堆页回收；Windows / macOS 原生运行与
+  CI 门禁仍待远端原生 runner 验证。
+- `crates/clippy-core/` 承载剪贴板模型、产品标识、共享配置领域以及 UI 无关的本地编解码套件 `codec`
+  （21 项转换、可逆映射与智能识别）。`config` 拥有 `AppConfig`、默认值、
   版本迁移、JSON 编解码及“持久化后应用、失败时补偿”的提交协议；它不持有文件路径、权限、窗口或
   UI 类型。legacy 通过原模块重导出保持调用路径，并只保留私有文件适配器与 Tauri 副作用；Slint
-  可直接消费同一模型和协议。共享核心只依赖 serde/serde_json，不依赖 Tauri、Slint 或平台 crate。
+  可直接消费同一模型、编解码与配置协议，不依赖 Tauri 或 Slint 运行时。
 - `crates/clippy-platform/` 保存部署身份和后续系统适配边界，不依赖任何 UI 框架。生产身份保持现有
   平台 ID，Slint QA 使用独立的 app/data/single-instance/shortcut namespace。`qa-build` 只开放
   QA 可执行目标，具体身份由两个入口显式传给共享应用库，避免 Cargo feature 合并让生产入口误用
@@ -238,6 +242,8 @@ badge 文案跟着渲染器走而不是写在表里——文案和渲染方式�
 | `search` | 搜索框聚焦 | `Esc` 逐级退出（清空 → 收起 → 隐藏窗口） | 交给 input，`` ` `` 能正常打出反引号 |
 | `translation` | 焦点在 `#translation-react-root` 内（`Shift+Tab` 显式送入） | `Ctrl+Enter` 翻译；`Esc`/`Tab` 只把焦点交回列表（预览留着）；`` ` `` 切侧栏 | 放行原生滚动与按钮语义 |
 | `list` | 默认（预览开着也一样） | `w/a/s/d`、方向键、`1-9/0`、`Enter`、`Space`、`Ctrl+P`、`Ctrl+Enter`、`Tab`/`Esc` | 带修饰键的其它组合一律放行 |
+
+Slint v0.2 在 [history.slint](../apps/slint/ui/history.slint) 与 [app-window.slint](../apps/slint/ui/app-window.slint) 中采用同一“搜索输入框优先让渡”原则：`search.has-focus` 时放行字母/数字/空格输入，列表聚焦时路由 `w`/`s`、方向键、`1-9`/`0`、`Enter`/`Space`、`Ctrl+C`、`Ctrl+P`、`Ctrl+Enter`、`Ctrl+F`、`Ctrl+K`、`Ctrl+O`、`` ` ``（打开 `ToolsWindow` 并预载非敏感纯文本条目）与分级 `Esc`；21 项本地编解码均由 `clippy_core::codec` 纯 Rust 执行。
 
 方向键与 `ws` 在 `list` 模式下**始终**驱动列表：Tab 打开预览不再把焦点塞进翻译面板，
 焦点要进翻译区必须显式 `Shift+Tab`。焦点撤离翻译面板时先 `blur()` 再 focus `#list-panel`，

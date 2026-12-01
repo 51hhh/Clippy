@@ -23,3 +23,10 @@
 ## Out of Scope
 
 工作区和录屏协议、系统采集后端、持久化结构以及安装包发布。截图调整选区时保留标注的坐标管理另行验收。
+
+## 完整工具栏、图像调节、键盘路由与本地工具箱
+
+- 编辑器、查看器与截图覆盖层对齐 16 工具集、8 色快捷调色板 `CanvasColorPalette`、`EditableCanvas` 实时拖动/文字/矢量/选区框预览，以及包含灰度、亮度、对比度、饱和度与圆角的 `CanvasAdjustmentsPanel`。
+- `clippy-capture::editor::Editor` 统一 `EditorAction` 撤销/重做栈，覆盖新增、移动、删除、橡皮擦除、图像调节与无损二次裁剪，并通过 `Delete` / `Backspace`、`Ctrl+Z`、`Ctrl+Y` 在窗口与画布级别保持渲染前后焦点不丢失。
+- 主面板键盘路由补齐 `w`/`s` 行导航、`Space` 与 `1`–`9`/`0` 快速复制粘贴、`` ` `` 打开工具箱（非敏感纯文本预载条目）、`Ctrl+P` 贴图选中条目以及 preview 展开时 `Ctrl+Enter` 翻译；搜索框聚焦时自动让渡输入。
+- `clippy-core::codec` 提供 UI 无关的 21 项本地转换（JSON 美化/压缩、Base64、URL 编码/解析、Hex、HTML 实体、Unicode 转义、ROT13、MD5/SHA-1/SHA-256/SHA-512、JWT 解析、时间戳与多进制互转），并向 `ToolsWindow` 暴露可反转操作、输入输出交换、高置信智能推荐与结构化多字段逐行复制卡片。

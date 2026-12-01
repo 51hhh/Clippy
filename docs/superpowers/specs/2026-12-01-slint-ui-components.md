@@ -51,3 +51,10 @@
 ### Out of Scope
 
 - 采集协议、外部翻译请求策略、旧版内容恢复算法和跨平台打包发布。
+
+## 组件扩展、快捷贴图与内存收敛
+
+- 共用组件库补充 `ClippyTheme.warning`、`IconToolButton`、`ColorSwatch`、`SectionCard`、`ToggleRow`、`ConfirmBar` 与 `LanguageNames`，并在设置页、捕获覆盖层、贴图工作区、长截图控制条和识别窗口统一键盘焦点环。
+- 录屏库固定卡片缩略图容器为 90 px 高度（保留文字换行伸缩），避免首帧异步解码引发按钮位置抖动。
+- `clippy-storage` 提供 `get_latest_pinnable_clip_id`，使托盘级快捷贴图按 `use_order` 选取最新可贴图条目并跳过敏感记录。
+- `clippy-capture::render_v2` 在字体测量与渲染后执行对齐内页 `madvise(MADV_DONTNEED)` 回收，主循环在窗口关闭后延迟执行 `malloc_trim(0)` 并将工作集控制为空闲稳定状态。Windows 与 macOS 原生外观仍待各自 CI runner 验收。

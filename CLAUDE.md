@@ -6,7 +6,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Clippy 是跨平台轻量剪贴板管理器。完整的 v0.1.x 基于 Tauri 2.12.4 + Rust（后端）+
 vanilla HTML/CSS/JS（主前端）+ React/TS（截图编辑功能岛）；v0.2.0 正在迁移到 Slint 1.19.0，
-当前 `apps/slint/` 只包含可编译壳层。当前架构见 `docs/architecture.md`，历史设计见
+当前 `apps/slint/` 已接入主面板、预览侧栏、启动器、系统托盘、全局快捷键（含托盘级最近贴图）、
+截图/长截图/录屏、Pin 工作区、独立编辑器与查看器（16 工具、5 项图像调节与对象编辑）、OCR/扫码、
+设置与本地 21 项编解码工具箱，并通过隔离 X11 桌面 QA 回归（Windows / macOS 原生 CI 待远端门禁验证）。
+当前架构见 `docs/architecture.md`，历史设计见
 `docs/superpowers/specs/2026-04-24-clippy-clipboard-manager-design.md`。
 
 已完成功能：剪贴板监听、SQLite 存储（含 FTS5 全文搜索）、悬浮面板、搜索、系统托盘、
