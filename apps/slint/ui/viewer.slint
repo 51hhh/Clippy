@@ -1,10 +1,20 @@
 import { ComboBox, LineEdit, Slider } from "std-widgets.slint";
 import { ClippyIcon, ClippyTheme, SurfaceButton } from "components.slint";
+import {
+    CanvasAdjustmentsPanel,
+    CanvasBox,
+    CanvasColorPalette,
+    CanvasIcons,
+    CanvasModeStrip,
+    EditableCanvas,
+} from "canvas-tools.slint";
 
 component ViewerButton inherits SurfaceButton {
     in property <string> drawing;
     width: 30px; height: 29px;
     caption: "";
+    border-width: root.focused ? 1px : 0px;
+    border-color: ClippyTheme.highlight;
     background: root.selected ? ClippyTheme.accent-soft : root.hovered && root.enabled ? ClippyTheme.hover : transparent;
     ClippyIcon {
         x: (parent.width - self.width) / 2;
@@ -16,17 +26,41 @@ component ViewerButton inherits SurfaceButton {
 
 export component ViewerPane inherits Rectangle {
     in property <image> picture;
+    in property <float> source-width: 1;
+    in property <float> source-height: 1;
     in property <[string]> tools;
-    in property <int> text-tool-index;
+    in property <int> text-tool-index: 8;
+    in property <int> object-tool-index: 13;
+    in property <int> eraser-tool-index: 14;
+    in property <int> crop-tool-index: 15;
+    in property <int> pick-tool-index: 16;
+    in-out property <int> selected-tool: 2;
+    in-out property <int> selected-color: 0;
+    in-out property <float> stroke-value: 3;
+    in-out property <bool> grayscale-value;
+    in-out property <float> brightness-value;
+    in-out property <float> contrast-value;
+    in-out property <float> saturation-value;
+    in-out property <float> corner-value;
+    in property <CanvasBox> selected-object;
+    in property <bool> draft-active;
+    in property <int> draft-kind;
+    in property <CanvasBox> draft-box;
+    in property <string> draft-path;
+    in property <color> draft-color: #ff3b30;
     in property <bool> busy;
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <bool> output-ready;
     in property <bool> editable-save-available;
     in property <string> status;
-    callback start-stroke(float, float);
-    callback move-stroke(float, float);
+    callback tool-changed(int);
+    callback start-stroke(float, float, float, float, int);
+    callback move-stroke(float, float, int);
     callback finish-stroke(float, float, int, int, float, string);
+    callback cancel-gesture();
+    callback delete-selected();
+    callback adjustments(bool, float, float, float, float);
     callback undo();
     callback redo();
     callback copy();
@@ -37,6 +71,7 @@ export component ViewerPane inherits Rectangle {
     callback pin();
 
     private property <bool> drawing;
+    private property <bool> show-adjustments;
     private property <bool> fit-to-view: true;
     private property <float> zoom: 1;
     private property <float> display-scale: root.fit-to-view
@@ -69,30 +104,31 @@ export component ViewerPane inherits Rectangle {
             vertical-stretch: 1;
             background: ClippyTheme.surface;
             clip: true;
-            Image {
+            EditableCanvas {
                 source: root.picture;
                 width: max(1px, root.picture.width * root.display-scale * 1px);
                 height: max(1px, root.picture.height * root.display-scale * 1px);
                 x: (parent.width - self.width) / 2 + root.pan-x;
                 y: (parent.height - 55px - self.height) / 2 + root.pan-y;
-                image-fit: fill;
-                TouchArea {
-                    enabled: root.drawing && !root.busy;
-                    mouse-cursor: crosshair;
-                    pointer-event(event) => {
-                        if event.button == PointerEventButton.left {
-                            if event.kind == PointerEventKind.down {
-                                root.start-stroke(self.mouse-x / self.width, self.mouse-y / self.height);
-                            } else if event.kind == PointerEventKind.up {
-                                root.finish-stroke(self.mouse-x / self.width, self.mouse-y / self.height,
-                                    tool.current-index, shade.current-index, stroke.value, entry.text);
-                            }
-                        }
-                    }
-                    moved => {
-                        if self.pressed { root.move-stroke(self.mouse-x / self.width, self.mouse-y / self.height); }
-                    }
-                }
+                editing: root.drawing && !root.busy;
+                selected: root.selected-object;
+                cursor-kind: root.selected-tool == root.object-tool-index ? 1
+                    : root.selected-tool == root.text-tool-index ? 2 : 0;
+                source-width: root.source-width;
+                source-height: root.source-height;
+                draft-active: root.draft-active;
+                draft-kind: root.draft-kind;
+                draft-box: root.draft-box;
+                draft-path: root.draft-path;
+                draft-color: root.draft-color;
+                draft-stroke: root.stroke-value;
+                begin(x, y, px, py) => { root.start-stroke(x, y, px, py, root.selected-tool); }
+                update(x, y) => { root.move-stroke(x, y, root.selected-tool); }
+                finish(x, y) => { root.finish-stroke(x, y, root.selected-tool, root.selected-color, root.stroke-value, entry.text); }
+                cancel-gesture => { root.cancel-gesture(); }
+                remove-selected => { root.delete-selected(); }
+                undo => { root.undo(); }
+                redo => { root.redo(); }
             }
             TouchArea {
                 enabled: !root.drawing;
@@ -118,8 +154,8 @@ export component ViewerPane inherits Rectangle {
                 }
             }
             bar := Rectangle {
-                width: min(root.drawing ? 493px : 342px, parent.width - 16px);
-                height: root.drawing ? 122px + (entry.visible ? 29px : 0px) : 73px;
+                width: min(root.drawing ? 510px : 342px, parent.width - 16px);
+                height: bar-layout.preferred-height;
                 x: clamp((parent.width - self.width) / 2 + root.bar-offset-x, 8px, parent.width - self.width - 8px);
                 y: clamp(parent.height - self.height - 12px + root.bar-offset-y, 8px, parent.height - self.height - 8px);
                 background: ClippyTheme.elevated;
@@ -129,9 +165,9 @@ export component ViewerPane inherits Rectangle {
                 drop-shadow-blur: 16px;
                 drop-shadow-offset-y: 4px;
                 TouchArea { }
-                VerticalLayout {
+                bar-layout := VerticalLayout {
                     padding: 5px;
-                    spacing: 3px;
+                    spacing: 4px;
                     HorizontalLayout {
                         spacing: 4px; alignment: center;
                         Rectangle {
@@ -168,23 +204,82 @@ export component ViewerPane inherits Rectangle {
                         ViewerButton { label: @tr("Save PNG"); drawing: "M3 3h14l4 4v14H3Z M7 3v7h10V3 M7 21v-7h10v7"; enabled: root.output-ready && !root.busy; clicked => { root.save(); } }
                         ViewerButton { label: @tr("Pin image"); drawing: "M9 4h6v3l-1 1v4l3 3v2H7v-2l3-3V8L9 7Z M12 17v5"; enabled: root.output-ready && !root.busy; clicked => { root.pin(); } }
                     }
-                    HorizontalLayout {
-                        visible: root.drawing;
-                        height: root.drawing ? 48px : 0px;
+                    if root.drawing: HorizontalLayout {
+                        height: 48px;
                         spacing: 5px;
-                        tool := ComboBox { model: root.tools; current-index: 2; min-width: 110px; }
-                        shade := ComboBox {
-                            model: [@tr("Red"), @tr("Orange"), @tr("Green"), @tr("Blue"), @tr("White"), @tr("Black")];
-                            min-width: 100px;
+                        ComboBox {
+                            model: root.tools;
+                            current-index <=> root.selected-tool;
+                            min-width: 112px;
+                            enabled: !root.busy;
+                            selected => { root.tool-changed(self.current-index); }
                         }
-                        stroke := Slider { minimum: 1; maximum: 24; value: 3; width: 60px; }
-                        SurfaceButton { label: @tr("Undo"); caption: "↶"; enabled: root.can-undo && !root.busy; clicked => { root.undo(); } }
-                        SurfaceButton { label: @tr("Redo"); caption: "↷"; enabled: root.can-redo && !root.busy; clicked => { root.redo(); } }
+                        VerticalLayout {
+                            min-width: 270px;
+                            spacing: 1px;
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    CanvasColorPalette {
+                                        selected-index <=> root.selected-color;
+                                        enabled: !root.busy;
+                                    }
+                                }
+                                Slider {
+                                    minimum: 1; maximum: 24;
+                                    value <=> root.stroke-value;
+                                    max-height: 19px;
+                                    horizontal-stretch: 1;
+                                    min-width: 60px;
+                                    enabled: !root.busy;
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                CanvasModeStrip {
+                                    selected-tool <=> root.selected-tool;
+                                    object-index: root.object-tool-index;
+                                    eraser-index: root.eraser-tool-index;
+                                    crop-index: root.crop-tool-index;
+                                    pick-index: root.pick-tool-index;
+                                    show-adjustments <=> root.show-adjustments;
+                                    can-delete: root.selected-object.active;
+                                    enabled: !root.busy;
+                                    tool-selected(tool) => { root.tool-changed(tool); }
+                                    remove-selected => { root.delete-selected(); }
+                                }
+                            }
+                        }
+                        SurfaceButton {
+                            label: @tr("Undo"); caption: "↶";
+                            min-width: 32px; preferred-width: 32px;
+                            outlined: true;
+                            enabled: root.can-undo && !root.busy;
+                            clicked => { root.undo(); }
+                        }
+                        SurfaceButton {
+                            label: @tr("Redo"); caption: "↷";
+                            min-width: 32px; preferred-width: 32px;
+                            outlined: true;
+                            enabled: root.can-redo && !root.busy;
+                            clicked => { root.redo(); }
+                        }
                     }
                     entry := LineEdit {
-                        visible: root.drawing && tool.current-index == root.text-tool-index;
+                        visible: root.drawing && root.selected-tool == root.text-tool-index;
                         height: self.visible ? 26px : 0px;
                         placeholder-text: @tr("Text to place on the image");
+                    }
+                    if root.drawing && root.show-adjustments: CanvasAdjustmentsPanel {
+                        grayscale <=> root.grayscale-value;
+                        brightness <=> root.brightness-value;
+                        contrast <=> root.contrast-value;
+                        saturation <=> root.saturation-value;
+                        corner-radius <=> root.corner-value;
+                        enabled: !root.busy;
+                        apply(g, b, c, s, cr) => { root.adjustments(g, b, c, s, cr); }
                     }
                     Rectangle { height: 1px; background: ClippyTheme.border; }
                     HorizontalLayout {

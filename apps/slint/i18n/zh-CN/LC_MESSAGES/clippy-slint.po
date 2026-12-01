@@ -1671,3 +1671,27 @@ msgstr "请尝试框选更清晰的二维码或条形码区域。"
 
 msgid "No pinnable clipboard item available"
 msgstr "没有可贴图的剪贴板条目"
+
+msgid "Object"
+msgstr "对象选择"
+
+msgid "Eraser"
+msgstr "橡皮擦"
+
+msgid "Crop"
+msgstr "裁剪"
+
+msgid "Delete object"
+msgstr "删除对象"
+
+msgid "Adjustments"
+msgstr "图像调节"
+
+msgid "Brightness"
+msgstr "亮度"
+
+msgid "Contrast"
+msgstr "对比度"
+
+msgid "Saturation"
+msgstr "饱和度"

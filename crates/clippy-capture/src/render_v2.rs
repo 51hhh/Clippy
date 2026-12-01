@@ -1304,18 +1304,10 @@ fn append_vector(svg: &mut String, annotation: &Annotation) -> Result<(), String
             ..
         } => {
             append_segment(svg, color, *size, *from, *to);
-            let angle = (to.y - from.y).atan2(to.x - from.x);
-            let length = (size * 4.0).max(10.0);
-            let left = Point {
-                x: to.x - length * (angle - std::f64::consts::PI / 7.0).cos(),
-                y: to.y - length * (angle - std::f64::consts::PI / 7.0).sin(),
-            };
-            let right = Point {
-                x: to.x - length * (angle + std::f64::consts::PI / 7.0).cos(),
-                y: to.y - length * (angle + std::f64::consts::PI / 7.0).sin(),
-            };
-            append_segment(svg, color, *size, *to, left);
-            append_segment(svg, color, *size, *to, right);
+            let wings = crate::annotation::arrow_wings([from.x, from.y], [to.x, to.y], *size);
+            for [x, y] in wings {
+                append_segment(svg, color, *size, *to, Point { x, y });
+            }
         }
         Annotation::Measure {
             color,

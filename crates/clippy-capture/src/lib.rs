@@ -1,3 +1,4 @@
+pub mod annotation;
 pub mod editor;
 mod error;
 pub mod image_validation;

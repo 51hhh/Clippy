@@ -1,5 +1,12 @@
-import { CheckBox, ComboBox, LineEdit, Slider, VerticalBox } from "std-widgets.slint";
-import { ClippyTheme, SurfaceButton } from "components.slint";
+import { ComboBox, LineEdit, Slider } from "std-widgets.slint";
+import { ClippyTheme, SurfaceButton, SurfaceToggle } from "components.slint";
+import {
+    CanvasAdjustmentsPanel,
+    CanvasBox,
+    CanvasColorPalette,
+    CanvasModeStrip,
+    EditableCanvas,
+} from "canvas-tools.slint";
 import { ClippyWindow } from "window.slint";
 import { ViewerPane } from "viewer.slint";
 
@@ -16,19 +23,40 @@ export component EditorWindow inherits ClippyWindow {
     in property <bool> browse;
     in property <bool> editable-save-available;
     in property <float> aspect: 1;
+    in property <float> source-width: 1;
+    in property <float> source-height: 1;
     in property <[string]> tools;
-    in property <int> text-tool-index;
+    in property <int> text-tool-index: 8;
+    in property <int> object-tool-index: 13;
+    in property <int> eraser-tool-index: 14;
+    in property <int> crop-tool-index: 15;
+    in property <int> pick-tool-index: 16;
     in property <bool> busy;
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <bool> output-ready: true;
+    in-out property <int> selected-tool: 2;
+    in-out property <int> selected-color: 0;
+    in-out property <float> stroke-value: 3;
     in-out property <bool> grayscale-value;
+    in-out property <float> brightness-value;
+    in-out property <float> contrast-value;
+    in-out property <float> saturation-value;
     in-out property <float> corner-value;
+    in property <CanvasBox> selected-object;
+    in property <bool> draft-active;
+    in property <int> draft-kind;
+    in property <CanvasBox> draft-box;
+    in property <string> draft-path;
+    in property <color> draft-color: #ff3b30;
     in property <string> status;
-    callback start-stroke(float, float);
-    callback move-stroke(float, float);
+    callback tool-changed(int);
+    callback start-stroke(float, float, float, float, int);
+    callback move-stroke(float, float, int);
     callback finish-stroke(float, float, int, int, float, string);
-    callback adjustments(bool, float);
+    callback cancel-gesture();
+    callback delete-selected();
+    callback adjustments(bool, float, float, float, float);
     callback undo();
     callback redo();
     callback copy();
@@ -38,6 +66,8 @@ export component EditorWindow inherits ClippyWindow {
     callback pin();
     callback recognize();
     callback scan-code();
+
+    private property <bool> show-adjustments;
 
     title: root.browse ? @tr("Clippy Image Viewer") : @tr("Clippy Image Editor");
     heading: root.browse ? @tr("Image viewer") : @tr("Image Editor");
@@ -51,17 +81,41 @@ export component EditorWindow inherits ClippyWindow {
 
     if root.browse: ViewerPane {
         picture: root.picture;
+        source-width: root.source-width;
+        source-height: root.source-height;
         tools: root.tools;
         text-tool-index: root.text-tool-index;
+        object-tool-index: root.object-tool-index;
+        eraser-tool-index: root.eraser-tool-index;
+        crop-tool-index: root.crop-tool-index;
+        pick-tool-index: root.pick-tool-index;
+        selected-tool <=> root.selected-tool;
+        selected-color <=> root.selected-color;
+        stroke-value <=> root.stroke-value;
+        grayscale-value <=> root.grayscale-value;
+        brightness-value <=> root.brightness-value;
+        contrast-value <=> root.contrast-value;
+        saturation-value <=> root.saturation-value;
+        corner-value <=> root.corner-value;
+        selected-object: root.selected-object;
+        draft-active: root.draft-active;
+        draft-kind: root.draft-kind;
+        draft-box: root.draft-box;
+        draft-path: root.draft-path;
+        draft-color: root.draft-color;
         busy: root.busy;
         can-undo: root.can-undo;
         can-redo: root.can-redo;
         output-ready: root.output-ready;
         editable-save-available: root.editable-save-available;
         status: root.status;
-        start-stroke(x, y) => { root.start-stroke(x, y); }
-        move-stroke(x, y) => { root.move-stroke(x, y); }
+        tool-changed(tool) => { root.tool-changed(tool); }
+        start-stroke(x, y, px, py, tool) => { root.start-stroke(x, y, px, py, tool); }
+        move-stroke(x, y, tool) => { root.move-stroke(x, y, tool); }
         finish-stroke(x, y, tool, shade, stroke, text) => { root.finish-stroke(x, y, tool, shade, stroke, text); }
+        cancel-gesture => { root.cancel-gesture(); }
+        delete-selected => { root.delete-selected(); }
+        adjustments(g, b, c, s, cr) => { root.adjustments(g, b, c, s, cr); }
         undo => { root.undo(); }
         redo => { root.redo(); }
         copy => { root.copy(); }
@@ -72,84 +126,197 @@ export component EditorWindow inherits ClippyWindow {
         pin => { root.pin(); }
     }
 
-    if !root.browse: VerticalBox {
-        padding: 12px;
-        spacing: 8px;
+    if !root.browse: Rectangle {
         vertical-stretch: 1;
-        HorizontalLayout {
-            spacing: 8px;
-            tool := ComboBox { model: root.tools; current-index: 2; min-width: 120px; enabled: !root.busy; }
-            shade := ComboBox {
-                model: [@tr("Red"), @tr("Orange"), @tr("Green"), @tr("Blue"), @tr("White"), @tr("Black")];
-                current-index: 0; min-width: 90px; enabled: !root.busy;
-            }
-            Text { text: @tr("Width"); vertical-alignment: center; color: ClippyTheme.foreground; }
-            stroke := Slider { minimum: 1; maximum: 24; value: 3; min-width: 72px; enabled: !root.busy; }
-            SurfaceButton { outlined: true; label: @tr("Undo"); min-width: 54px; enabled: root.can-undo && !root.busy; clicked => { root.undo(); } }
-            SurfaceButton { outlined: true; label: @tr("Redo"); min-width: 54px; enabled: root.can-redo && !root.busy; clicked => { root.redo(); } }
-        }
-        entry := LineEdit {
-            placeholder-text: @tr("Text to place on the image");
-            enabled: !root.busy;
-            visible: tool.current-index == root.text-tool-index;
-            height: self.visible ? self.preferred-height : 0;
-        }
-        canvas := Rectangle {
-            background: #252932;
-            border-radius: 6px;
-            vertical-stretch: 1;
-            Image {
-                source: root.picture;
-                width: min(parent.width, parent.height * root.aspect);
-                height: self.width / root.aspect;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                image-fit: fill;
-                TouchArea {
-                    enabled: !root.busy;
-                    mouse-cursor: crosshair;
-                    pointer-event(event) => {
-                        if event.button == PointerEventButton.left {
-                            if event.kind == PointerEventKind.down {
-                                root.start-stroke(self.mouse-x / self.width, self.mouse-y / self.height);
-                            } else if event.kind == PointerEventKind.up {
-                                root.finish-stroke(self.mouse-x / self.width, self.mouse-y / self.height,
-                                    tool.current-index, shade.current-index, stroke.value, entry.text);
-                            }
-                        }
+        property <bool> compact: self.width < 760px;
+        init => { editor-keys.focus(); }
+
+        editor-keys := FocusScope {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            focus-on-click: false;
+            capture-key-pressed(event) => {
+                if root.busy || entry.has-focus {
+                    return reject;
+                }
+                if (event.text == Key.Delete || event.text == Key.Backspace) && root.selected-object.active {
+                    root.delete-selected();
+                    return accept;
+                }
+                if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt {
+                    let z = event.text == "z" || event.text == "Z";
+                    if z && !event.modifiers.shift {
+                        root.undo();
+                        return accept;
                     }
-                    moved => {
-                        if self.pressed {
-                            root.move-stroke(self.mouse-x / self.width, self.mouse-y / self.height);
-                        }
+                    if (z && event.modifiers.shift) || event.text == "y" || event.text == "Y" {
+                        root.redo();
+                        return accept;
                     }
                 }
+                reject
+            }
+
+            VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                padding: 12px;
+                spacing: 8px;
+            HorizontalLayout {
+                spacing: 6px;
+                ComboBox {
+                    model: root.tools;
+                    current-index <=> root.selected-tool;
+                    min-width: 112px;
+                    enabled: !root.busy;
+                    selected => { root.tool-changed(self.current-index); }
+                }
+                if !compact: VerticalLayout {
+                    alignment: center;
+                    CanvasColorPalette {
+                        selected-index <=> root.selected-color;
+                        enabled: !root.busy;
+                    }
+                }
+                Text { text: @tr("Width"); vertical-alignment: center; color: ClippyTheme.foreground; }
+                Slider {
+                    minimum: 1; maximum: 24;
+                    value <=> root.stroke-value;
+                    min-width: 60px;
+                    horizontal-stretch: 1;
+                    enabled: !root.busy;
+                }
+                if !compact: VerticalLayout {
+                    alignment: center;
+                    CanvasModeStrip {
+                        selected-tool <=> root.selected-tool;
+                        object-index: root.object-tool-index;
+                        eraser-index: root.eraser-tool-index;
+                        crop-index: root.crop-tool-index;
+                        pick-index: root.pick-tool-index;
+                        show-adjustments <=> root.show-adjustments;
+                        can-delete: root.selected-object.active;
+                        enabled: !root.busy;
+                        tool-selected(tool) => { root.tool-changed(tool); }
+                        remove-selected => { root.delete-selected(); }
+                    }
+                }
+                SurfaceButton {
+                    outlined: true; label: @tr("Undo");
+                    min-width: 54px; preferred-width: 54px;
+                    enabled: root.can-undo && !root.busy;
+                    clicked => { root.undo(); }
+                }
+                SurfaceButton {
+                    outlined: true; label: @tr("Redo");
+                    min-width: 54px; preferred-width: 54px;
+                    enabled: root.can-redo && !root.busy;
+                    clicked => { root.redo(); }
+                }
+            }
+            if compact: HorizontalLayout {
+                spacing: 8px;
+                CanvasColorPalette {
+                    selected-index <=> root.selected-color;
+                    enabled: !root.busy;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                CanvasModeStrip {
+                    selected-tool <=> root.selected-tool;
+                    object-index: root.object-tool-index;
+                    eraser-index: root.eraser-tool-index;
+                    crop-index: root.crop-tool-index;
+                    pick-index: root.pick-tool-index;
+                    show-adjustments <=> root.show-adjustments;
+                    can-delete: root.selected-object.active;
+                    enabled: !root.busy;
+                    tool-selected(tool) => { root.tool-changed(tool); }
+                    remove-selected => { root.delete-selected(); }
+                }
+            }
+            entry := LineEdit {
+                placeholder-text: @tr("Text to place on the image");
+                enabled: !root.busy;
+                visible: root.selected-tool == root.text-tool-index;
+                height: self.visible ? self.preferred-height : 0;
+            }
+            canvas := Rectangle {
+                background: #252932;
+                border-radius: 6px;
+                vertical-stretch: 1;
+                EditableCanvas {
+                    source: root.picture;
+                    width: min(parent.width, parent.height * root.aspect);
+                    height: self.width / root.aspect;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    editing: !root.busy;
+                    selected: root.selected-object;
+                    cursor-kind: root.selected-tool == root.object-tool-index ? 1
+                        : root.selected-tool == root.text-tool-index ? 2 : 0;
+                    source-width: root.source-width;
+                    source-height: root.source-height;
+                    draft-active: root.draft-active;
+                    draft-kind: root.draft-kind;
+                    draft-box: root.draft-box;
+                    draft-path: root.draft-path;
+                    draft-color: root.draft-color;
+                    draft-stroke: root.stroke-value;
+                    begin(x, y, px, py) => { root.start-stroke(x, y, px, py, root.selected-tool); }
+                    update(x, y) => { root.move-stroke(x, y, root.selected-tool); }
+                    finish(x, y) => { root.finish-stroke(x, y, root.selected-tool, root.selected-color, root.stroke-value, entry.text); }
+                    cancel-gesture => { root.cancel-gesture(); }
+                    remove-selected => { root.delete-selected(); }
+                    undo => { root.undo(); }
+                    redo => { root.redo(); }
+                }
+            }
+            if root.show-adjustments: CanvasAdjustmentsPanel {
+                grayscale <=> root.grayscale-value;
+                brightness <=> root.brightness-value;
+                contrast <=> root.contrast-value;
+                saturation <=> root.saturation-value;
+                corner-radius <=> root.corner-value;
+                enabled: !root.busy;
+                apply(g, b, c, s, cr) => { root.adjustments(g, b, c, s, cr); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: @tr("Grayscale"); vertical-alignment: center; color: ClippyTheme.foreground; }
+                SurfaceToggle {
+                    label: @tr("Grayscale");
+                    checked <=> root.grayscale-value;
+                    enabled: !root.busy;
+                    toggled => {
+                        root.adjustments(root.grayscale-value, root.brightness-value, root.contrast-value, root.saturation-value, root.corner-value);
+                    }
+                }
+                Text { text: @tr("Corners"); vertical-alignment: center; color: ClippyTheme.foreground; }
+                Slider {
+                    minimum: 0; maximum: 120;
+                    value <=> root.corner-value;
+                    min-width: 60px;
+                    enabled: !root.busy;
+                    released => {
+                        root.adjustments(root.grayscale-value, root.brightness-value, root.contrast-value, root.saturation-value, root.corner-value);
+                    }
+                }
+                EditorOutputButton { label: @tr("Copy"); enabled: !root.busy && root.output-ready; clicked => { root.copy(); } }
+                EditorOutputButton { primary: true; label: @tr("Save PNG"); enabled: !root.busy && root.output-ready; clicked => { root.save(); } }
+                EditorOutputButton { label: @tr("Close"); enabled: !root.busy; clicked => { root.close-editor(); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: root.status; color: ClippyTheme.muted; wrap: word-wrap; min-height: 18px; }
+                SurfaceButton { outlined: true; label: @tr("OCR"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.recognize(); } }
+                SurfaceButton { outlined: true; label: @tr("Scan code"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.scan-code(); } }
+                SurfaceButton { outlined: true; label: @tr("Pin to desktop"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.pin(); } }
             }
         }
-        HorizontalLayout {
-            spacing: 8px;
-            gray := CheckBox {
-                text: @tr("Grayscale");
-                checked <=> root.grayscale-value;
-                enabled: !root.busy;
-                toggled => { root.adjustments(self.checked, radius.value); }
-            }
-            Text { text: @tr("Corners"); vertical-alignment: center; color: ClippyTheme.foreground; }
-            radius := Slider {
-                minimum: 0; maximum: 120; value <=> root.corner-value; min-width: 60px;
-                enabled: !root.busy;
-                released => { root.adjustments(gray.checked, self.value); }
-            }
-            EditorOutputButton { label: @tr("Copy"); enabled: !root.busy && root.output-ready; clicked => { root.copy(); } }
-            EditorOutputButton { primary: true; label: @tr("Save PNG"); enabled: !root.busy && root.output-ready; clicked => { root.save(); } }
-            EditorOutputButton { label: @tr("Close"); enabled: !root.busy; clicked => { root.close-editor(); } }
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            Text { text: root.status; color: ClippyTheme.muted; wrap: word-wrap; min-height: 18px; }
-            SurfaceButton { outlined: true; label: @tr("OCR"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.recognize(); } }
-            SurfaceButton { outlined: true; label: @tr("Scan code"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.scan-code(); } }
-            SurfaceButton { outlined: true; label: @tr("Pin to desktop"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.pin(); } }
         }
     }
 }

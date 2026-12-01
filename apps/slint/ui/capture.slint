@@ -1,9 +1,10 @@
 import { LineEdit, TextEdit } from "std-widgets.slint";
+import { CanvasBox, CanvasDeleteButton, CanvasIcons, CanvasOutline } from "canvas-tools.slint";
 import { ClippyIcon, ClippyTheme, SurfaceButton } from "components.slint";
 import { CodeMarker, CodeMarkerLayer, CodeMatch, CodeMatchList } from "vision.slint";
 
 export enum CaptureAction { copy, save, edit, longshot, record, pin, recognize }
-export enum CaptureTool { select, rectangle, ellipse, line, arrow, highlight, pen, text, mosaic }
+export enum CaptureTool { select, rectangle, ellipse, line, arrow, highlight, pen, text, mosaic, object, eraser }
 export struct CaptureMark { x0: float, y0: float, x1: float, y1: float, tool: CaptureTool, ink: color, stroke: float }
 export struct CapturePoint { x: float, y: float }
 export struct CaptureMosaic {
@@ -110,7 +111,9 @@ export component CaptureWindow inherits Window {
     in property <DesktopPreview> desktop-preview;
     out property <int> snapped-window: -1;
     in property <[CaptureAnnotation]> marks;
-    in property <[CaptureAnnotation]> undone-marks;
+    in property <bool> can-undo-marks;
+    in property <bool> can-redo-marks;
+    in-out property <CanvasBox> selected-mark;
     in property <string> pen-path;
     in property <bool> mosaic-pending;
     in-out property <string> annotation-error;
@@ -137,6 +140,12 @@ export component CaptureWindow inherits Window {
     callback undo-mark();
     callback redo-mark();
     callback clear-marks();
+    callback select-mark(float, float, float, float);
+    callback move-mark(float, float);
+    callback finish-move-mark(float, float, float, float, float, float);
+    callback erase-mark-at(float, float, float, float);
+    callback delete-selected-mark();
+    callback clear-selected-mark();
     callback sample-pen(bool, float, float, float, float);
     callback finish-pen(CaptureMark);
     callback render-mosaic(CaptureMark, float, float, float, float);
@@ -208,6 +217,8 @@ export component CaptureWindow inherits Window {
         { label: @tr("Pen"), tool: CaptureTool.pen, drawing: "M4 15 15 4l5 5L9 20H4Z M12 7l5 5" },
         { label: @tr("Text"), tool: CaptureTool.text, drawing: "M4 6V4h16v2M12 4v16m-4 0h8" },
         { label: @tr("Mosaic"), tool: CaptureTool.mosaic, drawing: "M4 4h16v16H4Z M12 4v16M4 12h16M5 5l6 6m2 2 6 6" },
+        { label: @tr("Object"), tool: CaptureTool.object, drawing: CanvasIcons.object },
+        { label: @tr("Eraser"), tool: CaptureTool.eraser, drawing: CanvasIcons.eraser },
     ];
     private property <[CaptureCommand]> commands: [
         { label: @tr("Edit image"), action: CaptureAction.edit, drawing: "M4 19l1-5L17 2l5 5L10 19Z M14 5l5 5 M3 22h18" },
@@ -377,6 +388,7 @@ export component CaptureWindow inherits Window {
                         if root.desktop-enabled {
                             root.begin-desktop-selection();
                             root.active-tool = CaptureTool.select;
+                            root.clear-selected-mark();
                             if root.entering-text {
                                 root.dismiss-caption();
                             }
@@ -480,9 +492,12 @@ export component CaptureWindow inherits Window {
                 visible: item.geometry.tool != CaptureTool.mosaic;
                 mark: item.geometry; pixel-scale: root.pixel-scale; path: item.path; caption: item.text;
             }
+            CanvasOutline { bounds: root.selected-mark; }
             mark-drag := TouchArea {
-                enabled: root.marking && root.marks.length < 64 && !root.entering-text && !root.mosaic-pending;
-                mouse-cursor: root.active-tool == CaptureTool.text ? text : crosshair;
+                enabled: root.marking && (root.marks.length < 64 || root.active-tool == CaptureTool.object || root.active-tool == CaptureTool.eraser)
+                    && !root.entering-text && !root.mosaic-pending;
+                mouse-cursor: root.active-tool == CaptureTool.object ? pointer
+                    : root.active-tool == CaptureTool.text ? text : crosshair;
                 property <float> cursor-x: clamp(self.mouse-x / self.width, 0.0, 1.0);
                 property <float> cursor-y: clamp(self.mouse-y / self.height, 0.0, 1.0);
                 property <CaptureMark> current: {
@@ -497,18 +512,29 @@ export component CaptureWindow inherits Window {
                 moved => {
                     if self.pressed && root.active-tool == CaptureTool.pen {
                         self.sample(false);
+                    } else if self.pressed && root.active-tool == CaptureTool.object {
+                        root.move-mark(self.cursor-x, self.cursor-y);
                     }
                 }
                 pointer-event(event) => {
                     if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                         root.annotation-error = "";
-                        if root.active-tool == CaptureTool.pen {
+                        if root.active-tool == CaptureTool.object {
+                            root.select-mark(self.cursor-x, self.cursor-y, self.width / 1px, self.height / 1px);
+                        } else if root.active-tool == CaptureTool.eraser {
+                            root.erase-mark-at(self.cursor-x, self.cursor-y, self.width / 1px, self.height / 1px);
+                        } else if root.active-tool == CaptureTool.pen {
                             self.sample(true);
                         }
                         keys.focus();
                     }
                     if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
-                        if root.active-tool == CaptureTool.pen {
+                        if root.active-tool == CaptureTool.object {
+                            root.finish-move-mark(self.cursor-x, self.cursor-y, root.left / root.width, root.top / root.height,
+                                root.right / root.width, root.bottom / root.height);
+                        } else if root.active-tool == CaptureTool.eraser {
+                            // 单次点击已按需移除最上层命中的标注，松开不再重复处理。
+                        } else if root.active-tool == CaptureTool.pen {
                             self.sample(false);
                             root.finish-pen(self.current);
                         } else if root.active-tool == CaptureTool.text {
@@ -532,7 +558,13 @@ export component CaptureWindow inherits Window {
                     }
                 }
             }
-            if (mark-drag.pressed && root.active-tool != CaptureTool.text) || root.mosaic-pending: MarkVisual {
+            if root.selected-mark.active && root.active-tool == CaptureTool.object && !root.mosaic-pending: CanvasDeleteButton {
+                x: clamp(root.selected-mark.right * parent.width - self.width, 4px, max(4px, parent.width - self.width - 4px));
+                y: clamp(root.selected-mark.top * parent.height - self.height - 6px, 4px, max(4px, parent.height - self.height - 4px));
+                clicked => { root.delete-selected-mark(); keys.focus(); }
+            }
+            if (mark-drag.pressed && root.active-tool != CaptureTool.text && root.active-tool != CaptureTool.object && root.active-tool != CaptureTool.eraser)
+                || root.mosaic-pending: MarkVisual {
                 x: 0px; y: 0px; width: parent.width; height: parent.height;
                 mark: root.mosaic-pending ? root.pending-mosaic : mark-drag.current;
                 pixel-scale: root.pixel-scale; path: root.pen-path;
@@ -616,6 +648,9 @@ export component CaptureWindow inherits Window {
                 clicked => {
                     if root.finish-caption() {
                         root.active-tool = tool.tool;
+                        if tool.tool != CaptureTool.object {
+                            root.clear-selected-mark();
+                        }
                         keys.focus();
                     }
                 }
@@ -679,18 +714,18 @@ export component CaptureWindow inherits Window {
                 x: parent.width - 6px - 6 * root.tool-width; y: 42px; width: 6 * root.tool-width; height: 30px;
                 OverlayButton {
                     label: @tr("Undo"); drawing: "M9 5l-6 6 6 6 M3 11h12a5 5 0 0 1 5 5v3";
-                    width: root.tool-width; enabled: root.marks.length > 0 && !root.entering-text && !root.mosaic-pending;
+                    width: root.tool-width; enabled: root.can-undo-marks && !root.entering-text && !root.mosaic-pending;
                     clicked => { root.undo-mark(); keys.focus(); }
                 }
                 OverlayButton {
                     label: @tr("Redo"); drawing: "M15 5l6 6-6 6 M21 11H9a5 5 0 0 0-5 5v3";
-                    width: root.tool-width; enabled: root.undone-marks.length > 0 && !root.entering-text && !root.mosaic-pending;
+                    width: root.tool-width; enabled: root.can-redo-marks && !root.entering-text && !root.mosaic-pending;
                     clicked => { root.redo-mark(); keys.focus(); }
                 }
                 OverlayButton {
                     label: @tr("Clear marks"); drawing: "M4 6h16m-6 0V3h-4v3M6 6l1 15h10l1-15M10 10v7m4-7v7";
                     width: root.tool-width;
-                    enabled: (root.marks.length > 0 || root.undone-marks.length > 0) && !root.entering-text && !root.mosaic-pending;
+                    enabled: (root.marks.length > 0 || root.can-undo-marks || root.can-redo-marks) && !root.entering-text && !root.mosaic-pending;
                     clicked => { root.clear-marks(); keys.focus(); }
                 }
                 OverlayButton {
@@ -846,18 +881,23 @@ export component CaptureWindow inherits Window {
                     }
                     return accept;
                 }
+                if root.ready && root.selected-mark.active && !root.mosaic-pending
+                    && (event.text == Key.Delete || event.text == Key.Backspace) {
+                    root.delete-selected-mark();
+                    return accept;
+                }
                 if root.ready && event.text == Key.Return {
                     root.commit(CaptureAction.copy);
                     return accept;
                 }
                 if root.ready && !root.mosaic-pending && (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt {
                     let z = event.text == "z" || event.text == "Z";
-                    if z && !event.modifiers.shift && root.marks.length > 0 {
+                    if z && !event.modifiers.shift && root.can-undo-marks {
                         root.undo-mark();
                         return accept;
                     }
                     let redo = (z && event.modifiers.shift) || event.text == "y" || event.text == "Y";
-                    if redo && root.undone-marks.length > 0 {
+                    if redo && root.can-redo-marks {
                         root.redo-mark();
                         return accept;
                     }

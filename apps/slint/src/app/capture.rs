@@ -1,10 +1,11 @@
 use super::{editor, post, Event};
 use crate::{
-    CaptureAnnotation, CaptureMark, CaptureMosaic, CapturePoint, CaptureTool, CaptureWindow,
-    CaptureWindowTarget, ClippyTheme,
+    CanvasBox, CaptureAnnotation, CaptureMark, CaptureMosaic, CapturePoint, CaptureTool,
+    CaptureWindow, CaptureWindowTarget, ClippyTheme,
 };
 use anyhow::{Context, Result};
 use clippy_capture::{
+    annotation::{Bounds, History, ObjectDrag, Point, Shape},
     editor::{Editor, ImageProject, Tool},
     project::MAX_TEXT_BYTES,
     render_v2::{mosaic_preview, DEFAULT_MOSAIC_CELL, MAX_EFFECT_WORK_PIXELS, MAX_RENDERER_PIXELS},
@@ -306,6 +307,8 @@ impl slint::winit_030::CustomApplicationHandler for CaptureWindowEvents {
 
 impl Drop for View {
     fn drop(&mut self) {
+        self.window.set_frame(slint::Image::default());
+        self.window.set_marks(ModelRc::default());
         let _ = self.window.hide();
     }
 }
@@ -559,19 +562,216 @@ fn capture_bounds(window: &CaptureWindow, size: (u32, u32), manual: [f32; 4]) ->
     )
 }
 
+#[derive(Clone)]
+struct ActiveMarkDrag {
+    drag: ObjectDrag,
+    origin: CaptureAnnotation,
+    sel_w: f32,
+    sel_h: f32,
+}
+
+struct OverlayAnnotations {
+    history: History<CaptureAnnotation>,
+    selected_index: Option<usize>,
+    drag: Option<ActiveMarkDrag>,
+}
+
+impl OverlayAnnotations {
+    fn new() -> Self {
+        Self {
+            history: History::from_annotations(Vec::new()),
+            selected_index: None,
+            drag: None,
+        }
+    }
+
+    fn clear_selection(&mut self) {
+        self.selected_index = None;
+        self.drag = None;
+    }
+
+    fn selected_bounds(&self) -> CanvasBox {
+        self.selected_index
+            .and_then(|idx| self.history.entries().get(idx))
+            .map(annotation_bounds)
+            .unwrap_or_default()
+    }
+}
+
+fn annotation_shape(mark: &CaptureAnnotation, width: f64, height: f64) -> (Shape, f64) {
+    let g = &mark.geometry;
+    let stroke = f64::from(g.stroke);
+    let shape = match g.tool {
+        CaptureTool::Pen => Shape::Stroke(
+            mark.points
+                .iter()
+                .map(|pt| [f64::from(pt.x) * width, f64::from(pt.y) * height])
+                .collect(),
+        ),
+        CaptureTool::Line => Shape::Line([
+            [f64::from(g.x0) * width, f64::from(g.y0) * height],
+            [f64::from(g.x1) * width, f64::from(g.y1) * height],
+        ]),
+        CaptureTool::Arrow => Shape::Arrow(
+            [
+                [f64::from(g.x0) * width, f64::from(g.y0) * height],
+                [f64::from(g.x1) * width, f64::from(g.y1) * height],
+            ],
+            stroke,
+        ),
+        CaptureTool::Text => Shape::text(
+            [f64::from(g.x0) * width, f64::from(g.y0) * height],
+            stroke,
+            mark.text.as_str(),
+        ),
+        CaptureTool::Rectangle => Shape::Rectangle(Bounds::between(
+            [f64::from(g.x0) * width, f64::from(g.y0) * height],
+            [f64::from(g.x1) * width, f64::from(g.y1) * height],
+        )),
+        CaptureTool::Ellipse => Shape::Ellipse(Bounds::between(
+            [f64::from(g.x0) * width, f64::from(g.y0) * height],
+            [f64::from(g.x1) * width, f64::from(g.y1) * height],
+        )),
+        _ => Shape::Area(Bounds::between(
+            [f64::from(g.x0) * width, f64::from(g.y0) * height],
+            [f64::from(g.x1) * width, f64::from(g.y1) * height],
+        )),
+    };
+    let radius = stroke / 2.0;
+    (shape, radius)
+}
+
+fn annotation_bounds(mark: &CaptureAnnotation) -> CanvasBox {
+    let (shape, _) = annotation_shape(mark, 1.0, 1.0);
+    let b = shape.bounds();
+    CanvasBox {
+        active: true,
+        left: b.left.clamp(0.0, 1.0) as f32,
+        top: b.top.clamp(0.0, 1.0) as f32,
+        right: b.right.clamp(0.0, 1.0) as f32,
+        bottom: b.bottom.clamp(0.0, 1.0) as f32,
+    }
+}
+
+fn hit_annotation(
+    entries: &[CaptureAnnotation],
+    [nx, ny]: [f32; 2],
+    [sel_w, sel_h]: [f32; 2],
+) -> Option<ObjectDrag> {
+    let w = f64::from(sel_w.max(1.0));
+    let h = f64::from(sel_h.max(1.0));
+    let point = [
+        f64::from(nx.clamp(0.0, 1.0)) * w,
+        f64::from(ny.clamp(0.0, 1.0)) * h,
+    ];
+    let iter = entries.iter().enumerate().rev();
+    let is_vector = |mark: &CaptureAnnotation| mark.geometry.tool != CaptureTool::Mosaic;
+    iter.clone()
+        .filter(|(_, m)| is_vector(m))
+        .chain(iter.filter(|(_, m)| !is_vector(m)))
+        .find_map(|(index, mark)| {
+            let (shape, radius) = annotation_shape(mark, w, h);
+            shape.hit(point, radius.max(6.0)).then(|| {
+                ObjectDrag::new(
+                    index,
+                    shape.bounds().normalized([w, h]),
+                    [f64::from(nx), f64::from(ny)],
+                )
+            })
+        })
+}
+
+fn shift_annotation(
+    origin: &CaptureAnnotation,
+    shift: Point,
+    sel_w: f32,
+    sel_h: f32,
+) -> CaptureAnnotation {
+    let dx = shift[0] as f32;
+    let dy = shift[1] as f32;
+    let mut moved = origin.clone();
+    moved.geometry.x0 = (moved.geometry.x0 + dx).clamp(0.0, 1.0);
+    moved.geometry.y0 = (moved.geometry.y0 + dy).clamp(0.0, 1.0);
+    moved.geometry.x1 = (moved.geometry.x1 + dx).clamp(0.0, 1.0);
+    moved.geometry.y1 = (moved.geometry.y1 + dy).clamp(0.0, 1.0);
+    if moved.geometry.tool == CaptureTool::Pen {
+        let mut pts = Vec::with_capacity(origin.points.row_count());
+        let mut path = String::new();
+        for (i, pt) in origin.points.iter().enumerate() {
+            let next = CapturePoint {
+                x: (pt.x + dx).clamp(0.0, 1.0),
+                y: (pt.y + dy).clamp(0.0, 1.0),
+            };
+            let cmd = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(path, "{cmd}{:.2} {:.2} ", next.x * sel_w, next.y * sel_h);
+            pts.push(next);
+        }
+        moved.points = ModelRc::new(VecModel::from(pts));
+        moved.path = path.into();
+    } else if moved.geometry.tool == CaptureTool::Mosaic {
+        moved.mosaic.x = (moved.mosaic.x + dx).clamp(0.0, 1.0);
+        moved.mosaic.y = (moved.mosaic.y + dy).clamp(0.0, 1.0);
+    }
+    moved
+}
+
+fn resample_mosaic(
+    window: &CaptureWindow,
+    source: &SharedPixelBuffer<Rgba8Pixel>,
+    geometry: &CaptureMark,
+    selection: [f32; 4],
+) -> Result<CaptureMosaic> {
+    let bounds = capture_bounds(window, (source.width(), source.height()), selection);
+    let viewport = capture::pixel_rect(source.width(), source.height(), bounds)?;
+    let width = viewport[2] - viewport[0];
+    let height = viewport[3] - viewport[1];
+    let pixels = ImageBuffer::from_raw(source.width(), source.height(), source.as_bytes())
+        .expect("冻结帧已校验尺寸与 RGBA 布局");
+    let preview = mosaic_preview(
+        &pixels,
+        viewport,
+        [geometry.x0, geometry.y0],
+        [geometry.x1, geometry.y1],
+    );
+    let [x0, y0, x1, y1] = preview.bounds;
+    Ok(CaptureMosaic {
+        source: editor::to_slint(&preview.tiles),
+        x: x0 as f32 / width as f32,
+        y: y0 as f32 / height as f32,
+        width: (x1 - x0) as f32 / width as f32,
+        height: (y1 - y0) as f32 / height as f32,
+        tiled_width: (preview.tiles.width() * DEFAULT_MOSAIC_CELL) as f32 / width as f32,
+        tiled_height: (preview.tiles.height() * DEFAULT_MOSAIC_CELL) as f32 / height as f32,
+        work_pixels: ((x1 - x0) * (y1 - y0)) as i32,
+    })
+}
+
+fn sync_overlay_annotations(
+    window: &CaptureWindow,
+    marks: &VecModel<CaptureAnnotation>,
+    state: &OverlayAnnotations,
+) {
+    marks.set_vec(state.history.entries().to_vec());
+    window.set_can_undo_marks(state.history.can_undo());
+    window.set_can_redo_marks(state.history.can_redo());
+    window.set_selected_mark(state.selected_bounds());
+}
+
 fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba8Pixel>) {
     let marks = Rc::new(VecModel::default());
-    let undone = Rc::new(VecModel::default());
+    let state = Rc::new(RefCell::new(OverlayAnnotations::new()));
     window.set_marks(ModelRc::from(marks.clone()));
-    window.set_undone_marks(ModelRc::from(undone.clone()));
     window.on_add_mark({
         let marks = marks.clone();
-        let undone = undone.clone();
+        let state = state.clone();
         let window = window.as_weak();
         move |mark| {
             let window = window.unwrap();
+            let mut state = state.borrow_mut();
             if mark.geometry.tool == CaptureTool::Mosaic {
-                let work: u64 = marks
+                let work: u64 = state
+                    .history
+                    .entries()
                     .iter()
                     .map(|entry| entry.mosaic.work_pixels as u64)
                     .sum();
@@ -591,36 +791,175 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
                 }
             }
             window.set_annotation_error(Default::default());
-            undone.set_vec(Vec::new());
-            marks.push(mark);
+            state.clear_selection();
+            state.history.push(mark);
+            sync_overlay_annotations(&window, &marks, &state);
             window.invoke_invalidate_scan();
             true
         }
     });
     window.on_undo_mark({
         let marks = marks.clone();
-        let undone = undone.clone();
+        let state = state.clone();
         let window = window.as_weak();
         move || {
-            undone.push(take_last_mark(&marks));
-            window.unwrap().invoke_invalidate_scan();
+            let window = window.unwrap();
+            let mut state = state.borrow_mut();
+            state.clear_selection();
+            if state.history.undo() {
+                sync_overlay_annotations(&window, &marks, &state);
+                window.invoke_invalidate_scan();
+            }
         }
     });
     window.on_redo_mark({
         let marks = marks.clone();
-        let undone = undone.clone();
+        let state = state.clone();
         let window = window.as_weak();
         move || {
-            marks.push(take_last_mark(&undone));
-            window.unwrap().invoke_invalidate_scan();
+            let window = window.unwrap();
+            let mut state = state.borrow_mut();
+            state.clear_selection();
+            if state.history.redo() {
+                sync_overlay_annotations(&window, &marks, &state);
+                window.invoke_invalidate_scan();
+            }
         }
     });
     window.on_clear_marks({
+        let marks = marks.clone();
+        let state = state.clone();
         let window = window.as_weak();
         move || {
-            marks.set_vec(Vec::new());
-            undone.set_vec(Vec::new());
-            window.unwrap().invoke_invalidate_scan();
+            let window = window.unwrap();
+            let mut state = state.borrow_mut();
+            state.clear_selection();
+            state.history.clear();
+            sync_overlay_annotations(&window, &marks, &state);
+            window.invoke_invalidate_scan();
+        }
+    });
+    window.on_select_mark({
+        let state = state.clone();
+        let window = window.as_weak();
+        move |x, y, width, height| {
+            let window = window.unwrap();
+            let mut state = state.borrow_mut();
+            let hit = hit_annotation(state.history.entries(), [x, y], [width, height]);
+            if let Some(drag) = hit {
+                let origin = state.history.entries()[drag.index].clone();
+                state.selected_index = Some(drag.index);
+                state.drag = Some(ActiveMarkDrag {
+                    drag,
+                    origin,
+                    sel_w: width.max(1.0),
+                    sel_h: height.max(1.0),
+                });
+            } else {
+                state.clear_selection();
+            }
+            window.set_selected_mark(state.selected_bounds());
+        }
+    });
+    window.on_move_mark({
+        let marks = marks.clone();
+        let state = state.clone();
+        let window = window.as_weak();
+        move |x, y| {
+            let window = window.unwrap();
+            let state = state.borrow();
+            let Some(active) = state.drag.as_ref() else {
+                return;
+            };
+            let shift = active
+                .drag
+                .offset([f64::from(x.clamp(0.0, 1.0)), f64::from(y.clamp(0.0, 1.0))]);
+            let moved = shift_annotation(&active.origin, shift, active.sel_w, active.sel_h);
+            window.set_selected_mark(annotation_bounds(&moved));
+            marks.set_row_data(active.drag.index, moved);
+        }
+    });
+    window.on_finish_move_mark({
+        let marks = marks.clone();
+        let state = state.clone();
+        let source = source.clone();
+        let window = window.as_weak();
+        move |x, y, left, top, right, bottom| {
+            let window = window.unwrap();
+            let mut state = state.borrow_mut();
+            let Some(active) = state.drag.take() else {
+                return;
+            };
+            let shift = active
+                .drag
+                .offset([f64::from(x.clamp(0.0, 1.0)), f64::from(y.clamp(0.0, 1.0))]);
+            if shift == [0.0, 0.0] {
+                sync_overlay_annotations(&window, &marks, &state);
+                return;
+            }
+            let mut moved = shift_annotation(&active.origin, shift, active.sel_w, active.sel_h);
+            if moved.geometry.tool == CaptureTool::Mosaic {
+                match resample_mosaic(
+                    &window,
+                    &source,
+                    &moved.geometry,
+                    [left, top, right, bottom],
+                ) {
+                    Ok(mosaic) => moved.mosaic = mosaic,
+                    Err(error) => {
+                        window.set_annotation_error(
+                            format!("Could not apply mosaic: {error}").into(),
+                        );
+                        sync_overlay_annotations(&window, &marks, &state);
+                        return;
+                    }
+                }
+            }
+            state.history.replace(active.drag.index, moved);
+            state.selected_index = Some(active.drag.index);
+            sync_overlay_annotations(&window, &marks, &state);
+            window.invoke_invalidate_scan();
+        }
+    });
+    window.on_erase_mark_at({
+        let marks = marks.clone();
+        let state = state.clone();
+        let window = window.as_weak();
+        move |x, y, width, height| {
+            let window = window.unwrap();
+            let mut state = state.borrow_mut();
+            state.clear_selection();
+            if let Some(hit) = hit_annotation(state.history.entries(), [x, y], [width, height]) {
+                state.history.remove(hit.index);
+                sync_overlay_annotations(&window, &marks, &state);
+                window.invoke_invalidate_scan();
+            } else {
+                window.set_selected_mark(CanvasBox::default());
+            }
+        }
+    });
+    window.on_delete_selected_mark({
+        let marks = marks.clone();
+        let state = state.clone();
+        let window = window.as_weak();
+        move || {
+            let window = window.unwrap();
+            let mut state = state.borrow_mut();
+            if let Some(index) = state.selected_index.take() {
+                state.drag = None;
+                state.history.remove(index);
+                sync_overlay_annotations(&window, &marks, &state);
+                window.invoke_invalidate_scan();
+            }
+        }
+    });
+    window.on_clear_selected_mark({
+        let state = state.clone();
+        let window = window.as_weak();
+        move || {
+            let window = window.unwrap();
+            state.borrow_mut().clear_selection();
+            window.set_selected_mark(CanvasBox::default());
         }
     });
     let pen = Rc::new(RefCell::new(PenStroke::default()));
@@ -944,13 +1283,6 @@ fn finish_still(
     }
 }
 
-fn take_last_mark(marks: &VecModel<CaptureAnnotation>) -> CaptureAnnotation {
-    let index = marks.row_count() - 1;
-    let mark = marks.row_data(index).expect("仅在对应历史非空时提交");
-    marks.remove(index);
-    mark
-}
-
 fn make_project(source: Arc<RgbaImage>, marks: &[OutputMark]) -> Result<ImageProject> {
     let mut editor = Editor::new(source);
     for mark in marks {
@@ -964,7 +1296,9 @@ fn make_project(source: Arc<RgbaImage>, marks: &[OutputMark]) -> Result<ImagePro
             CaptureTool::Pen => Tool::Pen,
             CaptureTool::Text => Tool::Text,
             CaptureTool::Mosaic => Tool::Mosaic,
-            CaptureTool::Select => unreachable!("框选操作不生成标注"),
+            CaptureTool::Select | CaptureTool::Object | CaptureTool::Eraser => {
+                unreachable!("非标注工具不生成标注")
+            }
         };
         let ink = geometry.ink;
         let color = format!("#{:02x}{:02x}{:02x}", ink.red(), ink.green(), ink.blue());

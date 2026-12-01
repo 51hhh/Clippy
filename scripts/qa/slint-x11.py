@@ -288,7 +288,7 @@ def pixbuf_png(data):
     loader.close()
     return loader.get_pixbuf()
 
-CAPTURE_TOOL_COUNT = 9
+CAPTURE_TOOL_COUNT = 11
 CAPTURE_COMMAND_COUNT = 5
 
 
@@ -1030,7 +1030,7 @@ def run(binary, root):
         assert pixbuf_png(marked_file.read_bytes()).get_pixels() == marked_copy.get_pixels()
 
         click_capture_action(mark_selection(), 2)
-        _, (x, y, width, height) = wait_for(lambda: titled_window(EDITOR_TITLE), "editor never opened")
+        editor_id, (x, y, width, height) = wait_for(lambda: titled_window(EDITOR_TITLE), "editor never opened")
         check_titlebar((x, y, width, height), "editor")
         copy_x, copy_y = x + width - 253, y + height - 55
         start_x, start_y = x + width // 3, y + height // 3
@@ -1082,6 +1082,57 @@ def run(binary, root):
         assert pixbuf_png(edited_file.read_bytes()).get_pixels() == edited_copy.get_pixels()
         assert (edited_copy.get_width(), edited_copy.get_height()) == expected[0]
         wait_for_editor_idle()
+
+        def editor_shows_moved_rectangle():
+            border = Gdk.pixbuf_get_from_window(screen, start_x + 12, start_y + 18, 32, 24)
+            return b"\xff\x3b\x30" in border.get_pixels()
+
+        # 验证编辑器内 Object 拖动/Delete/撤销、Eraser 单点擦除、Crop 裁剪/撤销
+        # 注意：无窗口管理器的 Xvfb 下必须在 Pin 窗覆盖画布之前完成编辑器画布交互，并显式聚焦编辑窗。
+        desktop.focus(editor_id)
+        desktop.click(x + width - 301, y + 79)
+        desktop.drag(start_x + 28, start_y, start_x + 28, start_y + 28)
+        wait_for(
+            lambda: not editor_shows_rectangle() and editor_shows_moved_rectangle(),
+            "object move did not shift the rectangle down",
+        )
+        wait_for_editor_idle()
+        desktop.keys("Delete")
+        wait_for(lambda: not editor_shows_moved_rectangle(), "Delete did not remove the selected rectangle")
+        wait_for_editor_idle()
+        desktop.keys("Control_L", "z")
+        wait_for(editor_shows_moved_rectangle, "first undo did not restore the deleted rectangle")
+        wait_for_editor_idle()
+        desktop.keys("Control_L", "z")
+        wait_for(editor_shows_rectangle, "second undo did not restore the moved rectangle back to its original position")
+        wait_for_editor_idle()
+
+        desktop.click(x + width - 270, y + 79)
+        desktop.click(start_x + 28, start_y)
+        wait_for(lambda: not editor_shows_rectangle(), "eraser click did not remove the rectangle")
+        wait_for_editor_idle()
+        desktop.keys("Control_L", "z")
+        wait_for(editor_shows_rectangle, "undo did not restore the erased rectangle")
+        wait_for_editor_idle()
+
+        desktop.click(x + width - 239, y + 79)
+        desktop.drag(x + width // 2 - 40, y + height // 2 - 30, x + width // 2 + 40, y + height // 2 + 30)
+        wait_for(lambda: not editor_shows_rectangle(), "crop did not rerender the cropped canvas")
+        wait_for_editor_idle()
+        set_clipboard("UTF8_STRING", OTHER.encode())
+        desktop.click(copy_x, copy_y)
+        cropped = pixbuf_png(wait_for(clipboard_png, "cropped image was not copied"))
+        assert (cropped.get_width(), cropped.get_height()) < expected[0], "crop did not reduce output dimensions"
+        wait_for_editor_idle()
+        desktop.keys("Control_L", "z")
+        wait_for(editor_shows_rectangle, "crop undo did not restore the original canvas")
+        wait_for_editor_idle()
+        set_clipboard("UTF8_STRING", OTHER.encode())
+        desktop.click(copy_x, copy_y)
+        restored = wait_for(edited_clipboard, "crop undo did not restore original dimensions")
+        assert (restored.get_width(), restored.get_height()) == expected[0]
+        wait_for_editor_idle()
+
         desktop.click(x + width - 67, y + height - 26)
         pin_id, (pin_x, pin_y, pin_width, pin_height) = wait_for(
             lambda: titled_window(PIN_TITLE), "edited image did not open as a pin",
@@ -1092,6 +1143,7 @@ def run(binary, root):
                 "JOIN pin_workspace_items p ON p.revision_id = r.id",
             ).fetchone()
             assert json.loads(annotations)[0]["type"] == "rect"
+
         desktop.click(x + width - 57, y + height - 55)
         wait_for(lambda: not titled_window(EDITOR_TITLE), "editor stayed open after close")
         print("PASS screenshot editor and identical copy/save pixels", flush=True)
@@ -1446,6 +1498,45 @@ def run(binary, root):
         desktop.request_close(editor_id)
         wait_for(lambda: not titled_window(EDITOR_TITLE), "inline annotation editor did not close")
         print("PASS inline pen path, text input and mosaic undo/redo, matching clipboard/PNG/editor", flush=True)
+
+        # 验证截图覆盖层内的 Object 选择移动/Delete/撤销 与 Eraser 工具
+        tray.activate("Screenshot")
+        overlay, (ox, oy, ow, oh) = wait_for(lambda: titled_window(CAPTURE_TITLE), "capture overlay did not reopen for object/eraser check")
+        desktop.focus(overlay)
+        desktop.drag(440, 200, 580, 300)
+        bar_w = min(560, ow - 16)
+        bar_l = ox + max(8, min(580 - bar_w, ow - bar_w - 8))
+        bar_t = oy + 308
+        wait_for(
+            lambda: (pixel := Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), bar_l + 4, bar_t + 22, 1, 1))
+            and pixel.get_pixels()[:3] == bytes.fromhex("202124"),
+            "capture toolbar did not appear for object/eraser check",
+        )
+        btn_w = capture_button_width(bar_w)
+        desktop.click(round(bar_l + 6 + (1 + 0.5) * btn_w), bar_t + 19)
+        desktop.drag(460, 220, 550, 280)
+        red_bytes = bytes.fromhex("ff3b30")
+        def has_red_at(py):
+            region = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), 476, py - 2, 16, 6)
+            return bool(region and red_bytes in region.get_pixels())
+        wait_for(lambda: has_red_at(220), "capture rectangle did not draw before object/eraser check")
+        # 切换到 Object (index 9) 并把顶边从 y=220 拖到 y=240
+        desktop.click(round(bar_l + 6 + (9 + 0.5) * btn_w), bar_t + 19)
+        desktop.drag(484, 220, 484, 240)
+        wait_for(lambda: not has_red_at(220) and has_red_at(240), "capture Object tool did not move rectangle")
+        desktop.keys("Delete")
+        wait_for(lambda: not has_red_at(240), "capture Delete did not remove selected object")
+        desktop.keys("Control_L", "z")
+        wait_for(lambda: has_red_at(240), "capture undo did not restore deleted object")
+        # 切换到 Eraser (index 10) 并单击抹除
+        desktop.click(round(bar_l + 6 + (10 + 0.5) * btn_w), bar_t + 19)
+        desktop.click(484, 240)
+        wait_for(lambda: not has_red_at(240), "capture Eraser did not remove rectangle")
+        desktop.keys("Control_L", "z")
+        wait_for(lambda: has_red_at(240), "capture undo did not restore erased rectangle")
+        desktop.keys("Escape")
+        wait_for(lambda: not titled_window(CAPTURE_TITLE), "capture overlay did not close after object/eraser check")
+        print("PASS capture overlay Object move/Delete and Eraser with undo", flush=True)
 
         def configured(key):
             return json.loads((data_dir / "config.json").read_text())[key]
