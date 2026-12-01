@@ -58,22 +58,29 @@ export component CodeMatchList inherits ListView {
     callback copy-code(int);
 
     for code in root.matches: Rectangle {
-        height: max(52px, 29px + payload.height);
-        clip: true;
-        border-radius: 6px;
-        background: root.selected-code == code.id ? ClippyTheme.accent-soft : ClippyTheme.surface;
-        TouchArea { width: parent.width - 76px; clicked => { root.select-code(code.id); } }
-        Text {
-            x: 6px; y: 6px; text: code.format; color: ClippyTheme.foreground; font-weight: 600;
-        }
-        payload := Text {
-            x: 6px; y: 23px; width: parent.width - 82px; height: self.preferred-height;
-            text: code.text; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.foreground;
-        }
-        SurfaceButton {
-            x: parent.width - self.width - 6px; y: 6px; width: 64px;
-            outlined: true; label: @tr("Copy"); accessible-description: code.format;
-            clicked => { root.copy-code(code.id); }
+        height: card.height + 4px;
+        background: transparent;
+        card := Rectangle {
+            x: 0px; y: 0px; width: parent.width;
+            height: max(52px, 29px + payload.height);
+            clip: true;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: root.selected-code == code.id ? ClippyTheme.highlight : ClippyTheme.border;
+            background: root.selected-code == code.id ? ClippyTheme.accent-soft : ClippyTheme.surface;
+            TouchArea { width: parent.width - 76px; clicked => { root.select-code(code.id); } }
+            Text {
+                x: 8px; y: 6px; text: code.format; color: ClippyTheme.foreground; font-weight: 600;
+            }
+            payload := Text {
+                x: 8px; y: 23px; width: parent.width - 84px; height: self.preferred-height;
+                text: code.text; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.foreground;
+            }
+            SurfaceButton {
+                x: parent.width - self.width - 8px; y: (parent.height - self.height) / 2; width: 64px; height: 32px;
+                outlined: true; label: @tr("Copy"); accessible-description: code.format;
+                clicked => { root.copy-code(code.id); }
+            }
         }
     }
 }

@@ -102,7 +102,7 @@ export component ViewerPane inherits Rectangle {
     VerticalLayout {
         stage := Rectangle {
             vertical-stretch: 1;
-            background: ClippyTheme.surface;
+            background: ClippyTheme.hover;
             clip: true;
             EditableCanvas {
                 source: root.picture;
@@ -302,6 +302,7 @@ export component ViewerPane inherits Rectangle {
                 color: ClippyTheme.muted; font-size: 11px; vertical-alignment: center; overflow: elide;
             }
             editable-save := SurfaceButton {
+                outlined: true;
                 label: @tr("Save editable copy");
                 caption: self.label;
                 x: parent.width - self.width - 8px; y: 2px;

@@ -51,7 +51,7 @@ component WorkspaceCard inherits SurfaceCard {
                 color: ClippyTheme.foreground; font-size: 13px;
                 font-weight: 650; overflow: elide; horizontal-stretch: 1;
             }
-            if root.item.opened: StatusBadge { label: @tr("Open"); ink: ClippyTheme.accent; }
+            if root.item.opened: StatusBadge { label: @tr("Open"); ink: ClippyTheme.success; }
         }
         Text { text: root.item.detail; color: ClippyTheme.subtle; font-size: 11px; overflow: elide; }
         ComboBox {

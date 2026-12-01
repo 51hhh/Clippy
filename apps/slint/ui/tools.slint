@@ -53,17 +53,20 @@ export component ToolsWindow inherits ClippyWindow {
         spacing: 8px;
         HorizontalLayout {
             spacing: 6px;
-            if !root.show-history: SurfaceButton { label: @tr("Screenshot"); clicked => { root.screenshot(); } }
+            if !root.show-history: SurfaceButton { outlined: true; label: @tr("Screenshot"); clicked => { root.screenshot(); } }
             if !root.show-history && root.system-screenshot-available: SurfaceButton {
+                outlined: true;
                 label: @tr("System Screenshot…");
                 enabled: !root.busy && !root.system-screenshot-pending;
                 clicked => { root.system-screenshot(); }
             }
             if !root.show-history: SurfaceButton {
+                outlined: true;
                 label: @tr("Open latest image"); enabled: !root.busy; clicked => { root.use-image(); }
             }
             Rectangle { horizontal-stretch: 1; }
             SurfaceButton {
+                outlined: true;
                 label: root.show-history ? @tr("Back to text tools") : @tr("Translation history");
                 enabled: !root.busy;
                 clicked => {
@@ -79,36 +82,46 @@ export component ToolsWindow inherits ClippyWindow {
             icon: "M4 4h16v16H4Z M8 9h8 M8 13h8 M8 17h5";
         }
         if root.show-history && root.history.length > 0: ListView {
-            for row in root.history: SurfaceButton {
-                height: 61px;
-                label: row.title + " " + row.source;
-                caption: "";
-                clicked => {
-                    root.action-index = 0;
-                    root.action-changed(0);
-                    root.source = row.source;
-                    root.clear-result();
-                    root.result = row.result;
-                    root.source-changed(root.source);
-                    root.show-history = false;
-                }
-                VerticalLayout {
-                    padding: 6px;
-                    Text { text: row.title; color: ClippyTheme.accent; font-size: 12px; }
-                    Text { text: row.source; color: ClippyTheme.muted; overflow: elide; }
-                    Text { text: row.result; color: ClippyTheme.foreground; overflow: elide; }
+            for row in root.history: Rectangle {
+                height: 84px;
+                background: transparent;
+                SurfaceButton {
+                    x: 0px; y: 0px; width: parent.width; height: 78px;
+                    outlined: true;
+                    label: row.title + " " + row.source;
+                    caption: "";
+                    clicked => {
+                        root.action-index = 0;
+                        root.action-changed(0);
+                        root.source = row.source;
+                        root.clear-result();
+                        root.result = row.result;
+                        root.source-changed(root.source);
+                        root.show-history = false;
+                    }
+                    VerticalLayout {
+                        x: 0px; y: 0px; width: parent.width; height: parent.height;
+                        padding: 10px; spacing: 3px;
+                        Text { text: row.title; color: ClippyTheme.accent; font-size: 12px; font-weight: 600; }
+                        Text { text: row.source; color: ClippyTheme.muted; font-size: 12px; overflow: elide; }
+                        Text { text: row.result; color: ClippyTheme.foreground; font-size: 13px; overflow: elide; }
+                    }
                 }
             }
         }
-        if root.show-history && root.history.length > 0: SurfaceButton {
-            label: root.confirm-clear ? @tr("Confirm clearing history") : @tr("Clear translation history");
-            danger: root.confirm-clear;
-            clicked => {
-                if root.confirm-clear {
-                    root.clear-history();
-                    root.confirm-clear = false;
-                } else {
-                    root.confirm-clear = true;
+        if root.show-history && root.history.length > 0: HorizontalLayout {
+            alignment: end;
+            SurfaceButton {
+                outlined: true;
+                label: root.confirm-clear ? @tr("Confirm clearing history") : @tr("Clear translation history");
+                danger: root.confirm-clear;
+                clicked => {
+                    if root.confirm-clear {
+                        root.clear-history();
+                        root.confirm-clear = false;
+                    } else {
+                        root.confirm-clear = true;
+                    }
                 }
             }
         }
@@ -130,7 +143,7 @@ export component ToolsWindow inherits ClippyWindow {
                         root.source-changed(root.source);
                     }
                 }
-                SurfaceButton { label: @tr("Copy source"); enabled: !root.busy && !root.source.is-empty; clicked => { root.copy-text(root.source); } }
+                SurfaceButton { outlined: true; label: @tr("Copy source"); enabled: !root.busy && !root.source.is-empty; clicked => { root.copy-text(root.source); } }
             }
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -175,8 +188,17 @@ export component ToolsWindow inherits ClippyWindow {
                         }
                     }
                 }
-                if root.result-fields.length == 0 && root.result-document.length > 0: RichDocumentView {
-                    blocks: root.result-document;
+                if root.result-fields.length == 0 && root.result-document.length > 0: Rectangle {
+                    vertical-stretch: 1;
+                    background: ClippyTheme.surface;
+                    border-width: 1px;
+                    border-color: ClippyTheme.control-border;
+                    border-radius: ClippyTheme.control-radius;
+                    clip: true;
+                    RichDocumentView {
+                        x: 0px; y: 0px; width: parent.width; height: parent.height;
+                        blocks: root.result-document;
+                    }
                 }
                 if root.result-fields.length == 0 && root.result-document.length == 0: TextEdit {
                     text <=> root.result;
@@ -187,8 +209,8 @@ export component ToolsWindow inherits ClippyWindow {
                 }
                 HorizontalLayout {
                     spacing: 6px;
-                    SurfaceButton { label: @tr("Copy result"); enabled: !root.busy && !root.result.is-empty; clicked => { root.copy-text(root.result); } }
-                    SurfaceButton { label: @tr("Read aloud online"); enabled: !root.busy && !root.result.is-empty; clicked => { root.speak(root.result); } }
+                    SurfaceButton { outlined: true; label: @tr("Copy result"); enabled: !root.busy && !root.result.is-empty; clicked => { root.copy-text(root.result); } }
+                    SurfaceButton { outlined: true; label: @tr("Read aloud online"); enabled: !root.busy && !root.result.is-empty; clicked => { root.speak(root.result); } }
                 }
             }
         }

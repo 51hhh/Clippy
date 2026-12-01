@@ -54,9 +54,11 @@ export component SurfaceButton inherits Rectangle {
     preferred-width: text.preferred-width + 16px;
     preferred-height: 30px;
     border-radius: root.pill ? 200px : ClippyTheme.control-radius;
-    border-width: root.focused || root.outlined || (root.pill && root.selected) ? 1px : 0px;
-    border-color: root.focused || (root.pill && root.selected) ? ClippyTheme.highlight : ClippyTheme.control-border;
-    background: root.primary && root.enabled ? (touch.has-hover ? ClippyTheme.accent : ClippyTheme.highlight)
+    border-width: root.focused ? 1.5px : (root.outlined || (root.pill && root.selected) || (root.primary && !root.enabled)) ? 1px : 0px;
+    border-color: root.focused || (root.pill && root.selected) ? ClippyTheme.highlight
+        : root.primary && !root.enabled ? ClippyTheme.border
+        : ClippyTheme.control-border;
+    background: root.primary ? (root.enabled ? (touch.has-hover ? ClippyTheme.accent : ClippyTheme.highlight) : ClippyTheme.highlight.with-alpha(0.24))
                  : root.enabled && touch.has-hover ? (root.danger ? ClippyTheme.danger : ClippyTheme.hover)
                  : root.selected ? (root.pill ? ClippyTheme.accent-soft : ClippyTheme.elevated)
                  : transparent;

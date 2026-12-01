@@ -179,13 +179,14 @@ export component RecordingLibrary inherits Window {
                                         spacing: 7px; height: 31px;
                                         Text { text: row.title; font-size: 15px; font-weight: 700; color: ClippyTheme.foreground; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
                                         SurfaceButton {
+                                            outlined: true;
                                             label: @tr("Delete session"); caption: @tr("Delete"); danger: true; enabled: !root.recording;
                                             clicked => { root.confirm-delete = row.session; }
                                         }
                                     }
                                     HorizontalLayout {
                                         alignment: start;
-                                        StatusBadge { label: row.state; ink: row.complete ? ClippyTheme.success : ClippyTheme.muted; }
+                                        StatusBadge { label: row.state; ink: row.complete ? ClippyTheme.success : ClippyTheme.warning; }
                                     }
                                     Text { text: row.detail; font-size: 12px; color: ClippyTheme.muted; wrap: word-wrap; }
                                 }

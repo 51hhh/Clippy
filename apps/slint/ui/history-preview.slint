@@ -133,6 +133,7 @@ export component HistoryPreviewPane inherits Rectangle {
                                     width: min(parent.width, self.preferred-width);
                                     height: 30px; spacing: 6px;
                                     SurfaceButton {
+                                        outlined: true;
                                         label: root.preview.translation-busy ? @tr("Translating…") : @tr("Translate");
                                         selected: true;
                                         enabled: root.preview.recognized != "" && !root.loading && !root.preview.translation-busy;
@@ -170,7 +171,7 @@ export component HistoryPreviewPane inherits Rectangle {
             }
             if root.has-item && !root.is-image && root.message == "": Rectangle {
                 background: ClippyTheme.surface;
-                Rectangle { x: 0px; y: 0px; height: 1px; background: ClippyTheme.border; }
+                Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: ClippyTheme.border; }
                 VerticalLayout {
                     padding: 12px; spacing: 6px;
                     HorizontalLayout {
@@ -195,6 +196,7 @@ export component HistoryPreviewPane inherits Rectangle {
                         read-only: true; wrap: word-wrap; height: 64px;
                     }
                     if root.preview.translated != "": SurfaceButton {
+                        outlined: true;
                         label: @tr("Copy translation"); clicked => { root.copy-text(root.preview.translated); }
                     }
                     Text { text: @tr("Translation runs only when requested."); color: ClippyTheme.subtle; font-size: 11px; wrap: word-wrap; }
@@ -203,9 +205,9 @@ export component HistoryPreviewPane inherits Rectangle {
             if root.has-item: HorizontalLayout {
                 padding-left: 12px; padding-right: 12px; padding-bottom: 9px;
                 alignment: end; spacing: 6px;
-                SurfaceButton { label: @tr("Copy"); enabled: !root.busy && !root.loading; clicked => { root.copy(); } }
-                if root.is-image: SurfaceButton { label: @tr("View image"); enabled: !root.busy && !root.loading; clicked => { root.open-image(); } }
-                if !root.is-image: SurfaceButton { label: @tr("Open in Actions"); enabled: !root.busy && !root.loading; clicked => { root.open-tools(); } }
+                SurfaceButton { outlined: true; label: @tr("Copy"); enabled: !root.busy && !root.loading; clicked => { root.copy(); } }
+                if root.is-image: SurfaceButton { outlined: true; label: @tr("View image"); enabled: !root.busy && !root.loading; clicked => { root.open-image(); } }
+                if !root.is-image: SurfaceButton { outlined: true; label: @tr("Open in Actions"); enabled: !root.busy && !root.loading; clicked => { root.open-tools(); } }
             }
         }
     }

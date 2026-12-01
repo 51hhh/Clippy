@@ -311,10 +311,13 @@ export component EditorWindow inherits ClippyWindow {
             }
             HorizontalLayout {
                 spacing: 8px;
-                Text { text: root.status; color: ClippyTheme.muted; wrap: word-wrap; min-height: 18px; }
-                SurfaceButton { outlined: true; label: @tr("OCR"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.recognize(); } }
-                SurfaceButton { outlined: true; label: @tr("Scan code"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.scan-code(); } }
-                SurfaceButton { outlined: true; label: @tr("Pin to desktop"); height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.pin(); } }
+                Text {
+                    text: root.status; color: ClippyTheme.muted; wrap: word-wrap; min-height: 18px;
+                    vertical-alignment: center; horizontal-stretch: 1;
+                }
+                SurfaceButton { outlined: true; label: @tr("OCR"); min-width: 72px; height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.recognize(); } }
+                SurfaceButton { outlined: true; label: @tr("Scan code"); min-width: 96px; height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.scan-code(); } }
+                SurfaceButton { outlined: true; label: @tr("Pin to desktop"); min-width: 118px; height: 28px; enabled: !root.busy && root.output-ready; clicked => { root.pin(); } }
             }
         }
         }

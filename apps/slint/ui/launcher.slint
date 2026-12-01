@@ -97,7 +97,8 @@ export component LauncherWindow inherits Window {
                 spacing: 9px;
                 Rectangle {
                     height: 46px;
-                    background: ClippyTheme.surface; border-radius: 10px; border-width: 1px; border-color: ClippyTheme.control-border;
+                    background: ClippyTheme.surface; border-radius: 10px; border-width: 1px;
+                    border-color: input.has-focus ? ClippyTheme.highlight : ClippyTheme.control-border;
                     ClippyIcon {
                         x: 13px; y: 14px; ink: ClippyTheme.muted;
                         drawing: "M17 10a7 7 0 1 1 -14 0a7 7 0 1 1 14 0 M15 15l6 6";
@@ -124,8 +125,8 @@ export component LauncherWindow inherits Window {
                 }
                 if root.source-title != "": SurfaceCard {
                     height: 54px;
-                    border-color: ClippyTheme.highlight.with-alpha(0.45);
-                    background: ClippyTheme.highlight.with-alpha(0.08);
+                    border-color: ClippyTheme.border;
+                    background: ClippyTheme.surface;
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 12px; spacing: 9px;
                         ClippyIcon {

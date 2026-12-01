@@ -95,8 +95,12 @@ export component HistoryPane inherits Rectangle {
 
     function reset-query() {
         root.selected-id = "";
+        root.selected-index = -1;
         root.expanded-id = "";
         list.content-y = 0px;
+        if !search.has-focus {
+            keys.focus();
+        }
         root.refresh();
     }
 
@@ -170,6 +174,19 @@ export component HistoryPane inherits Rectangle {
                 }
                 if event.text == "s" || event.text == "S" {
                     root.focus-row(1);
+                    return accept;
+                }
+                if event.text == Key.LeftArrow || event.text == "a" || event.text == "A" {
+                    if root.expanded-id != "" {
+                        root.expanded-id = "";
+                        keys.focus();
+                    } else {
+                        root.switch-filter(true);
+                    }
+                    return accept;
+                }
+                if event.text == Key.RightArrow || event.text == "d" || event.text == "D" {
+                    root.switch-filter(false);
                     return accept;
                 }
                 if event.text == "`" {
@@ -258,8 +275,9 @@ export component HistoryPane inherits Rectangle {
                             row-content := Rectangle {
                                 horizontal-stretch: 1;
                                 property <bool> multiline: !clip.sensitive && clip.kind != "Image";
+                                property <length> expanded-inset: root.expanded-id == clip.id ? (root.auto-paste ? 236px : 186px) : 0px;
                                 if !clip.sensitive && clip.thumbnail.width > 0: Rectangle {
-                                    x: 0px; y: 6px; width: parent.width; height: 62px;
+                                    x: 0px; y: 6px; width: max(40px, parent.width - row-content.expanded-inset); height: 62px;
                                     Rectangle {
                                         x: 0px; y: 0px; height: 40px;
                                         width: clamp(clip.thumbnail.width * 40px / clip.thumbnail.height, 36px, 104px);
@@ -277,7 +295,8 @@ export component HistoryPane inherits Rectangle {
                                     }
                                 }
                                 if clip.sensitive || clip.thumbnail.width == 0: VerticalLayout {
-                                    width: parent.width;
+                                    x: 0px;
+                                    width: max(40px, parent.width - row-content.expanded-inset);
                                     y: (parent.height - self.height) / 2;
                                     height: row-content.multiline ? 52px : 34px;
                                     spacing: 3px;
@@ -312,6 +331,9 @@ export component HistoryPane inherits Rectangle {
                             SurfaceButton { label: @tr("Item actions"); caption: "…"; width: 32px; height: 32px; y: (parent.height - self.height) / 2; selected: root.expanded-id == clip.id; clicked => {
                                 root.select-row(index);
                                 root.expanded-id = root.expanded-id == clip.id ? "" : clip.id;
+                                if root.expanded-id == "" {
+                                    keys.focus();
+                                }
                             } }
                         }
                         if root.expanded-id == clip.id: Rectangle {
@@ -334,8 +356,8 @@ export component HistoryPane inherits Rectangle {
                                     keys.focus();
                                     root.show-preview(true);
                                 } }
-                                SurfaceButton { label: clip.favorite ? @tr("Remove favorite") : @tr("Add favorite"); caption: clip.favorite ? "★" : "☆"; width: 32px; clicked => { root.modify-item(clip.id, true); } }
-                                SurfaceButton { label: @tr("Delete"); caption: "×"; danger: true; width: 32px; clicked => { root.modify-item(clip.id, false); } }
+                                SurfaceButton { label: clip.favorite ? @tr("Remove favorite") : @tr("Add favorite"); caption: clip.favorite ? "★" : "☆"; width: 32px; clicked => { root.modify-item(clip.id, true); keys.focus(); } }
+                                SurfaceButton { label: @tr("Delete"); caption: "×"; danger: true; width: 32px; clicked => { root.expanded-id = ""; keys.focus(); root.modify-item(clip.id, false); } }
                             }
                         }
                     }
@@ -347,6 +369,7 @@ export component HistoryPane inherits Rectangle {
                 }
             }
             if root.can-load-more: SurfaceButton {
+                outlined: true;
                 label: @tr("Load more");
                 clicked => { root.load-more(); }
             }
@@ -358,12 +381,12 @@ export component HistoryPane inherits Rectangle {
                 HistoryFilter {
                     x: 8px; y: 7px; width: parent.width / 2 - 8px;
                     label: @tr("Favorites"); count: root.favorite-count; selected: root.favorites-only;
-                    clicked => { root.switch-filter(true); }
+                    clicked => { root.switch-filter(true); if !search.has-focus { keys.focus(); } }
                 }
                 HistoryFilter {
                     x: parent.width / 2; y: 7px; width: parent.width / 2 - 8px;
                     label: @tr("All"); count: root.all-count; selected: !root.favorites-only;
-                    clicked => { root.switch-filter(false); }
+                    clicked => { root.switch-filter(false); if !search.has-focus { keys.focus(); } }
                 }
             }
         }
