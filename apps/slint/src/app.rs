@@ -973,20 +973,30 @@ impl App {
             post(Event::Hide);
             CloseRequestResponse::HideWindow
         });
-        window.show()?;
+        // 在阻塞等待合成器首次配置期间并行发起历史查询，缩短冷开启或重建后的内容首帧时间。
+        let qa_panel = self.identity.channel == DistributionChannel::Qa;
+        self.window = Some(window);
+        self.reload();
+        if let Err(error) = self
+            .window
+            .as_ref()
+            .expect("panel window registered")
+            .show()
+        {
+            self.hide();
+            return Err(error.into());
+        }
         if wayland {
             self.attention_retry
                 .start(TimerMode::SingleShot, Duration::from_millis(120), || {
                     use_app(App::request_attention_if_unfocused)
                 });
-        } else {
-            raise_existing_window(&window, false);
+        } else if let Some(window) = &self.window {
+            raise_existing_window(window, false);
         }
-        if self.identity.channel == DistributionChannel::Qa {
+        if qa_panel {
             eprintln!("panel_shown");
         }
-        self.window = Some(window);
-        self.reload();
         Ok(())
     }
 
