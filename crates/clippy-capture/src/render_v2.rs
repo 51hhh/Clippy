@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 pub const RENDERER_VERSION: u32 = 2;
 
@@ -1075,9 +1075,7 @@ fn render_vectors(
     append_vectors(&mut svg, annotations)?;
     svg.push_str("</svg>");
 
-    let options = vector_options(annotations);
-    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &options)
-        .map_err(|error| format!("renderer v2 SVG 解析失败: {error}"))?;
+    let tree = parse_svg_tree(svg.as_bytes(), annotations)?;
     let mut bytes = composited.into_raw();
     for pixel in bytes.as_chunks_mut::<4>().0 {
         let color = ColorU8::from_rgba(pixel[0], pixel[1], pixel[2], pixel[3]).premultiply();
@@ -1130,9 +1128,7 @@ fn render_rounded_pixels(
     append_vectors(&mut svg, annotations)?;
     svg.push_str("</g></svg>");
 
-    let options = vector_options(annotations);
-    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &options)
-        .map_err(|error| format!("renderer v2 SVG 解析失败: {error}"))?;
+    let tree = parse_svg_tree(svg.as_bytes(), annotations)?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(output_width, output_height)
         .ok_or_else(|| "renderer v2 无法分配输出像素".to_string())?;
     resvg::render(
@@ -1169,31 +1165,64 @@ fn append_vectors(svg: &mut String, annotations: &[Annotation]) -> Result<(), St
     Ok(())
 }
 
-fn vector_options(annotations: &[Annotation]) -> resvg::usvg::Options<'static> {
-    let mut options = resvg::usvg::Options {
-        font_family: FONT_FAMILY.to_string(),
-        ..resvg::usvg::Options::default()
-    };
-    if annotations.iter().any(|annotation| {
+fn parse_svg_tree(svg: &[u8], annotations: &[Annotation]) -> Result<resvg::usvg::Tree, String> {
+    let needs_font = annotations.iter().any(|annotation| {
         matches!(
             annotation,
             Annotation::Text { .. } | Annotation::Measure { .. }
         )
-    }) {
+    });
+    let options = vector_options(needs_font);
+    let result = resvg::usvg::Tree::from_data(svg, &options)
+        .map_err(|error| format!("renderer v2 SVG 解析失败: {error}"));
+    drop(options);
+    #[cfg(target_os = "linux")]
+    if needs_font {
+        release_embedded_font_pages();
+    }
+    result
+}
+
+fn vector_options(needs_font: bool) -> resvg::usvg::Options<'static> {
+    let mut options = resvg::usvg::Options {
+        font_family: FONT_FAMILY.to_string(),
+        ..resvg::usvg::Options::default()
+    };
+    if needs_font {
         options.fontdb = renderer_font_database();
     }
     options
 }
 
 fn renderer_font_database() -> Arc<resvg::usvg::fontdb::Database> {
-    static DATABASE: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
-    DATABASE
-        .get_or_init(|| {
-            let mut database = resvg::usvg::fontdb::Database::new();
-            database.load_font_data(FONT_BYTES.to_vec());
-            Arc::new(database)
-        })
-        .clone()
+    // 不常驻 16 MiB 字库副本：按需零拷贝挂载静态字库，并在解析完字形轮廓后释放映射页。
+    let mut database = resvg::usvg::fontdb::Database::new();
+    database.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(FONT_BYTES)));
+    Arc::new(database)
+}
+
+#[cfg(target_os = "linux")]
+fn release_embedded_font_pages() {
+    // SAFETY: 仅对完全落入只读静态切片 `FONT_BYTES` 内部的页对齐区间调用 MADV_DONTNEED，
+    // 内核可回收其只读页表缓存，下次读取会从可执行文件只读段透明重加载。
+    unsafe {
+        let page_size = libc::sysconf(libc::_SC_PAGESIZE);
+        if page_size <= 0 {
+            return;
+        }
+        let page = page_size as usize;
+        let start = FONT_BYTES.as_ptr() as usize;
+        let end = start + FONT_BYTES.len();
+        let aligned_start = (start + page - 1) & !(page - 1);
+        let aligned_end = end & !(page - 1);
+        if aligned_end > aligned_start {
+            libc::madvise(
+                aligned_start as *mut libc::c_void,
+                aligned_end - aligned_start,
+                libc::MADV_DONTNEED,
+            );
+        }
+    }
 }
 
 fn append_vector(svg: &mut String, annotation: &Annotation) -> Result<(), String> {
@@ -2025,5 +2054,19 @@ mod tests {
             {"id":"x","type":"rect","color":"url(javascript:1)","size":2,"rect":{"x":0,"y":0,"width":2,"height":2}}
         ]);
         assert!(render(&source_png, 4, 4, &annotations, &adjustments()).is_err());
+    }
+
+    #[test]
+    fn font_page_reclaim_keeps_subsequent_text_and_measure_renders_identical() {
+        let font_sha_before = Sha256::digest(FONT_BYTES);
+        let source_png = png(128, 64);
+        let annotations = serde_json::json!([
+            {"id":"m","type":"measure","color":"#34c759","size":3,"from":{"x":8,"y":44},"to":{"x":96,"y":44}},
+            {"id":"t","type":"text","color":"#ffffff","size":4,"at":{"x":12,"y":18},"text":"Clippy 字库回收测试","fontFamily":"system-ui"}
+        ]);
+        let first = render(&source_png, 128, 64, &annotations, &adjustments()).unwrap();
+        let second = render(&source_png, 128, 64, &annotations, &adjustments()).unwrap();
+        assert_eq!(decode(&first).as_raw(), decode(&second).as_raw());
+        assert_eq!(Sha256::digest(FONT_BYTES), font_sha_before);
     }
 }

@@ -114,6 +114,15 @@ impl Recordings {
     pub(super) fn blocks_restart(&self) -> bool {
         self.job.is_some() || self.editing_library
     }
+
+    pub(super) fn has_active_work(&self) -> bool {
+        self.window.is_some()
+            || self.control.is_some()
+            || self.job.is_some()
+            || self.playback.is_some()
+            || self.editing_library
+            || self.preview_running
+    }
 }
 
 #[cfg(not(embedded_recording_playback))]
@@ -658,6 +667,7 @@ impl App {
             }
             Message::HideControl => {
                 self.recordings.control.take();
+                self.schedule_idle_reclaim();
             }
             #[cfg(feature = "native-recording-audio")]
             Message::AudioDevices(devices) => {
@@ -671,9 +681,12 @@ impl App {
                 self.recordings.remember_audio();
                 self.recordings.stop_playback();
                 if let Some(window) = self.recordings.window.take() {
+                    window.set_recordings(ModelRc::default());
+                    window.set_playback_frame(slint::Image::default());
                     window.hide()?;
                 }
                 self.recordings.clear_previews();
+                self.schedule_idle_reclaim();
             }
             Message::Started(id)
                 if self.recordings.job.as_ref().is_some_and(|job| job.id == id) =>
@@ -725,6 +738,8 @@ impl App {
                 self.recordings.note(result);
                 self.status(self.recordings.status.clone());
                 self.refresh_recordings()?;
+                crate::memory::reclaim_unused();
+                self.schedule_idle_reclaim();
             }
             #[cfg(not(embedded_recording_playback))]
             Message::Update(result) => self.recordings.note(result),
@@ -732,6 +747,7 @@ impl App {
                 self.recordings.editing_library = false;
                 self.recordings.note(result);
                 self.refresh_recordings()?;
+                self.schedule_idle_reclaim();
             }
             Message::Control(control) => {
                 if self.recordings.finishing
@@ -812,7 +828,10 @@ impl App {
             }
             Message::FolderOpened(result) => result?,
             #[cfg(embedded_recording_playback)]
-            Message::BackToRecordings => self.recordings.stop_playback(),
+            Message::BackToRecordings => {
+                self.recordings.stop_playback();
+                crate::memory::reclaim_unused();
+            }
             #[cfg(embedded_recording_playback)]
             Message::TogglePlayback => {
                 if let Some(playback) = self.recordings.playback.as_ref() {

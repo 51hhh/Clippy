@@ -68,3 +68,6 @@ two-face = { version = "=0.5.2", default-features = false, features = ["syntect-
 [build-dependencies]
 rspolib = "0.1"
 slint-build = { version = "=1.19.0", default-features = false, features = ["compat-1-18"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

@@ -20,6 +20,16 @@ pub(super) struct Workspace {
     thumbnails: HashMap<String, (usize, Option<Image>)>,
 }
 
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        self.thumbnails.clear();
+        self.rows.clear();
+        self.filtered.set_vec(Vec::new());
+        self.window.set_pins(ModelRc::default());
+        let _ = self.window.hide();
+    }
+}
+
 impl Workspace {
     pub(super) fn open(theme: i32) -> Result<Self> {
         let window = WorkspaceWindow::new()?;

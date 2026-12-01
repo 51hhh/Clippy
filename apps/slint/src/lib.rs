@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod app;
 mod locale;
+mod memory;
 
 pub const UI_BACKEND: &str = "Slint";
 pub const FRAMEWORK_VERSION: &str = "1.19.0";

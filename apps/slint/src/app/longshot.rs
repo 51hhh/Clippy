@@ -107,6 +107,7 @@ impl Drop for View {
             permit.revoke();
         }
         self.cancellation.cancel();
+        self.window.set_preview(slint::Image::default());
         let _ = self.window.hide();
     }
 }
@@ -277,6 +278,7 @@ impl App {
                 self.longshot.take();
                 self.tray.set_scrolling(false);
                 self.set_busy(false);
+                self.schedule_idle_reclaim();
             }
             Message::Action(Action::Stop) => {
                 if let Some(permit) = &view.auto_scroll {
@@ -378,6 +380,7 @@ impl App {
                 if let Err(error) = result.and_then(|image| self.open_editor(image)) {
                     self.capture_error(error);
                 }
+                self.schedule_idle_reclaim();
             }
             Message::Export(id, destination, result) if id == view.id => {
                 let result = result.and_then(|image| {

@@ -51,6 +51,7 @@ thread_local! {
 }
 
 pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
+    crate::memory::configure_allocator();
     let paths = AppPaths::resolve(identity)?;
     #[cfg(windows)]
     if update::handle_windows_update(identity, &paths)? {
@@ -184,6 +185,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             capture_clipboard_views: None,
             capture_shutdown: RegionCancellation::default(),
             delayed_capture: Timer::default(),
+            idle_reclaim: Timer::default(),
             editor: None,
             editor_id: 0,
             editor_import_pending: false,
@@ -370,6 +372,7 @@ struct App {
     capture_clipboard_views: Option<capture::ClipboardViews>,
     capture_shutdown: RegionCancellation,
     delayed_capture: Timer,
+    idle_reclaim: Timer,
     editor: Option<editor::View>,
     editor_id: u64,
     editor_import_pending: bool,
@@ -631,6 +634,7 @@ impl App {
                     || self.capture_after_close.take().is_some()
                 {
                     self.set_busy(false);
+                    self.schedule_idle_reclaim();
                 }
             }
             Event::CaptureSelection { area, action } => {
@@ -749,6 +753,7 @@ impl App {
     }
 
     fn open(&mut self, settings: bool) -> Result<()> {
+        self.idle_reclaim.stop();
         if let Some(window) = &self.window {
             if window.get_show_settings() == settings {
                 if settings {
@@ -835,6 +840,8 @@ impl App {
         self.preview.select(None);
         self.thumbnails.clear();
         if let Some(window) = self.window.take() {
+            window.set_clips(ModelRc::default());
+            window.set_preview(crate::ClipPreview::default());
             if self.file_dialog_pending {
                 // 选择器准备期间可能仍持有底层窗口，不能依赖销毁来隐藏它。
                 window
@@ -847,6 +854,40 @@ impl App {
             }
         }
         self.target = None;
+        self.schedule_idle_reclaim();
+    }
+
+    fn has_active_windows_or_tasks(&self) -> bool {
+        self.window.is_some()
+            || self.busy
+            || self.file_dialog_pending
+            || self.archive_export.is_some()
+            || self.capture_selection.is_some()
+            || self.capture_after_close.is_some()
+            || self.capture_clipboard_views.is_some()
+            || self.editor.is_some()
+            || self.editor_import_pending
+            || self.pins.has_active_ui()
+            || self.longshot.is_some()
+            || self.vision.has_active_work()
+            || self.recordings.has_active_work()
+            || self.tools.is_open()
+            || self.launcher.is_open()
+    }
+
+    pub(super) fn schedule_idle_reclaim(&self) {
+        self.idle_reclaim.stop();
+        if self.has_active_windows_or_tasks() {
+            return;
+        }
+        self.idle_reclaim
+            .start(TimerMode::SingleShot, Duration::from_millis(1500), || {
+                use_app(|app| {
+                    if !app.has_active_windows_or_tasks() {
+                        crate::memory::reclaim_unused();
+                    }
+                });
+            });
     }
 
     fn reload(&mut self) {
@@ -1004,6 +1045,7 @@ impl App {
     fn complete(&mut self, message: impl Into<slint::SharedString>) {
         self.set_busy(false);
         self.status(message);
+        self.schedule_idle_reclaim();
     }
 
     fn start_capture(&mut self) {

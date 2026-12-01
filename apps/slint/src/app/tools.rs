@@ -73,6 +73,10 @@ fn send(message: Message) {
 }
 
 impl Tools {
+    pub(super) fn is_open(&self) -> bool {
+        self.window.is_some() || self.running
+    }
+
     fn show(&mut self, theme: i32) -> Result<()> {
         if let Some(window) = &self.window {
             window.global::<ClippyTheme>().set_index(theme);
@@ -117,6 +121,10 @@ impl Tools {
             cancel.store(true, Ordering::Release);
         }
         if let Some(window) = self.window.take() {
+            window.set_result_document(ModelRc::default());
+            window.set_history(ModelRc::default());
+            window.set_source(Default::default());
+            window.set_result(Default::default());
             let _ = window.hide();
         }
     }
@@ -202,7 +210,10 @@ impl App {
     fn handle_tools(&mut self, message: Message) -> Result<()> {
         let theme = settings::theme_index(&self.config.theme);
         match message {
-            Message::Close => self.tools.close(),
+            Message::Close => {
+                self.tools.close();
+                self.schedule_idle_reclaim();
+            }
             Message::Show => self.tools.show(theme)?,
             Message::Screenshot => {
                 self.tools.close();

@@ -178,6 +178,8 @@ impl View {
             .name("clippy-render".into())
             .spawn(move || {
                 let result = project.render().map_err(anyhow::Error::msg);
+                drop(project);
+                crate::memory::reclaim_unused();
                 post(Event::EditorRendered(id, result));
             })
         {
@@ -201,6 +203,7 @@ impl View {
 
 impl Drop for View {
     fn drop(&mut self) {
+        self.window.set_picture(slint::Image::default());
         let _ = self.window.hide();
     }
 }
@@ -341,6 +344,10 @@ impl App {
     pub(super) fn editor_rendered(&mut self, id: u64, result: Result<RgbaImage>) {
         if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id == id) {
             editor.rendered(result);
+        } else {
+            drop(result);
+            crate::memory::reclaim_unused();
+            self.schedule_idle_reclaim();
         }
     }
 
@@ -394,6 +401,7 @@ impl App {
         match action {
             Action::Close => {
                 self.editor.take();
+                self.schedule_idle_reclaim();
             }
             Action::Undo => {
                 if editor.document.undo() {

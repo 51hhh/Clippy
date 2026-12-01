@@ -119,6 +119,10 @@ impl Vision {
         self.recognition_running = false;
     }
 
+    pub(super) fn has_active_work(&self) -> bool {
+        self.window.is_some() || self.recognition_running || self.translation_running
+    }
+
     pub(super) fn shutdown(&self) {
         if let Some(native) = &self.native {
             native.shutdown();
@@ -165,6 +169,11 @@ struct View {
 impl Drop for View {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        self.window.set_picture(slint::Image::default());
+        self.window.set_boxes(ModelRc::default());
+        self.window.set_paragraphs(ModelRc::default());
+        self.window.set_code_matches(ModelRc::default());
+        self.window.set_code_markers(ModelRc::default());
         let _ = self.window.hide();
     }
 }
@@ -447,10 +456,12 @@ impl App {
         match message {
             Message::Close => {
                 self.vision.window.take();
+                self.schedule_idle_reclaim();
             }
             Message::Recognized(id, result) if view.id == id => {
                 view.window.set_busy(false);
                 view.display(result?);
+                crate::memory::reclaim_unused();
             }
             Message::SelectLine(line) => {
                 if let Some((paragraph, text)) = view.lines.get(&line) {

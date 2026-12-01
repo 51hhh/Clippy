@@ -99,6 +99,7 @@ struct View {
 
 impl Drop for View {
     fn drop(&mut self) {
+        self.window.set_picture(slint::Image::default());
         let _ = self.window.hide();
     }
 }
@@ -120,6 +121,10 @@ fn parse_id(id: &slint::SharedString) -> i64 {
 }
 
 impl Pins {
+    pub(super) fn has_active_ui(&self) -> bool {
+        self.workspace.is_some() || !self.views.is_empty() || self.writing
+    }
+
     pub(super) fn create(
         &mut self,
         request: PinRequest,
@@ -439,6 +444,7 @@ impl App {
                 if let Some(workspace) = self.pins.workspace.take() {
                     workspace.window.hide()?;
                 }
+                self.schedule_idle_reclaim();
             }
             Message::Library(result) => {
                 if let Some(workspace) = &mut self.pins.workspace {
@@ -703,6 +709,7 @@ impl App {
                 self.save_pin_state(id, presentation(&view.window))?;
                 self.pins.views.remove(&id);
                 self.refresh_pins();
+                self.schedule_idle_reclaim();
             }
         }
         Ok(())

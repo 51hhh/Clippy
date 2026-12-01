@@ -344,6 +344,7 @@ impl App {
                         .with_winit_window(|window| window.focus_window());
                     window.set_history_focus_request(window.get_history_focus_request() + 1);
                 }
+                self.schedule_idle_reclaim();
             }
             Message::Search(query) => {
                 if let Some(view) = &self.launcher.view {
