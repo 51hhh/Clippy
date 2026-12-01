@@ -969,7 +969,7 @@ mod tests {
         let mut encoder = png::Encoder::new(&mut differently_encoded, 2, 1);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(png::Compression::Best);
+        encoder.set_compression(png::Compression::High);
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(image.as_raw()).unwrap();
         drop(writer);

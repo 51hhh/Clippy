@@ -102,7 +102,9 @@ fn decode_png_to_luma(png_bytes: &[u8]) -> Result<PreparedLuma, CodeScanError> {
     let max_rgba_len = pixel_count
         .checked_mul(4)
         .ok_or(CodeScanError::ImageTooLarge)?;
-    let output_len = reader.output_buffer_size();
+    let output_len = reader
+        .output_buffer_size()
+        .ok_or(CodeScanError::ImageTooLarge)?;
     if output_len > max_rgba_len || output_len > MAX_DECODER_WORK_BYTES {
         return Err(CodeScanError::ImageTooLarge);
     }

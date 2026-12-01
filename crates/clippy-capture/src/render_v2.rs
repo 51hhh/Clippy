@@ -15,10 +15,8 @@ use std::sync::Arc;
 pub const RENDERER_VERSION: u32 = 2;
 
 const FONT_FAMILY: &str = "Noto Sans CJK SC";
-const FONT_BYTES: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../apps/legacy-tauri/native/assets/fonts/NotoSansCJKsc-Medium.otf"
-));
+const FONT_BYTES_BROTLI: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/noto-sans-cjk-sc-medium.br"));
 // v2 同时持有 source、效果合成图和 tiny-skia 输出；32 Mi 像素可覆盖
 // 4K/5K/6K 显示器和 8K UHD，又不会让 64 Mi 像素的容器上限变成数 GiB 峰值内存。
 pub const MAX_RENDERER_PIXELS: u64 = 32 * 1024 * 1024;
@@ -1172,14 +1170,8 @@ fn parse_svg_tree(svg: &[u8], annotations: &[Annotation]) -> Result<resvg::usvg:
         )
     });
     let options = vector_options(needs_font);
-    let result = resvg::usvg::Tree::from_data(svg, &options)
-        .map_err(|error| format!("renderer v2 SVG 解析失败: {error}"));
-    drop(options);
-    #[cfg(target_os = "linux")]
-    if needs_font {
-        release_embedded_font_pages();
-    }
-    result
+    resvg::usvg::Tree::from_data(svg, &options)
+        .map_err(|error| format!("renderer v2 SVG 解析失败: {error}"))
 }
 
 fn vector_options(needs_font: bool) -> resvg::usvg::Options<'static> {
@@ -1193,16 +1185,30 @@ fn vector_options(needs_font: bool) -> resvg::usvg::Options<'static> {
     options
 }
 
+fn decompress_font_bytes() -> Vec<u8> {
+    let (len_bytes, compressed) = FONT_BYTES_BROTLI.split_at(4);
+    let raw_len = u32::from_le_bytes(len_bytes.try_into().expect("字库长度头为 4 字节")) as usize;
+    let mut font = Vec::with_capacity(raw_len);
+    let mut reader = brotli_decompressor::Decompressor::new(compressed, 65_536);
+    std::io::Read::read_to_end(&mut reader, &mut font).expect("内嵌字体 Brotli 解压失败");
+    debug_assert_eq!(font.len(), raw_len);
+    #[cfg(target_os = "linux")]
+    release_embedded_font_pages();
+    font
+}
+
 fn renderer_font_database() -> Arc<resvg::usvg::fontdb::Database> {
-    // 不常驻 16 MiB 字库副本：按需零拷贝挂载静态字库，并在解析完字形轮廓后释放映射页。
+    // 不常驻 16 MiB 字库副本：按需解压到独立堆块并在解析完成后由 `Tree` 释放，同时回收压缩段只读页。
     let mut database = resvg::usvg::fontdb::Database::new();
-    database.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(FONT_BYTES)));
+    database.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(
+        decompress_font_bytes(),
+    )));
     Arc::new(database)
 }
 
 #[cfg(target_os = "linux")]
 fn release_embedded_font_pages() {
-    // SAFETY: 仅对完全落入只读静态切片 `FONT_BYTES` 内部的页对齐区间调用 MADV_DONTNEED，
+    // SAFETY: 仅对完全落入只读静态切片 `FONT_BYTES_BROTLI` 内部的页对齐区间调用 MADV_DONTNEED，
     // 内核可回收其只读页表缓存，下次读取会从可执行文件只读段透明重加载。
     unsafe {
         let page_size = libc::sysconf(libc::_SC_PAGESIZE);
@@ -1210,8 +1216,8 @@ fn release_embedded_font_pages() {
             return;
         }
         let page = page_size as usize;
-        let start = FONT_BYTES.as_ptr() as usize;
-        let end = start + FONT_BYTES.len();
+        let start = FONT_BYTES_BROTLI.as_ptr() as usize;
+        let end = start + FONT_BYTES_BROTLI.len();
         let aligned_start = (start + page - 1) & !(page - 1);
         let aligned_end = end & !(page - 1);
         if aligned_end > aligned_start {
@@ -2049,7 +2055,8 @@ mod tests {
 
     #[test]
     fn font_page_reclaim_keeps_subsequent_text_and_measure_renders_identical() {
-        let font_sha_before = Sha256::digest(FONT_BYTES);
+        let compressed_sha_before = Sha256::digest(FONT_BYTES_BROTLI);
+        let font_sha_before = Sha256::digest(decompress_font_bytes());
         let source_png = png(128, 64);
         let annotations = serde_json::json!([
             {"id":"m","type":"measure","color":"#34c759","size":3,"from":{"x":8,"y":44},"to":{"x":96,"y":44}},
@@ -2058,6 +2065,7 @@ mod tests {
         let first = render(&source_png, 128, 64, &annotations, &adjustments()).unwrap();
         let second = render(&source_png, 128, 64, &annotations, &adjustments()).unwrap();
         assert_eq!(decode(&first).as_raw(), decode(&second).as_raw());
-        assert_eq!(Sha256::digest(FONT_BYTES), font_sha_before);
+        assert_eq!(Sha256::digest(FONT_BYTES_BROTLI), compressed_sha_before);
+        assert_eq!(Sha256::digest(decompress_font_bytes()), font_sha_before);
     }
 }

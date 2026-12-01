@@ -166,7 +166,9 @@ pub fn decode_strict_png(png: &[u8], byte_limit: usize, name: &str) -> Result<Rg
     let rgba_len = pixel_count
         .checked_mul(4)
         .ok_or_else(|| format!("{name}RGBA 长度溢出"))?;
-    let output_len = reader.output_buffer_size();
+    let output_len = reader
+        .output_buffer_size()
+        .ok_or_else(|| format!("{name}解码缓冲区超过安全上限"))?;
     if output_len > rgba_len {
         return Err(format!("{name}解码缓冲区超过安全上限"));
     }
