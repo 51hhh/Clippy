@@ -1,13 +1,12 @@
 use super::{clipboard, pins, post, preview_document, settings, vision, App, Event};
-use crate::{locale::tr, ClippyTheme, ToolsWindow, TranslationRow};
+use crate::{locale::tr, ClippyTheme, CodecFieldRow, ToolsWindow, TranslationRow};
 use anyhow::{ensure, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
 use clippy_core::{
     clipboard::{is_sensitive_text, MAX_CLIPBOARD_TEXT_BYTES},
+    codec::{smart_suggest, CodecField, CodecOp},
     models::{ClipItem, TranslationHistoryEntry},
 };
 use clippy_storage::NewTranslation;
-use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use pulldown_cmark::{Event as Markdown, Parser, TagEnd};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, VecModel};
 use std::{
@@ -17,12 +16,6 @@ use std::{
     },
     thread,
 };
-
-const URL_ESCAPE: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'_')
-    .remove(b'.')
-    .remove(b'~');
 
 pub(super) enum Message {
     Show,
@@ -49,6 +42,7 @@ pub(super) enum Message {
 pub(super) struct TextOutput {
     plain: String,
     document: Option<preview_document::Document>,
+    fields: Vec<CodecField>,
 }
 
 #[derive(Default)]
@@ -98,6 +92,18 @@ impl Tools {
         window.on_run_action(|action, text| send(Message::Run(action, text.to_string())));
         window.on_copy_text(|text| send(Message::Copy(text.to_string())));
         window.on_speak(|text| send(Message::Speak(text.to_string())));
+        let weak_source = window.as_weak();
+        window.on_source_changed(move |source| {
+            if let Some(window) = weak_source.upgrade() {
+                sync_suggested_action(&window, source.as_str());
+            }
+        });
+        let weak_action = window.as_weak();
+        window.on_action_changed(move |action| {
+            if let Some(window) = weak_action.upgrade() {
+                sync_reverse_action(&window, action);
+            }
+        });
         window.on_reload_history(|| send(Message::LoadHistory));
         window.on_clear_history(|| send(Message::ClearHistory));
         settings::connect_window_frame(&window, window.global::<ClippyTheme>());
@@ -105,6 +111,8 @@ impl Tools {
             send(Message::Close);
             CloseRequestResponse::KeepWindowShown
         });
+        sync_suggested_action(&window, "");
+        sync_reverse_action(&window, 0);
         window.show()?;
         self.window = Some(window);
         Ok(())
@@ -122,9 +130,14 @@ impl Tools {
         }
         if let Some(window) = self.window.take() {
             window.set_result_document(ModelRc::default());
+            window.set_result_fields(ModelRc::default());
             window.set_history(ModelRc::default());
             window.set_source(Default::default());
             window.set_result(Default::default());
+            window.set_action_index(0);
+            window.set_suggested_action(-1);
+            window.set_suggested_label(Default::default());
+            window.set_reverse_action(-1);
             let _ = window.hide();
         }
     }
@@ -159,32 +172,50 @@ fn markdown_text(source: &str) -> String {
     plain
 }
 
-fn transform(action: i32, text: &str) -> Result<String> {
-    Ok(match action {
-        1 => markdown_text(text),
-        2 => serde_json::to_string_pretty(&serde_json::from_str::<serde_json::Value>(text)?)?,
-        3 => STANDARD.encode(text),
-        4 => String::from_utf8(STANDARD.decode(text.trim())?)?,
-        5 => utf8_percent_encode(text, URL_ESCAPE).to_string(),
-        6 => percent_decode_str(text).decode_utf8()?.into_owned(),
-        7 => text
-            .as_bytes()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
-        8 => {
-            let text = text.trim();
-            ensure!(
-                text.is_ascii() && text.len().is_multiple_of(2),
-                "Enter pairs of hex digits"
-            );
-            let bytes = (0..text.len())
-                .step_by(2)
-                .map(|index| u8::from_str_radix(&text[index..index + 2], 16))
-                .collect::<Result<Vec<_>, _>>()?;
-            String::from_utf8(bytes)?
-        }
-        _ => anyhow::bail!("Select a text action"),
+fn sync_suggested_action(window: &ToolsWindow, source: &str) {
+    if let Some(op) = smart_suggest(source) {
+        window.set_suggested_action(op.tools_index());
+        window.set_suggested_label(tr(op.label()).into());
+    } else {
+        window.set_suggested_action(-1);
+        window.set_suggested_label(Default::default());
+    }
+}
+
+fn sync_reverse_action(window: &ToolsWindow, action: i32) {
+    let reverse = CodecOp::from_tools_index(action)
+        .and_then(CodecOp::reverse)
+        .map(CodecOp::tools_index)
+        .unwrap_or(-1);
+    window.set_reverse_action(reverse);
+}
+
+fn field_label(label: &str) -> String {
+    if let Some(key) = label.strip_prefix("Query: ") {
+        format!("{}: {key}", tr("Query"))
+    } else {
+        tr(label).to_owned()
+    }
+}
+
+fn run_local_action(action: i32, text: &str) -> Result<TextOutput> {
+    if action == 1 {
+        return Ok(TextOutput {
+            plain: markdown_text(text),
+            document: preview_document::markdown(text),
+            fields: Vec::new(),
+        });
+    }
+    let op = CodecOp::from_tools_index(action).context("Select a text action")?;
+    let output = op.run(text).map_err(anyhow::Error::msg)?;
+    let document = match op {
+        CodecOp::FormatJson => preview_document::code_document(&output.primary, "json"),
+        _ => None,
+    };
+    Ok(TextOutput {
+        plain: output.primary,
+        document,
+        fields: output.fields,
     })
 }
 
@@ -276,7 +307,10 @@ impl App {
                 if clip.is_sensitive {
                     self.tools.note("Protected clipboard item");
                 } else {
-                    window.set_source(clip.text_content.unwrap_or_default().into());
+                    let source = clip.text_content.unwrap_or_default();
+                    window.set_source(source.as_str().into());
+                    sync_suggested_action(window, &source);
+                    sync_reverse_action(window, window.get_action_index());
                     self.tools.note(format!(
                         "{} · {} bytes",
                         clip.content_type.as_str(),
@@ -360,6 +394,14 @@ impl App {
                 if id == self.tools.serial {
                     if let Some(output) = result? {
                         if let Some(window) = &self.tools.window {
+                            let fields: Vec<CodecFieldRow> = output
+                                .fields
+                                .into_iter()
+                                .map(|field| CodecFieldRow {
+                                    label: field_label(&field.label).into(),
+                                    value: field.value.into(),
+                                })
+                                .collect();
                             window.set_result(output.plain.into());
                             window.set_result_document(
                                 output
@@ -367,6 +409,7 @@ impl App {
                                     .map(preview_document::Document::into_model)
                                     .unwrap_or_default(),
                             );
+                            window.set_result_fields(ModelRc::new(VecModel::from(fields)));
                         }
                     }
                     self.tools.note("Done");
@@ -423,6 +466,7 @@ impl App {
                             TextOutput {
                                 plain: text,
                                 document: None,
+                                fields: Vec::new(),
                             }
                         });
                     send(Message::Completed(id, result.map(Some)));
@@ -431,14 +475,7 @@ impl App {
             thread::Builder::new()
                 .name("clippy-transform-text".into())
                 .spawn(move || {
-                    let output = transform(action, &source).map(|plain| {
-                        let document = match action {
-                            1 => preview_document::markdown(&source),
-                            2 => preview_document::code_document(&plain, "json"),
-                            _ => None,
-                        };
-                        TextOutput { plain, document }
-                    });
+                    let output = run_local_action(action, &source);
                     send(Message::Completed(id, output.map(Some)));
                 })?;
         }
@@ -455,13 +492,18 @@ mod tests {
 
     #[test]
     fn codecs_round_trip_and_markdown_keeps_links_inert() {
-        for (encode, decode) in [(3, 4), (5, 6), (7, 8)] {
+        for (encode, decode) in [(3, 4), (5, 6), (7, 8), (11, 12), (13, 14), (15, 15)] {
             let input = "剪贴板 /+? 🦀";
-            assert_eq!(
-                transform(decode, &transform(encode, input).unwrap()).unwrap(),
-                input
-            );
+            let encoded = run_local_action(encode, input).unwrap().plain;
+            let decoded = run_local_action(decode, &encoded).unwrap().plain;
+            assert_eq!(decoded, input);
         }
+        let jwt = run_local_action(
+            20,
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI0MiJ9.sig",
+        )
+        .unwrap();
+        assert!(!jwt.fields.is_empty());
         let preview = markdown_text(
             "# Title\n\n<script>alert(1)</script>\n\n[local](http://127.0.0.1:42959/)",
         );

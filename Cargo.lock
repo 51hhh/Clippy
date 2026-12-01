@@ -1345,10 +1345,14 @@ dependencies = [
 name = "clippy-core"
 version = "0.2.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
+ "md-5",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sha2",
+ "url",
 ]
 
 [[package]]

@@ -17,8 +17,8 @@ use clippy_platform::{
 };
 use clippy_storage::{ClipListRequest, StorageDispatchError, StorageError, StorageRuntime};
 use slint::{
-    winit_030::WinitWindowAccessor, CloseRequestResponse, ComponentHandle, ModelRc, SharedString,
-    Timer, TimerMode, VecModel,
+    winit_030::WinitWindowAccessor, CloseRequestResponse, ComponentHandle, Model, ModelRc,
+    SharedString, Timer, TimerMode, VecModel,
 };
 use std::{
     cell::RefCell,
@@ -827,6 +827,34 @@ impl App {
             post(Event::Thumbnails(thumbnails::Message::Viewport(first, end)));
         });
         window.on_open_launcher(|| post(Event::Launcher(launcher::Message::OpenFromHistory)));
+        window.on_pin_selected_item(|id| {
+            if let Ok(id) = id.parse::<i64>() {
+                post(Event::Pins(pins::Message::PinClip(id)));
+            }
+        });
+        window.on_open_tools_shortcut(|| {
+            use_app(|app| {
+                if let Some(window) = &app.window {
+                    let selected = window.get_selected_id();
+                    if !window.get_selected_sensitive() {
+                        if let Ok(id) = selected.as_str().parse::<i64>() {
+                            let clips = window.get_clips();
+                            let index = window.get_selected_index();
+                            let is_image = index >= 0
+                                && (index as usize) < clips.row_count()
+                                && clips
+                                    .row_data(index as usize)
+                                    .is_some_and(|row| row.id == selected && row.kind == "Image");
+                            if !is_image {
+                                post(Event::Tools(tools::Message::Preview(id)));
+                                return;
+                            }
+                        }
+                    }
+                }
+                post(Event::Tools(tools::Message::Show));
+            });
+        });
         window.window().on_close_requested(|| {
             post(Event::Hide);
             CloseRequestResponse::HideWindow

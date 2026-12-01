@@ -836,6 +836,33 @@ def run(binary, root):
                  "fenced TypeScript selection changed indentation, Unicode or newlines")
         print("PASS native code colors, original copy and selection with Unicode and whitespace", flush=True)
 
+        set_clipboard("UTF8_STRING", b"clippy-b64")
+        desktop.click(x + 80, y + 159)
+        desktop.keys("Control_L", "a")
+        desktop.keys("Control_L", "v")
+        desktop.click(x + 81, y + height - 55)
+        desktop.keys("Down")
+        desktop.keys("Down")
+        desktop.keys("Return")
+        desktop.keys("Tab")
+        desktop.keys("Return")
+        select_text_pane(False, "Y2xpcHB5LWI2NA==")
+
+        jwt_sample = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI0MiIsImlhdCI6MTcwMDAwMDAwMH0.sig"
+        set_clipboard("UTF8_STRING", jwt_sample.encode())
+        desktop.click(x + 80, y + 159)
+        desktop.keys("Control_L", "a")
+        desktop.keys("Control_L", "v")
+        time.sleep(0.15)
+        desktop.click(x + width - 57, y + height - 55)
+        set_clipboard("UTF8_STRING", b"")
+        desktop.click(x + width // 2 + 48, y + height - 93)
+        wait_for(
+            lambda: '"sub": "42"' in get_clipboard("UTF8_STRING").decode(errors="replace"),
+            "smart suggestion JWT decode did not produce decoded payload",
+        )
+        print("PASS local codec suite, Base64 encode, smart suggestion and JWT decode", flush=True)
+
         with sqlite3.connect(data_dir / "clips.db") as connection:
             connection.execute(
                 "INSERT INTO translation_history "
@@ -1387,6 +1414,40 @@ def run(binary, root):
         wait_for(lambda: not titled_window(PIN_TITLE), "text pin did not close")
         close()
         print("PASS pin shortcut uses the selected clipboard item and persists a text pin", flush=True)
+
+        set_clipboard("UTF8_STRING", b"router-second")
+        wait_for(lambda: rows()[-1:] == [("text", "router-second", None)], "router-second item did not reach history")
+        set_clipboard("UTF8_STRING", b"router-first")
+        wait_for(lambda: rows()[-1:] == [("text", "router-first", None)], "router-first item did not reach history")
+        tray.activate("Open Clipboard")
+        panel_id, (panel_x, panel_y, _, _) = panel_width(380)
+        desktop.focus(panel_id)
+        desktop.click(panel_x + 48, panel_y + 42)
+        desktop.keys("s")
+        desktop.keys("space")
+        wait_for(lambda: get_clipboard("UTF8_STRING") == b"router-second", "s + Space did not copy second row")
+        desktop.keys("w")
+        desktop.keys("grave")
+        _, (rx, ry, rw, rh) = wait_for(
+            lambda: titled_window(TOOLS_TITLE), "` shortcut did not open tools window",
+        )
+        desktop.click(rx + rw - 28, ry + 26)
+        wait_for(lambda: not titled_window(TOOLS_TITLE), "tools window did not close after ` shortcut")
+        desktop.focus(panel_id)
+        with sqlite3.connect(data_dir / "clips.db") as connection:
+            before_pins = connection.execute("SELECT count(*) FROM pin_workspace_items").fetchone()[0]
+        desktop.keys("Control_L", "p")
+        ctrl_p_pin, _ = wait_for(lambda: titled_window(PIN_TITLE), "Ctrl+P did not pin the selected item")
+        with sqlite3.connect(data_dir / "clips.db") as connection:
+            after_pins = connection.execute("SELECT count(*) FROM pin_workspace_items").fetchone()[0]
+        assert after_pins == before_pins + 1
+        desktop.request_close(ctrl_p_pin)
+        wait_for(lambda: not titled_window(PIN_TITLE), "Ctrl+P pin did not close")
+        desktop.focus(panel_id)
+        desktop.keys("2")
+        wait_for(lambda: get_clipboard("UTF8_STRING") == b"router-first", "digit 2 quick-pick did not copy second row")
+        close()
+        print("PASS main panel keyboard router (w/s, Space, `, Ctrl+P, 2)", flush=True)
 
         def rgb(pixels, x, y):
             offset = y * pixels.get_rowstride() + x * pixels.get_n_channels()

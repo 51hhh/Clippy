@@ -1695,3 +1695,126 @@ msgstr "对比度"
 
 msgid "Saturation"
 msgstr "饱和度"
+
+msgid "Copy field"
+msgstr "复制字段"
+
+msgid "Reverse"
+msgstr "反转操作"
+
+msgid "Swap I/O"
+msgstr "交换输入输出"
+
+msgid "Clear"
+msgstr "清空"
+
+msgid "Minify JSON"
+msgstr "压缩 JSON"
+
+msgid "Parse URL"
+msgstr "解析 URL"
+
+msgid "Encode HTML entities"
+msgstr "HTML 实体编码"
+
+msgid "Decode HTML entities"
+msgstr "HTML 实体解码"
+
+msgid "Escape Unicode"
+msgstr "Unicode 转义"
+
+msgid "Unescape Unicode"
+msgstr "Unicode 反转义"
+
+msgid "ROT13"
+msgstr "ROT13"
+
+msgid "MD5 hash"
+msgstr "MD5 摘要"
+
+msgid "SHA-1 hash"
+msgstr "SHA-1 摘要"
+
+msgid "SHA-256 hash"
+msgstr "SHA-256 摘要"
+
+msgid "SHA-512 hash"
+msgstr "SHA-512 摘要"
+
+msgid "Decode JWT"
+msgstr "解析 JWT"
+
+msgid "Convert timestamp"
+msgstr "时间戳转换"
+
+msgid "Convert number base"
+msgstr "进制转换"
+
+msgid "Protocol"
+msgstr "协议"
+
+msgid "Host"
+msgstr "主机"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "Pathname"
+msgstr "路径"
+
+msgid "Search"
+msgstr "查询串"
+
+msgid "Query"
+msgstr "参数"
+
+msgid "Hash"
+msgstr "锚点"
+
+msgid "Header"
+msgstr "头部 (Header)"
+
+msgid "Payload"
+msgstr "载荷 (Payload)"
+
+msgid "Issued at (iat)"
+msgstr "签发时间 (iat)"
+
+msgid "Not before (nbf)"
+msgstr "生效时间 (nbf)"
+
+msgid "Expires (exp)"
+msgstr "过期时间 (exp)"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Signature"
+msgstr "签名"
+
+msgid "Unix (seconds)"
+msgstr "Unix 秒级时间戳"
+
+msgid "Unix (milliseconds)"
+msgstr "Unix 毫秒时间戳"
+
+msgid "UTC (ISO 8601)"
+msgstr "UTC (ISO 8601)"
+
+msgid "Local time"
+msgstr "本地时间"
+
+msgid "Relative"
+msgstr "相对时间"
+
+msgid "Decimal (10)"
+msgstr "十进制 (DEC)"
+
+msgid "Hexadecimal (16)"
+msgstr "十六进制 (HEX)"
+
+msgid "Binary (2)"
+msgstr "二进制 (BIN)"
+
+msgid "Octal (8)"
+msgstr "八进制 (OCT)"

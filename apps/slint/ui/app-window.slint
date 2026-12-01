@@ -9,7 +9,7 @@ export { WorkspaceWindow, WorkspaceRow, WorkspaceGroupRow } from "workspace.slin
 export { LongshotWindow } from "longshot.slint";
 export { ImageTextWindow, TextBox, TextParagraph } from "vision.slint";
 export { RecordingControlWindow, RecordingFile, RecordingLibrary, RecordingRow } from "recording.slint";
-export { ToolsWindow, TranslationRow } from "tools.slint";
+export { CodecFieldRow, ToolsWindow, TranslationRow } from "tools.slint";
 export { RichAlignment, RichBlock, RichTableCell, RichTableRow } from "rich-document.slint";
 export { LauncherWindow, LauncherAction, LauncherRow } from "launcher.slint";
 
@@ -135,6 +135,8 @@ export component AppWindow inherits Window {
     callback copy-preview-text(string);
     callback history-viewport-changed(int, int);
     callback open-launcher();
+    callback pin-selected-item(string);
+    callback open-tools-shortcut();
 
     changed selected-id => { root.preview-selection-changed(); }
     changed selected-sensitive => { root.preview-selection-changed(); }
@@ -189,6 +191,20 @@ export component AppWindow inherits Window {
                         if !root.file-dialog-pending { root.choose-path(FileChoice.open-image, ""); }
                         return accept;
                     }
+                    if event.text == "p" || event.text == "P" {
+                        if !root.busy && !root.loading-history && root.selected-id != "" {
+                            root.pin-selected-item(root.selected-id);
+                        }
+                        return accept;
+                    }
+                    if event.text == Key.Return {
+                        if !root.busy && !root.loading-history && root.preview-open
+                            && !root.selected-sensitive && !root.preview.protected
+                            && root.preview.clip-id == root.selected-id && root.preview.content != "" {
+                            root.translate-preview(root.preview.content);
+                        }
+                        return accept;
+                    }
                 }
                 reject
             }
@@ -217,6 +233,7 @@ export component AppWindow inherits Window {
                     copy-item(id, paste) => { root.copy-item(id, paste); }
                     modify-item(id, favorite) => { root.modify-item(id, favorite); }
                     show-preview(open) => { root.show-preview(open); }
+                    open-tools => { root.open-tools-shortcut(); }
                     viewport-changed(first, end) => { root.history-viewport-changed(first, end); }
                 }
                 if root.preview-open: HistoryPreviewPane {
