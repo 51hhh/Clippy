@@ -48,6 +48,37 @@ mod vision;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    #[cfg(target_os = "linux")]
+    static PENDING_ACTIVATION_TOKEN: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn wayland_window_attributes(
+    attributes: slint::winit_030::winit::window::WindowAttributes,
+) -> slint::winit_030::winit::window::WindowAttributes {
+    let attributes = capture::wayland_window_attributes(attributes);
+    #[cfg(target_os = "linux")]
+    if let Some(token) = PENDING_ACTIVATION_TOKEN
+        .with(|slot| slot.borrow_mut().take())
+        .filter(|token| !token.is_empty())
+    {
+        use slint::winit_030::winit::{
+            platform::startup_notify::WindowAttributesExtStartupNotify, window::ActivationToken,
+        };
+        return attributes.with_activation_token(ActivationToken::from_raw(token));
+    }
+    attributes
+}
+
+#[cfg(target_os = "linux")]
+struct ActivationTokenGuard;
+
+#[cfg(target_os = "linux")]
+impl Drop for ActivationTokenGuard {
+    fn drop(&mut self) {
+        PENDING_ACTIVATION_TOKEN.with(|slot| {
+            slot.borrow_mut().take();
+        });
+    }
 }
 
 pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
@@ -74,7 +105,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     if clippy_platform::session::is_wayland() {
         slint::BackendSelector::new()
             .with_winit_custom_application_handler(capture::CaptureWindowEvents)
-            .with_winit_window_attributes_hook(capture::wayland_window_attributes)
+            .with_winit_window_attributes_hook(wayland_window_attributes)
             .select()
             .context("Cannot initialize the Wayland event loop")?;
     }
@@ -186,6 +217,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             capture_shutdown: RegionCancellation::default(),
             delayed_capture: Timer::default(),
             idle_reclaim: Timer::default(),
+            attention_retry: Timer::default(),
             editor: None,
             editor_id: 0,
             editor_import_pending: false,
@@ -373,6 +405,7 @@ struct App {
     capture_shutdown: RegionCancellation,
     delayed_capture: Timer,
     idle_reclaim: Timer,
+    attention_retry: Timer,
     editor: Option<editor::View>,
     editor_id: u64,
     editor_import_pending: bool,
@@ -406,13 +439,19 @@ impl App {
                 }) =>
             {
                 match action {
-                    Activation::Open => self.handle(Event::Open(false)),
+                    Activation::Open => self.toggle_panel(None),
+                    Activation::OpenWithToken(token) => self.toggle_panel(Some(token)),
                     Activation::Pin => {
                         let selected = self
                             .window
                             .as_ref()
                             .filter(|window| {
-                                !window.get_show_settings() && !window.get_loading_history()
+                                should_pin_selected(
+                                    true,
+                                    window.get_show_settings(),
+                                    window.get_loading_history(),
+                                    window_has_focus(window),
+                                )
                             })
                             .and_then(|window| window.get_selected_id().parse::<i64>().ok());
                         if let Some(id) = selected {
@@ -757,23 +796,98 @@ impl App {
         }
     }
 
+    fn toggle_panel(&mut self, activation_token: Option<String>) {
+        if self.capture_selection.is_some() {
+            return;
+        }
+        let wayland = clippy_platform::session::is_wayland();
+        let decision = match &self.window {
+            Some(window) => decide_toggle(
+                true,
+                window.get_show_settings(),
+                window_has_focus(window),
+                self.file_dialog_pending,
+                wayland,
+            ),
+            None => decide_toggle(false, false, false, self.file_dialog_pending, wayland),
+        };
+        match decision {
+            ToggleDecision::Hide => self.hide(),
+            ToggleDecision::OpenPanel
+            | ToggleDecision::RaiseExisting
+            | ToggleDecision::RecreateWayland => {
+                if let Err(error) = self.open_with_token(false, activation_token) {
+                    eprintln!("Unable to open Clippy: {error}");
+                }
+            }
+        }
+    }
+
     fn open(&mut self, settings: bool) -> Result<()> {
+        self.open_with_token(settings, None)
+    }
+
+    fn open_with_token(&mut self, settings: bool, activation_token: Option<String>) -> Result<()> {
         self.idle_reclaim.stop();
+        self.attention_retry.stop();
+        let wayland = clippy_platform::session::is_wayland();
+        let existing_focused = self.window.as_ref().is_some_and(window_has_focus);
+        let next_target =
+            if should_refresh_paste_target(self.config.auto_paste, settings, existing_focused) {
+                capture_target()
+            } else {
+                None
+            };
+
         if let Some(window) = &self.window {
             if window.get_show_settings() == settings {
-                if settings {
-                    settings::show(window, self.identity);
-                    self.update.show(window, self.identity);
-                    window
-                        .window()
-                        .with_winit_window(|window| window.set_minimized(false));
+                if !settings && !existing_focused {
+                    self.target = next_target;
+                } else if settings {
+                    self.target = None;
                 }
-                return Ok(window.show()?);
+                match decide_reopen_same_mode(
+                    settings,
+                    existing_focused,
+                    self.file_dialog_pending,
+                    wayland,
+                ) {
+                    ReopenExistingAction::ReuseInPlace => {
+                        if settings {
+                            settings::show(window, self.identity);
+                            self.update.show(window, self.identity);
+                        }
+                        raise_existing_window(window, !settings);
+                        let _ = window.show();
+                        return Ok(());
+                    }
+                    ReopenExistingAction::RecreateWayland => {
+                        // winit 在 Wayland 上不支持对已创建表面 focus/raise，重建顶层表面以恢复到前台。
+                        let preserved_target = self.target;
+                        self.hide();
+                        self.target = preserved_target;
+                    }
+                }
+            } else {
+                self.hide();
+                self.target = next_target;
             }
-            self.hide();
+        } else {
+            self.target = next_target;
         }
 
-        self.target = self.config.auto_paste.then(capture_target).flatten();
+        #[cfg(target_os = "linux")]
+        let _token_guard = {
+            if let Some(token) = activation_token.filter(|token| !token.trim().is_empty()) {
+                PENDING_ACTIVATION_TOKEN.with(|slot| {
+                    *slot.borrow_mut() = Some(token);
+                });
+            }
+            ActivationTokenGuard
+        };
+        #[cfg(not(target_os = "linux"))]
+        let _ = activation_token;
+
         let window = AppWindow::new()?;
         window.set_product_name(self.identity.product_name.into());
         window.set_build_label(build_label(self.identity).into());
@@ -860,6 +974,14 @@ impl App {
             CloseRequestResponse::HideWindow
         });
         window.show()?;
+        if wayland {
+            self.attention_retry
+                .start(TimerMode::SingleShot, Duration::from_millis(120), || {
+                    use_app(App::request_attention_if_unfocused)
+                });
+        } else {
+            raise_existing_window(&window, false);
+        }
         if self.identity.channel == DistributionChannel::Qa {
             eprintln!("panel_shown");
         }
@@ -868,8 +990,22 @@ impl App {
         Ok(())
     }
 
+    fn request_attention_if_unfocused(&mut self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let _ = window.window().with_winit_window(|native| {
+            if !native.has_focus() {
+                native.request_user_attention(Some(
+                    slint::winit_030::winit::window::UserAttentionType::Informational,
+                ));
+            }
+        });
+    }
+
     fn hide(&mut self) {
         self.history_retry.stop();
+        self.attention_retry.stop();
         self.preview.select(None);
         self.thumbnails.clear();
         if let Some(window) = self.window.take() {
@@ -1135,5 +1271,167 @@ impl App {
         if let Err(error) = self.open(false) {
             eprintln!("Unable to open Clippy: {error}");
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToggleDecision {
+    Hide,
+    OpenPanel,
+    RaiseExisting,
+    RecreateWayland,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReopenExistingAction {
+    ReuseInPlace,
+    RecreateWayland,
+}
+
+fn decide_toggle(
+    has_window: bool,
+    show_settings: bool,
+    focused: bool,
+    file_dialog_pending: bool,
+    wayland: bool,
+) -> ToggleDecision {
+    if !has_window || show_settings {
+        return ToggleDecision::OpenPanel;
+    }
+    if focused {
+        return ToggleDecision::Hide;
+    }
+    if wayland && !file_dialog_pending {
+        ToggleDecision::RecreateWayland
+    } else {
+        ToggleDecision::RaiseExisting
+    }
+}
+
+fn decide_reopen_same_mode(
+    settings: bool,
+    focused: bool,
+    file_dialog_pending: bool,
+    wayland: bool,
+) -> ReopenExistingAction {
+    if !settings && wayland && !file_dialog_pending && !focused {
+        ReopenExistingAction::RecreateWayland
+    } else {
+        ReopenExistingAction::ReuseInPlace
+    }
+}
+
+fn should_pin_selected(
+    has_window: bool,
+    show_settings: bool,
+    loading_history: bool,
+    focused: bool,
+) -> bool {
+    has_window && !show_settings && !loading_history && focused
+}
+
+fn should_refresh_paste_target(
+    auto_paste: bool,
+    settings: bool,
+    existing_window_focused: bool,
+) -> bool {
+    auto_paste && !settings && !existing_window_focused
+}
+
+fn window_has_focus(window: &AppWindow) -> bool {
+    window
+        .window()
+        .with_winit_window(|native| native.has_focus() && !native.is_minimized().unwrap_or(false))
+        .unwrap_or(false)
+}
+
+fn raise_existing_window(window: &AppWindow, focus_history: bool) {
+    let wayland = clippy_platform::session::is_wayland();
+    let _ = window.window().with_winit_window(|native| {
+        if wayland {
+            if !native.has_focus() {
+                native.request_user_attention(Some(
+                    slint::winit_030::winit::window::UserAttentionType::Informational,
+                ));
+            }
+        } else {
+            native.set_minimized(false);
+            native.set_visible(true);
+            native.focus_window();
+        }
+    });
+    if focus_history {
+        window.set_history_focus_request(window.get_history_focus_request() + 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggle_hides_focused_panel_and_raises_or_recreates_unfocused_panel() {
+        assert_eq!(
+            decide_toggle(false, false, false, false, true),
+            ToggleDecision::OpenPanel
+        );
+        assert_eq!(
+            decide_toggle(true, true, true, false, true),
+            ToggleDecision::OpenPanel
+        );
+        assert_eq!(
+            decide_toggle(true, false, true, false, true),
+            ToggleDecision::Hide
+        );
+        assert_eq!(
+            decide_toggle(true, false, true, false, false),
+            ToggleDecision::Hide
+        );
+        assert_eq!(
+            decide_toggle(true, false, false, false, true),
+            ToggleDecision::RecreateWayland
+        );
+        assert_eq!(
+            decide_toggle(true, false, false, true, true),
+            ToggleDecision::RaiseExisting
+        );
+        assert_eq!(
+            decide_toggle(true, false, false, false, false),
+            ToggleDecision::RaiseExisting
+        );
+    }
+
+    #[test]
+    fn explicit_reopen_recreates_unfocused_wayland_panel_without_losing_settings() {
+        assert_eq!(
+            decide_reopen_same_mode(false, false, false, true),
+            ReopenExistingAction::RecreateWayland
+        );
+        assert_eq!(
+            decide_reopen_same_mode(false, true, false, true),
+            ReopenExistingAction::ReuseInPlace
+        );
+        assert_eq!(
+            decide_reopen_same_mode(true, false, false, true),
+            ReopenExistingAction::ReuseInPlace
+        );
+        assert_eq!(
+            decide_reopen_same_mode(false, false, false, false),
+            ReopenExistingAction::ReuseInPlace
+        );
+    }
+
+    #[test]
+    fn pin_only_targets_selected_row_when_panel_has_focus_and_excludes_self_paste() {
+        assert!(should_pin_selected(true, false, false, true));
+        assert!(!should_pin_selected(true, false, false, false));
+        assert!(!should_pin_selected(true, true, false, true));
+        assert!(!should_pin_selected(true, false, true, true));
+        assert!(!should_pin_selected(false, false, false, false));
+
+        assert!(should_refresh_paste_target(true, false, false));
+        assert!(!should_refresh_paste_target(true, false, true));
+        assert!(!should_refresh_paste_target(true, true, false));
+        assert!(!should_refresh_paste_target(false, false, false));
     }
 }
