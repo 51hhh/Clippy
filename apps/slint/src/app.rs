@@ -636,13 +636,13 @@ impl App {
                     self.complete(format!("Copied. {error}"));
                 }
             }
-            Event::Copied(Ok(_)) => self.complete("Copied to clipboard"),
+            Event::Copied(Ok(_)) => self.complete_silent(),
             Event::Copied(Err(error)) => self.complete(format!("Could not copy: {error}")),
             #[cfg(target_os = "linux")]
             Event::ForegroundClipboard(ticket, result, finish) => {
                 clipboard::foreground::publish(ticket, result, finish);
             }
-            Event::Pasted(Ok(())) => self.complete("Pasted"),
+            Event::Pasted(Ok(())) => self.complete_silent(),
             Event::Pasted(Err(error)) => {
                 eprintln!("Copied. Auto paste unavailable: {error}");
                 self.complete(format!("Copied. Auto paste unavailable: {error}"));
@@ -1409,6 +1409,11 @@ impl App {
     fn complete(&mut self, message: impl Into<slint::SharedString>) {
         self.set_busy(false);
         self.status(message);
+        self.schedule_idle_reclaim();
+    }
+
+    fn complete_silent(&mut self) {
+        self.set_busy(false);
         self.schedule_idle_reclaim();
     }
 

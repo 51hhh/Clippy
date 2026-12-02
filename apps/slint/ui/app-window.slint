@@ -315,7 +315,7 @@ export component AppWindow inherits Window {
             install-update => { root.install-update(); }
         }
 
-        if root.action-status != "": StatusBanner {
+        if root.show-settings && root.action-status != "": StatusBanner {
             message: root.action-status;
             dismissible: true;
             dismiss => { root.dismiss-action-status(); }
