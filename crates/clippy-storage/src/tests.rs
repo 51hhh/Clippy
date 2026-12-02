@@ -1268,3 +1268,55 @@ fn get_stats_matches_mixed_counts_and_shrink_memory_preserves_state() {
     assert_eq!(summary.clips_added, 3);
     assert_eq!(restored.get_stats().unwrap()["total"], 3);
 }
+
+#[test]
+fn get_clips_page_reports_exact_counts_has_more_and_deep_offsets() {
+    let engine = StorageEngine::new_in_memory().unwrap();
+    // 较旧的第 1..=5 条设为收藏（它们会落在 offset >= 245），较新的共 250 条用于跨页验证。
+    for i in 1..=250 {
+        let content = if i % 2 == 0 {
+            format!("needle clip #{i:03}")
+        } else {
+            format!("other clip #{i:03}")
+        };
+        let item = insert_text(&engine, &content, &format!("page-hash-{i}"));
+        if i <= 5 {
+            engine.toggle_favorite(item.id).unwrap();
+        }
+    }
+
+    let first = engine.get_clips_page(None, false, 0, 50).unwrap();
+    assert_eq!(first.items.len(), 50);
+    assert!(first.has_more);
+    assert_eq!(first.counts.all, 250);
+    assert_eq!(first.counts.favorites, 5);
+
+    let last = engine.get_clips_page(None, false, 200, 50).unwrap();
+    assert_eq!(last.items.len(), 50);
+    assert!(!last.has_more, "第 200..250 正好读尽时 has_more 应为 false");
+    assert_eq!(last.counts.all, 250);
+    assert_eq!(last.counts.favorites, 5);
+
+    let extra_one = insert_text(&engine, "other tail 251", "page-hash-251");
+    let _ = extra_one;
+    let page_200 = engine.get_clips_page(None, false, 200, 50).unwrap();
+    assert_eq!(page_200.items.len(), 50);
+    assert!(page_200.has_more, "存在第 251 条时 has_more 应为 true");
+    let page_250 = engine.get_clips_page(None, false, 250, 50).unwrap();
+    assert_eq!(page_250.items.len(), 1);
+    assert!(!page_250.has_more);
+
+    // 搜索筛选下 all 与 favorites 计数均应按匹配集精确返回
+    let filtered = engine.get_clips_page(Some("needle"), false, 0, 50).unwrap();
+    assert_eq!(filtered.items.len(), 50);
+    assert!(filtered.has_more);
+    assert_eq!(filtered.counts.all, 125);
+    assert_eq!(filtered.counts.favorites, 2);
+
+    // 短词 (<3 chars) LIKE 路径也应返回一致计数
+    let short_query = engine.get_clips_page(Some("ne"), true, 0, 50).unwrap();
+    assert_eq!(short_query.items.len(), 2);
+    assert!(!short_query.has_more);
+    assert_eq!(short_query.counts.all, 125);
+    assert_eq!(short_query.counts.favorites, 2);
+}

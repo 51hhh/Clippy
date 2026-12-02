@@ -21,6 +21,19 @@ pub use pin_workspace::{
 pub use service::{ClipListRequest, StorageClient, StorageDispatchError, StorageRuntime};
 pub use translation_history::NewTranslation;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ClipCounts {
+    pub all: usize,
+    pub favorites: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClipListPage {
+    pub items: Vec<ClipItem>,
+    pub counts: ClipCounts,
+    pub has_more: bool,
+}
+
 use clippy_core::models::{ClipItem, ContentType};
 use clippy_platform::private_files::{ensure_private_file, restrict_file};
 use rusqlite::{params, Connection, OptionalExtension, Result as SqlResult};
@@ -467,6 +480,99 @@ impl StorageEngine {
             .query_map(params![fts_query, pattern, limit, offset], row_to_clip)?
             .collect::<SqlResult<Vec<_>>>()?;
         Ok(clips)
+    }
+
+    fn query_clip_counts<P: rusqlite::Params>(
+        &self,
+        sql: &str,
+        params: P,
+    ) -> Result<ClipCounts, StorageError> {
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        let (all, favorites): (i64, i64) =
+            stmt.query_row(params, |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(ClipCounts {
+            all: usize::try_from(all.max(0)).unwrap_or(usize::MAX),
+            favorites: usize::try_from(favorites.max(0)).unwrap_or(usize::MAX),
+        })
+    }
+
+    fn count_like(&self, query: &str) -> Result<ClipCounts, StorageError> {
+        let pattern = like_pattern(query);
+        self.query_clip_counts(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0)
+             FROM clips
+             WHERE text_content LIKE ?1 ESCAPE '\\' OR ocr_text LIKE ?1 ESCAPE '\\'",
+            params![pattern],
+        )
+    }
+
+    fn count_fts_like(&self, fts_query: &str, query: &str) -> Result<ClipCounts, StorageError> {
+        let pattern = like_pattern(query);
+        self.query_clip_counts(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0)
+             FROM clips
+             WHERE id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
+                OR text_content LIKE ?2 ESCAPE '\\'
+                OR ocr_text LIKE ?2 ESCAPE '\\'",
+            params![fts_query, pattern],
+        )
+    }
+
+    /// 统计全部/收藏条目数量（有 query 时与 `get_clips` 保持完全一致的过滤语义）。
+    pub fn count_clips(&self, query: Option<&str>) -> Result<ClipCounts, StorageError> {
+        let trimmed = query.map(str::trim).unwrap_or("");
+        if trimmed.is_empty() {
+            return self.query_clip_counts(
+                "SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0) FROM clips",
+                [],
+            );
+        }
+
+        let sanitized = sanitize_search_query(trimmed);
+        if sanitized.is_empty() {
+            return Ok(ClipCounts::default());
+        }
+
+        if sanitized.chars().count() < 3 {
+            return self.count_like(&sanitized);
+        }
+
+        if let Some(fts_query) = build_fts_prefix_query(&sanitized) {
+            match self.count_fts_like(&fts_query, &sanitized) {
+                Ok(counts) => return Ok(counts),
+                Err(StorageError::Database(rusqlite::Error::SqliteFailure(_, _))) => {
+                    return self.count_like(&sanitized);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+
+        self.count_like(&sanitized)
+    }
+
+    /// 分页查询条目，同时返回精确的 `all`/`favorites` 数量与是否还有下一页 (`has_more`)。
+    pub fn get_clips_page(
+        &self,
+        query: Option<&str>,
+        favorites_only: bool,
+        offset: i64,
+        limit: i64,
+    ) -> Result<ClipListPage, StorageError> {
+        let limit = limit.max(0);
+        let mut items = if limit == 0 {
+            Vec::new()
+        } else {
+            self.get_clips(query, favorites_only, offset, limit.saturating_add(1))?
+        };
+        let target = usize::try_from(limit).unwrap_or(usize::MAX);
+        let has_more = items.len() > target;
+        items.truncate(target);
+        let counts = self.count_clips(query)?;
+        Ok(ClipListPage {
+            items,
+            counts,
+            has_more,
+        })
     }
 
     /// 插入新条目。若 content_hash 已存在则更新 created_at 并返回该条目。

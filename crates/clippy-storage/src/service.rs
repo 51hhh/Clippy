@@ -1,4 +1,4 @@
-use crate::{StorageEngine, StorageError};
+use crate::{ClipListPage, StorageEngine, StorageError};
 use clippy_core::models::ClipItem;
 use std::fmt;
 use std::path::Path;
@@ -39,12 +39,17 @@ impl ClipListRequest {
 }
 
 type ListCallback = Box<dyn FnOnce(u64, Result<Vec<ClipItem>, StorageError>) + Send + 'static>;
+type ListPageCallback = Box<dyn FnOnce(u64, Result<ClipListPage, StorageError>) + Send + 'static>;
 type StorageWork = Box<dyn FnOnce(&StorageEngine) + Send + 'static>;
 
 enum Request {
     List {
         request: ClipListRequest,
         callback: ListCallback,
+    },
+    ListPage {
+        request: ClipListRequest,
+        callback: ListPageCallback,
     },
     Work(StorageWork),
     Shutdown,
@@ -62,6 +67,17 @@ impl StorageClient {
         callback: impl FnOnce(u64, Result<Vec<ClipItem>, StorageError>) + Send + 'static,
     ) -> Result<(), StorageDispatchError> {
         self.send(Request::List {
+            request,
+            callback: Box::new(callback),
+        })
+    }
+
+    pub fn list_clips_page(
+        &self,
+        request: ClipListRequest,
+        callback: impl FnOnce(u64, Result<ClipListPage, StorageError>) + Send + 'static,
+    ) -> Result<(), StorageDispatchError> {
+        self.send(Request::ListPage {
             request,
             callback: Box::new(callback),
         })
@@ -123,6 +139,15 @@ impl StorageRuntime {
                     match request {
                         Request::List { request, callback } => {
                             let result = storage.get_clips(
+                                request.query.as_deref(),
+                                request.favorites_only,
+                                request.offset,
+                                request.limit,
+                            );
+                            callback(request.generation, result);
+                        }
+                        Request::ListPage { request, callback } => {
+                            let result = storage.get_clips_page(
                                 request.query.as_deref(),
                                 request.favorites_only,
                                 request.offset,
@@ -240,5 +265,21 @@ mod tests {
             clips.unwrap()[0].text_content.as_deref(),
             Some("hello worker")
         );
+
+        let (page_sender, page_receiver) = mpsc::sync_channel(1);
+        runtime
+            .client()
+            .list_clips_page(
+                ClipListRequest::new(8, Some("hello".into()), false, 0, 20).unwrap(),
+                move |generation, result| page_sender.send((generation, result)).unwrap(),
+            )
+            .unwrap();
+        let (generation, page) = page_receiver.recv().unwrap();
+        let page = page.unwrap();
+        assert_eq!(generation, 8);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.counts.all, 1);
+        assert_eq!(page.counts.favorites, 0);
+        assert!(!page.has_more);
     }
 }
