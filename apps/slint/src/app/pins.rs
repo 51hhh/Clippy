@@ -15,7 +15,10 @@ use clippy_storage::{
     StoredPinWorkspaceContent, StoredPinWorkspaceItem, StoredPinWorkspaceSummary,
 };
 use image::RgbaImage;
-use slint::winit_030::{winit::window::WindowLevel, WinitWindowAccessor};
+use slint::winit_030::{
+    winit::{dpi::PhysicalPosition, window::WindowLevel},
+    WinitWindowAccessor,
+};
 use slint::{CloseRequestResponse, ComponentHandle, LogicalSize};
 use std::{collections::HashMap, ops::Range, sync::Arc, thread};
 
@@ -170,10 +173,7 @@ impl Pins {
                 match encoded {
                     Ok((encoded, _)) => {
                         let presentation = new_presentation();
-                        let viewport = (
-                            f64::from(project.source.width()),
-                            f64::from(project.source.height()),
-                        );
+                        let viewport = (f64::from(rendered.width()), f64::from(rendered.height()));
                         let result = storage.execute(
                             move |db| store_pin(db, &encoded, &presentation, viewport),
                             move |result| {
@@ -230,6 +230,7 @@ impl Pins {
             Content::Image { rendered, .. } => {
                 window.set_picture(editor::to_slint(rendered));
                 window.set_has_image(true);
+                window.set_image_has_alpha(image_has_alpha(rendered));
             }
             Content::Text(text) => window.set_body(text.clone().into()),
         }
@@ -253,17 +254,32 @@ impl Pins {
             CloseRequestResponse::KeepWindowShown
         });
         window.show()?;
+        let win_logical = pin_window_size(
+            prepared.viewport,
+            state.scale,
+            window.get_has_image(),
+            current_monitor_logical_size(&window),
+        );
         window.window().with_winit_window(|native| {
             if let Some(saved) = state.placement.as_ref() {
-                if let Some(monitor) = native
+                let monitors: Vec<MonitorGeometry> = native
                     .available_monitors()
-                    .find(|item| item.name() == saved.display_name)
+                    .map(|item| {
+                        let pos = item.position();
+                        let size = item.size();
+                        MonitorGeometry {
+                            name: item.name(),
+                            pos: (pos.x, pos.y),
+                            size: (size.width, size.height),
+                            scale_factor: item.scale_factor(),
+                        }
+                    })
+                    .collect();
+                let primary = native.primary_monitor().and_then(|item| item.name());
+                if let Some((x, y)) =
+                    restore_physical_position(saved, &monitors, primary.as_deref(), win_logical)
                 {
-                    let factor = monitor.scale_factor();
-                    native.set_outer_position(slint::winit_030::winit::dpi::PhysicalPosition::new(
-                        (saved.x * factor).round() as i32,
-                        (saved.y * factor).round() as i32,
-                    ));
+                    native.set_outer_position(PhysicalPosition::new(x, y));
                 }
             }
         });
@@ -389,15 +405,126 @@ fn prepare(item: StoredPinWorkspaceItem) -> Result<Prepared> {
     })
 }
 
-fn resize(window: &PinnedWindow, viewport: (f64, f64), scale: f64) {
-    let base = (760.0 / viewport.0).min(520.0 / viewport.1).min(1.0);
-    let width = (viewport.0 * base * scale + 68.0).clamp(330.0, 1600.0);
-    let (padding, min_height) = if window.get_has_image() {
-        (72.0, 341.0)
+#[derive(Clone, Debug, PartialEq)]
+struct MonitorGeometry {
+    name: Option<String>,
+    pos: (i32, i32),
+    size: (u32, u32),
+    scale_factor: f64,
+}
+
+fn image_has_alpha(image: &RgbaImage) -> bool {
+    image.pixels().any(|pixel| pixel[3] < u8::MAX)
+}
+
+fn pin_window_size(
+    viewport: (f64, f64),
+    scale: f64,
+    has_image: bool,
+    monitor_logical_size: Option<(f64, f64)>,
+) -> (f64, f64) {
+    let base = (760.0 / viewport.0.max(1.0))
+        .min(520.0 / viewport.1.max(1.0))
+        .min(1.0);
+    let (chrome_w, chrome_h, min_height) = if has_image {
+        (76.0, 30.0, 383.0)
     } else {
-        (24.0, 281.0)
+        (72.0, 26.0, 293.0)
     };
-    let height = (viewport.1 * base * scale + padding).clamp(min_height, 1200.0);
+    let max_width = monitor_logical_size
+        .map(|(w, _)| (w - 16.0).max(330.0))
+        .unwrap_or(1600.0)
+        .min(1600.0);
+    let max_height = monitor_logical_size
+        .map(|(_, h)| (h - 16.0).max(min_height))
+        .unwrap_or(1200.0)
+        .min(1200.0);
+    let width = (viewport.0 * base * scale + chrome_w).clamp(330.0, max_width);
+    let height = (viewport.1 * base * scale + chrome_h).clamp(min_height, max_height);
+    (width, height)
+}
+
+fn current_monitor_logical_size(window: &PinnedWindow) -> Option<(f64, f64)> {
+    window
+        .window()
+        .with_winit_window(|native| {
+            native
+                .current_monitor()
+                .or_else(|| native.primary_monitor())
+                .map(|monitor| {
+                    let factor = monitor.scale_factor().max(0.5);
+                    let size = monitor.size();
+                    (
+                        f64::from(size.width) / factor,
+                        f64::from(size.height) / factor,
+                    )
+                })
+        })
+        .flatten()
+}
+
+fn restore_physical_position(
+    saved: &StoredPinPlacement,
+    monitors: &[MonitorGeometry],
+    primary_name: Option<&str>,
+    window_logical_size: (f64, f64),
+) -> Option<(i32, i32)> {
+    let target = saved
+        .display_name
+        .as_ref()
+        .and_then(|name| {
+            monitors
+                .iter()
+                .find(|item| item.name.as_deref() == Some(name.as_str()))
+        })
+        .or_else(|| {
+            primary_name.and_then(|name| {
+                monitors
+                    .iter()
+                    .find(|item| item.name.as_deref() == Some(name))
+            })
+        })
+        .or_else(|| monitors.first())?;
+
+    let factor = target.scale_factor.max(0.5);
+    let mon_w = f64::from(target.size.0) / factor;
+    let mon_h = f64::from(target.size.1) / factor;
+    let mon_logical_x = f64::from(target.pos.0) / factor;
+    let mon_logical_y = f64::from(target.pos.1) / factor;
+
+    // 使用显示器相对逻辑偏移恢复位置，避免跨屏混合 DPI 或重排后窗口偏移到屏外。
+    let (rel_x, rel_y) = if saved.display_width > 0.0 && saved.display_height > 0.0 {
+        (saved.x - saved.display_x, saved.y - saved.display_y)
+    } else {
+        (saved.x - mon_logical_x, saved.y - mon_logical_y)
+    };
+
+    let max_rel_x = (mon_w - window_logical_size.0.max(0.0)).max(0.0);
+    let max_rel_y = (mon_h - window_logical_size.1.max(0.0)).max(0.0);
+    let clamped_rel_x = rel_x.clamp(0.0, max_rel_x);
+    let clamped_rel_y = rel_y.clamp(0.0, max_rel_y);
+
+    let phys_x = target.pos.0 + (clamped_rel_x * factor).round() as i32;
+    let phys_y = target.pos.1 + (clamped_rel_y * factor).round() as i32;
+
+    let win_phys_w = (window_logical_size.0.max(0.0) * factor).round() as i32;
+    let win_phys_h = (window_logical_size.1.max(0.0) * factor).round() as i32;
+    let max_phys_x = target.pos.0 + i32::try_from(target.size.0).unwrap_or(i32::MAX) - win_phys_w;
+    let max_phys_y = target.pos.1 + i32::try_from(target.size.1).unwrap_or(i32::MAX) - win_phys_h;
+
+    Some((
+        phys_x.clamp(target.pos.0, max_phys_x.max(target.pos.0)),
+        phys_y.clamp(target.pos.1, max_phys_y.max(target.pos.1)),
+    ))
+}
+
+fn resize(window: &PinnedWindow, viewport: (f64, f64), scale: f64) {
+    let (width, height) = pin_window_size(
+        viewport,
+        scale,
+        window.get_has_image(),
+        current_monitor_logical_size(window),
+    );
     window
         .window()
         .set_size(LogicalSize::new(width as f32, height as f32));
@@ -771,5 +898,96 @@ impl App {
             |result| send(Message::Updated(result)),
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    #[test]
+    fn image_has_alpha_detects_translucent_and_opaque_images() {
+        let opaque = RgbaImage::from_pixel(4, 4, Rgba([12, 34, 56, 255]));
+        assert!(!image_has_alpha(&opaque));
+
+        let mut translucent = opaque.clone();
+        translucent.put_pixel(2, 1, Rgba([12, 34, 56, 180]));
+        assert!(image_has_alpha(&translucent));
+    }
+
+    #[test]
+    fn pin_window_size_accounts_for_shadow_gutter_and_monitor_bounds() {
+        let (img_w, img_h) = pin_window_size((320.0, 200.0), 1.0, true, Some((1920.0, 1200.0)));
+        assert_eq!((img_w, img_h), (396.0, 383.0));
+
+        let (text_w, text_h) = pin_window_size((200.0, 100.0), 1.0, false, Some((1920.0, 1200.0)));
+        assert_eq!((text_w, text_h), (330.0, 293.0));
+
+        let (capped_w, capped_h) =
+            pin_window_size((1920.0, 1080.0), 3.0, true, Some((1280.0, 800.0)));
+        assert_eq!((capped_w, capped_h), (1264.0, 784.0));
+    }
+
+    #[test]
+    fn restore_physical_position_handles_mixed_dpi_monitors_and_fallback() {
+        let edp = MonitorGeometry {
+            name: Some("eDP-1".into()),
+            pos: (0, 966),
+            size: (2560, 1600),
+            scale_factor: 2560.0 / 1920.0,
+        };
+        let hdmi = MonitorGeometry {
+            name: Some("HDMI-1".into()),
+            pos: (1920, 0),
+            size: (2560, 1440),
+            scale_factor: 1.0,
+        };
+        let monitors = vec![edp.clone(), hdmi.clone()];
+
+        let on_hdmi = StoredPinPlacement {
+            x: 2120.0,
+            y: 120.0,
+            display_name: Some("HDMI-1".into()),
+            display_x: 1920.0,
+            display_y: 0.0,
+            display_width: 2560.0,
+            display_height: 1440.0,
+            display_scale: 1.0,
+        };
+        assert_eq!(
+            restore_physical_position(&on_hdmi, &monitors, Some("eDP-1"), (460.0, 410.0)),
+            Some((2120, 120))
+        );
+
+        let on_edp = StoredPinPlacement {
+            x: 180.0,
+            y: 825.0,
+            display_name: Some("eDP-1".into()),
+            display_x: 0.0,
+            display_y: 724.5,
+            display_width: 1920.0,
+            display_height: 1200.0,
+            display_scale: edp.scale_factor,
+        };
+        assert_eq!(
+            restore_physical_position(&on_edp, &monitors, Some("eDP-1"), (460.0, 410.0)),
+            Some((240, 1100))
+        );
+
+        let missing_display = StoredPinPlacement {
+            x: 4200.0,
+            y: 1200.0,
+            display_name: Some("DP-9".into()),
+            display_x: 1920.0,
+            display_y: 0.0,
+            display_width: 2560.0,
+            display_height: 1440.0,
+            display_scale: 1.0,
+        };
+        assert_eq!(
+            restore_physical_position(&missing_display, &monitors, Some("eDP-1"), (460.0, 410.0)),
+            Some((1947, 2019))
+        );
     }
 }

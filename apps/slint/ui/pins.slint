@@ -5,6 +5,7 @@ export component PinnedWindow inherits Window {
     in property <image> picture;
     in property <string> body;
     in property <bool> has-image;
+    in property <bool> image-has-alpha;
     in-out property <float> zoom: 1;
     in-out property <float> opacity-value: 1;
     in-out property <bool> locked;
@@ -28,13 +29,13 @@ export component PinnedWindow inherits Window {
     preferred-width: 500px;
     preferred-height: 440px;
     min-width: 330px;
-    min-height: root.has-image ? 371px : 281px;
+    min-height: root.has-image ? 383px : 293px;
     background: transparent;
     forward-focus: keys;
     init => { ClippyTheme.sync-native-palette(); keys.focus(); }
 
     public pure function drag-contains(x: length, y: length) -> bool {
-        return x >= root.resize-border-width && x < root.width - 51px
+        return x >= root.resize-border-width && x < root.width - 56px
             && y >= root.resize-border-width && y < root.height - root.resize-border-width
             && (!root.opacity-open || x < opacity-panel.x || y < opacity-panel.y
                 || y >= opacity-panel.y + opacity-panel.height);
@@ -89,41 +90,74 @@ export component PinnedWindow inherits Window {
         }
 
     HorizontalLayout {
-        padding: 7px;
-        spacing: 6px;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 12px;
+        padding-bottom: 14px;
+        spacing: 10px;
         VerticalLayout {
             spacing: 4px;
             horizontal-stretch: 1;
             Rectangle {
                 vertical-stretch: 1;
-                border-radius: 6px;
-                border-width: root.has-image ? 0px : 1px;
-                border-color: ClippyTheme.border;
-                clip: true;
-                background: root.has-image ? transparent : ClippyTheme.elevated;
+                background: transparent;
                 if root.has-image && root.picture.width > 0: Rectangle {
                     property <float> aspect: root.picture.width / root.picture.height;
-                    width: min(parent.width, parent.height * self.aspect);
-                    height: self.width / self.aspect;
-                    x: (parent.width - self.width) / 2; y: 0px;
-                    border-radius: 2px; clip: true;
-                    Image {
-                        source: root.picture;
-                        width: parent.width; height: parent.height;
-                        opacity: root.opacity-value; image-fit: fill;
+                    private property <length> max-img-w: max(1px, parent.width - 4px);
+                    private property <length> max-img-h: max(1px, parent.height - 4px);
+                    private property <length> img-w: min(self.max-img-w, self.max-img-h * self.aspect);
+                    private property <length> img-h: self.img-w / self.aspect;
+                    x: 0px; y: 0px;
+                    width: self.img-w + 4px;
+                    height: self.img-h + 4px;
+                    border-radius: 6px;
+                    border-width: 2px;
+                    border-color: ClippyTheme.highlight.with-alpha(0.75);
+                    background: root.image-has-alpha ? transparent : ClippyTheme.surface;
+                    drop-shadow-color: root.image-has-alpha ? transparent : ClippyTheme.floating-shadow-color;
+                    drop-shadow-blur: 10px;
+                    drop-shadow-offset-y: 2px;
+                    Rectangle {
+                        x: 2px; y: 2px;
+                        width: parent.width - 4px;
+                        height: parent.height - 4px;
+                        border-radius: 4px;
+                        clip: true;
+                        Image {
+                            source: root.picture;
+                            width: parent.width; height: parent.height;
+                            opacity: root.opacity-value; image-fit: fill;
+                        }
                     }
-                    Rectangle { width: parent.width; height: parent.height; border-width: 1px; border-color: ClippyTheme.highlight.with-alpha(0.75); }
                 }
-                if !root.has-image: Text {
-                    x: 9px;
-                    y: 9px;
-                    width: parent.width - 18px;
-                    height: parent.height - 18px;
-                    opacity: root.opacity-value;
-                    text: root.body;
-                    color: ClippyTheme.foreground;
-                    wrap: word-wrap;
-                    overflow: elide;
+                if !root.has-image: Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: ClippyTheme.border;
+                    background: ClippyTheme.elevated;
+                    drop-shadow-color: ClippyTheme.floating-shadow-color;
+                    drop-shadow-blur: 10px;
+                    drop-shadow-offset-y: 2px;
+                    Rectangle {
+                        x: 1px; y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        border-radius: 7px;
+                        clip: true;
+                        Text {
+                            x: 8px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height - 16px;
+                            opacity: root.opacity-value;
+                            text: root.body;
+                            color: ClippyTheme.foreground;
+                            wrap: word-wrap;
+                            overflow: elide;
+                        }
+                    }
                 }
             }
             if root.status != "": Text {
@@ -138,7 +172,7 @@ export component PinnedWindow inherits Window {
                     height: root.has-image ? 357px : 267px;
                     background: ClippyTheme.elevated;
                     border-radius: ClippyTheme.control-radius; border-width: 1px; border-color: ClippyTheme.border;
-                    drop-shadow-color: ClippyTheme.shadow-color;
+                    drop-shadow-color: ClippyTheme.floating-shadow-color;
                     drop-shadow-blur: 10px;
                     drop-shadow-offset-y: 2px;
                     VerticalLayout {
@@ -213,14 +247,17 @@ export component PinnedWindow inherits Window {
     }
     opacity-panel := Rectangle {
         visible: root.opacity-open;
-        x: root.width - 216px;
-        y: root.has-image ? 180px : 150px;
+        x: root.width - 223px;
+        y: root.has-image ? 185px : 155px;
         width: 163px;
         height: 33px;
         border-radius: 7px;
         border-width: 1px;
         border-color: ClippyTheme.border;
         background: ClippyTheme.elevated;
+        drop-shadow-color: ClippyTheme.floating-shadow-color;
+        drop-shadow-blur: 10px;
+        drop-shadow-offset-y: 2px;
         HorizontalLayout {
             padding-left: 8px;
             padding-right: 8px;

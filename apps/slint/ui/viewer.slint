@@ -140,16 +140,16 @@ export component ViewerPane inherits Rectangle {
                 }
             }
             bar := Rectangle {
-                width: min(root.drawing ? 510px : 342px, parent.width - 16px);
+                width: min(root.drawing ? 510px : 342px, parent.width - 24px);
                 height: bar-layout.preferred-height;
-                x: clamp((parent.width - self.width) / 2 + root.bar-offset-x, 8px, parent.width - self.width - 8px);
-                y: clamp(parent.height - self.height - 12px + root.bar-offset-y, 8px, parent.height - self.height - 8px);
+                x: clamp((parent.width - self.width) / 2 + root.bar-offset-x, 12px, parent.width - self.width - 12px);
+                y: clamp(parent.height - self.height - 16px + root.bar-offset-y, 12px, parent.height - self.height - 16px);
                 background: ClippyTheme.elevated;
                 border-color: ClippyTheme.control-border;
                 border-radius: 9px; border-width: 1px;
-                drop-shadow-color: ClippyTheme.shadow-color;
-                drop-shadow-blur: 16px;
-                drop-shadow-offset-y: 4px;
+                drop-shadow-color: ClippyTheme.floating-shadow-color;
+                drop-shadow-blur: 12px;
+                drop-shadow-offset-y: 3px;
                 TouchArea { }
                 bar-layout := VerticalLayout {
                     padding: 5px;

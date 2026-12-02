@@ -15,7 +15,7 @@ component WorkspaceCard inherits SurfaceCard {
     private property <bool> confirm-remove;
 
     drop-shadow-color: ClippyTheme.shadow-color;
-    drop-shadow-blur: 12px;
+    drop-shadow-blur: 6px;
     drop-shadow-offset-y: 2px;
 
     VerticalLayout {
@@ -91,7 +91,7 @@ export component WorkspaceGrid inherits Rectangle {
     callback remove(string);
     callback move-to(string, int);
     private property <int> columns: root.width >= 470px ? 2 : 1;
-    private property <length> row-height: 321px;
+    private property <length> row-height: 325px;
     private property <int> first-visible: max(0, floor(-list.content-y / root.row-height)) * root.columns;
     private property <int> end-visible: max(root.first-visible,
         ceil((list.height - list.content-y) / root.row-height) * root.columns);
@@ -105,9 +105,9 @@ export component WorkspaceGrid inherits Rectangle {
         for row in ceil(root.rows.length / root.columns): Rectangle {
             height: root.row-height;
             for column in root.columns: Rectangle {
-                x: column * (self.width + ClippyTheme.card-gap); y: 0px;
-                width: (parent.width - (root.columns - 1) * ClippyTheme.card-gap) / root.columns;
-                height: parent.height - ClippyTheme.card-gap;
+                x: 6px + column * (self.width + ClippyTheme.card-gap); y: 4px;
+                width: (parent.width - 12px - (root.columns - 1) * ClippyTheme.card-gap) / root.columns;
+                height: parent.height - ClippyTheme.card-gap - 4px;
                 property <int> index: row * root.columns + column;
                 if self.index < root.rows.length: WorkspaceCard {
                     item: root.rows[parent.index];
