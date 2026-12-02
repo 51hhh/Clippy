@@ -28,6 +28,8 @@ exclude = [
     "apps/ocr-worker",
     "apps/legacy-tauri/native/vendor/libspa",
     "apps/legacy-tauri/native/vendor/xcap",
+    "apps/slint/vendor/softbuffer",
+    "apps/slint/vendor/i-slint-renderer-skia",
 ]
 resolver = "2"
 
@@ -45,6 +47,10 @@ shiguredo_libvpx = { path = "apps/legacy-tauri/native/vendor/shiguredo_libvpx" }
 # libwebm 已有 Opus delay/pre-roll/尾裁切能力；补丁只把这些能力暴露给 Rust。
 webm = { path = "apps/legacy-tauri/native/vendor/webm" }
 webm-sys = { path = "apps/legacy-tauri/native/vendor/webm-sys" }
+# Wayland 透明窗口 ARGB8888 与跨 DPI 缩放重绘 age 重置；补丁范围见 apps/slint/vendor/softbuffer/PATCHES.md。
+softbuffer = { path = "apps/slint/vendor/softbuffer" }
+# Skia 软件表面支持 Premul 透明通道、分数缩放 damage 钳位与跨 DPI 全帧刷新；补丁范围见 apps/slint/vendor/i-slint-renderer-skia/PATCHES.md。
+i-slint-renderer-skia = { path = "apps/slint/vendor/i-slint-renderer-skia" }
 
 # 基准需要优化后的代码，但不需要 release 那套为发布体积服务的 lto = "fat" +
 # 单 codegen-unit（会让每次 cargo bench 的编译时间高到没人愿意跑）。
