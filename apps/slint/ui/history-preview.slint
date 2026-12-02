@@ -40,11 +40,9 @@ export component HistoryPreviewPane inherits Rectangle {
     in property <string> destination;
     in property <int> focus-request;
     callback dismiss();
-    callback copy();
     callback copy-text(string);
     callback translate(string);
     callback open-image();
-    callback open-tools();
     callback focus-history();
 
     private property <bool> ready: root.selected-id != "" && root.preview.clip-id == root.selected-id;
@@ -294,7 +292,8 @@ export component HistoryPreviewPane inherits Rectangle {
                 background: ClippyTheme.surface;
                 Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: ClippyTheme.border; }
                 VerticalLayout {
-                    padding: 10px;
+                    padding-top: 10px;
+                    padding-bottom: 12px;
                     padding-left: 12px;
                     padding-right: 12px;
                     spacing: 6px;
@@ -373,43 +372,6 @@ export component HistoryPreviewPane inherits Rectangle {
                         color: ClippyTheme.subtle;
                         font-size: 11px;
                         wrap: word-wrap;
-                    }
-                }
-            }
-
-            // 底部栏：与左侧 Favorites | All 同高 (37px)、同底色、同顶边框，彻底消除高度错位
-            Rectangle {
-                height: 37px;
-                background: ClippyTheme.surface;
-                Rectangle { y: 0px; width: parent.width; height: 1px; background: ClippyTheme.border; }
-                if root.has-item: HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 6px;
-                    alignment: end;
-                    SurfaceButton {
-                        y: (parent.height - self.height) / 2;
-                        height: 28px;
-                        outlined: true;
-                        label: @tr("Copy");
-                        enabled: !root.busy && !root.loading;
-                        clicked => { root.copy(); }
-                    }
-                    if root.is-image: SurfaceButton {
-                        y: (parent.height - self.height) / 2;
-                        height: 28px;
-                        outlined: true;
-                        label: @tr("View image");
-                        enabled: !root.busy && !root.loading;
-                        clicked => { root.open-image(); }
-                    }
-                    if !root.is-image: SurfaceButton {
-                        y: (parent.height - self.height) / 2;
-                        height: 28px;
-                        outlined: true;
-                        label: @tr("Open in Actions");
-                        enabled: !root.busy && !root.loading;
-                        clicked => { root.open-tools(); }
                     }
                 }
             }

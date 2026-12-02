@@ -133,7 +133,6 @@ export component AppWindow inherits Window {
     callback cancel-update-download();
     callback install-update();
     callback edit-history-image(string);
-    callback preview-item(string);
     callback show-preview(bool);
     callback preview-selection-changed();
     callback translate-preview(string);
@@ -258,11 +257,9 @@ export component AppWindow inherits Window {
                     focus-request: root.preview-focus-request;
                     dismiss => { root.show-preview(false); }
                     focus-history => { root.history-focus-request += 1; }
-                    copy => { root.copy-item(root.preview.clip-id, false); }
                     copy-text(text) => { root.copy-preview-text(text); }
                     translate(text) => { root.translate-preview(text); }
                     open-image => { root.edit-history-image(root.preview.clip-id); }
-                    open-tools => { root.preview-item(root.preview.clip-id); }
                 }
             }
         }

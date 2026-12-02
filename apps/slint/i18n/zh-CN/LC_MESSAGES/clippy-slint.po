@@ -1420,9 +1420,6 @@ msgstr "使用桌面 Portal"
 msgid "View"
 msgstr "查看"
 
-msgid "View image"
-msgstr "查看图片"
-
 msgid "Wait for the current operation"
 msgstr "请等待当前操作完成"
 

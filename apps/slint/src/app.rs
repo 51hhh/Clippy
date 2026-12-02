@@ -1012,11 +1012,6 @@ impl App {
                 )));
             }
         });
-        window.on_preview_item(|id| {
-            if let Ok(id) = id.parse() {
-                post(Event::Tools(tools::Message::Preview(id)));
-            }
-        });
         window.on_show_preview(|open| post(Event::Preview(preview::Message::Show(open))));
         window.on_preview_selection_changed(|| post(Event::Preview(preview::Message::Selection)));
         window.on_translate_preview(|text| {
