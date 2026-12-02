@@ -4,6 +4,7 @@
 
 ### Slint 界面对齐
 
+- 对齐 Slint v0.2 主面板状态机、全套键盘路由与真偏移分页体验：补齐主面板失去焦点 `200 ms` 自动隐藏并在打开预览侧栏、设置页、工具箱、启动器、文件对话框、剪贴/截图阻塞流或聚焦自有窗口时保持显示的状态机；补齐 `WASD` 与方向键导航、第 0 行或空列表按 `Up`/`W` 唤起搜索、`Down` 返回列表、三段式 `Esc` 逐级回退、`Shift+Tab`/`Tab` 预览与列表焦点往返、`All`（右侧）/ `Favorites`（左侧镜像＋内容避让）2D 操作栏聚焦及删除后钳位保持选中索引；取消 `200` 条列表硬上限，改为 `clippy-storage` 真 SQLite 偏移分页（每页 50 条）与全库/搜索过滤精确计数，补齐底部“已显示 X / Y + 显示更多”分页栏、滚动近底自动续载、标签页滑动胶囊指示器、代码/文本格式徽章及可手动关闭状态提示条（继续保持 `font-weight: 500` 零出现）。Linux x86_64 已验证存储分页测试、Clippy 与隔离 X11 桌面回归；Windows 与 macOS 原生构建、快捷键与焦点切换尚未在本机验证，仍须以同一 SHA 远端原生 CI 为准。（需求 `SLINT-UI-PARITY-01`）
 - 修复 Linux GNOME Wayland 全局快捷键与窗口唤起问题：D-Bus 暴露 `PinCurrent` 并接管/去重旧版 `PinCurrent`/`Pin` 槽位，GlobalShortcuts Portal 透传 `activation_token` 并补齐 XKB 键名映射，`<Alt>v` 聚焦时切换关闭、Wayland 非聚焦重建并请求激活、`Pin` 动作按焦点门控且过滤自身窗口粘贴目标，打开主面板时与窗口映射并行预加载历史。（需求 `SLINT-MIGRATION-CLOSURE-01`）
 - 全面对齐 Slint 设置页与其余页面交互体验：补齐设置 4 页签控件对齐、3×2 主题预览、快捷键冲突校验、OCR 状态/动作/安装、翻译多服务草稿/密钥链状态与清空历史、9 项能力探测、按需截屏诊断报告、6 格单次统计与备份范围/敏感开关、分域保存与 `Ctrl+1..4`/`Esc` 快捷键；补齐非设置页键盘焦点流、对比度、按下反馈与 `clippy-slint.po`（798 条无重复中文译文）。（需求 `SLINT-UI-PARITY-01`）
 - 优化 Slint Release 体积、内存占用与日常开发构建缓存：Brotli 压缩捕获渲染字体并统一 `png 0.18`/`base64 0.23` 依赖，全 UI 去除 `font-weight: 500` 避免常驻加载 CJK Medium 字重，代码预览词法集加入 20s 空闲缓存与关闭裁剪，SQLite 重操作后执行 `PRAGMA shrink_memory`，固定 glibc `128 KiB` 阈值与缩略图批后回收，并在根目录 `Cargo.toml` 为 `[profile.dev]` 增加 `debug = "line-tables-only"` 约束增量符号膨胀。Linux x86_64 已通过完整 `./scripts/ci-local.sh` 与离线 Skia Release / `probe_pss.py` 实测；Windows 与 macOS 原生构建和桌面运行尚未在本机验证，仍须以同一 SHA 远端原生 CI 为准。（需求 `SLINT-MIGRATION-CLOSURE-01`）

@@ -243,7 +243,7 @@ badge 文案跟着渲染器走而不是写在表里——文案和渲染方式�
 | `translation` | 焦点在 `#translation-react-root` 内（`Shift+Tab` 显式送入） | `Ctrl+Enter` 翻译；`Esc`/`Tab` 只把焦点交回列表（预览留着）；`` ` `` 切侧栏 | 放行原生滚动与按钮语义 |
 | `list` | 默认（预览开着也一样） | `w/a/s/d`、方向键、`1-9/0`、`Enter`、`Space`、`Ctrl+P`、`Ctrl+Enter`、`Tab`/`Esc` | 带修饰键的其它组合一律放行 |
 
-Slint v0.2 在 [history.slint](../apps/slint/ui/history.slint) 与 [app-window.slint](../apps/slint/ui/app-window.slint) 中采用同一“搜索输入框优先让渡”原则：`search.has-focus` 时放行字母/数字/空格输入，列表聚焦时路由 `w`/`s`、方向键、`1-9`/`0`、`Enter`/`Space`、`Ctrl+C`、`Ctrl+P`、`Ctrl+Enter`、`Ctrl+F`、`Ctrl+K`、`Ctrl+O`、`` ` ``（打开 `ToolsWindow` 并预载非敏感纯文本条目）与分级 `Esc`；21 项本地编解码均由 `clippy_core::codec` 纯 Rust 执行。
+Slint v0.2 在 [history.slint](../apps/slint/ui/history.slint)、[history-preview.slint](../apps/slint/ui/history-preview.slint) 与 [app-window.slint](../apps/slint/ui/app-window.slint) 中采用同一“搜索输入框优先让渡”原则：`search.has-focus` 时放行字母/数字/空格输入并用 `Down` 回到列表第 0 行；列表聚焦时路由 `w`/`s`/`a`/`d`、方向键（第 0 行或空列表 `Up`/`W` 唤起搜索，左右按 `All` 右侧 / `Favorites` 左侧镜像展开并步进操作按钮，或切换标签）、`1-9`/`0`、`Enter`/`Space`（优先执行聚焦中的行内动作）、`Ctrl+C`、`Ctrl+P`、`Ctrl+Enter`、`Ctrl+F`、`Ctrl+K`、`Ctrl+O`、`` ` ``（打开 `ToolsWindow` 并预载非敏感纯文本条目）、`Shift+Tab`/`Tab` 预览与列表焦点往返以及分级 `Esc`（清空搜索 → 隐藏搜索 → 收起动作 → 关闭预览 → 隐藏面板）。刷新/删除条目时由 [app.rs](../apps/slint/src/app.rs) `compute_next_selection` 保持原 ID 或钳位至后继行，并通过 [service.rs](../crates/clippy-storage/src/service.rs) 进行无 `200` 条上限限制的 `50` 条真偏移分页、精确 `All`/`Favorites` 计数、滚动近底续载、底部显示更多栏、格式徽章与可关闭状态条；21 项本地编解码均由 `clippy_core::codec` 纯 Rust 执行。
 
 方向键与 `ws` 在 `list` 模式下**始终**驱动列表：Tab 打开预览不再把焦点塞进翻译面板，
 焦点要进翻译区必须显式 `Shift+Tab`。焦点撤离翻译面板时先 `blur()` 再 focus `#list-panel`，
@@ -294,8 +294,7 @@ Header/Payload），`_runOp` 返回 `{ fields: [{ label, value, group? }] }` 而
 字段键名是文案，换语言后由 `refreshLabels()` 重算一遍（JWT 的 Header/Payload、UTC/ISO 8601
 等规范里的专有字段名不翻译）。
 
-失焦自动隐藏与这套状态机配套：`app/window_events.rs::should_hide_on_focus_loss(preview, codec)`
-在预览或 codec 侧栏打开时豁免隐藏（纯函数 + 单测）。主窗口里也不允许出现原生 `<select>`——
+失焦自动隐藏与这套状态机配套：legacy 在 `app/window_events.rs::should_hide_on_focus_loss(preview, codec)` 中豁免预览与编解码侧栏；Slint v0.2 在 [app.rs](../apps/slint/src/app.rs) `should_auto_hide_on_blur` 与 `handle_window_focus` 中沿用 `200 ms` 失焦防抖，仅在无设置页、预览侧栏、工具箱、启动器、文件对话框、阻塞操作、截屏流程与聚焦的自有 Pin/工作区/编辑器窗口时自动隐藏（非聚焦桌面的 Pin 贴图不阻断主面板失焦隐藏）。主窗口里也不允许出现原生 `<select>`——
 WebKitGTK 的原生下拉是独立 GTK 弹窗，一打开 webview 就失焦，看着像窗口崩掉；
 所有下拉都用 `js/custom-select.js`（支持分组标题与动态选项 `refresh()`），
 `entrypoints-smoke.test.js` 锁定 `index.html` 里 `<select>` 数量为 0。

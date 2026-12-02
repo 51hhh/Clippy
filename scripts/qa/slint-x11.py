@@ -509,10 +509,11 @@ def run(binary, root):
     def close():
         panel_id, _ = panel()
         desktop.focus(panel_id)
-        desktop.keys("Escape")
-        time.sleep(0.1)
-        if titled_window(TITLE):
+        for _ in range(4):
             desktop.keys("Escape")
+            time.sleep(0.08)
+            if not titled_window(TITLE):
+                break
         wait_for(lambda: not titled_window(TITLE), "panel never closed")
 
     def select_area(near_bottom=False):
@@ -1424,9 +1425,10 @@ def run(binary, root):
         desktop.focus(panel_id)
         desktop.click(panel_x + 48, panel_y + 42)
         desktop.keys("s")
+        desktop.keys("w")
+        desktop.keys("s")
         desktop.keys("space")
         wait_for(lambda: get_clipboard("UTF8_STRING") == b"router-second", "s + Space did not copy second row")
-        desktop.keys("w")
         desktop.keys("grave")
         _, (rx, ry, rw, rh) = wait_for(
             lambda: titled_window(TOOLS_TITLE), "` shortcut did not open tools window",
@@ -1448,6 +1450,114 @@ def run(binary, root):
         wait_for(lambda: get_clipboard("UTF8_STRING") == b"router-first", "digit 2 quick-pick did not copy second row")
         close()
         print("PASS main panel keyboard router (w/s, Space, `, Ctrl+P, 2)", flush=True)
+
+        set_clipboard("UTF8_STRING", b"navsearchbeta")
+        wait_for(lambda: rows()[-1:] == [("text", "navsearchbeta", None)], "navsearchbeta did not reach history")
+        set_clipboard("UTF8_STRING", b"navsearchalpha")
+        wait_for(lambda: rows()[-1:] == [("text", "navsearchalpha", None)], "navsearchalpha did not reach history")
+
+        def favorite_count():
+            connection = sqlite3.connect(data_dir / "clips.db")
+            try:
+                return connection.execute("SELECT count(*) FROM clips WHERE is_favorite = 1").fetchone()[0]
+            finally:
+                connection.close()
+
+        tray.activate("Open Clipboard")
+        panel_id, (panel_x, panel_y, _, _) = panel_width(380)
+        desktop.focus(panel_id)
+        time.sleep(0.25)
+        desktop.click(panel_x + 48, panel_y + 42)
+        desktop.keys("Up")
+        for letter in "navsearchalpha":
+            desktop.keys(letter)
+        time.sleep(0.25)
+        wait_for_single_search_result((panel_x, panel_y, 380, 500))
+        # 三段式 Esc：首次仅清空查询词并保持搜索框聚焦，第二次关闭搜索栏。
+        desktop.keys("Escape")
+        time.sleep(0.25)
+        for letter in "navsearchbeta":
+            desktop.keys(letter)
+        time.sleep(0.25)
+        wait_for_single_search_result((panel_x, panel_y, 380, 500))
+        desktop.keys("Escape")
+        time.sleep(0.25)
+        desktop.keys("Escape")
+        time.sleep(0.25)
+        desktop.keys("Home")
+        desktop.keys("w")
+        desktop.keys("Down")
+        time.sleep(0.15)
+        desktop.keys("Escape")
+        time.sleep(0.15)
+
+        # 2D 操作条导航与 Shift+Tab / Tab 焦点往返（auto_paste=True：Copy, Paste, View, Favorite, Delete）
+        desktop.keys("d")
+        desktop.keys("d")
+        desktop.keys("d")
+        desktop.keys("Return")
+        panel_width(780)
+        desktop.keys("Shift_L", "Tab")
+        desktop.keys("Tab")
+        desktop.keys("Down")
+        desktop.keys("Escape")
+        panel_width(380)
+
+        # 切换收藏并验证收藏标签下的镜像左侧操作栏（a 展开，Right 返回列表，d 切回全部）
+        desktop.keys("Home")
+        fav_before = favorite_count()
+        desktop.keys("Right")
+        desktop.keys("Right")
+        desktop.keys("Right")
+        desktop.keys("Right")
+        desktop.keys("space")
+        wait_for(
+            lambda: favorite_count() == fav_before + 1,
+            "keyboard action Favorite toggle did not persist",
+        )
+        for _ in range(5):
+            desktop.keys("Left")
+        time.sleep(0.25)
+        desktop.keys("a")
+        desktop.keys("a")
+        desktop.keys("a")
+        desktop.keys("Return")
+        panel_width(780)
+        desktop.keys("Escape")
+        panel_width(380)
+        desktop.keys("d")
+        time.sleep(0.25)
+        desktop.keys("Home")
+        desktop.keys("Right")
+        desktop.keys("Right")
+        desktop.keys("Right")
+        desktop.keys("Right")
+        desktop.keys("space")
+        wait_for(
+            lambda: favorite_count() == fav_before,
+            "keyboard action unfavorite cleanup did not persist",
+        )
+        close()
+        print("PASS top summon-search, 3-stage Esc, Shift+Tab preview focus and mirrored 2D actions", flush=True)
+
+        tray.activate("Open Clipboard")
+        panel_id, _ = panel_width(380)
+        desktop.focus(panel_id)
+        time.sleep(0.15)
+        desktop.focus(target_id)
+        wait_for(lambda: not titled_window(TITLE), "panel without sidebar did not auto-hide on focus loss")
+
+        tray.activate("Open Clipboard")
+        panel_id, _ = panel_width(380)
+        desktop.focus(panel_id)
+        time.sleep(0.15)
+        desktop.keys("Tab")
+        panel_width(780)
+        desktop.focus(target_id)
+        time.sleep(0.4)
+        assert titled_window(TITLE) is not None, "panel with preview sidebar hid on focus loss"
+        close()
+        print("PASS blur auto-hide state machine (hides plain panel, keeps preview sidebar open)", flush=True)
 
         def rgb(pixels, x, y):
             offset = y * pixels.get_rowstride() + x * pixels.get_n_channels()
@@ -1841,6 +1951,48 @@ def run(binary, root):
         desktop.request_close(settings_id)
         wait_for(lambda: not titled_window(SETTINGS_TITLE), "cleanup settings did not close")
         print("PASS settings cleanup requires confirmation and keeps favorites, pins and the current clipboard", flush=True)
+
+        with sqlite3.connect(data_dir / "clips.db") as connection:
+            kept_rows = connection.execute("SELECT COUNT(*) FROM clips").fetchone()[0]
+            base_order = connection.execute("SELECT COALESCE(MAX(use_order), 0) FROM clips").fetchone()[0]
+            base_time = int(time.time()) - 200
+            for idx in range(1, 111):
+                body = f"page-qa-{idx:03d}"
+                digest = f"page-qa-hash-{idx:03d}"
+                connection.execute(
+                    "INSERT INTO clips(content_type, text_content, content_hash, is_favorite, created_at, byte_size, use_order) "
+                    "VALUES ('text', ?, ?, 0, ?, ?, ?)",
+                    (body, digest, base_time + idx, len(body), base_order + idx),
+                )
+            connection.execute(
+                "INSERT INTO schema_meta(key, value) VALUES ('clip_use_order', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))",
+                (str(base_order + 110),),
+            )
+
+        tray.activate("Open Clipboard")
+        panel_id, (px, py, pwidth, pheight) = panel_width(380)
+        desktop.focus(panel_id)
+        time.sleep(0.25)
+        # 关闭清理历史遗留的 21px 状态提示条后再点击底部“显示更多”。
+        desktop.click(px + pwidth - 14, py + pheight - 10)
+        time.sleep(0.15)
+        desktop.click(px + pwidth - 55, py + pheight - 54)
+        time.sleep(0.25)
+        desktop.keys("End")
+        time.sleep(0.25)
+        desktop.keys("End")
+        time.sleep(0.1)
+        for _ in range(kept_rows):
+            desktop.keys("Up")
+        time.sleep(0.15)
+        desktop.keys("Control_L", "c")
+        wait_for(
+            lambda: get_clipboard("UTF8_STRING").decode() == "page-qa-001",
+            "pagination beyond 50 and 100 items did not expose page-qa-001",
+        )
+        close()
+        print("PASS main list offset pagination loads beyond 50 and 100 items", flush=True)
 
         second = subprocess.run([binary, "--open"], env=env, timeout=4)
         assert second.returncode == 0
