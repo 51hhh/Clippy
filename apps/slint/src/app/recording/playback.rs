@@ -160,7 +160,7 @@ fn run(
         let mut update = poll_player(&mut player, paused, seek_ms, stop)?;
         started |= update.frame.is_some();
         if !started && (update.ended || Instant::now() >= deadline) {
-            bail!("No video frame arrived");
+            bail!(tr("No video frame arrived").to_owned());
         }
         let ended = update.ended;
         if update.duration_ms > 0 {

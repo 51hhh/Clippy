@@ -605,9 +605,10 @@ impl App {
                                             Err(Some(snapshot)) => {
                                                 let BoundedImageData::Bytes(bytes) = snapshot.image
                                                 else {
-                                                    return Err(anyhow!(
+                                                    return Err(anyhow!(tr(
                                                     "Clipboard image is unavailable or too large"
-                                                ));
+                                                )
+                                                .to_owned()));
                                                 };
                                                 let source = Arc::new(
                                                     project::decode_png(
@@ -620,7 +621,8 @@ impl App {
                                                 Ok((source.clone(), Editor::new(source).snapshot()))
                                             }
                                             Err(None) => {
-                                                Err(anyhow!("Clipboard image no longer exists"))
+                                                Err(anyhow!(tr("Clipboard image no longer exists")
+                                                    .to_owned()))
                                             }
                                         }
                                     });

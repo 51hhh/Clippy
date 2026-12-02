@@ -387,7 +387,7 @@ fn new_wayland_window(
         .iter()
         .find(|monitor| monitor.name().as_deref() == Some(name));
     if target.is_none() && (!single_output || monitors.len() > 1) {
-        anyhow::bail!("Cannot match Wayland output {name}");
+        anyhow::bail!("{}", message("Cannot match Wayland output {0}", &[&name]));
     }
     // 首次提交窗口前指定输出，避免合成器根据临时尺寸将窗口分配给相邻屏幕。
     CAPTURE_FULLSCREEN.set(Some(Fullscreen::Borderless(target.cloned())));
@@ -1432,7 +1432,7 @@ pub(super) fn commit_png(
             Err(error) => return Err(error.error.into()),
         }
     }
-    anyhow::bail!("Too many screenshots with the same filename")
+    anyhow::bail!(tr("Too many screenshots with the same filename").to_owned())
 }
 
 #[cfg(test)]

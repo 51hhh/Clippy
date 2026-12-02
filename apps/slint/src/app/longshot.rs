@@ -311,7 +311,7 @@ impl App {
                     let result = view.hide_portal_controls().and_then(|closed| {
                         sender
                             .try_send(Command::AppendPortal(closed))
-                            .map_err(|_| anyhow!("Capture session closed"))
+                            .map_err(|_| anyhow!(tr("Capture session closed").to_owned()))
                     });
                     if let Err(error) = result {
                         send(Message::Failed(id, error));
@@ -334,11 +334,17 @@ impl App {
                     let _ = view.window.hide();
                     Timer::single_shot(Duration::from_millis(32), move || {
                         if sender.try_send(command).is_err() {
-                            send(Message::Failed(id, anyhow!("Capture session closed")));
+                            send(Message::Failed(
+                                id,
+                                anyhow!(tr("Capture session closed").to_owned()),
+                            ));
                         }
                     });
                 } else if sender.try_send(command).is_err() {
-                    send(Message::Failed(id, anyhow!("Capture session closed")));
+                    send(Message::Failed(
+                        id,
+                        anyhow!(tr("Capture session closed").to_owned()),
+                    ));
                 }
             }
             Message::Preparing(id) if id == view.id => {

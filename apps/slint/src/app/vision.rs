@@ -407,7 +407,7 @@ impl App {
         let config = &self.config;
         self.vision.start_recognition(|vision| {
             if matches!(mode, Mode::Recognize) && !config.ocr_enabled {
-                anyhow::bail!("OCR is disabled in Settings");
+                anyhow::bail!(tr("OCR is disabled in Settings").to_owned());
             }
             vision.serial += 1;
             let id = vision.serial;
@@ -642,7 +642,7 @@ pub(super) fn translate(
 ) -> Result<TranslationResult> {
     let credentials = secrets::get_credentials_in(namespace, request.provider)?;
     if cancelled.load(Ordering::Acquire) {
-        return Err(anyhow!("Translation cancelled"));
+        return Err(anyhow!(tr("Translation cancelled").to_owned()));
     }
     Ok(TranslationService::new().translate(request, credentials)?)
 }

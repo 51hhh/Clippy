@@ -2370,3 +2370,30 @@ msgstr "未找到 tmux 可执行文件"
 
 msgid "tmux is not installed"
 msgstr "未安装 tmux"
+
+msgid "Cannot match Wayland output {0}"
+msgstr "无法匹配 Wayland 输出 {0}"
+
+msgid "Clipboard image is unavailable"
+msgstr "剪贴板图片不可用"
+
+msgid "Clipboard image is unavailable or too large"
+msgstr "剪贴板图片不可用或超出大小限制"
+
+msgid "Clipboard image no longer exists"
+msgstr "剪贴板图片已不存在"
+
+msgid "Loading video frame…"
+msgstr "正在加载视频帧…"
+
+msgid "No video frame arrived"
+msgstr "未收到视频帧"
+
+msgid "OCR is disabled in Settings"
+msgstr "设置中已关闭 OCR"
+
+msgid "Too many screenshots with the same filename"
+msgstr "同名截图文件过多"
+
+msgid "Translation cancelled"
+msgstr "翻译已取消"

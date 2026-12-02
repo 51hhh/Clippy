@@ -549,7 +549,7 @@ fn image_bytes(snapshot: Option<BoundedImageSnapshot>) -> Result<Vec<u8>> {
     match snapshot.image {
         BoundedImageData::Bytes(bytes) => Ok(bytes),
         BoundedImageData::TooLarge => bail!(tr("Clipboard image is too large").to_owned()),
-        _ => bail!("Clipboard image is unavailable"),
+        _ => bail!(tr("Clipboard image is unavailable").to_owned()),
     }
 }
 
