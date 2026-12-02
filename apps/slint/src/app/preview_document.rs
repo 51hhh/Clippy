@@ -298,18 +298,32 @@ pub(super) fn has_code_hint(source: &str) -> bool {
     source.len() <= MAX_MARKUP_BYTES && code::hint(source).is_some()
 }
 
+#[cfg(test)]
 pub(super) fn text(source: &str) -> Option<Document> {
+    text_classified(source).map(|(_, document)| document)
+}
+
+pub(super) fn text_classified(source: &str) -> Option<(&'static str, Document)> {
     if source.len() > MAX_MARKUP_BYTES {
         return None;
     }
     match code::hint(source)? {
-        code::Hint::Markdown => markdown(source),
-        code::Hint::Shebang => code_document(source, ""),
+        code::Hint::Markdown => markdown(source).map(|doc| ("MARKDOWN", doc)),
+        code::Hint::Shebang => code_document(source, "").map(|doc| ("SCRIPT", doc)),
         code::Hint::Language("json") => {
             serde_json::from_str::<serde_json::Value>(source).ok()?;
-            code_document(source, "json")
+            code_document(source, "json").map(|doc| ("JSON", doc))
         }
-        code::Hint::Language(language) => code_document(source, language),
+        code::Hint::Language(language) => {
+            let badge = match language {
+                "rust" => "RUST",
+                "python" => "PYTHON",
+                "typescript" => "TYPESCRIPT",
+                "javascript" => "JAVASCRIPT",
+                _ => "CODE",
+            };
+            code_document(source, language).map(|doc| (badge, doc))
+        }
     }
 }
 

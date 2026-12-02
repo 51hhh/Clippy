@@ -5,6 +5,7 @@ import { RichBlock, RichDocumentView } from "rich-document.slint";
 export struct ClipPreview {
     clip-id: string,
     kind: string,
+    badge: string,
     metadata: string,
     content: string,
     document: [RichBlock],
@@ -32,12 +33,14 @@ export component HistoryPreviewPane inherits Rectangle {
     in property <bool> ocr-enabled;
     in property <string> target-language;
     in property <string> destination;
+    in property <int> focus-request;
     callback dismiss();
     callback copy();
     callback copy-text(string);
     callback translate(string);
     callback open-image();
     callback open-tools();
+    callback focus-history();
 
     private property <bool> ready: root.selected-id != "" && root.preview.clip-id == root.selected-id;
     private property <bool> sensitive: root.selected-sensitive || (root.ready && root.preview.protected);
@@ -53,12 +56,18 @@ export component HistoryPreviewPane inherits Rectangle {
     horizontal-stretch: 1;
     background: ClippyTheme.background;
 
+    changed focus-request => { preview_keys.focus(); }
+
     Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: ClippyTheme.border; }
-    FocusScope {
+    preview_keys := FocusScope {
         focus-on-click: false;
         capture-key-pressed(event) => {
             if event.text == Key.Escape {
                 root.dismiss();
+                return accept;
+            }
+            if event.text == Key.Tab && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                root.focus-history();
                 return accept;
             }
             reject
@@ -71,7 +80,9 @@ export component HistoryPreviewPane inherits Rectangle {
                     padding-left: 12px; padding-right: 12px; spacing: 8px;
                     if root.has-item: StatusBadge {
                         y: (parent.height - self.height) / 2;
-                        label: root.is-image ? @tr("IMAGE") : root.preview.kind == "Rich text" ? "HTML" : @tr("TEXT");
+                        label: root.is-image ? @tr("IMAGE")
+                            : (root.preview.badge == "" || root.preview.badge == "TEXT") ? @tr("TEXT")
+                            : root.preview.badge;
                         ink: ClippyTheme.accent;
                     }
                     Text {

@@ -90,6 +90,7 @@ impl Preview {
 pub(super) struct Details {
     metadata: String,
     kind: &'static str,
+    badge: &'static str,
     body: Body,
 }
 
@@ -124,6 +125,7 @@ impl Details {
         let mut model = ClipPreview {
             clip_id: id.to_string().into(),
             kind: self.kind.into(),
+            badge: self.badge.into(),
             metadata: self.metadata.into(),
             ..Default::default()
         };
@@ -453,20 +455,33 @@ fn prepare(
         ContentType::Html => "Rich text",
         ContentType::Image => "Image",
     };
+    let mut badge = match clip.content_type {
+        ContentType::Text => "TEXT",
+        ContentType::Html => "HTML",
+        ContentType::Image => "IMAGE",
+    };
     let body = if clip.is_sensitive || snapshot.as_ref().is_some_and(|item| item.is_sensitive) {
         Body::Protected
     } else {
         match clip.content_type {
             ContentType::Text | ContentType::Html => {
-                let document = clip
+                let document = if let Some(doc) = clip
                     .html_content
                     .as_deref()
                     .and_then(preview_document::html)
-                    .or_else(|| {
-                        clip.text_content
-                            .as_deref()
-                            .and_then(preview_document::text)
-                    });
+                {
+                    badge = "HTML";
+                    Some(doc)
+                } else if let Some((detected, doc)) = clip
+                    .text_content
+                    .as_deref()
+                    .and_then(preview_document::text_classified)
+                {
+                    badge = detected;
+                    Some(doc)
+                } else {
+                    None
+                };
                 let text = clip.text_content.unwrap_or_else(|| {
                     clip.html_content
                         .as_deref()
@@ -505,6 +520,7 @@ fn prepare(
     Details {
         metadata: clip_metadata(clip.byte_size, clip.created_at),
         kind,
+        badge,
         body,
     }
 }

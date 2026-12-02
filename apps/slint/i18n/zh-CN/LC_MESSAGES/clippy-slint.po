@@ -2397,3 +2397,15 @@ msgstr "同名截图文件过多"
 
 msgid "Translation cancelled"
 msgstr "翻译已取消"
+
+msgid "Dismiss"
+msgstr "关闭提示"
+
+msgid "Loading more…"
+msgstr "正在加载更多…"
+
+msgid "Show more"
+msgstr "显示更多"
+
+msgid "Showing {0} of {1}"
+msgstr "已显示 {0} / {1}"

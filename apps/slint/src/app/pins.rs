@@ -130,6 +130,23 @@ impl Pins {
         self.workspace.is_some() || !self.views.is_empty() || self.writing
     }
 
+    pub(super) fn has_focused_window(&self) -> bool {
+        let workspace_focused = self.workspace.as_ref().is_some_and(|workspace| {
+            workspace
+                .window
+                .window()
+                .with_winit_window(|native| native.has_focus())
+                == Some(true)
+        });
+        let view_focused = self.views.values().any(|view| {
+            view.window
+                .window()
+                .with_winit_window(|native| native.has_focus())
+                == Some(true)
+        });
+        self.writing || workspace_focused || view_focused
+    }
+
     pub(super) fn create(
         &mut self,
         request: PinRequest,

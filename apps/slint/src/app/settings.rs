@@ -202,9 +202,12 @@ fn connect_app_inputs(window: &AppWindow) {
                     return EventResult::PreventDefault;
                 }
                 WindowEvent::ModifiersChanged(value) => modifiers = value.state(),
-                WindowEvent::Focused(false) => {
-                    // X11 已注册热键会临时接管键盘，录制仍由 Esc、切页和关闭结束。
-                    modifiers = ModifiersState::empty();
+                WindowEvent::Focused(focused) => {
+                    if !*focused {
+                        // X11 已注册热键会临时接管键盘，录制仍由 Esc、切页和关闭结束。
+                        modifiers = ModifiersState::empty();
+                    }
+                    post(Event::WindowFocused(window.as_weak(), *focused));
                 }
                 WindowEvent::KeyboardInput {
                     event,

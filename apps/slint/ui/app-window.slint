@@ -1,7 +1,7 @@
 import { ClipRow, HistoryPane } from "history.slint";
 import { ClipPreview, HistoryPreviewPane } from "history-preview.slint";
 import { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, SettingsPane, ShortcutField, TranslationSettings, UpdateView } from "settings.slint";
-import { ClippyTheme, LanguageNames, WindowHeader } from "components.slint";
+import { ClippyTheme, LanguageNames, SurfaceButton, WindowHeader } from "components.slint";
 export { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, TranslationSettings, UpdateView, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
 export { EditorWindow } from "editor.slint";
 export { PinnedWindow } from "pins.slint";
@@ -89,21 +89,25 @@ export component AppWindow inherits Window {
     in-out property <int> selected-index: -1;
     in property <int> all-count;
     in property <int> favorite-count;
+    in property <int> total-count;
     in-out property <string> query;
     in-out property <bool> favorites-only;
-    in-out property <int> history-limit: 50;
     in property <bool> can-load-more;
     in property <bool> loading-history: true;
+    in property <bool> loading-more;
     in property <bool> show-settings;
     in property <bool> auto-paste;
     in property <bool> busy;
     in property <bool> preview-open;
     in property <ClipPreview> preview;
-    in property <int> history-focus-request;
+    in-out property <int> history-focus-request;
+    private property <int> preview-focus-request;
     out property <length> panel-width: root.show-settings ? 720px : root.preview-open ? 780px : 380px;
     out property <bool> selected-sensitive: root.selected-index >= 0
         && root.selected-index < root.clips.length && root.clips[root.selected-index].sensitive;
     callback reload-history();
+    callback load-more();
+    callback dismiss-action-status();
     callback close-panel();
     callback copy-item(string, bool);
     callback modify-item(string, bool);
@@ -217,23 +221,26 @@ export component AppWindow inherits Window {
                     status: root.history-status;
                     all-count: root.all-count;
                     favorite-count: root.favorite-count;
+                    total-count: root.total-count;
                     busy: root.busy;
                     loading: root.loading-history;
+                    loading-more: root.loading-more;
                     auto-paste: root.auto-paste;
-                    can-load-more: root.can-load-more && root.history-limit < 200;
+                    can-load-more: root.can-load-more;
                     query <=> root.query;
                     favorites-only <=> root.favorites-only;
                     selected-id <=> root.selected-id;
                     selected-index <=> root.selected-index;
                     preview-open: root.preview-open;
                     focus-request: root.history-focus-request;
-                    refresh => { root.history-limit = 50; root.reload-history(); }
-                    load-more => { root.history-limit += 50; root.reload-history(); }
+                    refresh => { root.reload-history(); }
+                    load-more => { root.load-more(); }
                     close-panel => { root.close-panel(); }
                     copy-item(id, paste) => { root.copy-item(id, paste); }
                     modify-item(id, favorite) => { root.modify-item(id, favorite); }
                     show-preview(open) => { root.show-preview(open); }
                     open-tools => { root.open-tools-shortcut(); }
+                    focus-preview => { root.preview-focus-request += 1; }
                     viewport-changed(first, end) => { root.history-viewport-changed(first, end); }
                 }
                 if root.preview-open: HistoryPreviewPane {
@@ -246,7 +253,9 @@ export component AppWindow inherits Window {
                     target-language: LanguageNames.label(root.translation-settings.target);
                     destination: root.translation-destination == "" ? @tr("No provider configured")
                         : root.translation-destination;
+                    focus-request: root.preview-focus-request;
                     dismiss => { root.show-preview(false); }
+                    focus-history => { root.history-focus-request += 1; }
                     copy => { root.copy-item(root.preview.clip-id, false); }
                     copy-text(text) => { root.copy-preview-text(text); }
                     translate(text) => { root.translate-preview(text); }
@@ -307,13 +316,33 @@ export component AppWindow inherits Window {
             install-update => { root.install-update(); }
         }
 
-        if root.action-status != "": Text {
-            text: root.action-status;
-            color: ClippyTheme.muted;
-            font-size: 12px;
+        if root.action-status != "": Rectangle {
             min-height: 21px;
-            horizontal-alignment: center;
-            wrap: word-wrap;
+            background: ClippyTheme.elevated;
+            Rectangle { y: 0px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+            HorizontalLayout {
+                padding-left: 26px;
+                padding-right: 4px;
+                spacing: 4px;
+                Text {
+                    text: root.action-status;
+                    color: ClippyTheme.muted;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                }
+                SurfaceButton {
+                    y: (parent.height - self.height) / 2;
+                    min-width: 20px;
+                    max-width: 20px;
+                    height: 18px;
+                    label: @tr("Dismiss");
+                    caption: "×";
+                    clicked => { root.dismiss-action-status(); }
+                }
+            }
         }
     }
 }

@@ -1,10 +1,9 @@
 use crate::locale::{message, tr};
-use crate::{build_label, clip_row, AppWindow, CaptureAction, ClippyTray, ShortcutField};
+use crate::{build_label, clip_row, AppWindow, CaptureAction, ClipRow, ClippyTray, ShortcutField};
 use anyhow::{Context, Result};
 use clippy_core::{
     config::{parse_config_json, serialize_config_json, AppConfig},
     image_output::SaveTarget,
-    models::ClipItem,
 };
 use clippy_platform::{
     capture::{FrozenCapture, Region, RegionCancellation, ScreenSharingCancelled},
@@ -15,11 +14,16 @@ use clippy_platform::{
     private_files::{commit_private_replacement, restrict_directory, write_private},
     shortcuts::{Activation, CaptureHandoff, Shortcuts, Status as ShortcutStatus},
 };
-use clippy_storage::{ClipListRequest, StorageDispatchError, StorageError, StorageRuntime};
+use clippy_storage::{
+    ClipListPage, ClipListRequest, StorageDispatchError, StorageError, StorageRuntime,
+};
 use slint::{
     winit_030::WinitWindowAccessor, CloseRequestResponse, ComponentHandle, Model, ModelRc,
-    SharedString, Timer, TimerMode, VecModel,
+    SharedString, Timer, TimerMode, VecModel, Weak,
 };
+
+const HISTORY_PAGE_SIZE: i64 = 50;
+const BLUR_HIDE_DELAY: Duration = Duration::from_millis(200);
 use std::{
     cell::RefCell,
     fs, io,
@@ -193,7 +197,10 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             storage,
             generation: 0,
             history_in_flight: false,
+            history_pending: None,
             history_retry: Timer::default(),
+            panel_had_focus: false,
+            blur_hide: Timer::default(),
             busy: false,
             file_dialog_pending: false,
             archive_export: None,
@@ -295,9 +302,16 @@ enum Event {
     Open(bool),
     ChoosePng,
     GlobalShortcut(Activation),
+    WindowFocused(Weak<AppWindow>, bool),
     Hide,
     HistoryChanged,
-    History(u64, Result<Vec<ClipItem>, StorageError>),
+    LoadMore,
+    DismissActionStatus,
+    HistoryPage {
+        generation: u64,
+        append: bool,
+        result: Result<ClipListPage, StorageError>,
+    },
     ClipboardStatus(String),
     ShortcutStatus(ShortcutStatus),
     Copied(Result<(Option<Target>, Option<u64>)>),
@@ -374,6 +388,13 @@ fn use_app(f: impl FnOnce(&mut App)) {
     });
 }
 
+#[derive(Clone, Copy)]
+struct HistoryQuerySpec {
+    offset: i64,
+    limit: i64,
+    append: bool,
+}
+
 struct App {
     identity: &'static DeploymentIdentity,
     config: AppConfig,
@@ -384,7 +405,10 @@ struct App {
     storage: StorageRuntime,
     generation: u64,
     history_in_flight: bool,
+    history_pending: Option<HistoryQuerySpec>,
     history_retry: Timer,
+    panel_had_focus: bool,
+    blur_hide: Timer,
     busy: bool,
     file_dialog_pending: bool,
     archive_export: Option<JoinHandle<()>>,
@@ -477,55 +501,96 @@ impl App {
                     }
                 }
             }
+            Event::WindowFocused(owner, focused) => self.handle_window_focus(owner, focused),
             Event::Hide => self.hide(),
-            Event::HistoryChanged => self.reload(),
-            Event::History(generation, result) => {
+            Event::HistoryChanged => self.refresh_loaded_history(),
+            Event::LoadMore => self.load_more(),
+            Event::DismissActionStatus => {
+                self.action_status = SharedString::default();
+                if let Some(window) = &self.window {
+                    window.set_action_status(Default::default());
+                }
+            }
+            Event::HistoryPage {
+                generation,
+                append,
+                result,
+            } => {
                 self.history_in_flight = false;
                 if generation != self.generation {
-                    self.request_history();
+                    if self.history_pending.is_some() {
+                        self.request_history();
+                    }
                     return;
                 }
+                self.history_pending = None;
                 if let Some(window) = &self.window {
                     window.set_loading_history(false);
+                    window.set_loading_more(false);
                     match result {
-                        Ok(clips) => {
-                            let selected = window.get_selected_id();
-                            let rows = clips.into_iter().map(clip_row).collect::<Vec<_>>();
-                            let count = rows.len();
-                            let index = rows
-                                .iter()
-                                .position(|item| item.id == selected)
-                                .unwrap_or(0);
-                            window.set_selected_index(if count == 0 { -1 } else { index as i32 });
-                            window.set_selected_id(
-                                rows.get(index)
-                                    .map(|item| item.id.clone())
-                                    .unwrap_or_default(),
-                            );
-                            if window.get_favorites_only() {
-                                window.set_favorite_count(count as i32);
+                        Ok(page) => {
+                            let counts = page.counts;
+                            let incoming = page.items.into_iter().map(clip_row).collect::<Vec<_>>();
+                            if append {
+                                let existing = window.get_clips();
+                                if let Some(vec_model) =
+                                    existing.as_any().downcast_ref::<VecModel<ClipRow>>()
+                                {
+                                    for row in incoming {
+                                        vec_model.push(row);
+                                    }
+                                } else {
+                                    let mut merged = existing.iter().collect::<Vec<_>>();
+                                    merged.extend(incoming);
+                                    window.set_clips(ModelRc::new(VecModel::from(merged)));
+                                }
+                                if window.get_selected_index() < 0 {
+                                    let refreshed = window.get_clips();
+                                    if refreshed.row_count() > 0 {
+                                        window.set_selected_index(0);
+                                        if let Some(first) = refreshed.row_data(0) {
+                                            window.set_selected_id(first.id);
+                                        }
+                                    }
+                                }
                             } else {
-                                window.set_all_count(count as i32);
-                                window.set_favorite_count(
-                                    rows.iter().filter(|item| item.favorite).count() as i32,
-                                );
+                                let prev_id = window.get_selected_id();
+                                let prev_index = window.get_selected_index();
+                                let (next_index, next_id) =
+                                    compute_next_selection(&incoming, prev_id.as_str(), prev_index);
+                                window.set_selected_index(next_index);
+                                window.set_selected_id(next_id);
+                                window.set_clips(ModelRc::new(VecModel::from(incoming)));
                             }
-                            window.set_can_load_more(count == window.get_history_limit() as usize);
-                            window.set_clips(ModelRc::new(VecModel::from(rows)));
-                            window.set_history_status(match count {
+                            window.set_all_count(counts.all as i32);
+                            window.set_favorite_count(counts.favorites as i32);
+                            let active_total = if window.get_favorites_only() {
+                                counts.favorites
+                            } else {
+                                counts.all
+                            };
+                            window.set_total_count(active_total as i32);
+                            window.set_can_load_more(page.has_more);
+                            window.set_history_status(match active_total {
                                 0 if !window.get_query().trim().is_empty() => {
                                     tr("No matching items").into()
                                 }
                                 0 if window.get_favorites_only() => tr("No favorites yet").into(),
                                 0 => tr("Clipboard history is empty").into(),
                                 1 => tr("1 item").into(),
-                                _ => message("{0} items", &[&count]).into(),
+                                _ => message("{0} items", &[&active_total]).into(),
                             });
                             self.refresh_thumbnails();
                         }
-                        Err(error) => window.set_history_status(
-                            message("History unavailable: {0}", &[&error]).into(),
-                        ),
+                        Err(error) => {
+                            let status: SharedString =
+                                message("History unavailable: {0}", &[&error]).into();
+                            if append {
+                                self.status(status);
+                            } else {
+                                window.set_history_status(status);
+                            }
+                        }
                     }
                 }
             }
@@ -601,7 +666,7 @@ impl App {
                 if let Err(error) = result {
                     self.status(format!("Could not update history: {error}"));
                 }
-                self.reload();
+                self.refresh_loaded_history();
             }
             Event::CaptureStart => self.start_capture(),
             Event::CaptureReady {
@@ -853,6 +918,7 @@ impl App {
                     wayland,
                 ) {
                     ReopenExistingAction::ReuseInPlace => {
+                        self.blur_hide.stop();
                         if settings {
                             settings::show(window, self.identity);
                             self.update.show(window, self.identity);
@@ -888,6 +954,8 @@ impl App {
         #[cfg(not(target_os = "linux"))]
         let _ = activation_token;
 
+        self.panel_had_focus = false;
+        self.blur_hide.stop();
         let window = AppWindow::new()?;
         window.set_product_name(self.identity.product_name.into());
         window.set_build_label(build_label(self.identity).into());
@@ -909,6 +977,8 @@ impl App {
             update::connect(&window);
         }
         window.on_reload_history(|| use_app(App::reload));
+        window.on_load_more(|| post(Event::LoadMore));
+        window.on_dismiss_action_status(|| post(Event::DismissActionStatus));
         window.on_close_panel(|| post(Event::Hide));
         window.on_copy_item(|id, paste| use_app(|app| app.copy(id.as_str(), paste)));
         window.on_modify_item(|id, favorite| use_app(|app| app.modify(id.as_str(), favorite)));
@@ -1014,11 +1084,15 @@ impl App {
     }
 
     fn hide(&mut self) {
+        self.panel_had_focus = false;
+        self.blur_hide.stop();
+        self.history_pending = None;
         self.history_retry.stop();
         self.attention_retry.stop();
         self.preview.select(None);
         self.thumbnails.clear();
         if let Some(window) = self.window.take() {
+            window.set_loading_more(false);
             window.set_clips(ModelRc::default());
             window.set_preview(crate::ClipPreview::default());
             if self.file_dialog_pending {
@@ -1069,30 +1143,144 @@ impl App {
             });
     }
 
+    fn can_auto_hide_on_blur(&self) -> bool {
+        let Some(window) = &self.window else {
+            return false;
+        };
+        should_auto_hide_on_blur(
+            window.get_show_settings(),
+            window.get_preview_open(),
+            self.tools.is_open(),
+            self.launcher.is_open(),
+            self.file_dialog_pending,
+            self.busy,
+            self.capture_selection.is_some()
+                || self.capture_after_close.is_some()
+                || self.longshot.is_some()
+                || self.editor_import_pending,
+            self.pins.has_focused_window() || self.editor.is_some(),
+        )
+    }
+
+    fn handle_window_focus(&mut self, owner: Weak<AppWindow>, focused: bool) {
+        let is_current_window = owner.upgrade().is_some_and(|candidate| {
+            self.window
+                .as_ref()
+                .is_some_and(|active| std::ptr::eq(candidate.window(), active.window()))
+        });
+        if !is_current_window {
+            return;
+        }
+        if focused {
+            self.blur_hide.stop();
+            self.attention_retry.stop();
+            if self
+                .window
+                .as_ref()
+                .is_some_and(|window| !window.get_show_settings())
+            {
+                self.panel_had_focus = true;
+            }
+            return;
+        }
+        if !self.panel_had_focus || !self.can_auto_hide_on_blur() {
+            return;
+        }
+        self.blur_hide
+            .start(TimerMode::SingleShot, BLUR_HIDE_DELAY, || {
+                use_app(|app| {
+                    let still_unfocused = app
+                        .window
+                        .as_ref()
+                        .is_some_and(|window| !window_has_focus(window));
+                    if app.panel_had_focus && still_unfocused && app.can_auto_hide_on_blur() {
+                        app.hide();
+                    }
+                });
+            });
+    }
+
     fn reload(&mut self) {
+        self.schedule_history_query(HistoryQuerySpec {
+            offset: 0,
+            limit: HISTORY_PAGE_SIZE,
+            append: false,
+        });
+    }
+
+    fn refresh_loaded_history(&mut self) {
         let Some(window) = &self.window else { return };
-        window.set_loading_history(true);
+        let limit = i64::try_from(
+            window
+                .get_clips()
+                .row_count()
+                .clamp(HISTORY_PAGE_SIZE as usize, 200),
+        )
+        .unwrap_or(200);
+        self.schedule_history_query(HistoryQuerySpec {
+            offset: 0,
+            limit,
+            append: false,
+        });
+    }
+
+    fn load_more(&mut self) {
+        let Some(window) = &self.window else { return };
+        if self.history_in_flight
+            || window.get_loading_history()
+            || window.get_loading_more()
+            || !window.get_can_load_more()
+        {
+            return;
+        }
+        let offset = i64::try_from(window.get_clips().row_count()).unwrap_or(i64::MAX);
+        window.set_loading_more(true);
+        self.schedule_history_query(HistoryQuerySpec {
+            offset,
+            limit: HISTORY_PAGE_SIZE,
+            append: true,
+        });
+    }
+
+    fn schedule_history_query(&mut self, spec: HistoryQuerySpec) {
+        let Some(window) = &self.window else { return };
+        if !spec.append {
+            window.set_loading_history(true);
+            window.set_loading_more(false);
+        }
         self.generation += 1;
+        self.history_pending = Some(spec);
         if !self.history_in_flight && !self.history_retry.running() {
             self.request_history();
         }
     }
 
     fn request_history(&mut self) {
-        let Some(window) = &self.window else { return };
+        let Some(window) = &self.window else {
+            self.history_pending = None;
+            return;
+        };
+        let Some(spec) = self.history_pending else {
+            return;
+        };
         let query = window.get_query();
+        let append = spec.append;
         let result = ClipListRequest::new(
             self.generation,
             (!query.is_empty()).then(|| query.to_string()),
             window.get_favorites_only(),
-            0,
-            i64::from(window.get_history_limit()),
+            spec.offset,
+            spec.limit,
         )
         .and_then(|request| {
             self.storage
                 .client()
-                .list_clips(request, |generation, result| {
-                    post(Event::History(generation, result))
+                .list_clips_page(request, move |generation, result| {
+                    post(Event::HistoryPage {
+                        generation,
+                        append,
+                        result,
+                    })
                 })
         });
         match result {
@@ -1110,8 +1298,10 @@ impl App {
                 }
             }
             Err(error) => {
+                self.history_pending = None;
                 self.history_retry.stop();
                 window.set_loading_history(false);
+                window.set_loading_more(false);
                 self.status(message("History unavailable: {0}", &[&error]));
             }
         }
@@ -1348,6 +1538,50 @@ fn should_refresh_paste_target(
     auto_paste && !settings && !existing_window_focused
 }
 
+/// 仅当主列表窗口无任何打开中的子栏/模态流程时，失去焦点后自动隐藏（对齐 legacy onWindowBlur）。
+#[allow(clippy::too_many_arguments)]
+fn should_auto_hide_on_blur(
+    show_settings: bool,
+    preview_open: bool,
+    tools_open: bool,
+    launcher_open: bool,
+    file_dialog_pending: bool,
+    busy: bool,
+    capturing: bool,
+    owned_window_focused: bool,
+) -> bool {
+    !show_settings
+        && !preview_open
+        && !tools_open
+        && !launcher_open
+        && !file_dialog_pending
+        && !busy
+        && !capturing
+        && !owned_window_focused
+}
+
+/// 刷新或删除条目后恢复选中行：原 ID 仍在则跟随原条目，否则钳位至同位置后继而非跳回第 0 行。
+fn compute_next_selection(
+    rows: &[crate::ClipRow],
+    prev_id: &str,
+    prev_index: i32,
+) -> (i32, SharedString) {
+    if rows.is_empty() {
+        return (-1, SharedString::default());
+    }
+    let next_index = rows
+        .iter()
+        .position(|row| !prev_id.is_empty() && row.id.as_str() == prev_id)
+        .unwrap_or_else(|| {
+            if prev_index < 0 {
+                0
+            } else {
+                usize::try_from(prev_index).unwrap_or(0).min(rows.len() - 1)
+            }
+        });
+    (next_index as i32, rows[next_index].id.clone())
+}
+
 fn window_has_focus(window: &AppWindow) -> bool {
     window
         .window()
@@ -1443,5 +1677,65 @@ mod tests {
         assert!(!should_refresh_paste_target(true, false, true));
         assert!(!should_refresh_paste_target(true, true, false));
         assert!(!should_refresh_paste_target(false, false, false));
+    }
+
+    #[test]
+    fn blur_auto_hide_requires_panel_without_open_sidebars_or_modals() {
+        assert!(should_auto_hide_on_blur(
+            false, false, false, false, false, false, false, false
+        ));
+        assert!(!should_auto_hide_on_blur(
+            true, false, false, false, false, false, false, false
+        ));
+        assert!(!should_auto_hide_on_blur(
+            false, true, false, false, false, false, false, false
+        ));
+        assert!(!should_auto_hide_on_blur(
+            false, false, true, false, false, false, false, false
+        ));
+        assert!(!should_auto_hide_on_blur(
+            false, false, false, true, false, false, false, false
+        ));
+        assert!(!should_auto_hide_on_blur(
+            false, false, false, false, true, false, false, false
+        ));
+        assert!(!should_auto_hide_on_blur(
+            false, false, false, false, false, true, false, false
+        ));
+        assert!(!should_auto_hide_on_blur(
+            false, false, false, false, false, false, true, false
+        ));
+        assert!(!should_auto_hide_on_blur(
+            false, false, false, false, false, false, false, true
+        ));
+    }
+
+    #[test]
+    fn selection_follows_id_or_clamps_to_successor_index_after_delete() {
+        let make = |id: &str| crate::ClipRow {
+            id: id.into(),
+            ..Default::default()
+        };
+        let rows = vec![make("10"), make("9"), make("8")];
+        assert_eq!(
+            compute_next_selection(&rows, "9", 0),
+            (1, SharedString::from("9"))
+        );
+        assert_eq!(
+            compute_next_selection(&rows, "deleted", 1),
+            (1, SharedString::from("9"))
+        );
+        assert_eq!(
+            compute_next_selection(&rows, "deleted", 9),
+            (2, SharedString::from("8"))
+        );
+        assert_eq!(
+            compute_next_selection(&rows, "", -1),
+            (0, SharedString::from("10"))
+        );
+        assert_eq!(
+            compute_next_selection(&[], "9", 1),
+            (-1, SharedString::default())
+        );
     }
 }
