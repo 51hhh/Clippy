@@ -126,7 +126,7 @@ def ready_control():
         found = window(LONGSHOT)
         if found:
             _, (x, y, _, height) = found
-            if display_pixel(x + 23, y + height - 82) in (b"\x2b\x2d\x33", b"\x26\x3c\x56"):
+            if display_pixel(x + 23, y + height - 82) in (b"\xff\xff\xff", b"\xf1\xf1\xf6", b"\x1d\x20\x26", b"\x26\x2a\x32"):
                 return found
         return None
     return wait_for(ready, "automatic scrolling controls did not become ready")

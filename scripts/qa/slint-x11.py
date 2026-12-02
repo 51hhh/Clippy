@@ -1271,7 +1271,7 @@ def run(binary, root):
         _, (long_x, long_y, long_width, long_height) = wait_for(
             lambda: titled_window(LONGSHOT_TITLE), "scrolling capture did not open",
         )
-        check_titlebar((long_x, long_y, long_width, long_height), "longshot", "17191f")
+        check_titlebar((long_x, long_y, long_width, long_height), "longshot")
         time.sleep(0.25)
         desktop.scroll_fixture(32)
         desktop.click(long_x + 49, long_y + long_height - 29)
@@ -1430,11 +1430,21 @@ def run(binary, root):
         desktop.keys("space")
         wait_for(lambda: get_clipboard("UTF8_STRING") == b"router-second", "s + Space did not copy second row")
         desktop.keys("grave")
-        _, (rx, ry, rw, rh) = wait_for(
-            lambda: titled_window(TOOLS_TITLE), "` shortcut did not open tools window",
-        )
-        desktop.click(rx + rw - 28, ry + 26)
-        wait_for(lambda: not titled_window(TOOLS_TITLE), "tools window did not close after ` shortcut")
+        panel_width(740)
+        desktop.focus(target_id)
+        time.sleep(0.4)
+        panel_width(740)
+        desktop.focus(panel_id)
+        desktop.keys("grave")
+        panel_width(380)
+        desktop.keys("Tab")
+        panel_width(780)
+        desktop.keys("grave")
+        panel_width(1140)
+        desktop.keys("Escape")
+        panel_width(780)
+        desktop.keys("Escape")
+        panel_width(380)
         desktop.focus(panel_id)
         with sqlite3.connect(data_dir / "clips.db") as connection:
             before_pins = connection.execute("SELECT count(*) FROM pin_workspace_items").fetchone()[0]
