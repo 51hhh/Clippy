@@ -137,10 +137,23 @@ export component ImageTextWindow inherits ClippyWindow {
     min-width: 500px;
     min-height: 420px;
 
-    HorizontalLayout {
-        spacing: 10px;
-        padding: 12px;
+    Rectangle {
         vertical-stretch: 1;
+        FocusScope {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
+            focus-on-click: false;
+            capture-key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.dismiss();
+                    return accept;
+                }
+                reject
+            }
+
+            HorizontalLayout {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                spacing: 10px;
+                padding: 12px;
         Rectangle {
             min-width: 180px;
             horizontal-stretch: 1;
@@ -211,19 +224,27 @@ export component ImageTextWindow inherits ClippyWindow {
             }
             if !root.scan-mode && root.paragraphs.length > 0: ListView {
                 for result in root.paragraphs: Rectangle {
-                    height: max(53px, 12px + source-label.height + (translation-label.visible ? 4px + translation-label.height : 0px));
-                    clip: true;
-                    background: root.selected-paragraph == result.id ? ClippyTheme.accent-soft : ClippyTheme.surface;
-                    TouchArea { clicked => { root.select-paragraph(result.id); } }
-                    source-label := Text {
-                        x: 6px; y: 6px; width: parent.width - 12px; height: self.preferred-height;
-                        text: result.source; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.foreground;
-                    }
-                    translation-label := Text {
-                        x: 6px; y: source-label.y + source-label.height + 4px;
-                        width: parent.width - 12px; height: self.preferred-height;
-                        visible: result.translated != "";
-                        text: result.translated; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.accent;
+                    height: card.height + 4px;
+                    background: transparent;
+                    card := Rectangle {
+                        x: 0px; y: 0px; width: parent.width;
+                        height: max(53px, 12px + source-label.height + (translation-label.visible ? 4px + translation-label.height : 0px));
+                        clip: true;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: root.selected-paragraph == result.id ? ClippyTheme.highlight : ClippyTheme.border;
+                        background: root.selected-paragraph == result.id ? ClippyTheme.accent-soft : ClippyTheme.surface;
+                        TouchArea { mouse-cursor: pointer; clicked => { root.select-paragraph(result.id); } }
+                        source-label := Text {
+                            x: 6px; y: 6px; width: parent.width - 12px; height: self.preferred-height;
+                            text: result.source; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.foreground;
+                        }
+                        translation-label := Text {
+                            x: 6px; y: source-label.y + source-label.height + 4px;
+                            width: parent.width - 12px; height: self.preferred-height;
+                            visible: result.translated != "";
+                            text: result.translated; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.accent;
+                        }
                     }
                 }
             }
@@ -263,6 +284,8 @@ export component ImageTextWindow inherits ClippyWindow {
                     clicked => { root.translate(); }
                 }
                 SurfaceButton { outlined: true; label: @tr("Close"); clicked => { root.dismiss(); } }
+            }
+        }
             }
         }
     }

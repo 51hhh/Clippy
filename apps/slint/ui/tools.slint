@@ -48,9 +48,32 @@ export component ToolsWindow inherits ClippyWindow {
         root.result-fields = [];
     }
 
-    VerticalLayout {
-        padding: 12px;
-        spacing: 8px;
+    Rectangle {
+        vertical-stretch: 1;
+        FocusScope {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
+            focus-on-click: false;
+            capture-key-pressed(event) => {
+                if event.text == Key.Escape && !root.busy {
+                    if root.show-history {
+                        root.show-history = false;
+                        root.confirm-clear = false;
+                    } else {
+                        root.dismiss();
+                    }
+                    return accept;
+                }
+                if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt
+                    && event.text == Key.Return && !root.show-history && !root.busy && !root.source.is-empty {
+                    root.run-action(root.action-index, root.source);
+                    return accept;
+                }
+                reject
+            }
+            VerticalLayout {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                padding: 12px;
+                spacing: 8px;
         HorizontalLayout {
             spacing: 6px;
             if !root.show-history: SurfaceButton { outlined: true; label: @tr("Screenshot"); clicked => { root.screenshot(); } }
@@ -301,5 +324,7 @@ export component ToolsWindow inherits ClippyWindow {
             }
         }
         Text { text: root.note; color: ClippyTheme.muted; overflow: elide; min-height: 18px; }
+            }
+        }
     }
 }

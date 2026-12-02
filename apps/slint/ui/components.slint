@@ -58,7 +58,8 @@ export component SurfaceButton inherits Rectangle {
     border-color: root.focused || (root.pill && root.selected) ? ClippyTheme.highlight
         : root.primary && !root.enabled ? ClippyTheme.border
         : ClippyTheme.control-border;
-    background: root.primary ? (root.enabled ? (touch.has-hover ? ClippyTheme.accent : ClippyTheme.highlight) : ClippyTheme.highlight.with-alpha(0.24))
+    background: root.primary ? (root.enabled ? (touch.pressed ? ClippyTheme.accent.darker(0.12) : touch.has-hover ? ClippyTheme.accent : ClippyTheme.highlight) : ClippyTheme.highlight.with-alpha(0.24))
+                 : root.enabled && touch.pressed ? (root.danger ? ClippyTheme.danger.darker(0.12) : ClippyTheme.selected)
                  : root.enabled && touch.has-hover ? (root.danger ? ClippyTheme.danger : ClippyTheme.hover)
                  : root.selected ? (root.pill ? ClippyTheme.accent-soft : ClippyTheme.elevated)
                  : transparent;
@@ -75,7 +76,7 @@ export component SurfaceButton inherits Rectangle {
         overflow: elide;
         text: root.caption;
         font-size: 13px;
-        font-weight: root.selected ? 600 : 500;
+        font-weight: root.selected ? 600 : 400;
         color: !root.enabled ? ClippyTheme.muted.with-alpha(0.55)
                : root.primary ? (ClippyTheme.dark ? #101018 : #ffffff)
                : root.danger && touch.has-hover ? #ffffff
@@ -459,7 +460,7 @@ export component ToggleRow inherits HorizontalLayout {
             text: root.label;
             color: root.enabled ? ClippyTheme.foreground : ClippyTheme.muted.with-alpha(0.65);
             font-size: 13px;
-            font-weight: 500;
+            font-weight: 600;
             wrap: word-wrap;
         }
         if root.hint != "": Text {

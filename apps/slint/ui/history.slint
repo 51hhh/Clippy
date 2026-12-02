@@ -26,7 +26,7 @@ component HistoryFilter inherits SurfaceButton {
             color: root.selected ? ClippyTheme.accent : ClippyTheme.muted;
             vertical-alignment: center;
             font-size: 12px;
-            font-weight: 500;
+            font-weight: root.selected ? 600 : 400;
         }
         Rectangle {
             y: (parent.height - 16px) / 2;
@@ -168,6 +168,27 @@ export component HistoryPane inherits Rectangle {
                 return reject;
             }
             if !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                if event.text == Key.PageUp {
+                    root.focus-row(-6);
+                    return accept;
+                }
+                if event.text == Key.PageDown {
+                    root.focus-row(6);
+                    return accept;
+                }
+                if event.text == Key.Home && root.clips.length > 0 && !root.loading {
+                    root.select-row(0);
+                    root.expanded-id = "";
+                    list.ensure-row-visible(0, ScrollBehavior.instant);
+                    return accept;
+                }
+                if event.text == Key.End && root.clips.length > 0 && !root.loading {
+                    let last = root.clips.length - 1;
+                    root.select-row(last);
+                    root.expanded-id = "";
+                    list.ensure-row-visible(last, ScrollBehavior.instant);
+                    return accept;
+                }
                 if event.text == "w" || event.text == "W" {
                     root.focus-row(-1);
                     return accept;

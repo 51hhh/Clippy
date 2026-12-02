@@ -88,7 +88,7 @@ component MarkVisual inherits Rectangle {
         x: root.first-x; y: root.first-y;
         width: root.width - self.x; height: self.preferred-height;
         text: root.caption; color: root.mark.ink;
-        font-family: "Noto Sans CJK SC"; font-weight: 500;
+        font-family: "Noto Sans CJK SC"; font-weight: 400;
         font-size: max(14.0, root.mark.stroke * 4.0) * root.pixel-scale;
         overflow: clip;
     }

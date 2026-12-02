@@ -40,8 +40,23 @@ export component WorkspaceWindow inherits Window {
 
     changed group-filter => { root.confirm-group = false; }
 
-    VerticalLayout {
+    FocusScope {
         x: 0px; y: 0px; width: root.width; height: root.height;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                if root.confirm-group {
+                    root.confirm-group = false;
+                } else {
+                    root.close-workspace();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
         LibraryHeader {
             title: @tr("Pin Workspaces");
             subtitle: @tr("Return to saved pins and organize them without changing clipboard history.");
@@ -71,7 +86,7 @@ export component WorkspaceWindow inherits Window {
                                     Text {
                                         text: group.label; font-size: 13px; overflow: elide;
                                         color: group.key == root.group-filter ? ClippyTheme.accent : ClippyTheme.foreground;
-                                        font-weight: group.key == root.group-filter ? 650 : 500;
+                                        font-weight: group.key == root.group-filter ? 650 : 400;
                                         vertical-alignment: center; horizontal-stretch: 1;
                                     }
                                     Text {
@@ -145,6 +160,7 @@ export component WorkspaceWindow inherits Window {
                     move-to(id, index) => { root.move-to-group(id, root.groups[index + 1].key); }
                 }
             }
+        }
         }
     }
 }

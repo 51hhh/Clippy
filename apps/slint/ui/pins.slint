@@ -56,15 +56,19 @@ export component PinnedWindow inherits Window {
 
     keys := FocusScope {
         x: 0px; y: 0px; width: parent.width; height: parent.height;
-        key-pressed(event) => {
+        capture-key-pressed(event) => {
             if event.text == Key.Escape {
                 if root.opacity-open {
                     root.opacity-open = false;
+                    keys.focus();
                 } else {
                     root.close-pin();
                 }
                 return accept;
             }
+            reject
+        }
+        key-pressed(event) => {
             if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt && !event.modifiers.shift {
                 if event.text == "c" || event.text == "C" {
                     root.copy-pin();
@@ -181,7 +185,12 @@ export component PinnedWindow inherits Window {
                         }
                         PinButton {
                             label: @tr("Opacity"); icon: "M4 7h16m-16 10h16M9 4v6m6 4v6"; selected: root.opacity-open;
-                            clicked => { root.opacity-open = !root.opacity-open; }
+                            clicked => {
+                                root.opacity-open = !root.opacity-open;
+                                if !root.opacity-open {
+                                    keys.focus();
+                                }
+                            }
                         }
                         PinButton {
                             label: @tr("Pinned Workspace"); icon: "M6 4h12v16l-6-4-6 4Z M9 10l2 2 4-4";
@@ -202,7 +211,6 @@ export component PinnedWindow inherits Window {
             }
         }
     }
-    }
     opacity-panel := Rectangle {
         visible: root.opacity-open;
         x: root.width - 216px;
@@ -220,12 +228,13 @@ export component PinnedWindow inherits Window {
             Slider {
                 accessible-label: @tr("Pin opacity");
                 minimum: 0.15; maximum: 1; value <=> root.opacity-value;
-                released => { root.update-pin(); }
+                released => { root.update-pin(); keys.focus(); }
             }
             Text {
                 text: "" + round(100 * root.opacity-value) + "%"; color: ClippyTheme.muted;
                 font-size: 11px; vertical-alignment: center;
             }
         }
+    }
     }
 }

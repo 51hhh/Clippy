@@ -63,8 +63,25 @@ export component RecordingLibrary inherits Window {
         return ClippyTheme.library-titlebar-contains(x, y, root.width, root.resize-border-width);
     }
 
-    VerticalLayout {
+    FocusScope {
         x: 0px; y: 0px; width: root.width; height: root.height;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                if root.playback-visible {
+                    root.back-to-recordings();
+                } else if root.confirm-delete != "" {
+                    root.confirm-delete = "";
+                } else {
+                    root.dismiss();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
         LibraryHeader {
             title: @tr("Recordings");
             subtitle: root.playback-visible ? "" : @tr("Export completed recordings or recover committed segments.");
@@ -91,6 +108,12 @@ export component RecordingLibrary inherits Window {
                 Image {
                     width: parent.width; height: parent.height;
                     image-fit: contain; source: root.playback-frame;
+                }
+                if !root.playback-ready || root.playback-frame.width == 0: Text {
+                    width: parent.width - 32px; x: 16px;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    wrap: word-wrap; color: ClippyTheme.muted; font-size: 13px;
+                    text: root.playback-status != "" ? root.playback-status : @tr("Loading video frame…");
                 }
             }
             HorizontalLayout {
@@ -267,6 +290,7 @@ export component RecordingLibrary inherits Window {
                     accessible-label: @tr("Microphone for the next recording");
                 }
             }
+        }
         }
     }
 }
