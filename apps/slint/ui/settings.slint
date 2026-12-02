@@ -5,6 +5,7 @@ import {
     LanguageNames,
     PageTabs,
     SectionCard,
+    StatTile,
     StatusBadge,
     SurfaceButton,
     SurfaceCard,
@@ -175,35 +176,6 @@ component StatusDotLine inherits HorizontalLayout {
     }
 }
 
-component StatTile inherits SurfaceCard {
-    in property <string> label;
-    in property <string> value;
-    min-width: 0px;
-    preferred-width: 0px;
-    horizontal-stretch: 1;
-    min-height: 52px;
-
-    VerticalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        padding-top: 8px;
-        padding-bottom: 8px;
-        spacing: 2px;
-
-        Text {
-            text: root.label;
-            color: ClippyTheme.muted;
-            font-size: 11px;
-            font-weight: 600;
-        }
-        Text {
-            text: root.value == "" ? "—" : root.value;
-            color: ClippyTheme.foreground;
-            font-size: 16px;
-            font-weight: 700;
-        }
-    }
-}
 
 component AlternateLanguages inherits VerticalLayout {
     in property <[AlternateLanguage]> options;

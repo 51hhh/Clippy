@@ -1,5 +1,5 @@
 import { ListView } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, EmptyState, Keycap, SurfaceButton, SurfaceCard } from "components.slint";
+import { ClippyIcon, ClippyTheme, EmptyState, IconToolButton, Keycap, SearchField, SurfaceCard, WindowFrameBorder } from "components.slint";
 
 export enum LauncherAction {
     capture, system-capture, edit-image, recognize, scan, pin-image, save-image,
@@ -14,7 +14,7 @@ export component LauncherWindow inherits Window {
     in property <string> source-title;
     in property <string> source-detail;
     in property <bool> busy;
-    out property <string> query: input.text;
+    out property <string> query: search-box.text;
     callback search(string);
     callback launch(LauncherAction);
     callback dismiss();
@@ -30,7 +30,7 @@ export component LauncherWindow inherits Window {
     resize-border-width: 6px;
     always-on-top: true;
     background: ClippyTheme.background;
-    init => { ClippyTheme.sync-native-palette(); input.focus(); }
+    init => { ClippyTheme.sync-native-palette(); search-box.focus-input(); }
 
     public pure function titlebar-contains(x: length, y: length) -> bool {
         return x >= root.resize-border-width && x < root.width - 48px
@@ -84,8 +84,11 @@ export component LauncherWindow inherits Window {
                     Text { text: @tr("Actions"); color: ClippyTheme.foreground; font-size: 14px; font-weight: 650; vertical-alignment: center; }
                     Keycap { caption: "Ctrl K"; y: (parent.height - self.height) / 2; }
                     Rectangle { horizontal-stretch: 1; }
-                    SurfaceButton {
-                        label: @tr("Close actions"); caption: "×"; width: 30px; height: 30px;
+                    IconToolButton {
+                        label: @tr("Close actions");
+                        icon: "M6 6l12 12M18 6 6 18";
+                        icon-size: 14px;
+                        width: 30px; height: 30px;
                         y: (parent.height - self.height) / 2; clicked => { root.dismiss(); }
                     }
                 }
@@ -95,33 +98,17 @@ export component LauncherWindow inherits Window {
                 padding-left: 11px;
                 padding-right: 11px;
                 spacing: 9px;
-                Rectangle {
+                search-box := SearchField {
                     height: 46px;
-                    background: ClippyTheme.surface; border-radius: 10px; border-width: 1px;
-                    border-color: input.has-focus ? ClippyTheme.highlight : ClippyTheme.control-border;
-                    ClippyIcon {
-                        x: 13px; y: 14px; ink: ClippyTheme.muted;
-                        drawing: "M17 10a7 7 0 1 1 -14 0a7 7 0 1 1 14 0 M15 15l6 6";
+                    placeholder: @tr("Search actions…");
+                    accessible-name: @tr("Search actions");
+                    shortcut-hint: "Esc";
+                    edited(text) => {
+                        root.selected = 0;
+                        list.content-y = 0px;
+                        root.search(text);
                     }
-                    input := TextInput {
-                        x: 39px; width: parent.width - 90px; height: parent.height;
-                        single-line: true;
-                        color: ClippyTheme.foreground;
-                        font-size: 15px;
-                        vertical-alignment: center;
-                        accessible-label: @tr("Search actions");
-                        edited => {
-                            root.selected = 0;
-                            list.content-y = 0px;
-                            root.search(self.text);
-                        }
-                        accepted => { root.activate(); }
-                    }
-                    if input.text == "": Text {
-                        x: input.x; height: parent.height; vertical-alignment: center;
-                        text: @tr("Search actions…"); color: ClippyTheme.subtle; font-size: 15px;
-                    }
-                    Keycap { x: parent.width - 49px; y: 12px; width: 35px; caption: "Esc"; }
+                    accepted => { root.activate(); }
                 }
                 if root.source-title != "": SurfaceCard {
                     height: 54px;
@@ -147,7 +134,7 @@ export component LauncherWindow inherits Window {
                         height: parent.height;
                         for action[index] in root.actions: Rectangle {
                             height: 60px;
-                            border-radius: 10px;
+                            border-radius: ClippyTheme.control-radius;
                             border-width: index == root.selected ? 1px : 0px;
                             border-color: ClippyTheme.highlight.with-alpha(0.55);
                             background: index == root.selected ? ClippyTheme.accent-soft
@@ -206,5 +193,8 @@ export component LauncherWindow inherits Window {
                 }
             }
         }
+    }
+    WindowFrameBorder {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
     }
 }

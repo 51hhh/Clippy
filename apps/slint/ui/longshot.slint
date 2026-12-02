@@ -1,33 +1,9 @@
-import { ClippyTheme, SurfaceButton } from "components.slint";
+import { ClippyTheme, StatTile, SurfaceButton } from "components.slint";
+import { ClippyWindow } from "window.slint";
 
 export enum LongshotDirection { down, up, left, right }
 
-component CaptureStatistic inherits Rectangle {
-    in property <string> caption;
-    in property <string> value;
-    background: #282a2f;
-    border-radius: 6px;
-    VerticalLayout {
-        padding: 9px; spacing: 3px;
-        Text { text: root.caption; font-size: 11px; color: #d1d5db; }
-        Text { text: root.value; font-size: 16px; color: #f3f4f6; }
-    }
-}
-
-component LongshotButton inherits SurfaceButton {
-    caption: "";
-    height: 32px;
-    border-radius: 6px; border-width: 1px;
-    border-color: self.focused ? ClippyTheme.highlight : self.enabled && self.hovered ? #5ca5ff : #424349;
-    background: self.enabled && self.hovered ? #263c56 : #2b2d33;
-    Text {
-        text: root.label; font-size: 13px;
-        color: root.enabled ? #f3f4f6 : #9296a0;
-        horizontal-alignment: center; vertical-alignment: center;
-    }
-}
-
-export component LongshotWindow inherits Window {
+export component LongshotWindow inherits ClippyWindow {
     in property <image> preview;
     in property <bool> busy: true;
     in property <bool> can-undo;
@@ -48,21 +24,16 @@ export component LongshotWindow inherits Window {
     callback auto-scroll(LongshotDirection);
 
     title: @tr("Clippy Scrolling Capture");
-    no-frame: true;
-    resize-border-width: 6px;
-    background: #17191f;
+    heading: @tr("Scrolling Capture");
     preferred-width: 400px;
     preferred-height: 560px;
     min-width: 340px;
-    min-height: 390px;
+    min-height: 420px;
+    dismiss-window => { root.cancel(); }
     init => { keys.focus(); }
 
-    public pure function titlebar-contains(x: length, y: length) -> bool {
-        return x >= root.resize-border-width && x < root.width - root.resize-border-width
-            && y >= root.resize-border-width && y < 53px;
-    }
-
     keys := FocusScope {
+        vertical-stretch: 1;
         focus-on-click: false;
         capture-key-pressed(event) => {
             if event.text == Key.Escape {
@@ -72,50 +43,67 @@ export component LongshotWindow inherits Window {
             reject
         }
         VerticalLayout {
-            padding: 20px; spacing: 14px;
-            Text { text: @tr("Scrolling Capture"); color: #f3f4f6; font-size: 16px; font-weight: 650; }
+            padding: 20px;
+            spacing: 14px;
             Text {
                 text: root.status;
-                color: #d1d5db; font-size: 13px; wrap: word-wrap;
+                color: ClippyTheme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
             }
             HorizontalLayout {
                 spacing: 8px;
-                CaptureStatistic { caption: @tr("Frames"); value: "" + root.frames; }
-                CaptureStatistic { caption: @tr("Width"); value: "" + root.capture-width + " px"; }
-                CaptureStatistic { caption: @tr("Height"); value: "" + root.capture-height + " px"; }
+                StatTile { label: @tr("Frames"); value: "" + root.frames; }
+                StatTile { label: @tr("Width"); value: "" + root.capture-width + " px"; }
+                StatTile { label: @tr("Height"); value: "" + root.capture-height + " px"; }
             }
             Rectangle {
                 vertical-stretch: 1;
                 Rectangle {
-                    width: min(parent.width, 320px); height: min(parent.height, 300px);
-                    background: #282a2f; border-radius: 6px; clip: true;
-                    Image { width: parent.width; height: parent.height; source: root.preview; image-fit: contain; }
+                    width: min(parent.width, 320px);
+                    height: min(parent.height, 280px);
+                    background: ClippyTheme.canvas-backdrop;
+                    border-radius: ClippyTheme.media-radius;
+                    border-width: 1px;
+                    border-color: ClippyTheme.border;
+                    clip: true;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.preview;
+                        image-fit: contain;
+                    }
                 }
             }
             HorizontalLayout {
                 spacing: 8px;
-                LongshotButton { label: @tr("Copy"); enabled: !root.busy; clicked => { root.copy(); } }
-                LongshotButton { label: @tr("Save PNG"); enabled: !root.busy; clicked => { root.save(); } }
-                LongshotButton { label: @tr("Pin"); enabled: !root.busy; clicked => { root.pin(); } }
+                height: 32px;
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Copy"); enabled: !root.busy; clicked => { root.copy(); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Save PNG"); enabled: !root.busy; clicked => { root.save(); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Pin"); enabled: !root.busy; clicked => { root.pin(); } }
             }
-            if root.scroll-permission-required : LongshotButton {
+            if root.scroll-permission-required: SurfaceButton {
+                outlined: true;
+                height: 32px;
                 label: @tr("Authorize scrolling");
                 enabled: !root.busy;
                 clicked => { root.authorize-scroll(); }
             }
-            if root.auto-scroll-available : HorizontalLayout {
+            if root.auto-scroll-available: HorizontalLayout {
                 spacing: 8px;
-                LongshotButton { label: @tr("Auto down"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.down); } }
-                LongshotButton { label: @tr("Auto up"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.up); } }
-                LongshotButton { label: @tr("Auto left"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.left); } }
-                LongshotButton { label: @tr("Auto right"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.right); } }
+                height: 32px;
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto down"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.down); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto up"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.up); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto left"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.left); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto right"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.right); } }
             }
             HorizontalLayout {
                 spacing: 8px;
-                LongshotButton { label: @tr("Add frame"); enabled: !root.busy; clicked => { root.append(); } }
-                LongshotButton { label: @tr("Undo"); enabled: !root.busy && root.can-undo; clicked => { root.undo(); } }
-                LongshotButton { label: @tr("Finish"); enabled: !root.busy; clicked => { root.finish(); } }
-                LongshotButton { label: @tr("Cancel"); clicked => { root.cancel(); } }
+                height: 32px;
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Add frame"); enabled: !root.busy; clicked => { root.append(); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Undo"); enabled: !root.busy && root.can-undo; clicked => { root.undo(); } }
+                SurfaceButton { primary: true; horizontal-stretch: 1; label: @tr("Finish"); enabled: !root.busy; clicked => { root.finish(); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Cancel"); clicked => { root.cancel(); } }
             }
         }
     }

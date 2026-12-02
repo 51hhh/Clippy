@@ -1,19 +1,5 @@
 import { Slider } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, SurfaceButton } from "components.slint";
-
-component PinButton inherits SurfaceButton {
-    in property <string> icon;
-    caption: "";
-    width: 28px; height: 28px;
-    border-radius: 5px;
-    background: root.selected ? #344762
-        : root.hovered && root.enabled ? #343641 : transparent;
-    ClippyIcon {
-        width: 16px; height: 16px; drawing: root.icon;
-        ink: !root.enabled ? #6c7280 : root.danger ? #fca5a5
-            : root.selected ? #bfdbfe : #e5e7eb;
-    }
-}
+import { ClippyTheme, IconToolButton } from "components.slint";
 
 export component PinnedWindow inherits Window {
     in property <image> picture;
@@ -111,6 +97,8 @@ export component PinnedWindow inherits Window {
             Rectangle {
                 vertical-stretch: 1;
                 border-radius: 6px;
+                border-width: root.has-image ? 0px : 1px;
+                border-color: ClippyTheme.border;
                 clip: true;
                 background: root.has-image ? transparent : ClippyTheme.elevated;
                 if root.has-image && root.picture.width > 0: Rectangle {
@@ -124,7 +112,7 @@ export component PinnedWindow inherits Window {
                         width: parent.width; height: parent.height;
                         opacity: root.opacity-value; image-fit: fill;
                     }
-                    Rectangle { width: parent.width; height: parent.height; border-width: 1px; border-color: #5ca5ff; }
+                    Rectangle { width: parent.width; height: parent.height; border-width: 1px; border-color: ClippyTheme.highlight.with-alpha(0.75); }
                 }
                 if !root.has-image: Text {
                     x: 9px;
@@ -148,42 +136,51 @@ export component PinnedWindow inherits Window {
                 alignment: start;
                 Rectangle {
                     height: root.has-image ? 357px : 267px;
-                    background: #22242a;
-                    border-radius: 7px; border-width: 1px; border-color: #3a3e48;
+                    background: ClippyTheme.elevated;
+                    border-radius: ClippyTheme.control-radius; border-width: 1px; border-color: ClippyTheme.border;
+                    drop-shadow-color: ClippyTheme.shadow-color;
+                    drop-shadow-blur: 10px;
+                    drop-shadow-offset-y: 2px;
                     VerticalLayout {
                         padding: 4px; spacing: 2px; alignment: start;
-                        PinButton {
+                        IconToolButton {
+                            width: 28px; height: 28px;
                             label: @tr("Zoom in"); icon: "M5 12h14m-7-7v14";
                             enabled: root.zoom < 4 && !root.locked;
                             clicked => { root.resize-pin(min(4, root.zoom + 0.1)); }
                         }
                         Text {
                             text: "" + round(100 * root.zoom);
-                            color: #9ca3af; font-size: 11px; height: 18px;
+                            color: ClippyTheme.muted; font-size: 11px; height: 18px;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
-                        PinButton {
+                        IconToolButton {
+                            width: 28px; height: 28px;
                             label: @tr("Zoom out"); icon: "M5 12h14";
                             enabled: root.zoom > 0.25 && !root.locked;
                             clicked => { root.resize-pin(max(0.25, root.zoom - 0.1)); }
                         }
-                        Rectangle { x: (parent.width - self.width) / 2; height: 1px; width: 20px; background: #424650; }
-                        PinButton {
+                        Rectangle { x: (parent.width - self.width) / 2; height: 1px; width: 20px; background: ClippyTheme.border; }
+                        IconToolButton {
+                            width: 28px; height: 28px;
                             label: root.above ? @tr("Unpin top") : @tr("Keep on top"); selected: root.above;
                             icon: "M9 4h6v3l-1 1v4l3 3v2H7v-2l3-3V8L9 7Z M12 17v5";
                             clicked => { root.above = !root.above; root.update-pin(); }
                         }
-                        PinButton {
+                        IconToolButton {
+                            width: 28px; height: 28px;
                             label: root.locked ? @tr("Unlock size") : @tr("Lock size"); selected: root.locked;
                             icon: root.locked ? "M5 10h14v10H5Z M8 10V7a4 4 0 0 1 8 0v3 M12 14v2"
                                 : "M5 10h14v10H5Z M8 10V7a4 4 0 0 1 7.5-2 M12 14v2";
                             clicked => { root.locked = !root.locked; root.update-pin(); }
                         }
-                        if root.has-image: PinButton {
+                        if root.has-image: IconToolButton {
+                            width: 28px; height: 28px;
                             label: @tr("Edit"); icon: "M4 16v4h4L20 8l-4-4Z M14 6l4 4";
                             clicked => { root.edit-pin(); }
                         }
-                        PinButton {
+                        IconToolButton {
+                            width: 28px; height: 28px;
                             label: @tr("Opacity"); icon: "M4 7h16m-16 10h16M9 4v6m6 4v6"; selected: root.opacity-open;
                             clicked => {
                                 root.opacity-open = !root.opacity-open;
@@ -192,20 +189,23 @@ export component PinnedWindow inherits Window {
                                 }
                             }
                         }
-                        PinButton {
+                        IconToolButton {
+                            width: 28px; height: 28px;
                             label: @tr("Pinned Workspace"); icon: "M6 4h12v16l-6-4-6 4Z M9 10l2 2 4-4";
                             clicked => { root.workspace(); }
                         }
-                        if root.has-image: PinButton {
+                        if root.has-image: IconToolButton {
+                            width: 28px; height: 28px;
                             label: @tr("Save PNG"); icon: "M5 4h11l4 4v12H4V4Z M8 4v6h8V4M8 20v-6h8v6";
                             clicked => { root.save-pin(); }
                         }
-                        PinButton { label: @tr("Copy"); icon: "M9 8h11v13H9ZM6 16H4V3h11v2"; clicked => { root.copy-pin(); } }
-                        if root.has-image: PinButton {
+                        IconToolButton { width: 28px; height: 28px; label: @tr("Copy"); icon: "M9 8h11v13H9ZM6 16H4V3h11v2"; clicked => { root.copy-pin(); } }
+                        if root.has-image: IconToolButton {
+                            width: 28px; height: 28px;
                             label: @tr("Scan code"); icon: "M3 3h6v6H3Z M15 3h6v6h-6Z M3 15h6v6H3Z M15 15h3v3h-3Z M21 15v6h-6";
                             clicked => { root.scan-pin(); }
                         }
-                        PinButton { label: @tr("Hide"); icon: "M6 6l12 12m0-12L6 18"; danger: true; clicked => { root.close-pin(); } }
+                        IconToolButton { width: 28px; height: 28px; label: @tr("Hide"); icon: "M6 6l12 12m0-12L6 18"; danger: true; clicked => { root.close-pin(); } }
                     }
                 }
             }

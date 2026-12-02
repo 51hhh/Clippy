@@ -1,7 +1,7 @@
 use super::{send, Control, Message};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::locale::tr;
-use crate::RecordingControlWindow;
+use crate::{ClippyTheme, RecordingControlWindow};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use anyhow::Context;
 use anyhow::Result;
@@ -83,7 +83,11 @@ pub(super) struct View {
 }
 
 impl View {
-    pub(super) fn open(region: &Region, size: (u32, u32)) -> Result<Option<Self>> {
+    pub(super) fn set_theme(&self, theme: i32) {
+        self.window.global::<ClippyTheme>().set_index(theme);
+    }
+
+    pub(super) fn open(region: &Region, size: (u32, u32), theme: i32) -> Result<Option<Self>> {
         let Some(capability) = exclusion_capability() else {
             return Ok(None);
         };
@@ -119,6 +123,7 @@ impl View {
             return Ok(None);
         };
         let window = RecordingControlWindow::new()?;
+        window.global::<ClippyTheme>().set_index(theme);
         #[cfg(target_os = "macos")]
         {
             window

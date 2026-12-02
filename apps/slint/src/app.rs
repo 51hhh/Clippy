@@ -35,6 +35,7 @@ use std::{
 
 mod capture;
 mod clipboard;
+mod codec_pane;
 mod editor;
 mod image_project;
 mod launcher;
@@ -237,6 +238,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             vision: vision::Vision::new(identity.channel),
             recordings: recording::Recordings::default(),
             tools: tools::Tools::default(),
+            codec: codec_pane::CodecState::default(),
             launcher: launcher::Launcher::default(),
         }))
     });
@@ -330,6 +332,7 @@ enum Event {
     Settings(settings::Message),
     Update(update::Message),
     Tools(tools::Message),
+    Codec(codec_pane::Message),
     Launcher(launcher::Message),
     Preview(preview::Message),
     Thumbnails(thumbnails::Message),
@@ -442,6 +445,7 @@ struct App {
     vision: vision::Vision,
     recordings: recording::Recordings,
     tools: tools::Tools,
+    codec: codec_pane::CodecState,
     launcher: launcher::Launcher,
 }
 
@@ -453,6 +457,20 @@ impl App {
             return;
         }
         let _ = slint::quit_event_loop();
+    }
+
+    pub(super) fn sync_open_window_themes(&self, theme: i32) {
+        self.tools.set_theme(theme);
+        self.launcher.set_theme(theme);
+        self.pins.set_theme(theme);
+        self.recordings.set_theme(theme);
+        self.vision.set_theme(theme);
+        if let Some(editor) = &self.editor {
+            editor.set_theme(theme);
+        }
+        if let Some(longshot) = &self.longshot {
+            longshot.set_theme(theme);
+        }
     }
 
     fn handle(&mut self, event: Event) {
@@ -659,6 +677,7 @@ impl App {
             Event::Settings(message) => self.settings_message(message),
             Event::Update(message) => self.update_message(message),
             Event::Tools(message) => self.tools_message(message),
+            Event::Codec(message) => self.codec_message(message),
             Event::Launcher(message) => self.launcher_message(message),
             Event::Preview(message) => self.preview_message(message),
             Event::Thumbnails(message) => self.thumbnails_message(message),
@@ -1016,29 +1035,28 @@ impl App {
                 post(Event::Pins(pins::Message::PinClip(id)));
             }
         });
-        window.on_open_tools_shortcut(|| {
-            use_app(|app| {
-                if let Some(window) = &app.window {
-                    let selected = window.get_selected_id();
-                    if !window.get_selected_sensitive() {
-                        if let Ok(id) = selected.as_str().parse::<i64>() {
-                            let clips = window.get_clips();
-                            let index = window.get_selected_index();
-                            let is_image = index >= 0
-                                && (index as usize) < clips.row_count()
-                                && clips
-                                    .row_data(index as usize)
-                                    .is_some_and(|row| row.id == selected && row.kind == "Image");
-                            if !is_image {
-                                post(Event::Tools(tools::Message::Preview(id)));
-                                return;
-                            }
-                        }
-                    }
-                }
-                post(Event::Tools(tools::Message::Show));
-            });
+        window.on_toggle_codec(|| post(Event::Codec(codec_pane::Message::Toggle)));
+        window.on_show_codec(|open| post(Event::Codec(codec_pane::Message::Show(open))));
+        window.on_codec_run(|action, text| {
+            post(Event::Codec(codec_pane::Message::Run(
+                action,
+                text.to_string(),
+            )));
         });
+        window.on_codec_source_changed(|text| {
+            post(Event::Codec(codec_pane::Message::SourceChanged(
+                text.to_string(),
+            )));
+        });
+        window.on_codec_op_changed(|action| {
+            post(Event::Codec(codec_pane::Message::OpChanged(action)));
+        });
+        window.on_codec_copy_text(|text| {
+            post(Event::Codec(codec_pane::Message::CopyText(
+                text.to_string(),
+            )));
+        });
+        window.on_codec_open_full_tools(|| post(Event::Codec(codec_pane::Message::OpenFullTools)));
         window.window().on_close_requested(|| {
             post(Event::Hide);
             CloseRequestResponse::HideWindow
@@ -1092,6 +1110,7 @@ impl App {
         self.preview.select(None);
         self.thumbnails.clear();
         if let Some(window) = self.window.take() {
+            codec_pane::reset_window_state(&window);
             window.set_loading_more(false);
             window.set_clips(ModelRc::default());
             window.set_preview(crate::ClipPreview::default());
@@ -1149,6 +1168,7 @@ impl App {
         };
         should_auto_hide_on_blur(
             window.get_show_settings(),
+            window.get_codec_open(),
             window.get_preview_open(),
             self.tools.is_open(),
             self.launcher.is_open(),
@@ -1542,6 +1562,7 @@ fn should_refresh_paste_target(
 #[allow(clippy::too_many_arguments)]
 fn should_auto_hide_on_blur(
     show_settings: bool,
+    codec_open: bool,
     preview_open: bool,
     tools_open: bool,
     launcher_open: bool,
@@ -1551,6 +1572,7 @@ fn should_auto_hide_on_blur(
     owned_window_focused: bool,
 ) -> bool {
     !show_settings
+        && !codec_open
         && !preview_open
         && !tools_open
         && !launcher_open
@@ -1682,31 +1704,34 @@ mod tests {
     #[test]
     fn blur_auto_hide_requires_panel_without_open_sidebars_or_modals() {
         assert!(should_auto_hide_on_blur(
-            false, false, false, false, false, false, false, false
+            false, false, false, false, false, false, false, false, false
         ));
         assert!(!should_auto_hide_on_blur(
-            true, false, false, false, false, false, false, false
+            true, false, false, false, false, false, false, false, false
         ));
         assert!(!should_auto_hide_on_blur(
-            false, true, false, false, false, false, false, false
+            false, true, false, false, false, false, false, false, false
         ));
         assert!(!should_auto_hide_on_blur(
-            false, false, true, false, false, false, false, false
+            false, false, true, false, false, false, false, false, false
         ));
         assert!(!should_auto_hide_on_blur(
-            false, false, false, true, false, false, false, false
+            false, false, false, true, false, false, false, false, false
         ));
         assert!(!should_auto_hide_on_blur(
-            false, false, false, false, true, false, false, false
+            false, false, false, false, true, false, false, false, false
         ));
         assert!(!should_auto_hide_on_blur(
-            false, false, false, false, false, true, false, false
+            false, false, false, false, false, true, false, false, false
         ));
         assert!(!should_auto_hide_on_blur(
-            false, false, false, false, false, false, true, false
+            false, false, false, false, false, false, true, false, false
         ));
         assert!(!should_auto_hide_on_blur(
-            false, false, false, false, false, false, false, true
+            false, false, false, false, false, false, false, true, false
+        ));
+        assert!(!should_auto_hide_on_blur(
+            false, false, false, false, false, false, false, false, true
         ));
     }
 

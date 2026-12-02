@@ -1,0 +1,274 @@
+import { ComboBox, ScrollView, TextEdit } from "std-widgets.slint";
+import {
+    ClippyTheme,
+    EmptyState,
+    PanelSectionHeader,
+    SelectableCard,
+    SurfaceButton,
+} from "components.slint";
+import { RichBlock, RichDocumentView } from "rich-document.slint";
+import { CodecFieldRow } from "tools.slint";
+
+export component HistoryCodecPane inherits Rectangle {
+    in-out property <string> source;
+    in property <string> result;
+    in property <[RichBlock]> result-document;
+    in property <[CodecFieldRow]> result-fields;
+    in property <string> note;
+    in-out property <int> op-index;
+    in property <int> suggested-op: -1;
+    in property <string> suggested-label;
+    in property <int> reverse-op: -1;
+    in property <int> focus-request;
+    callback dismiss();
+    callback run-op(int, string);
+    callback source-changed(string);
+    callback op-changed(int);
+    callback copy-text(string);
+    callback open-full-tools();
+    callback source-focus-changed(bool);
+
+    preferred-width: 360px;
+    min-width: 300px;
+    horizontal-stretch: 0;
+    background: ClippyTheme.background;
+
+    private property <bool> source-focused: source-input.has-focus;
+    changed focus-request => { source-input.focus(); }
+    changed source-focused => { root.source-focus-changed(self.source-focused); }
+
+    function clear-output() {
+        root.source-changed(root.source);
+    }
+
+    Rectangle { x: parent.width - 1px; y: 0px; width: 1px; height: parent.height; background: ClippyTheme.border; }
+    codec_keys := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: parent.width - 1px;
+        height: parent.height;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape || (event.text == "`" && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta) {
+                root.dismiss();
+                return accept;
+            }
+            if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt
+                && event.text == Key.Return && !root.source.is-empty {
+                root.run-op(root.op-index, root.source);
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            PanelSectionHeader {
+                badge: "CODEC";
+                title: @tr("Codec");
+                shortcut: "`";
+                dismiss-label: @tr("Close codec");
+                dismiss => { root.dismiss(); }
+            }
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                vertical-stretch: 1;
+
+                ComboBox {
+                    model: [
+                        @tr("Format JSON"),
+                        @tr("Encode Base64"),
+                        @tr("Decode Base64"),
+                        @tr("Encode URL component"),
+                        @tr("Decode URL component"),
+                        @tr("Encode hex"),
+                        @tr("Decode hex"),
+                        @tr("Minify JSON"),
+                        @tr("Parse URL"),
+                        @tr("Encode HTML entities"),
+                        @tr("Decode HTML entities"),
+                        @tr("Escape Unicode"),
+                        @tr("Unescape Unicode"),
+                        @tr("ROT13"),
+                        @tr("MD5 hash"),
+                        @tr("SHA-1 hash"),
+                        @tr("SHA-256 hash"),
+                        @tr("SHA-512 hash"),
+                        @tr("Decode JWT"),
+                        @tr("Convert timestamp"),
+                        @tr("Convert number base"),
+                    ];
+                    current-index <=> root.op-index;
+                    selected => { root.op-changed(self.current-index); }
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    SurfaceButton {
+                        label: @tr("Run");
+                        primary: true;
+                        enabled: !root.source.is-empty;
+                        clicked => { root.run-op(root.op-index, root.source); }
+                    }
+                    SurfaceButton {
+                        label: @tr("Reverse");
+                        outlined: true;
+                        enabled: root.reverse-op >= 0;
+                        clicked => {
+                            root.op-index = root.reverse-op;
+                            root.op-changed(root.op-index);
+                            if !root.source.is-empty {
+                                root.run-op(root.op-index, root.source);
+                            }
+                        }
+                    }
+                    SurfaceButton {
+                        label: @tr("Swap I/O");
+                        outlined: true;
+                        enabled: !root.result.is-empty;
+                        clicked => {
+                            root.source = root.result;
+                            root.source-changed(root.source);
+                            root.run-op(root.op-index, root.source);
+                        }
+                    }
+                    SurfaceButton {
+                        label: @tr("Clear");
+                        outlined: true;
+                        enabled: !root.source.is-empty || !root.result.is-empty;
+                        clicked => {
+                            root.source = "";
+                            root.clear-output();
+                        }
+                    }
+                }
+
+                if root.suggested-op >= 0 && root.suggested-op != root.op-index: SurfaceButton {
+                    outlined: true;
+                    selected: true;
+                    height: 28px;
+                    label: root.suggested-label;
+                    clicked => {
+                        root.op-index = root.suggested-op;
+                        root.op-changed(root.op-index);
+                        if !root.source.is-empty {
+                            root.run-op(root.op-index, root.source);
+                        }
+                    }
+                }
+
+                Text {
+                    text: @tr("Source");
+                    color: ClippyTheme.muted;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+                source-input := TextEdit {
+                    text <=> root.source;
+                    accessible-label: @tr("Source text");
+                    wrap: word-wrap;
+                    height: 92px;
+                    edited => { root.source-changed(root.source); }
+                }
+
+                Text {
+                    text: @tr("Result");
+                    color: ClippyTheme.muted;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+                if root.result-fields.length > 0: ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 6px;
+                        padding: 2px;
+                        for field in root.result-fields: SelectableCard {
+                            interactive: false;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: field.label;
+                                        color: ClippyTheme.accent;
+                                        font-size: 11px;
+                                        font-weight: 650;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    SurfaceButton {
+                                        label: @tr("Copy field");
+                                        caption: @tr("Copy");
+                                        height: 24px;
+                                        outlined: true;
+                                        clicked => { root.copy-text(field.value); }
+                                    }
+                                }
+                                Text {
+                                    text: field.value;
+                                    color: ClippyTheme.foreground;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.result-fields.length == 0 && root.result-document.length > 0: Rectangle {
+                    vertical-stretch: 1;
+                    background: ClippyTheme.surface;
+                    border-width: 1px;
+                    border-color: ClippyTheme.control-border;
+                    border-radius: ClippyTheme.control-radius;
+                    clip: true;
+                    RichDocumentView {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        blocks: root.result-document;
+                    }
+                }
+                if root.result-fields.length == 0 && root.result-document.length == 0 && !root.result.is-empty: TextEdit {
+                    text: root.result;
+                    accessible-label: @tr("Text result");
+                    read-only: true;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                if root.result-fields.length == 0 && root.result-document.length == 0 && root.result.is-empty: EmptyState {
+                    vertical-stretch: 1;
+                    title: @tr("Ready to decode");
+                    description: @tr("Select an operation and press Run or Ctrl+Enter.");
+                    icon: "M8 7l-5 5 5 5 M16 7l5 5-5 5 M13 5l-2 14";
+                }
+
+                if root.note != "": Text {
+                    text: root.note;
+                    color: ClippyTheme.muted;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    SurfaceButton {
+                        outlined: true;
+                        label: @tr("Copy result");
+                        horizontal-stretch: 1;
+                        enabled: !root.result.is-empty;
+                        clicked => { root.copy-text(root.result); }
+                    }
+                    SurfaceButton {
+                        outlined: true;
+                        label: @tr("Open in Actions");
+                        clicked => { root.open-full-tools(); }
+                    }
+                }
+            }
+        }
+    }
+}

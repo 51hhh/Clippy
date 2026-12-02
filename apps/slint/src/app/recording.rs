@@ -114,6 +114,15 @@ struct Job {
 }
 
 impl Recordings {
+    pub(super) fn set_theme(&self, theme: i32) {
+        if let Some(window) = &self.window {
+            window.global::<ClippyTheme>().set_index(theme);
+        }
+        if let Some(control) = &self.control {
+            control.set_theme(theme);
+        }
+    }
+
     pub(super) fn blocks_restart(&self) -> bool {
         self.job.is_some() || self.editing_library
     }
@@ -581,10 +590,12 @@ impl App {
             Ok(input) => input,
             Err(error) => return self.capture_error(error),
         };
-        self.recordings.control = control::View::open(&region, size).unwrap_or_else(|error| {
-            eprintln!("Recording controls: {error}");
-            None
-        });
+        let theme = settings::theme_index(&self.config.theme);
+        self.recordings.control =
+            control::View::open(&region, size, theme).unwrap_or_else(|error| {
+                eprintln!("Recording controls: {error}");
+                None
+            });
         if let Some(control) = self.recordings.control.as_ref() {
             if let Err(error) =
                 control.schedule_begin(move || send(Message::Begin(region, size, track)))

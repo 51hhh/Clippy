@@ -73,6 +73,10 @@ pub(super) struct View {
 }
 
 impl View {
+    pub(super) fn set_theme(&self, theme: i32) {
+        self.window.global::<ClippyTheme>().set_index(theme);
+    }
+
     pub(super) fn refresh_language(&self) {
         self.window.set_tools(tool_labels());
     }

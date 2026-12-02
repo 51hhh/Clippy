@@ -1,5 +1,5 @@
 import { ListView, TextEdit, VerticalBox } from "std-widgets.slint";
-import { ClippyTheme, EmptyState, SurfaceButton, ToggleRow } from "components.slint";
+import { ClippyTheme, EmptyState, SelectableCard, SurfaceButton, ToggleRow } from "components.slint";
 import { ClippyWindow } from "window.slint";
 
 export struct TextBox {
@@ -60,15 +60,11 @@ export component CodeMatchList inherits ListView {
     for code in root.matches: Rectangle {
         height: card.height + 4px;
         background: transparent;
-        card := Rectangle {
+        card := SelectableCard {
             x: 0px; y: 0px; width: parent.width;
             height: max(52px, 29px + payload.height);
-            clip: true;
-            border-radius: 6px;
-            border-width: 1px;
-            border-color: root.selected-code == code.id ? ClippyTheme.highlight : ClippyTheme.border;
-            background: root.selected-code == code.id ? ClippyTheme.accent-soft : ClippyTheme.surface;
-            TouchArea { width: parent.width - 76px; clicked => { root.select-code(code.id); } }
+            selected: root.selected-code == code.id;
+            clicked => { root.select-code(code.id); }
             Text {
                 x: 8px; y: 6px; text: code.format; color: ClippyTheme.foreground; font-weight: 600;
             }
@@ -91,13 +87,16 @@ component TranslationOverlay inherits Rectangle {
     visible: root.active && root.translated != "" && root.width > 60px && root.height > 16px
         && translated-text.min-width <= root.width && translated-text.preferred-height <= root.height;
     clip: true;
-    background: #fffffff2;
+    background: ClippyTheme.elevated.with-alpha(0.95);
+    border-width: 1px;
+    border-color: ClippyTheme.border;
+    border-radius: 3px;
     translated-text := Text {
         width: parent.width;
         height: self.preferred-height;
         font-size: clamp(parent.height / 3, 12px, 20px);
         text: root.translated;
-        color: #1c1d22;
+        color: ClippyTheme.foreground;
         wrap: word-wrap;
     }
 }
@@ -157,7 +156,9 @@ export component ImageTextWindow inherits ClippyWindow {
         Rectangle {
             min-width: 180px;
             horizontal-stretch: 1;
-            background: #252932;
+            background: ClippyTheme.canvas-backdrop;
+            border-width: 1px;
+            border-color: ClippyTheme.border;
             border-radius: 6px;
             depiction := Image {
                 width: min(parent.width, parent.height * root.image-width / root.image-height);
@@ -226,15 +227,11 @@ export component ImageTextWindow inherits ClippyWindow {
                 for result in root.paragraphs: Rectangle {
                     height: card.height + 4px;
                     background: transparent;
-                    card := Rectangle {
+                    card := SelectableCard {
                         x: 0px; y: 0px; width: parent.width;
                         height: max(53px, 12px + source-label.height + (translation-label.visible ? 4px + translation-label.height : 0px));
-                        clip: true;
-                        border-radius: 6px;
-                        border-width: 1px;
-                        border-color: root.selected-paragraph == result.id ? ClippyTheme.highlight : ClippyTheme.border;
-                        background: root.selected-paragraph == result.id ? ClippyTheme.accent-soft : ClippyTheme.surface;
-                        TouchArea { mouse-cursor: pointer; clicked => { root.select-paragraph(result.id); } }
+                        selected: root.selected-paragraph == result.id;
+                        clicked => { root.select-paragraph(result.id); }
                         source-label := Text {
                             x: 6px; y: 6px; width: parent.width - 12px; height: self.preferred-height;
                             text: result.source; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.foreground;

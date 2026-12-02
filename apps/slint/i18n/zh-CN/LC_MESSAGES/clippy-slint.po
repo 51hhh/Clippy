@@ -169,11 +169,17 @@ msgstr "清理剪贴板历史"
 msgid "Clear marks"
 msgstr "清除标注"
 
+msgid "Clear saved translation history?"
+msgstr "确认清空已保存的翻译历史？"
+
 msgid "Clear translation history"
 msgstr "清空翻译历史"
 
 msgid "Click Record, then press your desired key combination."
 msgstr "点击录制，再按下要使用的组合键。"
+
+msgid "Click a saved entry to restore it into the workbench."
+msgstr "点击已保存记录即可恢复到工作区。"
 
 msgid "Click a window or drag an area"
 msgstr "单击选择窗口，或拖动框选区域"
@@ -232,6 +238,9 @@ msgstr "关闭"
 msgid "Close actions"
 msgstr "关闭动作面板"
 
+msgid "Close codec"
+msgstr "关闭编解码"
+
 msgid "Close preview"
 msgstr "关闭预览"
 
@@ -240,6 +249,9 @@ msgstr "关闭搜索"
 
 msgid "Close window"
 msgstr "关闭窗口"
+
+msgid "Codec"
+msgstr "编解码"
 
 msgid "Committed segments can be recovered."
 msgstr "已写入的片段可以恢复。"
@@ -976,6 +988,9 @@ msgstr "正在本地识字…"
 msgid "Reading image…"
 msgstr "正在读取图片…"
 
+msgid "Ready to decode"
+msgstr "准备就绪"
+
 msgid "Record"
 msgstr "录制"
 
@@ -1177,6 +1192,9 @@ msgstr "请选择翻译服务商"
 msgid "Select an interface language"
 msgstr "请选择界面语言"
 
+msgid "Select an operation and press Run or Ctrl+Enter."
+msgstr "选择操作后点击运行或按 Ctrl+Enter。"
+
 msgid "Select an item to preview"
 msgstr "选择一条记录以预览"
 
@@ -1344,6 +1362,9 @@ msgstr "主题"
 
 msgid "Translate"
 msgstr "翻译"
+
+msgid "Translate, format, and inspect text"
+msgstr "翻译、格式化与文本检查"
 
 msgid "Translate Line"
 msgstr "翻译此行"

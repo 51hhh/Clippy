@@ -1,4 +1,4 @@
-import { ClippyTheme, WindowHeader } from "components.slint";
+import { ClippyTheme, WindowFrameBorder, WindowHeader } from "components.slint";
 
 export component ClippyWindow inherits Window {
     in property <string> heading;
@@ -22,5 +22,11 @@ export component ClippyWindow inherits Window {
             dismiss => { root.dismiss-window(); }
         }
         @children
+    }
+    WindowFrameBorder {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
     }
 }

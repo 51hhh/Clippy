@@ -61,6 +61,7 @@ export component HistoryPane inherits Rectangle {
     in property <bool> auto-paste;
     in property <bool> can-load-more;
     in property <bool> preview-open;
+    in property <bool> codec-open;
     in property <int> focus-request;
     in-out property <string> query;
     in-out property <string> selected-id;
@@ -72,7 +73,8 @@ export component HistoryPane inherits Rectangle {
     callback copy-item(string, bool);
     callback modify-item(string, bool);
     callback show-preview(bool);
-    callback open-tools();
+    callback toggle-codec();
+    callback show-codec(bool);
     callback focus-preview();
     callback viewport-changed(int, int);
     private property <string> expanded-id;
@@ -224,6 +226,8 @@ export component HistoryPane inherits Rectangle {
                     root.expanded-id = "";
                     root.focused-action = -1;
                     keys.focus();
+                } else if root.codec-open {
+                    root.show-codec(false);
                 } else if root.preview-open {
                     root.show-preview(false);
                 } else {
@@ -319,7 +323,7 @@ export component HistoryPane inherits Rectangle {
                     return accept;
                 }
                 if event.text == "`" {
-                    root.open-tools();
+                    root.toggle-codec();
                     return accept;
                 }
                 if event.text == " " && !root.loading && root.selected-id != "" {

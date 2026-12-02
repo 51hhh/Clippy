@@ -61,7 +61,6 @@ pub(super) enum PinRequest {
 
 #[derive(Clone, Copy)]
 pub(super) enum ImageDestination {
-    Editor,
     Viewer,
     Pin,
 }
@@ -128,6 +127,15 @@ fn parse_id(id: &slint::SharedString) -> i64 {
 impl Pins {
     pub(super) fn has_active_ui(&self) -> bool {
         self.workspace.is_some() || !self.views.is_empty() || self.writing
+    }
+
+    pub(super) fn set_theme(&self, theme: i32) {
+        if let Some(workspace) = &self.workspace {
+            workspace.window.global::<ClippyTheme>().set_index(theme);
+        }
+        for view in self.views.values() {
+            view.window.global::<ClippyTheme>().set_index(theme);
+        }
     }
 
     pub(super) fn has_focused_window(&self) -> bool {
@@ -213,6 +221,7 @@ impl Pins {
     fn show(&mut self, prepared: Prepared, theme: i32) -> Result<()> {
         let id = prepared.id;
         if let Some(view) = self.views.get(&id) {
+            view.window.global::<ClippyTheme>().set_index(theme);
             return Ok(view.window.show()?);
         }
         let window = PinnedWindow::new()?;
@@ -654,7 +663,6 @@ impl App {
             Message::HistoryReady(destination, result) => {
                 let (image, project) = result?;
                 match destination {
-                    ImageDestination::Editor => self.open_editor_project(image, project)?,
                     ImageDestination::Viewer => {
                         self.open_viewer_project(image, project)?;
                         self.hide();

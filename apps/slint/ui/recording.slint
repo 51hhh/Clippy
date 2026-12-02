@@ -1,5 +1,5 @@
 import { ComboBox, LineEdit, ListView, Slider } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, ConfirmBar, EmptyState, LibraryHeader, StatusBadge, SurfaceButton, SurfaceCard } from "components.slint";
+import { ClippyIcon, ClippyTheme, ConfirmBar, EmptyState, IconToolButton, LibraryHeader, StatusBadge, SurfaceButton, SurfaceCard, WindowFrameBorder } from "components.slint";
 
 export struct RecordingFile { key: string, title: string, detail: string }
 
@@ -293,16 +293,9 @@ export component RecordingLibrary inherits Window {
         }
         }
     }
-}
-
-component RecordingControlButton inherits SurfaceButton {
-    in property <string> icon;
-    caption: "";
-    width: 36px; height: 36px; border-radius: 9px; border-width: 1px;
-    background: root.danger ? (root.hovered && root.enabled ? #991b1b : #7f1d1d)
-        : root.hovered && root.enabled ? #334155 : #1e293b;
-    border-color: root.focused ? ClippyTheme.highlight : root.danger ? #991b1b : #334155;
-    ClippyIcon { drawing: root.icon; ink: !root.enabled ? #8390a4 : root.danger ? #fecaca : #e2e8f0; }
+    WindowFrameBorder {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+    }
 }
 
 export component RecordingControlWindow inherits Window {
@@ -319,11 +312,13 @@ export component RecordingControlWindow inherits Window {
     preferred-width: 280px; preferred-height: 56px;
     min-width: 280px; min-height: 56px;
     background: transparent;
+    init => { ClippyTheme.sync-native-palette(); }
 
     Rectangle {
         width: parent.width; height: parent.height;
-        border-radius: 12px; border-width: 1px; border-color: #465165;
-        background: #151f32;
+        border-radius: ClippyTheme.card-radius;
+        border-width: 1px; border-color: ClippyTheme.window-border;
+        background: ClippyTheme.elevated;
         HorizontalLayout {
             x: 0px; y: 0px; width: parent.width; height: parent.height;
             padding-left: 14px; padding-right: 10px; spacing: 10px;
@@ -331,23 +326,27 @@ export component RecordingControlWindow inherits Window {
                 width: 18px;
                 Rectangle {
                     width: 17px; height: 17px; border-radius: 9px;
-                    background: root.paused ? #49381d : #48273c;
-                    Rectangle { width: 9px; height: 9px; border-radius: 5px; background: root.paused ? #f59e0b : #ef4444; }
+                    background: root.paused ? ClippyTheme.warning.with-alpha(0.24) : ClippyTheme.danger.with-alpha(0.24);
+                    Rectangle { width: 9px; height: 9px; border-radius: 5px; background: root.paused ? ClippyTheme.warning : ClippyTheme.danger; }
                 }
             }
             Text {
                 text: root.finishing ? @tr("Finalizing…") : !root.started ? @tr("Starting…") : root.elapsed;
-                font-size: 14px; font-weight: 650; color: #f8fafc;
+                font-size: 14px; font-weight: 650; color: ClippyTheme.foreground;
                 vertical-alignment: center; horizontal-stretch: 1;
             }
-            RecordingControlButton {
+            IconToolButton {
+                y: (parent.height - self.height) / 2;
+                width: 36px; height: 36px; outlined: true; border-radius: 9px;
                 label: root.paused ? @tr("Resume recording") : @tr("Pause recording");
                 icon: root.paused ? "M8 4v16l12-8Z" : "M8 5v14m8-14v14";
                 enabled: root.started && !root.finishing && !root.pending;
                 clicked => { root.pause(); }
             }
-            RecordingControlButton {
-                label: @tr("Stop recording"); danger: true;
+            IconToolButton {
+                y: (parent.height - self.height) / 2;
+                width: 36px; height: 36px; outlined: true; border-radius: 9px; danger: true;
+                label: @tr("Stop recording");
                 icon: "M6 6h12v12H6Z";
                 enabled: root.started && !root.finishing;
                 clicked => { root.stop(); }

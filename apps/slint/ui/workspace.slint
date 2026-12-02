@@ -1,5 +1,5 @@
 import { LineEdit, ListView } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, ConfirmBar, LibraryHeader, SurfaceButton } from "components.slint";
+import { ClippyTheme, ConfirmBar, LibraryHeader, SurfaceButton, WindowFrameBorder } from "components.slint";
 import { WorkspaceGrid, WorkspaceRow } from "workspace-grid.slint";
 export { WorkspaceRow }
 
@@ -162,5 +162,8 @@ export component WorkspaceWindow inherits Window {
             }
         }
         }
+    }
+    WindowFrameBorder {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
     }
 }

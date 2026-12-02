@@ -1,5 +1,5 @@
 use super::{capture, clipboard, editor, pins, post, settings, App, Event};
-use crate::{locale::tr, LongshotDirection, LongshotWindow};
+use crate::{locale::tr, ClippyTheme, LongshotDirection, LongshotWindow};
 use anyhow::{anyhow, Context, Result};
 use clippy_capture::{editor::Editor, longshot::LongshotSession};
 use clippy_core::image_output::SaveTarget;
@@ -121,9 +121,15 @@ fn action(action: Action) {
 }
 
 impl View {
-    fn open(id: u64, region: Region, first: RgbaImage) -> Result<Self> {
+    pub(super) fn set_theme(&self, theme: i32) {
+        self.window.global::<ClippyTheme>().set_index(theme);
+    }
+
+    fn open(id: u64, region: Region, first: RgbaImage, theme: i32) -> Result<Self> {
         let window = LongshotWindow::new()?;
-        settings::connect_titlebar(&window, LongshotWindow::invoke_titlebar_contains);
+        let appearance = window.global::<ClippyTheme>();
+        appearance.set_index(theme);
+        settings::connect_window_frame(&window, appearance);
         window.on_append(|| action(Action::Append));
         window.on_undo(|| action(Action::Undo));
         window.on_finish(|| action(Action::Finish));
@@ -265,7 +271,10 @@ impl App {
             return;
         }
         self.capture_task_id += 1;
-        match result.and_then(|(region, first)| View::open(self.capture_task_id, region, first)) {
+        let theme = settings::theme_index(&self.config.theme);
+        match result
+            .and_then(|(region, first)| View::open(self.capture_task_id, region, first, theme))
+        {
             Ok(view) => self.longshot = Some(view),
             Err(error) => self.capture_error(error),
         }

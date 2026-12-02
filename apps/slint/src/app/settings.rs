@@ -980,6 +980,7 @@ impl App {
         self.clipboard.set_limit(next.max_history);
         clippy_vision::set_manifest_setting(&next.enhanced_ocr_manifest_path);
         self.config = next;
+        self.sync_open_window_themes(theme_index(&self.config.theme));
         if let Some(owner) = self.window.as_ref().map(ComponentHandle::as_weak) {
             if let Some(window) = owner.upgrade() {
                 let active_provider = window.get_provider_index();
@@ -1221,6 +1222,7 @@ impl App {
         if let Some(window) = &self.window {
             apply_theme(window, index);
         }
+        self.sync_open_window_themes(index);
         let next = AppConfig {
             theme: (*theme).into(),
             ..self.config.clone()

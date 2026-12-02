@@ -1,5 +1,5 @@
 import { ScrollView, TextEdit } from "std-widgets.slint";
-import { ClippyTheme, EmptyState, StatusBadge, SurfaceButton, SurfaceCard } from "components.slint";
+import { ClippyTheme, EmptyState, PanelSectionHeader, SurfaceButton, SurfaceCard } from "components.slint";
 import { RichBlock, RichDocumentView } from "rich-document.slint";
 
 export struct ClipPreview {
@@ -73,28 +73,13 @@ export component HistoryPreviewPane inherits Rectangle {
             reject
         }
         VerticalLayout {
-            Rectangle {
-                height: 35px;
-                Rectangle { y: parent.height - 1px; height: 1px; background: ClippyTheme.border; }
-                HorizontalLayout {
-                    padding-left: 12px; padding-right: 12px; spacing: 8px;
-                    if root.has-item: StatusBadge {
-                        y: (parent.height - self.height) / 2;
-                        label: root.is-image ? @tr("IMAGE")
-                            : (root.preview.badge == "" || root.preview.badge == "TEXT") ? @tr("TEXT")
-                            : root.preview.badge;
-                        ink: ClippyTheme.accent;
-                    }
-                    Text {
-                        text: root.has-item ? root.preview.metadata : @tr("Preview");
-                        color: ClippyTheme.subtle; font-size: 11px; overflow: elide;
-                        vertical-alignment: center; horizontal-stretch: 1;
-                    }
-                    SurfaceButton {
-                        label: @tr("Close preview"); caption: "×"; width: 28px; height: 28px;
-                        y: (parent.height - self.height) / 2; clicked => { root.dismiss(); }
-                    }
-                }
+            PanelSectionHeader {
+                badge: root.has-item
+                    ? (root.is-image ? @tr("IMAGE") : (root.preview.badge == "" || root.preview.badge == "TEXT") ? @tr("TEXT") : root.preview.badge)
+                    : "";
+                title: root.has-item ? root.preview.metadata : @tr("Preview");
+                dismiss-label: @tr("Close preview");
+                dismiss => { root.dismiss(); }
             }
             if root.message != "": EmptyState {
                 title: root.message;

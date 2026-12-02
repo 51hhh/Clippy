@@ -1,5 +1,5 @@
 import { ComboBox, ListView, ScrollView, TextEdit } from "std-widgets.slint";
-import { ClippyTheme, EmptyState, SurfaceButton, SurfaceCard } from "components.slint";
+import { ClippyTheme, ConfirmBar, EmptyState, SelectableCard, SurfaceButton } from "components.slint";
 import { RichBlock, RichDocumentView } from "rich-document.slint";
 import { ClippyWindow } from "window.slint";
 
@@ -13,8 +13,6 @@ export component ToolsWindow inherits ClippyWindow {
     in-out property <[CodecFieldRow]> result-fields;
     in property <string> note;
     in property <bool> busy;
-    in property <bool> system-screenshot-available;
-    in property <bool> system-screenshot-pending;
     in property <[TranslationRow]> history;
     in property <int> suggested-action: -1;
     in property <string> suggested-label;
@@ -27,9 +25,6 @@ export component ToolsWindow inherits ClippyWindow {
     callback action-changed(int);
     callback reload-history();
     callback clear-history();
-    callback use-image();
-    callback screenshot();
-    callback system-screenshot();
     callback dismiss();
     private property <bool> show-history;
     private property <bool> confirm-clear;
@@ -75,19 +70,18 @@ export component ToolsWindow inherits ClippyWindow {
                 padding: 12px;
                 spacing: 8px;
         HorizontalLayout {
+            height: 30px;
             spacing: 6px;
-            if !root.show-history: SurfaceButton { outlined: true; label: @tr("Screenshot"); clicked => { root.screenshot(); } }
-            if !root.show-history && root.system-screenshot-available: SurfaceButton {
-                outlined: true;
-                label: @tr("System Screenshot…");
-                enabled: !root.busy && !root.system-screenshot-pending;
-                clicked => { root.system-screenshot(); }
+            Text {
+                text: root.show-history
+                    ? @tr("Click a saved entry to restore it into the workbench.")
+                    : @tr("Translate, format, and inspect text");
+                color: ClippyTheme.muted;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
             }
-            if !root.show-history: SurfaceButton {
-                outlined: true;
-                label: @tr("Open latest image"); enabled: !root.busy; clicked => { root.use-image(); }
-            }
-            Rectangle { horizontal-stretch: 1; }
             SurfaceButton {
                 outlined: true;
                 label: root.show-history ? @tr("Back to text tools") : @tr("Translation history");
@@ -105,14 +99,12 @@ export component ToolsWindow inherits ClippyWindow {
             icon: "M4 4h16v16H4Z M8 9h8 M8 13h8 M8 17h5";
         }
         if root.show-history && root.history.length > 0: ListView {
+            vertical-stretch: 1;
             for row in root.history: Rectangle {
                 height: 84px;
                 background: transparent;
-                SurfaceButton {
+                SelectableCard {
                     x: 0px; y: 0px; width: parent.width; height: 78px;
-                    outlined: true;
-                    label: row.title + " " + row.source;
-                    caption: "";
                     clicked => {
                         root.action-index = 0;
                         root.action-changed(0);
@@ -125,27 +117,29 @@ export component ToolsWindow inherits ClippyWindow {
                     VerticalLayout {
                         x: 0px; y: 0px; width: parent.width; height: parent.height;
                         padding: 10px; spacing: 3px;
-                        Text { text: row.title; color: ClippyTheme.accent; font-size: 12px; font-weight: 600; }
+                        Text { text: row.title; color: ClippyTheme.accent; font-size: 12px; font-weight: 600; overflow: elide; }
                         Text { text: row.source; color: ClippyTheme.muted; font-size: 12px; overflow: elide; }
                         Text { text: row.result; color: ClippyTheme.foreground; font-size: 13px; overflow: elide; }
                     }
                 }
             }
         }
-        if root.show-history && root.history.length > 0: HorizontalLayout {
+        if root.show-history && root.history.length > 0 && !root.confirm-clear: HorizontalLayout {
             alignment: end;
             SurfaceButton {
                 outlined: true;
-                label: root.confirm-clear ? @tr("Confirm clearing history") : @tr("Clear translation history");
-                danger: root.confirm-clear;
-                clicked => {
-                    if root.confirm-clear {
-                        root.clear-history();
-                        root.confirm-clear = false;
-                    } else {
-                        root.confirm-clear = true;
-                    }
-                }
+                danger: true;
+                label: @tr("Clear translation history");
+                clicked => { root.confirm-clear = true; }
+            }
+        }
+        if root.show-history && root.history.length > 0 && root.confirm-clear: ConfirmBar {
+            prompt: @tr("Clear saved translation history?");
+            confirm-label: @tr("Clear");
+            cancel => { root.confirm-clear = false; }
+            confirm => {
+                root.clear-history();
+                root.confirm-clear = false;
             }
         }
         if !root.show-history: HorizontalLayout {
@@ -177,7 +171,8 @@ export component ToolsWindow inherits ClippyWindow {
                     VerticalLayout {
                         spacing: 6px;
                         padding: 2px;
-                        for field in root.result-fields: SurfaceCard {
+                        for field in root.result-fields: SelectableCard {
+                            interactive: false;
                             VerticalLayout {
                                 padding: 8px;
                                 spacing: 4px;

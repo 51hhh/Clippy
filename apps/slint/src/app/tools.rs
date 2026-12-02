@@ -1,4 +1,4 @@
-use super::{clipboard, pins, post, preview_document, settings, vision, App, Event};
+use super::{clipboard, post, preview_document, settings, vision, App, Event};
 use crate::{locale::tr, ClippyTheme, CodecFieldRow, ToolsWindow, TranslationRow};
 use anyhow::{ensure, Context, Result};
 use clippy_core::{
@@ -19,16 +19,17 @@ use std::{
 
 pub(super) enum Message {
     Show,
+    ShowWithSource {
+        source: String,
+        op_index: Option<i32>,
+    },
     Close,
-    Screenshot,
     #[cfg(target_os = "linux")]
     SystemScreenshot,
     #[cfg(target_os = "linux")]
     SystemScreenshotReady(u64, Result<Option<image::RgbaImage>>),
     Preview(i64),
     PreviewReady(u64, Result<ClipItem>),
-    LatestImage,
-    ImageReady(u64, Result<Option<i64>>),
     Run(i32, String),
     Copy(String),
     Speak(String),
@@ -40,9 +41,9 @@ pub(super) enum Message {
 }
 
 pub(super) struct TextOutput {
-    plain: String,
-    document: Option<preview_document::Document>,
-    fields: Vec<CodecField>,
+    pub(super) plain: String,
+    pub(super) document: Option<preview_document::Document>,
+    pub(super) fields: Vec<CodecField>,
 }
 
 #[derive(Default)]
@@ -71,6 +72,12 @@ impl Tools {
         self.window.is_some() || self.running
     }
 
+    pub(super) fn set_theme(&self, theme: i32) {
+        if let Some(window) = &self.window {
+            window.global::<ClippyTheme>().set_index(theme);
+        }
+    }
+
     fn show(&mut self, theme: i32) -> Result<()> {
         if let Some(window) = &self.window {
             window.global::<ClippyTheme>().set_index(theme);
@@ -81,14 +88,6 @@ impl Tools {
         window.global::<ClippyTheme>().set_index(theme);
         window.set_busy(self.running);
         window.on_dismiss(|| send(Message::Close));
-        window.on_screenshot(|| send(Message::Screenshot));
-        #[cfg(target_os = "linux")]
-        {
-            window.set_system_screenshot_available(clippy_platform::session::is_wayland());
-            window.set_system_screenshot_pending(self.system_capture.is_some());
-            window.on_system_screenshot(|| send(Message::SystemScreenshot));
-        }
-        window.on_use_image(|| send(Message::LatestImage));
         window.on_run_action(|action, text| send(Message::Run(action, text.to_string())));
         window.on_copy_text(|text| send(Message::Copy(text.to_string())));
         window.on_speak(|text| send(Message::Speak(text.to_string())));
@@ -190,12 +189,35 @@ fn sync_reverse_action(window: &ToolsWindow, action: i32) {
     window.set_reverse_action(reverse);
 }
 
-fn field_label(label: &str) -> String {
+pub(super) fn field_label(label: &str) -> String {
     if let Some(key) = label.strip_prefix("Query: ") {
         format!("{}: {key}", tr("Query"))
     } else {
         tr(label).to_owned()
     }
+}
+
+pub(super) fn field_rows(fields: &[CodecField]) -> Vec<CodecFieldRow> {
+    fields
+        .iter()
+        .map(|field| CodecFieldRow {
+            label: field_label(&field.label).into(),
+            value: field.value.as_str().into(),
+        })
+        .collect()
+}
+
+pub(super) fn run_codec_op(op: CodecOp, text: &str) -> Result<TextOutput> {
+    let output = op.run(text).map_err(anyhow::Error::msg)?;
+    let document = match op {
+        CodecOp::FormatJson => preview_document::code_document(&output.primary, "json"),
+        _ => None,
+    };
+    Ok(TextOutput {
+        plain: output.primary,
+        document,
+        fields: output.fields,
+    })
 }
 
 fn run_local_action(action: i32, text: &str) -> Result<TextOutput> {
@@ -207,16 +229,7 @@ fn run_local_action(action: i32, text: &str) -> Result<TextOutput> {
         });
     }
     let op = CodecOp::from_tools_index(action).context(tr("Select a text action").to_owned())?;
-    let output = op.run(text).map_err(anyhow::Error::msg)?;
-    let document = match op {
-        CodecOp::FormatJson => preview_document::code_document(&output.primary, "json"),
-        _ => None,
-    };
-    Ok(TextOutput {
-        plain: output.primary,
-        document,
-        fields: output.fields,
-    })
+    run_codec_op(op, text)
 }
 
 fn play_spoken(text: &str, language: &str, cancel: &AtomicBool) -> Result<()> {
@@ -246,9 +259,19 @@ impl App {
                 self.schedule_idle_reclaim();
             }
             Message::Show => self.tools.show(theme)?,
-            Message::Screenshot => {
+            Message::ShowWithSource { source, op_index } => {
                 self.tools.close();
-                self.start_capture();
+                self.tools.show(theme)?;
+                if let Some(window) = &self.tools.window {
+                    let index = op_index.unwrap_or(0);
+                    window.set_action_index(index);
+                    window.set_source(source.as_str().into());
+                    window.set_result(Default::default());
+                    window.set_result_document(ModelRc::default());
+                    window.set_result_fields(ModelRc::default());
+                    sync_suggested_action(window, &source);
+                    sync_reverse_action(window, index);
+                }
             }
             #[cfg(target_os = "linux")]
             Message::SystemScreenshot => {
@@ -268,19 +291,10 @@ impl App {
                         ));
                     })?;
                 self.tools.system_capture = Some(cancel);
-                self.tools
-                    .window
-                    .as_ref()
-                    .expect("系统截图由操作窗口发起")
-                    .set_system_screenshot_pending(true);
-                self.tools.note("Opening system screenshot…");
             }
             #[cfg(target_os = "linux")]
             Message::SystemScreenshotReady(id, result) => {
                 self.tools.system_capture.take();
-                if let Some(window) = &self.tools.window {
-                    window.set_system_screenshot_pending(false);
-                }
                 // 系统界面留给桌面回收。操作窗口关闭后，旧请求的结果随代次丢弃。
                 if id == self.tools.serial {
                     if let Some(image) = result? {
@@ -317,18 +331,6 @@ impl App {
                         clip.byte_size
                     ));
                 }
-            }
-            Message::LatestImage => {
-                let current = self.tools.serial;
-                self.storage.client().execute(
-                    |storage| storage.get_latest_image_id(),
-                    move |result| send(Message::ImageReady(current, result.map_err(Into::into))),
-                )?;
-            }
-            Message::ImageReady(id, result) if id == self.tools.serial => {
-                let clip = result?.context(tr("No image in clipboard history").to_owned())?;
-                self.tools.close();
-                self.pin_message(pins::Message::History(clip, pins::ImageDestination::Editor));
             }
             Message::Run(action, source) => self.run_text_action(action, source)?,
             Message::Copy(text) => {
@@ -397,14 +399,7 @@ impl App {
                 if id == self.tools.serial {
                     if let Some(output) = result? {
                         if let Some(window) = &self.tools.window {
-                            let fields: Vec<CodecFieldRow> = output
-                                .fields
-                                .into_iter()
-                                .map(|field| CodecFieldRow {
-                                    label: field_label(&field.label).into(),
-                                    value: field.value.into(),
-                                })
-                                .collect();
+                            let fields = field_rows(&output.fields);
                             window.set_result(output.plain.into());
                             window.set_result_document(
                                 output

@@ -1,5 +1,5 @@
 import { ComboBox, LineEdit, Slider } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, SurfaceButton } from "components.slint";
+import { ClippyTheme, IconToolButton, SurfaceButton } from "components.slint";
 import {
     CanvasAdjustmentsPanel,
     CanvasBox,
@@ -9,20 +9,6 @@ import {
     EditableCanvas,
 } from "canvas-tools.slint";
 
-component ViewerButton inherits SurfaceButton {
-    in property <string> drawing;
-    width: 30px; height: 29px;
-    caption: "";
-    border-width: root.focused ? 1px : 0px;
-    border-color: ClippyTheme.highlight;
-    background: root.selected ? ClippyTheme.accent-soft : root.hovered && root.enabled ? ClippyTheme.hover : transparent;
-    ClippyIcon {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        drawing: root.drawing;
-        ink: !root.enabled ? ClippyTheme.subtle : root.selected ? ClippyTheme.highlight : ClippyTheme.muted;
-    }
-}
 
 export component ViewerPane inherits Rectangle {
     in property <image> picture;
@@ -102,7 +88,7 @@ export component ViewerPane inherits Rectangle {
     VerticalLayout {
         stage := Rectangle {
             vertical-stretch: 1;
-            background: ClippyTheme.hover;
+            background: ClippyTheme.canvas-backdrop;
             clip: true;
             EditableCanvas {
                 source: root.picture;
@@ -161,7 +147,7 @@ export component ViewerPane inherits Rectangle {
                 background: ClippyTheme.elevated;
                 border-color: ClippyTheme.control-border;
                 border-radius: 9px; border-width: 1px;
-                drop-shadow-color: #15192235;
+                drop-shadow-color: ClippyTheme.shadow-color;
                 drop-shadow-blur: 16px;
                 drop-shadow-offset-y: 4px;
                 TouchArea { }
@@ -196,13 +182,13 @@ export component ViewerPane inherits Rectangle {
                                 double-clicked => { root.bar-offset-x = 0px; root.bar-offset-y = 0px; }
                             }
                         }
-                        ViewerButton { label: @tr("Pan"); drawing: "M12 4v16 M4 12h16 M9 7l3-3 3 3 M9 17l3 3 3-3 M7 9l-3 3 3 3 M17 9l3 3-3 3"; selected: !root.drawing; clicked => { root.drawing = false; } }
-                        ViewerButton { label: @tr("Draw"); drawing: "M4 19l1-5L17 2l5 5L10 19Z M14 5l5 5 M3 22h18"; selected: root.drawing; clicked => { root.drawing = !root.drawing; } }
-                        ViewerButton { label: @tr("Recognize text"); drawing: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5 M8 9h8 M8 12h8 M8 15h5"; enabled: root.output-ready && !root.busy; clicked => { root.recognize(); } }
-                        ViewerButton { label: @tr("Scan code"); drawing: "M3 3h6v6H3Z M15 3h6v6h-6Z M3 15h6v6H3Z M15 15h3v3h-3Z M21 15v6h-6"; enabled: root.output-ready && !root.busy; clicked => { root.scan-code(); } }
-                        ViewerButton { label: @tr("Copy image"); drawing: "M9 9h12v12H9Z M15 9V3H3v12h6"; enabled: root.output-ready && !root.busy; clicked => { root.copy(); } }
-                        ViewerButton { label: @tr("Save PNG"); drawing: "M3 3h14l4 4v14H3Z M7 3v7h10V3 M7 21v-7h10v7"; enabled: root.output-ready && !root.busy; clicked => { root.save(); } }
-                        ViewerButton { label: @tr("Pin image"); drawing: "M9 4h6v3l-1 1v4l3 3v2H7v-2l3-3V8L9 7Z M12 17v5"; enabled: root.output-ready && !root.busy; clicked => { root.pin(); } }
+                        IconToolButton { width: 30px; height: 29px; label: @tr("Pan"); icon: "M12 4v16 M4 12h16 M9 7l3-3 3 3 M9 17l3 3 3-3 M7 9l-3 3 3 3 M17 9l3 3-3 3"; selected: !root.drawing; clicked => { root.drawing = false; } }
+                        IconToolButton { width: 30px; height: 29px; label: @tr("Draw"); icon: "M4 19l1-5L17 2l5 5L10 19Z M14 5l5 5 M3 22h18"; selected: root.drawing; clicked => { root.drawing = !root.drawing; } }
+                        IconToolButton { width: 30px; height: 29px; label: @tr("Recognize text"); icon: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5 M8 9h8 M8 12h8 M8 15h5"; enabled: root.output-ready && !root.busy; clicked => { root.recognize(); } }
+                        IconToolButton { width: 30px; height: 29px; label: @tr("Scan code"); icon: "M3 3h6v6H3Z M15 3h6v6h-6Z M3 15h6v6H3Z M15 15h3v3h-3Z M21 15v6h-6"; enabled: root.output-ready && !root.busy; clicked => { root.scan-code(); } }
+                        IconToolButton { width: 30px; height: 29px; label: @tr("Copy image"); icon: "M9 9h12v12H9Z M15 9V3H3v12h6"; enabled: root.output-ready && !root.busy; clicked => { root.copy(); } }
+                        IconToolButton { width: 30px; height: 29px; label: @tr("Save PNG"); icon: "M3 3h14l4 4v14H3Z M7 3v7h10V3 M7 21v-7h10v7"; enabled: root.output-ready && !root.busy; clicked => { root.save(); } }
+                        IconToolButton { width: 30px; height: 29px; label: @tr("Pin image"); icon: "M9 4h6v3l-1 1v4l3 3v2H7v-2l3-3V8L9 7Z M12 17v5"; enabled: root.output-ready && !root.busy; clicked => { root.pin(); } }
                     }
                     if root.drawing: HorizontalLayout {
                         height: 48px;

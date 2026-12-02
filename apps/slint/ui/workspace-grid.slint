@@ -1,5 +1,5 @@
 import { ComboBox, ListView } from "std-widgets.slint";
-import { ClippyIcon, ClippyTheme, ConfirmBar, EmptyState, StatusBadge, SurfaceButton, SurfaceCard } from "components.slint";
+import { ClippyIcon, ClippyTheme, ConfirmBar, EmptyState, IconToolButton, StatusBadge, SurfaceButton, SurfaceCard } from "components.slint";
 
 export struct WorkspaceRow {
     id: string, label: string, detail: string, group-key: string, group-index: int,
@@ -14,7 +14,7 @@ component WorkspaceCard inherits SurfaceCard {
     callback move-to(int);
     private property <bool> confirm-remove;
 
-    drop-shadow-color: #10152214;
+    drop-shadow-color: ClippyTheme.shadow-color;
     drop-shadow-blur: 12px;
     drop-shadow-offset-y: 2px;
 
@@ -64,14 +64,11 @@ component WorkspaceCard inherits SurfaceCard {
         HorizontalLayout {
             spacing: 7px; height: 34px;
             SurfaceButton { label: @tr("Show"); primary: true; horizontal-stretch: 1; clicked => { root.open(); } }
-            SurfaceButton {
-                label: @tr("Remove pin"); caption: ""; danger: true; width: 38px;
-                outlined: true;
-                ClippyIcon {
-                    width: 14px; height: 14px;
-                    ink: parent.hovered ? #ffffff : ClippyTheme.danger;
-                    drawing: "M4 6h16m-6 0V3h-4v3M6 6l1 15h10l1-15M10 10v7m4-7v7";
-                }
+            IconToolButton {
+                width: 38px; height: 34px; outlined: true; danger: true;
+                label: @tr("Remove pin");
+                icon: "M4 6h16m-6 0V3h-4v3M6 6l1 15h10l1-15M10 10v7m4-7v7";
+                icon-size: 14px;
                 clicked => { root.confirm-remove = true; }
             }
         }

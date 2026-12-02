@@ -123,6 +123,12 @@ impl Vision {
         self.window.is_some() || self.recognition_running || self.translation_running
     }
 
+    pub(super) fn set_theme(&self, theme: i32) {
+        if let Some(view) = &self.window {
+            view.window.global::<ClippyTheme>().set_index(theme);
+        }
+    }
+
     pub(super) fn shutdown(&self) {
         if let Some(native) = &self.native {
             native.shutdown();

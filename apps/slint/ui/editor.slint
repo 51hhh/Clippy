@@ -1,5 +1,5 @@
 import { ComboBox, LineEdit, Slider } from "std-widgets.slint";
-import { ClippyTheme, SurfaceButton, SurfaceToggle } from "components.slint";
+import { ClippyTheme, FormButton, SurfaceButton } from "components.slint";
 import {
     CanvasAdjustmentsPanel,
     CanvasBox,
@@ -10,13 +10,6 @@ import {
 import { ClippyWindow } from "window.slint";
 import { ViewerPane } from "viewer.slint";
 
-component EditorOutputButton inherits SurfaceButton {
-    min-width: 80px;
-    preferred-width: 90px;
-    max-width: 90px;
-    height: 34px;
-    outlined: !root.primary;
-}
 
 export component EditorWindow inherits ClippyWindow {
     in property <image> picture;
@@ -245,7 +238,9 @@ export component EditorWindow inherits ClippyWindow {
                 height: self.visible ? self.preferred-height : 0;
             }
             canvas := Rectangle {
-                background: #252932;
+                background: ClippyTheme.canvas-backdrop;
+                border-color: ClippyTheme.border;
+                border-width: 1px;
                 border-radius: 6px;
                 vertical-stretch: 1;
                 EditableCanvas {
@@ -286,28 +281,10 @@ export component EditorWindow inherits ClippyWindow {
             }
             HorizontalLayout {
                 spacing: 8px;
-                Text { text: @tr("Grayscale"); vertical-alignment: center; color: ClippyTheme.foreground; }
-                SurfaceToggle {
-                    label: @tr("Grayscale");
-                    checked <=> root.grayscale-value;
-                    enabled: !root.busy;
-                    toggled => {
-                        root.adjustments(root.grayscale-value, root.brightness-value, root.contrast-value, root.saturation-value, root.corner-value);
-                    }
-                }
-                Text { text: @tr("Corners"); vertical-alignment: center; color: ClippyTheme.foreground; }
-                Slider {
-                    minimum: 0; maximum: 120;
-                    value <=> root.corner-value;
-                    min-width: 60px;
-                    enabled: !root.busy;
-                    released => {
-                        root.adjustments(root.grayscale-value, root.brightness-value, root.contrast-value, root.saturation-value, root.corner-value);
-                    }
-                }
-                EditorOutputButton { label: @tr("Copy"); enabled: !root.busy && root.output-ready; clicked => { root.copy(); } }
-                EditorOutputButton { primary: true; label: @tr("Save PNG"); enabled: !root.busy && root.output-ready; clicked => { root.save(); } }
-                EditorOutputButton { label: @tr("Close"); enabled: !root.busy; clicked => { root.close-editor(); } }
+                Rectangle { horizontal-stretch: 1; }
+                FormButton { min-width: 80px; preferred-width: 90px; max-width: 90px; height: 34px; label: @tr("Copy"); enabled: !root.busy && root.output-ready; clicked => { root.copy(); } }
+                FormButton { primary: true; min-width: 80px; preferred-width: 90px; max-width: 90px; height: 34px; label: @tr("Save PNG"); enabled: !root.busy && root.output-ready; clicked => { root.save(); } }
+                FormButton { min-width: 80px; preferred-width: 90px; max-width: 90px; height: 34px; label: @tr("Close"); enabled: !root.busy; clicked => { root.close-editor(); } }
             }
             HorizontalLayout {
                 spacing: 8px;

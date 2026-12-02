@@ -95,6 +95,12 @@ impl Launcher {
         self.view.is_some()
     }
 
+    pub(super) fn set_theme(&self, theme: i32) {
+        if let Some(view) = &self.view {
+            view.window.global::<ClippyTheme>().set_index(theme);
+        }
+    }
+
     pub(super) fn close(&mut self) {
         self.generation += 1;
         if let Some(view) = self.view.take() {
