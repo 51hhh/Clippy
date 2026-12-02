@@ -4,6 +4,10 @@
 
 ### Slint 界面对齐
 
+- 修复 Linux GNOME Wayland 全局快捷键与窗口唤起问题：D-Bus 暴露 `PinCurrent` 并接管/去重旧版 `PinCurrent`/`Pin` 槽位，GlobalShortcuts Portal 透传 `activation_token` 并补齐 XKB 键名映射，`<Alt>v` 聚焦时切换关闭、Wayland 非聚焦重建并请求激活、`Pin` 动作按焦点门控且过滤自身窗口粘贴目标，打开主面板时与窗口映射并行预加载历史。（需求 `SLINT-MIGRATION-CLOSURE-01`）
+- 全面对齐 Slint 设置页与其余页面交互体验：补齐设置 4 页签控件对齐、3×2 主题预览、快捷键冲突校验、OCR 状态/动作/安装、翻译多服务草稿/密钥链状态与清空历史、9 项能力探测、按需截屏诊断报告、6 格单次统计与备份范围/敏感开关、分域保存与 `Ctrl+1..4`/`Esc` 快捷键；补齐非设置页键盘焦点流、对比度、按下反馈与 `clippy-slint.po`（798 条无重复中文译文）。（需求 `SLINT-UI-PARITY-01`）
+- 优化 Slint Release 体积、内存占用与日常开发构建缓存：Brotli 压缩捕获渲染字体并统一 `png 0.18`/`base64 0.23` 依赖，全 UI 去除 `font-weight: 500` 避免常驻加载 CJK Medium 字重，代码预览词法集加入 20s 空闲缓存与关闭裁剪，SQLite 重操作后执行 `PRAGMA shrink_memory`，固定 glibc `128 KiB` 阈值与缩略图批后回收，并在根目录 `Cargo.toml` 为 `[profile.dev]` 增加 `debug = "line-tables-only"` 约束增量符号膨胀。Linux x86_64 已通过完整 `./scripts/ci-local.sh` 与离线 Skia Release / `probe_pss.py` 实测；Windows 与 macOS 原生构建和桌面运行尚未在本机验证，仍须以同一 SHA 远端原生 CI 为准。（需求 `SLINT-MIGRATION-CLOSURE-01`）
+
 - 补齐 Slint 编辑器与查看器 16 画布工具、8 色调色板、实时拖动预览与 5 项图像调节（灰度/亮度/对比度/饱和度/圆角），
   支持统一的对象选择/拖动/删除/橡皮擦除与无损裁剪撤销重做；补齐主面板键盘路由（`w`/`s`、`Space` 与 `1-9`/`0`
   快速复制粘贴、`` ` `` 打开工具箱、`Ctrl+P` 贴图选中条目、`Ctrl+Enter` 翻译预览）；在 `clippy-core::codec`
