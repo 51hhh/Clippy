@@ -106,6 +106,7 @@ impl StorageEngine {
         } else {
             (self.archive_groups()?, self.archive_workspaces()?)
         };
+        self.shrink_memory();
         Ok(ArchiveSnapshot {
             scope,
             clips,
@@ -510,6 +511,7 @@ impl StorageEngine {
             summary.workspaces_added += 1;
         }
         tx.commit()?;
+        self.shrink_memory();
         Ok(summary)
     }
 

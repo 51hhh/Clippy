@@ -82,6 +82,7 @@ impl StorageEngine {
     /// 清空全部翻译记录。译文一旦落盘，用户必须有办法把它删掉。
     pub fn clear_translation_history(&self) -> Result<(), StorageError> {
         self.conn.execute("DELETE FROM translation_history", [])?;
+        self.shrink_memory();
         Ok(())
     }
 

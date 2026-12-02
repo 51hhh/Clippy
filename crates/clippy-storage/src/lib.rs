@@ -387,9 +387,15 @@ impl StorageEngine {
                 "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, ?2)",
                 params![key, version],
             )?;
+            self.shrink_memory();
         }
 
         Ok(())
+    }
+
+    /// 在重操作后尽量释放 SQLite 页缓存、排序缓冲与空闲堆内存。
+    fn shrink_memory(&self) {
+        let _ = self.conn.execute_batch("PRAGMA shrink_memory;");
     }
 
     fn search_like(
@@ -871,6 +877,7 @@ impl StorageEngine {
             .execute("INSERT INTO clips_fts(clips_fts) VALUES ('rebuild')", [])?;
         self.purge_orphan_translations()?;
         tx.commit()?;
+        self.shrink_memory();
         Ok(())
     }
 }

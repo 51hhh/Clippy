@@ -1217,3 +1217,54 @@ fn latest_pinnable_clip_skips_sensitive_and_follows_use_order() {
         "touch_clip 提升使用顺序后应改选被提升的非敏感条目"
     );
 }
+
+#[test]
+fn get_stats_matches_mixed_counts_and_shrink_memory_preserves_state() {
+    let engine = StorageEngine::new_in_memory().unwrap();
+    let empty_stats = engine.get_stats().unwrap();
+    assert_eq!(empty_stats["total"], 0);
+    assert_eq!(empty_stats["favorites"], 0);
+    assert_eq!(empty_stats["text_count"], 0);
+    assert_eq!(empty_stats["html_count"], 0);
+    assert_eq!(empty_stats["image_count"], 0);
+    assert_eq!(empty_stats["sensitive_count"], 0);
+    assert_eq!(empty_stats["total_bytes"], 0);
+    assert!(empty_stats["db_size"].as_i64().unwrap() > 0);
+
+    let fav = insert_text(&engine, "keep me", "stats-fav");
+    engine.toggle_favorite(fav.id).unwrap();
+    engine
+        .insert_clip(
+            &ContentType::Html,
+            Some("html"),
+            Some("<b>html</b>"),
+            None,
+            "stats-html",
+            11,
+            true,
+        )
+        .unwrap();
+    let _img = insert_image(&engine, "stats-img");
+
+    let mixed = engine.get_stats().unwrap();
+    assert_eq!(mixed["total"], 3);
+    assert_eq!(mixed["favorites"], 1);
+    assert_eq!(mixed["text_count"], 1);
+    assert_eq!(mixed["html_count"], 1);
+    assert_eq!(mixed["image_count"], 1);
+    assert_eq!(mixed["sensitive_count"], 1);
+    assert_eq!(mixed["total_bytes"], 7 + 11 + 4);
+
+    let snapshot = engine
+        .export_archive_snapshot(ArchiveScope::Full, true)
+        .unwrap();
+    engine.clear_history().unwrap();
+    let after_clear = engine.get_stats().unwrap();
+    assert_eq!(after_clear["total"], 1);
+    assert_eq!(after_clear["favorites"], 1);
+
+    let restored = StorageEngine::new_in_memory().unwrap();
+    let summary = restored.import_archive_snapshot(&snapshot).unwrap();
+    assert_eq!(summary.clips_added, 3);
+    assert_eq!(restored.get_stats().unwrap()["total"], 3);
+}
