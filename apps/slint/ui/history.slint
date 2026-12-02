@@ -61,7 +61,6 @@ export component HistoryPane inherits Rectangle {
     in property <bool> auto-paste;
     in property <bool> can-load-more;
     in property <bool> preview-open;
-    in property <bool> codec-open;
     in property <int> focus-request;
     in-out property <string> query;
     in-out property <string> selected-id;
@@ -73,16 +72,12 @@ export component HistoryPane inherits Rectangle {
     callback copy-item(string, bool);
     callback modify-item(string, bool);
     callback show-preview(bool);
-    callback toggle-codec();
-    callback show-codec(bool);
+    callback open-codec();
     callback focus-preview();
     callback viewport-changed(int, int);
     private property <string> expanded-id;
     private property <int> focused-action: -1;
-    private property <int> action-count: root.auto-paste ? 5 : 4;
-    private property <int> view-action: root.auto-paste ? 2 : 1;
-    private property <int> fav-action: root.auto-paste ? 3 : 2;
-    private property <int> del-action: root.auto-paste ? 4 : 3;
+    private property <int> action-count: 3;
     private property <bool> search-visible;
     private property <length> row-height: 77px;
     private property <int> first-visible: max(0, floor(-list.content-y / root.row-height));
@@ -92,7 +87,7 @@ export component HistoryPane inherits Rectangle {
     changed end-visible => {
         root.viewport-changed(root.first-visible, root.end-visible);
         if !root.loading && !root.loading-more && root.can-load-more
-            && root.clips.length > 0 && root.end-visible >= root.clips.length - 3 {
+            && root.clips.length > 0 && root.end-visible >= root.clips.length - 4 {
             root.load-more();
         }
     }
@@ -108,19 +103,15 @@ export component HistoryPane inherits Rectangle {
     }
 
     function trigger-action(clip-id: string, clip-index: int, action: int) {
-        if action == 0 || (root.auto-paste && action == 1) {
-            root.copy-item(clip-id, action == 1);
-            keys.focus();
-        } else if action == root.view-action {
-            root.select-row(clip-index);
+        if action == 0 {
+            root.copy-item(clip-id, false);
             root.expanded-id = "";
             root.focused-action = -1;
             keys.focus();
-            root.show-preview(true);
-        } else if action == root.fav-action {
+        } else if action == 1 {
             root.modify-item(clip-id, true);
             keys.focus();
-        } else if action == root.del-action {
+        } else if action == 2 {
             root.expanded-id = "";
             root.focused-action = -1;
             keys.focus();
@@ -148,6 +139,9 @@ export component HistoryPane inherits Rectangle {
             root.expanded-id = "";
             root.focused-action = -1;
             list.ensure-row-visible(index, ScrollBehavior.instant);
+            if index >= root.clips.length - 4 && !root.loading-more && root.can-load-more {
+                root.load-more();
+            }
         }
     }
 
@@ -226,8 +220,6 @@ export component HistoryPane inherits Rectangle {
                     root.expanded-id = "";
                     root.focused-action = -1;
                     keys.focus();
-                } else if root.codec-open {
-                    root.show-codec(false);
                 } else if root.preview-open {
                     root.show-preview(false);
                 } else {
@@ -304,6 +296,9 @@ export component HistoryPane inherits Rectangle {
                     root.expanded-id = "";
                     root.focused-action = -1;
                     list.ensure-row-visible(last, ScrollBehavior.instant);
+                    if last >= root.clips.length - 4 && !root.loading-more && root.can-load-more {
+                        root.load-more();
+                    }
                     return accept;
                 }
                 if event.text == "w" || event.text == "W" {
@@ -323,7 +318,7 @@ export component HistoryPane inherits Rectangle {
                     return accept;
                 }
                 if event.text == "`" {
-                    root.toggle-codec();
+                    root.open-codec();
                     return accept;
                 }
                 if event.text == " " && !root.loading && root.selected-id != "" {
@@ -397,8 +392,10 @@ export component HistoryPane inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     for clip[index] in root.clips: Rectangle {
+                        property <color> row-bg: clip.id == root.selected-id || hit.has-hover ? ClippyTheme.hover : ClippyTheme.background;
                         height: root.row-height;
-                        background: clip.id == root.selected-id || hit.has-hover ? ClippyTheme.hover : ClippyTheme.background;
+                        background: self.row-bg;
+                        clip: true;
                         accessible-role: list-item;
                         accessible-label: clip.preview;
                         accessible-action-default => { if !root.loading { root.select-row(index); keys.focus(); } }
@@ -408,6 +405,14 @@ export component HistoryPane inherits Rectangle {
                             mouse-cursor: pointer;
                             clicked => { root.select-row(index); root.expanded-id = ""; root.focused-action = -1; keys.focus(); }
                             double-clicked => { if !root.busy { root.copy-item(clip.id, true); } }
+                            pointer-event(event) => {
+                                if !root.loading && event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                    root.select-row(index);
+                                    root.expanded-id = root.expanded-id == clip.id ? "" : clip.id;
+                                    root.focused-action = -1;
+                                    keys.focus();
+                                }
+                            }
                         }
                         Rectangle {
                             visible: clip.id == root.selected-id;
@@ -427,10 +432,8 @@ export component HistoryPane inherits Rectangle {
                             row-content := Rectangle {
                                 horizontal-stretch: 1;
                                 property <bool> multiline: !clip.sensitive && clip.kind != "Image";
-                                property <length> expanded-inset: root.expanded-id == clip.id ? (root.auto-paste ? 236px : 186px) : 0px;
-                                property <length> shift-x: root.favorites-only && root.expanded-id == clip.id ? row-content.expanded-inset : 0px;
                                 if !clip.sensitive && clip.thumbnail.width > 0: Rectangle {
-                                    x: row-content.shift-x; y: 6px; width: max(40px, parent.width - row-content.expanded-inset); height: 62px;
+                                    x: 0px; y: 6px; width: parent.width; height: 62px;
                                     Rectangle {
                                         x: 0px; y: 0px; height: 40px;
                                         width: clamp(clip.thumbnail.width * 40px / clip.thumbnail.height, 36px, 104px);
@@ -442,24 +445,35 @@ export component HistoryPane inherits Rectangle {
                                         text: clip.metadata; color: ClippyTheme.subtle;
                                         font-size: 11px; overflow: elide;
                                     }
-                                    if clip.favorite: Text {
-                                        x: 112px; y: 0px; text: "★";
-                                        color: ClippyTheme.favorite; font-size: 13px;
+                                    if clip.favorite: Path {
+                                        x: clamp(clip.thumbnail.width * 40px / clip.thumbnail.height, 36px, 104px) + 8px; y: 2px; width: 12px; height: 12px;
+                                        viewbox-width: 24; viewbox-height: 24;
+                                        commands: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2Z";
+                                        fill: ClippyTheme.favorite;
+                                        stroke: ClippyTheme.favorite;
+                                        stroke-width: 1.5px;
                                     }
                                 }
                                 if clip.sensitive || clip.thumbnail.width == 0: VerticalLayout {
-                                    x: row-content.shift-x;
-                                    width: max(40px, parent.width - row-content.expanded-inset);
+                                    x: 0px;
+                                    width: parent.width;
                                     y: (parent.height - self.height) / 2;
                                     height: row-content.multiline ? 52px : 34px;
                                     spacing: 3px;
                                     HorizontalLayout {
                                         height: parent.height - 16px;
-                                        spacing: 5px;
-                                        if clip.favorite: Text {
-                                            text: "★";
-                                            color: ClippyTheme.favorite;
-                                            font-size: 13px;
+                                        spacing: 6px;
+                                        if clip.favorite: Rectangle {
+                                            width: 12px;
+                                            Path {
+                                                x: 0px; y: (parent.height - self.height) / 2;
+                                                width: 12px; height: 12px;
+                                                viewbox-width: 24; viewbox-height: 24;
+                                                commands: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2Z";
+                                                fill: ClippyTheme.favorite;
+                                                stroke: ClippyTheme.favorite;
+                                                stroke-width: 1.5px;
+                                            }
                                         }
                                         Text {
                                             text: clip.preview;
@@ -481,45 +495,100 @@ export component HistoryPane inherits Rectangle {
                                     }
                                 }
                             }
-                            SurfaceButton { label: @tr("Item actions"); caption: "…"; width: 32px; height: 32px; y: (parent.height - self.height) / 2; selected: root.expanded-id == clip.id; clicked => {
-                                root.select-row(index);
-                                root.expanded-id = root.expanded-id == clip.id ? "" : clip.id;
-                                root.focused-action = -1;
-                                if root.expanded-id == "" {
+                            trigger := SurfaceButton {
+                                label: @tr("Item actions"); caption: ""; width: 24px; height: 28px;
+                                y: (parent.height - self.height) / 2;
+                                selected: root.expanded-id == clip.id;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 2.5px;
+                                    for _ in 3: Rectangle {
+                                        y: (parent.height - self.height) / 2;
+                                        width: 3px; height: 3px; border-radius: 1.5px;
+                                        background: trigger.selected ? ClippyTheme.accent
+                                            : trigger.hovered ? ClippyTheme.foreground
+                                            : ClippyTheme.muted;
+                                    }
+                                }
+                                clicked => {
+                                    root.select-row(index);
+                                    root.expanded-id = root.expanded-id == clip.id ? "" : clip.id;
+                                    root.focused-action = -1;
                                     keys.focus();
                                 }
-                            } }
+                            }
                         }
                         if root.expanded-id == clip.id: Rectangle {
-                            width: actions.preferred-width + 8px;
-                            height: 40px;
-                            x: root.favorites-only ? 16px : max(0px, parent.width - self.width - 44px);
-                            y: (parent.height - self.height) / 2;
-                            background: ClippyTheme.elevated;
-                            border-color: ClippyTheme.border;
-                            border-width: 1px;
-                            border-radius: 8px;
-                            actions := HorizontalLayout {
-                                padding: 4px;
-                                spacing: 1px;
-                                for slot in root.action-count: SurfaceButton {
+                            property <color> fade-bg: clip.id == root.selected-id || hit.has-hover ? ClippyTheme.hover : ClippyTheme.background;
+                            width: 118px;
+                            height: parent.height - 2px;
+                            x: root.favorites-only ? 8px : parent.width - self.width - 36px;
+                            y: 1px;
+                            background: root.favorites-only
+                                ? @linear-gradient(270deg, transparent 0%, fade-bg 20%, fade-bg 100%)
+                                : @linear-gradient(90deg, transparent 0%, fade-bg 20%, fade-bg 100%);
+                            TouchArea { }
+                            HorizontalLayout {
+                                padding-left: root.favorites-only ? 4px : 22px;
+                                padding-right: root.favorites-only ? 22px : 4px;
+                                spacing: 4px;
+                                alignment: center;
+                                for slot in root.action-count: act-btn := Rectangle {
                                     property <int> action-id: root.action-id-at(slot);
-                                    min-width: self.action-id >= root.fav-action ? 32px : 28px;
-                                    max-width: self.action-id >= root.fav-action ? 32px : 200px;
-                                    selected: root.focused-action == self.action-id;
-                                    danger: self.action-id == root.del-action;
-                                    enabled: (self.action-id == 0 || (root.auto-paste && self.action-id == 1)) ? !root.busy : true;
-                                    label: self.action-id == 0 ? @tr("Copy")
-                                        : self.action-id == root.view-action ? @tr("Preview")
-                                        : self.action-id == root.fav-action ? (clip.favorite ? @tr("Remove favorite") : @tr("Add favorite"))
-                                        : self.action-id == root.del-action ? @tr("Delete")
-                                        : @tr("Paste");
-                                    caption: self.action-id == 0 ? @tr("Copy")
-                                        : self.action-id == root.view-action ? @tr("View")
-                                        : self.action-id == root.fav-action ? (clip.favorite ? "★" : "☆")
-                                        : self.action-id == root.del-action ? "×"
-                                        : @tr("Paste");
-                                    clicked => { root.trigger-action(clip.id, index, self.action-id); }
+                                    property <bool> is-selected: root.focused-action == self.action-id;
+                                    property <bool> is-danger: self.action-id == 2;
+                                    property <bool> is-fav: self.action-id == 1 && clip.favorite;
+                                    property <bool> act-enabled: self.action-id == 0 ? !root.busy : true;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 28px;
+                                    height: 28px;
+                                    border-radius: 6px;
+                                    border-width: 1px;
+                                    border-color: act-btn.is-selected ? ClippyTheme.highlight
+                                        : act-btn.is-danger && act-touch.has-hover ? ClippyTheme.danger
+                                        : act-touch.has-hover ? ClippyTheme.highlight.with-alpha(0.55)
+                                        : ClippyTheme.border;
+                                    background: !act-btn.act-enabled ? ClippyTheme.surface.with-alpha(0.6)
+                                        : act-btn.is-danger && act-touch.pressed ? ClippyTheme.danger.darker(0.12)
+                                        : act-btn.is-danger && act-touch.has-hover ? ClippyTheme.danger
+                                        : act-btn.is-selected || act-touch.has-hover ? ClippyTheme.accent-soft
+                                        : ClippyTheme.surface;
+                                    accessible-role: button;
+                                    accessible-label: self.action-id == 0 ? @tr("Copy")
+                                        : self.action-id == 1 ? (clip.favorite ? @tr("Remove favorite") : @tr("Add favorite"))
+                                        : @tr("Delete");
+                                    accessible-enabled: act-btn.act-enabled;
+                                    accessible-action-default => {
+                                        if act-btn.act-enabled {
+                                            root.trigger-action(clip.id, index, act-btn.action-id);
+                                        }
+                                    }
+                                    act-touch := TouchArea {
+                                        enabled: act-btn.act-enabled;
+                                        mouse-cursor: pointer;
+                                        clicked => { root.trigger-action(clip.id, index, act-btn.action-id); }
+                                    }
+                                    Path {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 15px;
+                                        height: 15px;
+                                        viewbox-width: 24;
+                                        viewbox-height: 24;
+                                        commands: act-btn.action-id == 0 ? "M9 9h11v11H9Z M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+                                            : act-btn.action-id == 1 ? "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2Z"
+                                            : "M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M10 11v6 M14 11v6";
+                                        fill: act-btn.is-fav && !(act-btn.is-danger && act-touch.has-hover) ? ClippyTheme.favorite : transparent;
+                                        stroke: !act-btn.act-enabled ? ClippyTheme.muted.with-alpha(0.55)
+                                            : act-btn.is-danger && act-touch.has-hover ? #ffffff
+                                            : act-btn.is-fav ? ClippyTheme.favorite
+                                            : act-btn.is-danger ? ClippyTheme.danger
+                                            : act-btn.is-selected || act-touch.has-hover ? ClippyTheme.accent
+                                            : ClippyTheme.muted;
+                                        stroke-width: 1.8px;
+                                        stroke-line-cap: round;
+                                        stroke-line-join: round;
+                                    }
                                 }
                             }
                         }
@@ -529,32 +598,6 @@ export component HistoryPane inherits Rectangle {
                     width: parent.width; height: parent.height;
                     title: root.loading ? @tr("Loading history…") : root.status;
                     icon: "M8 5H5v16h14V5h-3 M9 3h6v4H9Z M8 12h8 M8 16h5";
-                }
-            }
-            if root.can-load-more || root.loading-more: Rectangle {
-                height: 34px;
-                background: ClippyTheme.surface;
-                Rectangle { y: 0px; width: parent.width; height: 1px; background: ClippyTheme.border; }
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 8px;
-                    Text {
-                        text: @tr("Showing {0} of {1}", root.clips.length, max(root.clips.length, root.total-count));
-                        color: ClippyTheme.muted;
-                        font-size: 11px;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                    }
-                    SurfaceButton {
-                        y: (parent.height - self.height) / 2;
-                        height: 24px;
-                        outlined: true;
-                        enabled: !root.loading-more && !root.loading;
-                        label: root.loading-more ? @tr("Loading more…") : @tr("Show more");
-                        clicked => { root.load-more(); keys.focus(); }
-                    }
                 }
             }
 

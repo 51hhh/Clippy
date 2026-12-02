@@ -331,6 +331,17 @@ pub(super) fn trim_cache() {
     code::trim_cache();
 }
 
+pub(super) fn plain_styled(source: &str) -> Option<StyledText> {
+    if source.is_empty() || source.chars().count() > super::preview::MAX_TEXT_CHARS {
+        return None;
+    }
+    code::plain_styled(source)
+}
+
+pub(super) fn code_font() -> &'static str {
+    code::FONT
+}
+
 pub(super) fn code_document(source: &str, language: &str) -> Option<Document> {
     if source.is_empty() || source.len() > MAX_MARKUP_BYTES {
         return None;

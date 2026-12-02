@@ -1,0 +1,587 @@
+import { ListView, ScrollView, TextEdit } from "std-widgets.slint";
+import {
+    ClippyIcon,
+    ClippyTheme,
+    EmptyState,
+    IconToolButton,
+    Keycap,
+    SearchField,
+    SelectableCard,
+    StatusBadge,
+    SurfaceButton,
+    SurfaceCard,
+} from "components.slint";
+import { RichBlock, RichDocumentView } from "rich-document.slint";
+import { CodecFieldRow } from "tools.slint";
+import { ClippyWindow } from "window.slint";
+
+export struct CodecOpItem {
+    index: int,
+    label: string,
+    category: string,
+    reversible: bool,
+}
+
+component CodecCategoryChip inherits SurfaceButton {
+    in property <string> text-label;
+    caption: "";
+    pill: true;
+    outlined: true;
+    height: 26px;
+    horizontal-stretch: 1;
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text-label;
+        font-size: 11px;
+        font-weight: root.selected ? 600 : 400;
+        color: root.selected ? ClippyTheme.accent : root.hovered ? ClippyTheme.foreground : ClippyTheme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component CodecWindow inherits ClippyWindow {
+    in-out property <string> source;
+    in property <string> source-meta;
+    in property <string> result;
+    in property <styled-text> result-styled;
+    in property <string> code-font;
+    in property <[RichBlock]> result-document;
+    in property <[CodecFieldRow]> result-fields;
+    in property <bool> has-error;
+    in property <string> error-message;
+    in property <string> note;
+    in property <[CodecOpItem]> filtered-ops;
+    in-out property <int> op-index;
+    in property <string> current-op-label;
+    in property <string> current-op-category;
+    in-out property <string> filter-text;
+    in-out property <int> active-category: 0;
+    in property <int> suggested-op: -1;
+    in property <string> suggested-label;
+    in property <int> reverse-op: -1;
+    in property <int> focus-request;
+    callback select-op(int);
+    callback run-op(int, string);
+    callback source-changed(string);
+    callback filter-changed(string);
+    callback category-changed(int);
+    callback copy-text(string);
+    callback open-full-tools();
+    callback dismiss();
+
+    title: @tr("Clippy Codec");
+    heading: @tr("Codec");
+    heading-subtitle: @tr("21 local encoders, decoders, hashes, and parsers");
+    heading-icon: "M8 7l-5 5 5 5 M16 7l5 5-5 5 M13 5l-2 14";
+    preferred-width: 920px;
+    preferred-height: 600px;
+    min-width: 720px;
+    min-height: 460px;
+    dismiss-window => { root.dismiss(); }
+
+    init => { source-input.focus(); }
+    changed focus-request => { source-input.focus(); }
+
+    FocusScope {
+        vertical-stretch: 1;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.dismiss();
+                return accept;
+            }
+            if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt
+                && event.text == Key.Return && !root.source.is-empty {
+                root.run-op(root.op-index, root.source);
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                // 左侧操作导航栏：搜索、分类筛选与 21 项本地工具清单
+                Rectangle {
+                    width: 244px;
+                    horizontal-stretch: 0;
+                    background: ClippyTheme.surface;
+
+                    Rectangle {
+                        x: parent.width - 1px;
+                        y: 0px;
+                        width: 1px;
+                        height: parent.height;
+                        background: ClippyTheme.border;
+                    }
+
+                    VerticalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width - 1px;
+                        height: parent.height;
+                        padding: 10px;
+                        spacing: 8px;
+
+                        SearchField {
+                            height: 34px;
+                            text <=> root.filter-text;
+                            placeholder: @tr("Filter operations…");
+                            accessible-name: @tr("Filter operations");
+                            edited(text) => { root.filter-changed(text); }
+                        }
+
+                        VerticalLayout {
+                            height: 56px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                height: 26px;
+                                spacing: 4px;
+                                CodecCategoryChip {
+                                    text-label: @tr("All");
+                                    label: @tr("All");
+                                    selected: root.active-category == 0;
+                                    clicked => { root.category-changed(0); }
+                                }
+                                CodecCategoryChip {
+                                    text-label: @tr("Encode");
+                                    label: @tr("Encode");
+                                    selected: root.active-category == 1;
+                                    clicked => { root.category-changed(1); }
+                                }
+                                CodecCategoryChip {
+                                    text-label: @tr("Format");
+                                    label: @tr("Format");
+                                    selected: root.active-category == 2;
+                                    clicked => { root.category-changed(2); }
+                                }
+                            }
+                            HorizontalLayout {
+                                height: 26px;
+                                spacing: 4px;
+                                CodecCategoryChip {
+                                    text-label: @tr("Hash");
+                                    label: @tr("Hash");
+                                    selected: root.active-category == 3;
+                                    clicked => { root.category-changed(3); }
+                                }
+                                CodecCategoryChip {
+                                    text-label: @tr("Convert");
+                                    label: @tr("Convert");
+                                    selected: root.active-category == 4;
+                                    clicked => { root.category-changed(4); }
+                                }
+                                Rectangle { height: 26px; horizontal-stretch: 1; }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: ClippyTheme.border; }
+
+                        if root.filtered-ops.length > 0: ListView {
+                            vertical-stretch: 1;
+                            for item in root.filtered-ops: Rectangle {
+                                height: 34px;
+                                background: transparent;
+                                row-box := Rectangle {
+                                    x: 0px;
+                                    y: 1px;
+                                    width: parent.width;
+                                    height: 32px;
+                                    border-radius: ClippyTheme.control-radius;
+                                    background: item.index == root.op-index ? ClippyTheme.accent-soft
+                                        : op-touch.has-hover ? ClippyTheme.hover
+                                        : transparent;
+                                    accessible-role: button;
+                                    accessible-label: item.label;
+                                    accessible-action-default => { root.select-op(item.index); }
+
+                                    if item.index == root.op-index: Rectangle {
+                                        x: 0px;
+                                        y: 6px;
+                                        width: 3px;
+                                        height: parent.height - 12px;
+                                        border-radius: 2px;
+                                        background: ClippyTheme.highlight;
+                                    }
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 14px;
+                                        spacing: 6px;
+                                        Text {
+                                            text: item.label;
+                                            color: item.index == root.op-index ? ClippyTheme.accent : ClippyTheme.foreground;
+                                            font-size: 12px;
+                                            font-weight: item.index == root.op-index ? 650 : 400;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: item.category;
+                                            color: ClippyTheme.subtle;
+                                            font-size: 10px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    op-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.select-op(item.index); }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.filtered-ops.length == 0: EmptyState {
+                            vertical-stretch: 1;
+                            icon: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14Z M20 20l-4.2-4.2";
+                            title: @tr("No matching operations");
+                            description: @tr("Clear the filter to browse all 21 tools.");
+                        }
+                    }
+                }
+
+                // 右侧双栏编解码工作区
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: 16px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        height: 34px;
+                        spacing: 6px;
+                        Text {
+                            text: root.current-op-label;
+                            color: ClippyTheme.foreground;
+                            font-size: 14px;
+                            font-weight: 650;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if root.current-op-category != "": StatusBadge {
+                            y: (parent.height - self.height) / 2;
+                            label: root.current-op-category;
+                            ink: ClippyTheme.accent;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        SurfaceButton {
+                            outlined: true;
+                            height: 30px;
+                            label: @tr("Reverse");
+                            enabled: root.reverse-op >= 0;
+                            clicked => { root.select-op(root.reverse-op); }
+                        }
+                        SurfaceButton {
+                            outlined: true;
+                            height: 30px;
+                            label: @tr("Swap I/O");
+                            enabled: !root.result.is-empty && !root.has-error;
+                            clicked => {
+                                root.source = root.result;
+                                root.source-changed(root.source);
+                            }
+                        }
+                        SurfaceButton {
+                            outlined: true;
+                            height: 30px;
+                            label: @tr("Clear");
+                            enabled: !root.source.is-empty || !root.result.is-empty || root.has-error;
+                            clicked => {
+                                root.source = "";
+                                root.source-changed("");
+                            }
+                        }
+                        SurfaceButton {
+                            primary: true;
+                            height: 30px;
+                            label: @tr("Run");
+                            enabled: !root.source.is-empty;
+                            clicked => { root.run-op(root.op-index, root.source); }
+                        }
+                    }
+
+                    if root.suggested-op >= 0 && root.suggested-op != root.op-index: Rectangle {
+                        height: 34px;
+                        border-radius: ClippyTheme.control-radius;
+                        border-width: 1px;
+                        border-color: ClippyTheme.highlight.with-alpha(0.45);
+                        background: ClippyTheme.accent-soft;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            ClippyIcon {
+                                y: (parent.height - self.height) / 2;
+                                width: 15px;
+                                height: 15px;
+                                ink: ClippyTheme.accent;
+                                drawing: "M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2Z";
+                            }
+                            Text {
+                                text: @tr("Detected: {0}", root.suggested-label);
+                                color: ClippyTheme.foreground;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            SurfaceButton {
+                                y: (parent.height - self.height) / 2;
+                                height: 24px;
+                                primary: true;
+                                label: @tr("Apply");
+                                clicked => { root.select-op(root.suggested-op); }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+
+                        SurfaceCard {
+                            horizontal-stretch: 1;
+                            clip: true;
+                            VerticalLayout {
+                                Rectangle {
+                                    height: 36px;
+                                    background: ClippyTheme.surface;
+                                    Rectangle { y: parent.height - 1px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        Text {
+                                            text: @tr("Source");
+                                            color: ClippyTheme.foreground;
+                                            font-size: 12px;
+                                            font-weight: 650;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: root.source-meta;
+                                            color: ClippyTheme.subtle;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                        IconToolButton {
+                                            y: (parent.height - self.height) / 2;
+                                            width: 26px;
+                                            height: 26px;
+                                            outlined: true;
+                                            label: @tr("Copy source");
+                                            icon: "M9 9h11v11H9Z M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1";
+                                            icon-size: 14px;
+                                            enabled: !root.source.is-empty;
+                                            clicked => { root.copy-text(root.source); }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                    background: ClippyTheme.background;
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        source-input := TextEdit {
+                                            text <=> root.source;
+                                            accessible-label: @tr("Source text");
+                                            wrap: word-wrap;
+                                            vertical-stretch: 1;
+                                            edited => { root.source-changed(root.source); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SurfaceCard {
+                            horizontal-stretch: 1;
+                            clip: true;
+                            VerticalLayout {
+                                Rectangle {
+                                    height: 36px;
+                                    background: ClippyTheme.surface;
+                                    Rectangle { y: parent.height - 1px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 8px;
+                                        spacing: 6px;
+                                        Text {
+                                            text: @tr("Result");
+                                            color: ClippyTheme.foreground;
+                                            font-size: 12px;
+                                            font-weight: 650;
+                                            vertical-alignment: center;
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        SurfaceButton {
+                                            y: (parent.height - self.height) / 2;
+                                            height: 26px;
+                                            outlined: true;
+                                            label: @tr("Copy result");
+                                            enabled: !root.result.is-empty && !root.has-error;
+                                            clicked => { root.copy-text(root.result); }
+                                        }
+                                        SurfaceButton {
+                                            y: (parent.height - self.height) / 2;
+                                            height: 26px;
+                                            outlined: true;
+                                            label: @tr("Open in Actions");
+                                            clicked => { root.open-full-tools(); }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                    background: ClippyTheme.background;
+
+                                    if root.has-error: VerticalLayout {
+                                        padding: 12px;
+                                        alignment: start;
+                                        Rectangle {
+                                            border-radius: ClippyTheme.control-radius;
+                                            border-width: 1px;
+                                            border-color: ClippyTheme.danger;
+                                            background: ClippyTheme.danger.with-alpha(0.08);
+                                            VerticalLayout {
+                                                padding: 12px;
+                                                spacing: 4px;
+                                                Text {
+                                                    text: @tr("Operation error");
+                                                    color: ClippyTheme.danger;
+                                                    font-size: 12px;
+                                                    font-weight: 650;
+                                                }
+                                                Text {
+                                                    text: root.error-message;
+                                                    color: ClippyTheme.foreground;
+                                                    font-size: 12px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if !root.has-error && root.result-fields.length > 0: fields-scroll := ScrollView {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        horizontal-scrollbar-policy: always-off;
+                                        VerticalLayout {
+                                            width: fields-scroll.visible-width;
+                                            padding: 12px;
+                                            spacing: 8px;
+                                            alignment: start;
+                                            for field in root.result-fields: SelectableCard {
+                                                interactive: false;
+                                                VerticalLayout {
+                                                    padding: 10px;
+                                                    spacing: 4px;
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text {
+                                                            text: field.label;
+                                                            color: ClippyTheme.accent;
+                                                            font-size: 11px;
+                                                            font-weight: 650;
+                                                            vertical-alignment: center;
+                                                            horizontal-stretch: 1;
+                                                            overflow: elide;
+                                                        }
+                                                        SurfaceButton {
+                                                            label: @tr("Copy field");
+                                                            caption: @tr("Copy");
+                                                            height: 24px;
+                                                            outlined: true;
+                                                            clicked => { root.copy-text(field.value); }
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: field.value;
+                                                        color: ClippyTheme.foreground;
+                                                        font-size: 12px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if !root.has-error && root.result-fields.length == 0 && root.result-document.length > 0: RichDocumentView {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        blocks: root.result-document;
+                                    }
+
+                                    if !root.has-error && root.result-fields.length == 0 && root.result-document.length == 0 && !root.result.is-empty: result-scroll := ScrollView {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        horizontal-scrollbar-policy: always-off;
+                                        mouse-drag-pan-enabled: false;
+                                        VerticalLayout {
+                                            width: result-scroll.visible-width;
+                                            padding: 12px;
+                                            alignment: start;
+                                            StyledText {
+                                                selectable: true;
+                                                text: root.result-styled;
+                                                default-font-family: root.code-font;
+                                                default-font-size: 12.5px;
+                                                default-color: ClippyTheme.foreground;
+                                                selection-foreground-color: ClippyTheme.foreground;
+                                                selection-background-color: ClippyTheme.selected;
+                                            }
+                                        }
+                                    }
+
+                                    if !root.has-error && root.result-fields.length == 0 && root.result-document.length == 0 && root.result.is-empty: EmptyState {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        icon: "M8 7l-5 5 5 5 M16 7l5 5-5 5 M13 5l-2 14";
+                                        title: @tr("Ready to decode");
+                                        description: @tr("Type or paste text to transform it live.");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 底部状态与快捷键提示条
+            Rectangle {
+                height: 28px;
+                background: ClippyTheme.surface;
+                Rectangle { y: 0px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    Text {
+                        text: root.note;
+                        color: ClippyTheme.muted;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Keycap { caption: "Ctrl ↵"; y: (parent.height - self.height) / 2; }
+                    Keycap { caption: "Esc"; y: (parent.height - self.height) / 2; }
+                }
+            }
+        }
+    }
+}

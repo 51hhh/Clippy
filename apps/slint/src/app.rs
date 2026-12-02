@@ -460,6 +460,7 @@ impl App {
     }
 
     pub(super) fn sync_open_window_themes(&self, theme: i32) {
+        self.codec.set_theme(theme);
         self.tools.set_theme(theme);
         self.launcher.set_theme(theme);
         self.pins.set_theme(theme);
@@ -1035,28 +1036,7 @@ impl App {
                 post(Event::Pins(pins::Message::PinClip(id)));
             }
         });
-        window.on_toggle_codec(|| post(Event::Codec(codec_pane::Message::Toggle)));
-        window.on_show_codec(|open| post(Event::Codec(codec_pane::Message::Show(open))));
-        window.on_codec_run(|action, text| {
-            post(Event::Codec(codec_pane::Message::Run(
-                action,
-                text.to_string(),
-            )));
-        });
-        window.on_codec_source_changed(|text| {
-            post(Event::Codec(codec_pane::Message::SourceChanged(
-                text.to_string(),
-            )));
-        });
-        window.on_codec_op_changed(|action| {
-            post(Event::Codec(codec_pane::Message::OpChanged(action)));
-        });
-        window.on_codec_copy_text(|text| {
-            post(Event::Codec(codec_pane::Message::CopyText(
-                text.to_string(),
-            )));
-        });
-        window.on_codec_open_full_tools(|| post(Event::Codec(codec_pane::Message::OpenFullTools)));
+        window.on_open_codec(|| post(Event::Codec(codec_pane::Message::Toggle)));
         window.window().on_close_requested(|| {
             post(Event::Hide);
             CloseRequestResponse::HideWindow
@@ -1110,7 +1090,6 @@ impl App {
         self.preview.select(None);
         self.thumbnails.clear();
         if let Some(window) = self.window.take() {
-            codec_pane::reset_window_state(&window);
             window.set_loading_more(false);
             window.set_clips(ModelRc::default());
             window.set_preview(crate::ClipPreview::default());
@@ -1143,6 +1122,7 @@ impl App {
             || self.longshot.is_some()
             || self.vision.has_active_work()
             || self.recordings.has_active_work()
+            || self.codec.is_open()
             || self.tools.is_open()
             || self.launcher.is_open()
     }
@@ -1168,7 +1148,7 @@ impl App {
         };
         should_auto_hide_on_blur(
             window.get_show_settings(),
-            window.get_codec_open(),
+            self.codec.is_open(),
             window.get_preview_open(),
             self.tools.is_open(),
             self.launcher.is_open(),

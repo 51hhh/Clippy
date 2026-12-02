@@ -1,11 +1,9 @@
 import { ClipRow, HistoryPane } from "history.slint";
 import { ClipPreview, HistoryPreviewPane } from "history-preview.slint";
-import { HistoryCodecPane } from "history-codec.slint";
-import { RichBlock } from "rich-document.slint";
-import { CodecFieldRow } from "tools.slint";
 import { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, SettingsPane, ShortcutField, TranslationSettings, UpdateView } from "settings.slint";
 import { ClippyTheme, LanguageNames, StatusBanner, WindowFrameBorder, WindowHeader } from "components.slint";
 export { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, TranslationSettings, UpdateView, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
+export { CodecOpItem, CodecWindow } from "codec.slint";
 export { EditorWindow } from "editor.slint";
 export { PinnedWindow } from "pins.slint";
 export { WorkspaceWindow, WorkspaceRow, WorkspaceGroupRow } from "workspace.slint";
@@ -103,27 +101,9 @@ export component AppWindow inherits Window {
     in property <bool> busy;
     in property <bool> preview-open;
     in property <ClipPreview> preview;
-    in-out property <bool> codec-open;
-    in-out property <string> codec-source;
-    in property <string> codec-result;
-    in property <[RichBlock]> codec-result-document;
-    in property <[CodecFieldRow]> codec-result-fields;
-    in property <string> codec-note;
-    in-out property <int> codec-op-index;
-    in property <int> codec-suggested-op: -1;
-    in property <string> codec-suggested-label;
-    in property <int> codec-reverse-op: -1;
-    in-out property <int> codec-focus-request;
     in-out property <int> history-focus-request;
     private property <int> preview-focus-request;
-    private property <bool> codec-input-focused;
-    changed codec-open => {
-        if !root.codec-open {
-            root.codec-input-focused = false;
-        }
-    }
-    out property <length> panel-width: root.show-settings ? 720px
-        : (380px + (root.codec-open ? 360px : 0px) + (root.preview-open ? 400px : 0px));
+    out property <length> panel-width: root.show-settings ? 720px : (root.preview-open ? 780px : 380px);
     out property <bool> selected-sensitive: root.selected-index >= 0
         && root.selected-index < root.clips.length && root.clips[root.selected-index].sensitive;
     callback reload-history();
@@ -161,13 +141,7 @@ export component AppWindow inherits Window {
     callback history-viewport-changed(int, int);
     callback open-launcher();
     callback pin-selected-item(string);
-    callback toggle-codec();
-    callback show-codec(bool);
-    callback codec-run(int, string);
-    callback codec-source-changed(string);
-    callback codec-op-changed(int);
-    callback codec-copy-text(string);
-    callback codec-open-full-tools();
+    callback open-codec();
 
     changed selected-id => { root.preview-selection-changed(); }
     changed selected-sensitive => { root.preview-selection-changed(); }
@@ -182,9 +156,7 @@ export component AppWindow inherits Window {
     title: root.show-settings ? @tr("Clippy Settings") : root.product-name;
     preferred-width: root.panel-width;
     preferred-height: root.show-settings ? 560px : 500px;
-    min-width: root.show-settings ? 480px
-        : (root.codec-open && root.preview-open) ? 840px
-        : (root.codec-open || root.preview-open) ? 540px : 340px;
+    min-width: root.show-settings ? 480px : root.preview-open ? 540px : 340px;
     min-height: 400px;
     no-frame: true;
     resize-border-width: root.show-settings ? 6px : 0px;
@@ -231,7 +203,7 @@ export component AppWindow inherits Window {
                         return accept;
                     }
                     if event.text == Key.Return {
-                        if !root.codec-input-focused && !root.busy && !root.loading-history && root.preview-open
+                        if !root.busy && !root.loading-history && root.preview-open
                             && !root.selected-sensitive && !root.preview.protected
                             && root.preview.clip-id == root.selected-id && root.preview.content != "" {
                             root.translate-preview(root.preview.content);
@@ -243,29 +215,10 @@ export component AppWindow inherits Window {
                 reject
             }
             HorizontalLayout {
-                if root.codec-open: HistoryCodecPane {
-                    source <=> root.codec-source;
-                    result: root.codec-result;
-                    result-document: root.codec-result-document;
-                    result-fields: root.codec-result-fields;
-                    note: root.codec-note;
-                    op-index <=> root.codec-op-index;
-                    suggested-op: root.codec-suggested-op;
-                    suggested-label: root.codec-suggested-label;
-                    reverse-op: root.codec-reverse-op;
-                    focus-request: root.codec-focus-request;
-                    dismiss => { root.show-codec(false); }
-                    run-op(action, text) => { root.codec-run(action, text); }
-                    source-changed(text) => { root.codec-source-changed(text); }
-                    op-changed(action) => { root.codec-op-changed(action); }
-                    copy-text(text) => { root.codec-copy-text(text); }
-                    open-full-tools => { root.codec-open-full-tools(); }
-                    source-focus-changed(focused) => { root.codec-input-focused = focused; }
-                }
                 HistoryPane {
                     min-width: 300px;
                     preferred-width: 380px;
-                    horizontal-stretch: (root.preview-open || root.codec-open) ? 0 : 1;
+                    horizontal-stretch: root.preview-open ? 0 : 1;
                     clips: root.clips;
                     status: root.history-status;
                     all-count: root.all-count;
@@ -275,13 +228,12 @@ export component AppWindow inherits Window {
                     loading: root.loading-history;
                     loading-more: root.loading-more;
                     auto-paste: root.auto-paste;
-                    can-load-more: root.can-load-more;
                     query <=> root.query;
                     favorites-only <=> root.favorites-only;
                     selected-id <=> root.selected-id;
                     selected-index <=> root.selected-index;
                     preview-open: root.preview-open;
-                    codec-open: root.codec-open;
+                    can-load-more: root.can-load-more;
                     focus-request: root.history-focus-request;
                     refresh => { root.reload-history(); }
                     load-more => { root.load-more(); }
@@ -289,8 +241,7 @@ export component AppWindow inherits Window {
                     copy-item(id, paste) => { root.copy-item(id, paste); }
                     modify-item(id, favorite) => { root.modify-item(id, favorite); }
                     show-preview(open) => { root.show-preview(open); }
-                    toggle-codec => { root.toggle-codec(); }
-                    show-codec(open) => { root.show-codec(open); }
+                    open-codec => { root.open-codec(); }
                     focus-preview => { root.preview-focus-request += 1; }
                     viewport-changed(first, end) => { root.history-viewport-changed(first, end); }
                 }

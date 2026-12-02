@@ -2430,3 +2430,48 @@ msgstr "显示更多"
 
 msgid "Showing {0} of {1}"
 msgstr "已显示 {0} / {1}"
+
+msgid "21 local encoders, decoders, hashes, and parsers"
+msgstr "21 项本地编码、解码、哈希与结构化解析工具"
+
+msgid "Apply"
+msgstr "应用"
+
+msgid "Clear the filter to browse all 21 tools."
+msgstr "清空筛选条件可浏览全部 21 项工具。"
+
+msgid "Clippy Codec"
+msgstr "Clippy 编解码"
+
+msgid "Convert"
+msgstr "转换"
+
+msgid "Detected: {0}"
+msgstr "检测到：{0}"
+
+msgid "Encode"
+msgstr "编码"
+
+msgid "Filter operations"
+msgstr "筛选操作"
+
+msgid "Filter operations…"
+msgstr "筛选操作…"
+
+msgid "Format"
+msgstr "格式化"
+
+msgid "Large input — press Run or Ctrl+Enter."
+msgstr "内容较大，请点击运行或按 Ctrl+Enter 执行。"
+
+msgid "No matching operations"
+msgstr "没有匹配的操作"
+
+msgid "Operation error"
+msgstr "操作出错"
+
+msgid "Type or paste text to transform it live."
+msgstr "输入或粘贴文本即可实时转换。"
+
+msgid "{0} chars · {1}"
+msgstr "{0} 字符 · {1}"

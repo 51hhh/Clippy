@@ -1,24 +1,60 @@
-use super::{clipboard, post, preview_document, tools, App, Event};
-use crate::{locale::tr, AppWindow};
+use super::{
+    clipboard, post, preview, preview_document, raise_existing_window, settings, tools, App, Event,
+};
+use crate::{
+    locale::{message, tr},
+    truncate_preview, ClippyTheme, CodecOpItem, CodecWindow,
+};
 use anyhow::Result;
 use clippy_core::{
+    clipboard::MAX_CLIPBOARD_TEXT_BYTES,
     codec::{smart_suggest, CodecOp},
     models::ClipItem,
 };
-use slint::{ComponentHandle, LogicalSize, Model, ModelRc, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
+
+const AUTO_EVAL_LIMIT: usize = 100 * 1024;
+
+struct DocState {
+    serial: u64,
+    clip_id: Option<i64>,
+    op_index: i32,
+    category: i32,
+    filter: String,
+    source: String,
+    result: String,
+    has_error: bool,
+}
+
+impl Default for DocState {
+    fn default() -> Self {
+        Self {
+            serial: 0,
+            clip_id: None,
+            op_index: codec_index(CodecOp::Base64Encode),
+            category: 0,
+            filter: String::new(),
+            source: String::new(),
+            result: String::new(),
+            has_error: false,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct CodecState {
-    serial: u64,
-    clip_id: Option<i64>,
+    window: Option<CodecWindow>,
+    doc: DocState,
 }
 
 pub(super) enum Message {
     Toggle,
-    Show(bool),
+    Dismiss,
     PreloadReady(u64, Result<ClipItem>),
+    SelectOp(i32),
+    FilterChanged(String),
+    CategoryChanged(i32),
     SourceChanged(String),
-    OpChanged(i32),
     Run(i32, String),
     CopyText(String),
     Copied(u64, Result<()>),
@@ -29,217 +65,399 @@ fn send(message: Message) {
     post(Event::Codec(message));
 }
 
+impl CodecState {
+    pub(super) fn is_open(&self) -> bool {
+        self.window.is_some()
+    }
+
+    pub(super) fn set_theme(&self, theme: i32) {
+        if let Some(window) = &self.window {
+            window.global::<ClippyTheme>().set_index(theme);
+        }
+    }
+
+    pub(super) fn close(&mut self) {
+        self.doc.serial += 1;
+        self.doc.clip_id = None;
+        self.doc.op_index = codec_index(CodecOp::Base64Encode);
+        self.doc.source.clear();
+        self.doc.result.clear();
+        self.doc.has_error = false;
+        if let Some(window) = self.window.take() {
+            window.set_result_document(ModelRc::default());
+            window.set_result_fields(ModelRc::default());
+            window.set_filtered_ops(ModelRc::default());
+            window.set_source(Default::default());
+            window.set_result(Default::default());
+            window.set_result_styled(Default::default());
+            window.set_has_error(false);
+            window.set_error_message(Default::default());
+            window.set_note(Default::default());
+            let _ = window.hide();
+        }
+    }
+}
+
 fn op_from_index(index: i32) -> Option<CodecOp> {
     let idx = usize::try_from(index).ok()?;
     CodecOp::ALL.get(idx).copied()
 }
 
 fn codec_index(op: CodecOp) -> i32 {
-    op.tools_index() - 2
+    CodecOp::ALL
+        .iter()
+        .position(|candidate| *candidate == op)
+        .unwrap_or(0) as i32
 }
 
-fn sync_hints(window: &AppWindow, source: &str, op_index: i32) {
-    if let Some(suggested) = smart_suggest(source) {
-        window.set_codec_suggested_op(codec_index(suggested));
-        window.set_codec_suggested_label(tr(suggested.label()).into());
-    } else {
-        window.set_codec_suggested_op(-1);
-        window.set_codec_suggested_label(Default::default());
+fn category_of(op: CodecOp) -> (i32, &'static str) {
+    match op {
+        CodecOp::Base64Encode
+        | CodecOp::Base64Decode
+        | CodecOp::UrlEncode
+        | CodecOp::UrlDecode
+        | CodecOp::HexEncode
+        | CodecOp::HexDecode
+        | CodecOp::HtmlEncode
+        | CodecOp::HtmlDecode
+        | CodecOp::UnicodeEscape
+        | CodecOp::UnicodeUnescape
+        | CodecOp::Rot13 => (1, "Encode"),
+        CodecOp::FormatJson | CodecOp::MinifyJson | CodecOp::UrlParse | CodecOp::JwtDecode => {
+            (2, "Format")
+        }
+        CodecOp::Md5 | CodecOp::Sha1 | CodecOp::Sha256 | CodecOp::Sha512 => (3, "Hash"),
+        CodecOp::TimestampConvert | CodecOp::NumberBase => (4, "Convert"),
     }
-    let reverse = op_from_index(op_index)
-        .and_then(CodecOp::reverse)
-        .map(codec_index)
-        .unwrap_or(-1);
-    window.set_codec_reverse_op(reverse);
 }
 
-fn clear_output(window: &AppWindow) {
-    window.set_codec_result(Default::default());
-    window.set_codec_result_document(ModelRc::default());
-    window.set_codec_result_fields(ModelRc::default());
+fn format_bytes(bytes: usize) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+    }
 }
 
-fn apply_op(window: &AppWindow, op_index: i32, source: &str) {
-    let Some(op) = op_from_index(op_index) else {
-        window.set_codec_note(tr("Select a text action").into());
+fn source_meta_text(source: &str) -> String {
+    if source.is_empty() {
+        return String::new();
+    }
+    let chars = source.chars().count();
+    let size = format_bytes(source.len());
+    message("{0} chars · {1}", &[&chars, &size])
+}
+
+fn sync_filtered_ops(doc: &DocState, window: &CodecWindow) {
+    let query = doc.filter.trim().to_lowercase();
+    let items: Vec<CodecOpItem> = CodecOp::ALL
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &op)| {
+            let (cat_id, cat_name) = category_of(op);
+            if doc.category != 0 && doc.category != cat_id {
+                return None;
+            }
+            let english = op.label();
+            let localized = tr(english);
+            let cat_localized = tr(cat_name);
+            if !query.is_empty()
+                && !english.to_lowercase().contains(&query)
+                && !localized.to_lowercase().contains(&query)
+                && !cat_name.to_lowercase().contains(&query)
+                && !cat_localized.to_lowercase().contains(&query)
+            {
+                return None;
+            }
+            Some(CodecOpItem {
+                index: index as i32,
+                label: localized.into(),
+                category: cat_localized.into(),
+                reversible: op.reverse().is_some(),
+            })
+        })
+        .collect();
+    window.set_filtered_ops(ModelRc::new(VecModel::from(items)));
+}
+
+fn sync_selected_op(doc: &DocState, window: &CodecWindow) {
+    window.set_op_index(doc.op_index);
+    if let Some(op) = op_from_index(doc.op_index) {
+        let (_, cat_name) = category_of(op);
+        window.set_current_op_label(tr(op.label()).into());
+        window.set_current_op_category(tr(cat_name).into());
+        window.set_reverse_op(op.reverse().map(codec_index).unwrap_or(-1));
+    } else {
+        window.set_current_op_label(Default::default());
+        window.set_current_op_category(Default::default());
+        window.set_reverse_op(-1);
+    }
+}
+
+fn sync_hints(doc: &DocState, window: &CodecWindow) {
+    if let Some(suggested) = smart_suggest(&doc.source) {
+        window.set_suggested_op(codec_index(suggested));
+        window.set_suggested_label(tr(suggested.label()).into());
+    } else {
+        window.set_suggested_op(-1);
+        window.set_suggested_label(Default::default());
+    }
+}
+
+fn clear_output(doc: &mut DocState, window: &CodecWindow) {
+    doc.result.clear();
+    doc.has_error = false;
+    window.set_result(Default::default());
+    window.set_result_styled(Default::default());
+    window.set_result_document(ModelRc::default());
+    window.set_result_fields(ModelRc::default());
+    window.set_has_error(false);
+    window.set_error_message(Default::default());
+}
+
+fn evaluate(doc: &mut DocState, window: &CodecWindow) {
+    let Some(op) = op_from_index(doc.op_index) else {
+        window.set_note(tr("Select a text action").into());
         return;
     };
-    if source.is_empty() {
-        clear_output(window);
-        window.set_codec_note(Default::default());
+    if doc.source.is_empty() {
+        clear_output(doc, window);
+        window.set_note(Default::default());
         return;
     }
-    match tools::run_codec_op(op, source) {
+    if doc.source.len() > MAX_CLIPBOARD_TEXT_BYTES {
+        clear_output(doc, window);
+        doc.has_error = true;
+        window.set_has_error(true);
+        let msg = tr("Text exceeds the clipboard limit").to_owned();
+        window.set_error_message(msg.as_str().into());
+        window.set_note(msg.as_str().into());
+        return;
+    }
+    match tools::run_codec_op(op, &doc.source) {
         Ok(output) => {
-            window.set_codec_result(output.plain.into());
-            window.set_codec_result_document(
+            doc.has_error = false;
+            window.set_has_error(false);
+            window.set_error_message(Default::default());
+            doc.result = output.plain.clone();
+            let display = truncate_preview(&output.plain, preview::MAX_TEXT_CHARS);
+            let styled = if output.document.is_none() && output.fields.is_empty() {
+                preview_document::plain_styled(&display).unwrap_or_default()
+            } else {
+                Default::default()
+            };
+            window.set_result(output.plain.into());
+            window.set_result_styled(styled);
+            window.set_result_document(
                 output
                     .document
                     .map(preview_document::Document::into_model)
                     .unwrap_or_default(),
             );
             let fields = tools::field_rows(&output.fields);
-            window.set_codec_result_fields(ModelRc::new(VecModel::from(fields)));
-            window.set_codec_note(tr("Done").into());
+            window.set_result_fields(ModelRc::new(VecModel::from(fields)));
+            let result_size = format_bytes(doc.result.len());
+            window.set_note(format!("{} · {result_size}", tr("Done")).into());
         }
         Err(error) => {
-            clear_output(window);
-            window.set_codec_note(tr(&error.to_string()).into());
+            clear_output(doc, window);
+            doc.has_error = true;
+            window.set_has_error(true);
+            let text = tr(&error.to_string()).to_owned();
+            window.set_error_message(text.as_str().into());
+            window.set_note(text.as_str().into());
         }
     }
 }
 
-pub(super) fn reset_window_state(window: &AppWindow) {
-    window.set_codec_open(false);
-    window.set_codec_source(Default::default());
-    clear_output(window);
-    window.set_codec_note(Default::default());
-    window.set_codec_op_index(0);
-    window.set_codec_suggested_op(-1);
-    window.set_codec_suggested_label(Default::default());
-    window.set_codec_reverse_op(-1);
+fn evaluate_if_within_limit(doc: &mut DocState, window: &CodecWindow) {
+    if doc.source.is_empty() {
+        clear_output(doc, window);
+        window.set_note(Default::default());
+    } else if doc.source.len() <= AUTO_EVAL_LIMIT {
+        evaluate(doc, window);
+    } else {
+        clear_output(doc, window);
+        window.set_note(tr("Large input — press Run or Ctrl+Enter.").into());
+    }
+}
+
+fn build_window(doc: &DocState, theme: i32) -> Result<CodecWindow> {
+    let window = CodecWindow::new()?;
+    window.global::<ClippyTheme>().set_index(theme);
+    window.set_code_font(preview_document::code_font().into());
+    window.set_active_category(doc.category);
+    window.set_filter_text(doc.filter.as_str().into());
+    window.set_source(doc.source.as_str().into());
+    window.set_source_meta(source_meta_text(&doc.source).into());
+    sync_filtered_ops(doc, &window);
+    sync_selected_op(doc, &window);
+    sync_hints(doc, &window);
+
+    window.on_dismiss(|| send(Message::Dismiss));
+    window.on_select_op(|index| send(Message::SelectOp(index)));
+    window.on_run_op(|index, source| send(Message::Run(index, source.to_string())));
+    window.on_source_changed(|source| send(Message::SourceChanged(source.to_string())));
+    window.on_filter_changed(|filter| send(Message::FilterChanged(filter.to_string())));
+    window.on_category_changed(|category| send(Message::CategoryChanged(category)));
+    window.on_copy_text(|text| send(Message::CopyText(text.to_string())));
+    window.on_open_full_tools(|| send(Message::OpenFullTools));
+    settings::connect_window_frame(&window, window.global::<ClippyTheme>());
+    window.window().on_close_requested(|| {
+        send(Message::Dismiss);
+        CloseRequestResponse::KeepWindowShown
+    });
+    window.show()?;
+    Ok(window)
 }
 
 impl App {
     pub(super) fn codec_message(&mut self, message: Message) {
         if let Err(error) = self.handle_codec(message) {
-            if let Some(window) = &self.window {
-                window.set_codec_note(tr(&error.to_string()).into());
+            if let Some(window) = &self.codec.window {
+                window.set_note(tr(&error.to_string()).into());
             }
         }
+    }
+
+    fn selected_preload_clip_id(&self) -> Option<i64> {
+        let window = self
+            .window
+            .as_ref()
+            .filter(|window| !window.get_show_settings())?;
+        if window.get_selected_sensitive() {
+            return None;
+        }
+        let selected = window.get_selected_id();
+        let id = selected.as_str().parse::<i64>().ok()?;
+        let clips = window.get_clips();
+        let index = window.get_selected_index();
+        let is_image = index >= 0
+            && (index as usize) < clips.row_count()
+            && clips
+                .row_data(index as usize)
+                .is_some_and(|row| row.id == selected && row.kind == "Image");
+        (!is_image).then_some(id)
     }
 
     fn handle_codec(&mut self, message: Message) -> Result<()> {
         match message {
             Message::Toggle => {
-                let open = self
-                    .window
-                    .as_ref()
-                    .filter(|window| !window.get_show_settings())
-                    .is_some_and(|window| !window.get_codec_open());
-                return self.handle_codec(Message::Show(open));
-            }
-            Message::Show(open) => {
-                let Some(window) = self
-                    .window
-                    .as_ref()
-                    .filter(|window| !window.get_show_settings())
-                else {
-                    return Ok(());
-                };
-                self.codec.serial += 1;
-                if window.get_codec_open() != open {
-                    window.set_codec_open(open);
-                    let native = window.window();
-                    let height = native.size().to_logical(native.scale_factor()).height;
-                    native.set_size(LogicalSize::new(window.get_panel_width(), height));
+                if self.codec.is_open() {
+                    return self.handle_codec(Message::Dismiss);
                 }
-                if !open {
-                    self.codec.clip_id = None;
-                    clear_output(window);
-                    window.set_codec_note(Default::default());
-                    window.set_history_focus_request(window.get_history_focus_request() + 1);
-                    return Ok(());
-                }
-
-                window.set_codec_focus_request(window.get_codec_focus_request() + 1);
-                let mut preload_id = None;
-                if !window.get_selected_sensitive() {
-                    let selected = window.get_selected_id();
-                    if let Ok(id) = selected.as_str().parse::<i64>() {
-                        let clips = window.get_clips();
-                        let index = window.get_selected_index();
-                        let is_image = index >= 0
-                            && (index as usize) < clips.row_count()
-                            && clips
-                                .row_data(index as usize)
-                                .is_some_and(|row| row.id == selected && row.kind == "Image");
-                        if !is_image {
-                            preload_id = Some(id);
-                        }
-                    }
-                }
+                self.codec.doc.serial += 1;
+                self.codec.doc.category = 0;
+                self.codec.doc.filter.clear();
+                let theme = settings::theme_index(&self.config.theme);
+                let preload_id = self.selected_preload_clip_id();
+                let window = build_window(&self.codec.doc, theme)?;
+                self.codec.window = Some(window);
                 if let Some(id) = preload_id {
-                    self.codec.clip_id = Some(id);
-                    let serial = self.codec.serial;
+                    self.codec.doc.clip_id = Some(id);
+                    let serial = self.codec.doc.serial;
                     self.storage.client().execute(
                         move |storage| storage.get_clip_detail_by_id(id),
                         move |result| {
                             send(Message::PreloadReady(serial, result.map_err(Into::into)));
                         },
                     )?;
-                } else {
-                    self.codec.clip_id = None;
-                    let source = window.get_codec_source().to_string();
-                    sync_hints(window, &source, window.get_codec_op_index());
                 }
             }
-            Message::PreloadReady(serial, result) if serial == self.codec.serial => {
+            Message::Dismiss => {
+                self.codec.close();
+                if let Some(main_window) = self
+                    .window
+                    .as_ref()
+                    .filter(|window| !window.get_show_settings())
+                {
+                    raise_existing_window(main_window, true);
+                }
+                self.schedule_idle_reclaim();
+            }
+            Message::PreloadReady(serial, result) if serial == self.codec.doc.serial => {
                 let clip = result?;
-                let Some(window) = self.window.as_ref().filter(|w| w.get_codec_open()) else {
+                let Some(window) = &self.codec.window else {
                     return Ok(());
                 };
                 if clip.is_sensitive {
-                    window.set_codec_note(tr("Protected clipboard item").into());
+                    window.set_note(tr("Protected clipboard item").into());
                     return Ok(());
                 }
                 let source = clip.text_content.unwrap_or_default();
-                window.set_codec_source(source.as_str().into());
-                let op_index = smart_suggest(&source)
-                    .map(codec_index)
-                    .unwrap_or_else(|| window.get_codec_op_index());
-                window.set_codec_op_index(op_index);
-                sync_hints(window, &source, op_index);
-                if smart_suggest(&source).is_some() {
-                    apply_op(window, op_index, &source);
-                } else {
-                    clear_output(window);
-                    window.set_codec_note(
-                        format!("{} · {} bytes", clip.content_type.as_str(), clip.byte_size).into(),
-                    );
+                self.codec.doc.source = source.clone();
+                if let Some(suggested) = smart_suggest(&source) {
+                    self.codec.doc.op_index = codec_index(suggested);
+                }
+                window.set_source(source.as_str().into());
+                window.set_source_meta(source_meta_text(&source).into());
+                sync_selected_op(&self.codec.doc, window);
+                sync_hints(&self.codec.doc, window);
+                evaluate_if_within_limit(&mut self.codec.doc, window);
+            }
+            Message::SelectOp(index) => {
+                let max_idx = (CodecOp::ALL.len().saturating_sub(1)) as i32;
+                self.codec.doc.op_index = index.clamp(0, max_idx);
+                let Some(window) = &self.codec.window else {
+                    return Ok(());
+                };
+                sync_selected_op(&self.codec.doc, window);
+                sync_hints(&self.codec.doc, window);
+                evaluate_if_within_limit(&mut self.codec.doc, window);
+            }
+            Message::FilterChanged(filter) => {
+                self.codec.doc.filter = filter;
+                if let Some(window) = &self.codec.window {
+                    sync_filtered_ops(&self.codec.doc, window);
+                }
+            }
+            Message::CategoryChanged(category) => {
+                self.codec.doc.category = category.clamp(0, 4);
+                if let Some(window) = &self.codec.window {
+                    window.set_active_category(self.codec.doc.category);
+                    sync_filtered_ops(&self.codec.doc, window);
                 }
             }
             Message::SourceChanged(source) => {
-                if let Some(window) = &self.window {
-                    if source.is_empty() {
-                        clear_output(window);
-                        window.set_codec_note(Default::default());
-                    }
-                    sync_hints(window, &source, window.get_codec_op_index());
-                }
+                self.codec.doc.source = source;
+                let Some(window) = &self.codec.window else {
+                    return Ok(());
+                };
+                window.set_source_meta(source_meta_text(&self.codec.doc.source).into());
+                sync_hints(&self.codec.doc, window);
+                evaluate_if_within_limit(&mut self.codec.doc, window);
             }
-            Message::OpChanged(op_index) => {
-                if let Some(window) = &self.window {
-                    let source = window.get_codec_source().to_string();
-                    clear_output(window);
-                    sync_hints(window, &source, op_index);
-                }
-            }
-            Message::Run(op_index, source) => {
-                if let Some(window) = &self.window {
-                    sync_hints(window, &source, op_index);
-                    apply_op(window, op_index, &source);
-                }
+            Message::Run(index, source) => {
+                let max_idx = (CodecOp::ALL.len().saturating_sub(1)) as i32;
+                self.codec.doc.op_index = index.clamp(0, max_idx);
+                self.codec.doc.source = source;
+                let Some(window) = &self.codec.window else {
+                    return Ok(());
+                };
+                window.set_source_meta(source_meta_text(&self.codec.doc.source).into());
+                sync_selected_op(&self.codec.doc, window);
+                sync_hints(&self.codec.doc, window);
+                evaluate(&mut self.codec.doc, window);
             }
             Message::CopyText(text) => {
-                let serial = self.codec.serial;
+                let serial = self.codec.doc.serial;
                 self.clipboard.submit(clipboard::Request::WriteText {
                     text,
                     finish: Box::new(move |result| send(Message::Copied(serial, result))),
                 })?;
             }
-            Message::Copied(serial, result) if serial == self.codec.serial => {
+            Message::Copied(serial, result) if serial == self.codec.doc.serial => {
                 result?;
-                if let Some(window) = &self.window {
-                    window.set_codec_note(tr("Copied").into());
+                if let Some(window) = &self.codec.window {
+                    window.set_note(tr("Copied to clipboard").into());
                 }
             }
             Message::OpenFullTools => {
-                let Some(window) = &self.window else {
-                    return Ok(());
-                };
-                let source = window.get_codec_source().to_string();
-                let op_index = op_from_index(window.get_codec_op_index()).map(CodecOp::tools_index);
+                let source = self.codec.doc.source.clone();
+                let op_index = op_from_index(self.codec.doc.op_index).map(CodecOp::tools_index);
+                self.codec.close();
                 self.tools_message(tools::Message::ShowWithSource { source, op_index });
             }
             Message::PreloadReady(..) | Message::Copied(..) => {}

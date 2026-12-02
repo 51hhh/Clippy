@@ -10,7 +10,7 @@ use clippy_storage::{
 };
 use clippy_translate::types::TranslationResult;
 use image::{DynamicImage, ImageError, ImageFormat, ImageReader, RgbaImage};
-use slint::{ComponentHandle, LogicalSize};
+use slint::{ComponentHandle, LogicalSize, Model};
 use std::{
     io::Cursor,
     sync::{
@@ -24,7 +24,7 @@ pub(super) const MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DECODED_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_IMAGE_EDGE: u32 = 8192;
 const PREVIEW_EDGE: u32 = 800;
-const MAX_TEXT_CHARS: usize = 32_768;
+pub(super) const MAX_TEXT_CHARS: usize = 32_768;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Request {
@@ -131,10 +131,18 @@ impl Details {
         };
         match self.body {
             Body::Text(text, document) => {
-                model.content = text.into();
-                model.document = document
+                let model_doc = document
                     .map(preview_document::Document::into_model)
                     .unwrap_or_default();
+                let plain_body = if model_doc.row_count() == 0 {
+                    preview_document::plain_styled(&text).unwrap_or_default()
+                } else {
+                    Default::default()
+                };
+                model.plain_body = plain_body;
+                model.plain_font = preview_document::code_font().into();
+                model.content = text.into();
+                model.document = model_doc;
             }
             Body::Image {
                 picture,
@@ -243,8 +251,11 @@ impl App {
                     Ok(translation) => {
                         let window = self.window.as_ref().expect("翻译结果对应已打开的侧栏");
                         let mut preview = window.get_preview();
-                        preview.translated =
-                            truncate_preview(&translation.translated_text, MAX_TEXT_CHARS).into();
+                        let display =
+                            truncate_preview(&translation.translated_text, MAX_TEXT_CHARS);
+                        preview.translated_styled =
+                            preview_document::plain_styled(&display).unwrap_or_default();
+                        preview.translated = display.into();
                         preview.translation_busy = false;
                         window.set_preview(preview);
                         let _ = self.storage.client().execute(

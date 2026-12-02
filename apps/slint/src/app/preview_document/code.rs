@@ -277,10 +277,14 @@ fn push_span(
     }
 }
 
-fn plain(source: &str) -> Option<Code> {
+pub(super) fn plain_styled(source: &str) -> Option<StyledText> {
     let mut markup = String::new();
     escape(source, &mut markup);
-    let body = StyledText::from_markdown(&markup).ok()?;
+    StyledText::from_markdown(&markup).ok()
+}
+
+fn plain(source: &str) -> Option<Code> {
+    let body = plain_styled(source)?;
     Some(Code {
         light: body.clone(),
         dark: body,
@@ -319,6 +323,7 @@ mod tests {
             .render(&"let n = 42;".repeat(MAX_LINE_BYTES / 4), "rust")
             .unwrap();
         assert_eq!(long.light, long.dark);
+        assert!(plain_styled("  <tag>\t*literal*\n中文").is_some());
     }
 
     #[test]
