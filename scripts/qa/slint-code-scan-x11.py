@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 
 
@@ -150,7 +151,8 @@ def run(binary, root):
             lambda: (found := qa["titled_window"](qa["TITLE"])) and found[1][2] >= 775 * SCALE and found[1],
             "history preview did not expand",
         )
-        desktop.click(x + w - round(53 * SCALE), y + h - round(24 * SCALE))
+        time.sleep(0.25)
+        desktop.click(x + w - round(200 * SCALE), y + round(150 * SCALE))
         viewer_id, (x, y, w, h) = window(qa["VIEWER_TITLE"])
         desktop.focus(viewer_id)
         desktop.click(round(x + w / 2 + 12 * SCALE), y + h - round(93 * SCALE))

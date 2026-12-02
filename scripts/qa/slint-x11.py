@@ -673,19 +673,27 @@ def run(binary, root):
         assert not row_thumbnail((x, y, width, height)), "image thumbnail followed a text-only search"
         time.sleep(0.2)
         save_qa_window("slint-history-text-preview.png", (x, y, width, height))
-        desktop.click(x + width - 150, y + height - 25)
+        set_clipboard("UTF8_STRING", OTHER.encode())
+        desktop.click(x + width - 350, y + 57)
+        desktop.keys("Control_L", "a")
+        desktop.keys("Control_L", "c")
         wait_for(lambda: get_clipboard("UTF8_STRING").decode() == TEXT,
-                 "side panel Copy did not use the selected Unicode row")
-        assert entry.get_text() == "", "Preview Copy injected paste input"
+                 "side panel plain text selection did not copy the selected Unicode row")
+        assert entry.get_text() == "", "Preview selection injected paste input"
 
         set_clipboard("UTF8_STRING", SENSITIVE.encode())
         wait_for(lambda: ("text", SENSITIVE, None) in rows(), "sensitive fixture did not reach the history")
         search("synthetic")
         desktop.click(x + 52, y + 79)
+        desktop.keys("Shift_L", "Tab")
         set_clipboard("UTF8_STRING", OTHER.encode())
         time.sleep(0.2)
-        desktop.click(x + width - 150, y + height - 25)
-        assert get_clipboard("UTF8_STRING").decode() == OTHER, "protected preview exposed a Copy action"
+        desktop.click(x + width - 200, y + 120)
+        desktop.keys("Control_L", "a")
+        desktop.keys("Control_L", "c")
+        time.sleep(0.15)
+        assert get_clipboard("UTF8_STRING").decode() == OTHER, "protected preview leaked sensitive content"
+        desktop.click(x + 52, y + 79)
 
         table_html = ("<table><tr><th colspan='6'>Native table</th></tr><tr>"
                       "<td>tabqaleft</td> <td>celltwo</td> <td>cellthree</td> "
@@ -714,13 +722,10 @@ def run(binary, root):
         wait_for(lambda: get_clipboard("UTF8_STRING").decode() == rust_code,
                  "selected code did not preserve the original whitespace and Unicode")
         set_clipboard("UTF8_STRING", OTHER.encode())
-        copy_x, copy_y = x + width - 164, y + height - 64
-        copy_color = bytes.fromhex("ecedf1" if theme == "dark" else "1c1d22")
-        px, py = wait_for(lambda: text_point(painted_pixels(copy_x, copy_y, 28, 56), copy_color),
-                          "code preview Copy button did not paint")
-        desktop.click(copy_x + px, copy_y + py)
+        desktop.click(x + 52, y + 79)
+        desktop.keys("Control_L", "c")
         wait_for(lambda: get_clipboard("UTF8_STRING").decode() == rust_code,
-                 "preview Copy changed the original code")
+                 "row Ctrl+C changed the original code")
         desktop.click(x + width - 24, y + 25)
         panel_width(380)
         close()
@@ -1406,7 +1411,7 @@ def run(binary, root):
         desktop.keys("Tab")
         _, (panel_x, panel_y, panel_w, panel_h) = panel_width(780)
         wait_for(lambda: preview_pixels((panel_x, panel_y, panel_w, panel_h)), "viewer fixture is not in the sidebar")
-        desktop.click(panel_x + panel_w - 49, panel_y + panel_h - 45)
+        desktop.click(panel_x + panel_w - 200, panel_y + 150)
         viewer_id, viewer_bounds = wait_for(lambda: titled_window(VIEWER_TITLE), "image viewer did not open from preview")
         assert viewer_bounds[2:] == (1000, 720)
         wait_for(lambda: not titled_window(TITLE), "clipboard panel covered the viewer")
