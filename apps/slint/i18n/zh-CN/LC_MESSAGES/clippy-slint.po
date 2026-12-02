@@ -2472,3 +2472,43 @@ msgstr "输入或粘贴文本即可实时转换。"
 
 msgid "{0} chars · {1}"
 msgstr "{0} 字符 · {1}"
+
+
+msgid "Appearance"
+msgstr "外观"
+
+msgid "Applies shortcut, save folder, and OCR settings."
+msgstr "保存截图快捷键、目录与 OCR 配置。"
+
+msgid "Behavior"
+msgstr "行为"
+
+msgid "Changes apply immediately."
+msgstr "更改会立即生效。"
+
+msgid "Credentials are stored separately in the system keychain."
+msgstr "密钥独立保存在系统钥匙串中。"
+
+msgid "History & Language"
+msgstr "历史与语言"
+
+msgid "Keyboard combinations to summon Clippy and pin clips."
+msgstr "用于呼出 Clippy 与贴图选中条目的快捷键。"
+
+msgid "Local Archive"
+msgstr "本地归档"
+
+msgid "Remove non-favorite clips while keeping favorites, pins, and the current clipboard."
+msgstr "清理非收藏条目，同时保留收藏、贴图与当前系统剪贴板内容。"
+
+msgid "Save Location & Naming"
+msgstr "保存位置与命名"
+
+msgid "Shortcuts"
+msgstr "快捷键"
+
+msgid "Theme and toggles apply immediately."
+msgstr "主题与开关更改会立即生效。"
+
+msgid "Translation Service"
+msgstr "翻译服务"

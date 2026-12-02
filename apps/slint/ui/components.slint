@@ -234,9 +234,11 @@ export component PageTabs inherits Rectangle {
     in property <int> current-index;
     callback select(int);
 
-    height: 42px;
-    border-radius: 12px;
-    background: ClippyTheme.surface;
+    height: 40px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: ClippyTheme.border;
+    background: ClippyTheme.hover;
     accessible-role: tab-list;
     HorizontalLayout {
         padding: 4px;
@@ -245,9 +247,12 @@ export component PageTabs inherits Rectangle {
             label: title;
             horizontal-stretch: 1;
             selected: root.current-index == index;
-            background: self.selected ? ClippyTheme.background : self.hovered ? ClippyTheme.hover : transparent;
+            border-radius: 7px;
+            background: self.selected ? ClippyTheme.elevated
+                : self.hovered ? ClippyTheme.surface.with-alpha(0.65)
+                : transparent;
             border-width: self.selected || self.focused ? 1px : 0px;
-            border-color: self.focused ? ClippyTheme.highlight : ClippyTheme.border;
+            border-color: self.focused ? ClippyTheme.highlight : ClippyTheme.control-border;
             accessible-role: tab;
             accessible-item-index: index;
             accessible-item-selectable: true;
@@ -268,17 +273,19 @@ export component StatusBadge inherits Rectangle {
     in property <string> label;
     in property <color> ink: ClippyTheme.muted;
 
-    preferred-width: caption.preferred-width + 12px;
-    height: 20px;
-    border-radius: 10px;
+    height: 22px;
+    border-radius: 11px;
     background: root.ink.with-alpha(0.12);
-    caption := Text {
-        text: root.label;
-        color: root.ink;
-        font-size: 11px;
-        overflow: elide;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.label;
+            color: root.ink;
+            font-size: 11px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -374,26 +381,33 @@ export component StatTile inherits SurfaceCard {
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
-    min-height: 52px;
+    min-height: 62px;
+    border-radius: 10px;
+    background: ClippyTheme.elevated;
 
     VerticalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        padding-top: 8px;
-        padding-bottom: 8px;
-        spacing: 2px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 4px;
+        alignment: center;
 
+        Text {
+            text: root.value == "" ? "—" : root.value;
+            color: ClippyTheme.accent;
+            font-size: 19px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
         Text {
             text: root.label;
             color: ClippyTheme.muted;
             font-size: 11px;
             font-weight: 600;
-        }
-        Text {
-            text: root.value == "" ? "—" : root.value;
-            color: ClippyTheme.foreground;
-            font-size: 16px;
-            font-weight: 700;
+            horizontal-alignment: center;
+            overflow: elide;
         }
     }
 }
@@ -632,38 +646,135 @@ export component SectionCard inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
     in property <color> accent-bar: transparent;
+    in property <bool> tinted: false;
+    in property <bool> show-status-dot: false;
     in property <length> card-padding: 15px;
     in property <length> content-spacing: 8px;
 
+    clip: true;
     border-radius: 12px;
     border-width: 1px;
-    border-color: ClippyTheme.border;
-    background: ClippyTheme.surface;
+    border-color: root.tinted && root.accent-bar != transparent
+        ? root.accent-bar.with-alpha(ClippyTheme.dark ? 0.34 : 0.28)
+        : ClippyTheme.border;
+    background: root.tinted && root.accent-bar != transparent
+        ? root.accent-bar.with-alpha(ClippyTheme.dark ? 0.14 : 0.08)
+        : ClippyTheme.elevated;
 
     if root.accent-bar != transparent: Rectangle {
         x: 0px;
         y: 0px;
         width: 3px;
         height: parent.height;
-        border-radius: 2px;
         background: root.accent-bar;
     }
     VerticalLayout {
-        padding: root.card-padding;
+        padding-top: root.card-padding;
+        padding-bottom: root.card-padding;
+        padding-right: root.card-padding;
+        padding-left: root.accent-bar != transparent ? root.card-padding + 3px : root.card-padding;
         spacing: root.content-spacing;
         alignment: start;
-        if root.title != "": Text {
-            text: root.title;
-            color: ClippyTheme.foreground;
-            font-size: 14px;
-            font-weight: 600;
-            wrap: word-wrap;
+        if root.title != "": HorizontalLayout {
+            spacing: 7px;
+            if root.show-status-dot && root.accent-bar != transparent: Rectangle {
+                width: 8px;
+                height: 8px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: root.accent-bar;
+            }
+            Text {
+                text: root.title;
+                color: ClippyTheme.foreground;
+                font-size: 14px;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+            }
         }
         if root.subtitle != "": Text {
             text: root.subtitle;
             color: ClippyTheme.muted;
-            font-size: 13px;
+            font-size: 12.5px;
             wrap: word-wrap;
+        }
+        @children
+    }
+}
+
+export component SettingRowDivider inherits Rectangle {
+    height: 1px;
+    background: ClippyTheme.border;
+}
+
+export component SettingGroupCard inherits SurfaceCard {
+    in property <string> title;
+    in property <string> meta;
+    in property <string> subtitle;
+    in property <length> card-padding: 16px;
+    in property <length> content-spacing: 12px;
+
+    clip: true;
+    VerticalLayout {
+        padding: root.card-padding;
+        spacing: root.content-spacing;
+        alignment: start;
+        if root.title != "" || root.subtitle != "": VerticalLayout {
+            spacing: 3px;
+            if root.title != "": HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.title;
+                    color: ClippyTheme.foreground;
+                    font-size: 13.5px;
+                    font-weight: 650;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if root.meta != "": Text {
+                    text: root.meta;
+                    color: ClippyTheme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                color: ClippyTheme.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+export component ActionFooterBar inherits Rectangle {
+    in property <string> hint;
+
+    height: 54px;
+    background: ClippyTheme.surface;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 1px;
+        background: ClippyTheme.border;
+    }
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 10px;
+        Text {
+            text: root.hint;
+            color: ClippyTheme.muted;
+            font-size: 12px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
         }
         @children
     }
@@ -691,8 +802,8 @@ export component ToggleRow inherits HorizontalLayout {
         }
         if root.hint != "": Text {
             text: root.hint;
-            color: ClippyTheme.subtle;
-            font-size: 11px;
+            color: ClippyTheme.muted;
+            font-size: 12px;
             wrap: word-wrap;
         }
     }
