@@ -34,6 +34,7 @@ RECORDING_CONTROL_TITLE = "Clippy Recording Control"
 SETTINGS_TITLE = "Clippy Settings"
 LAUNCHER_TITLE = "Clippy Launcher"
 TOOLS_TITLE = "Clippy Actions"
+CODEC_TITLE = "Clippy Codec"
 IMAGE_TEXT_TITLE = "Clippy Image Text"
 TEXT = "needle 自动剪贴板 QA"
 OTHER = "unrelated fixture"
@@ -147,14 +148,14 @@ class Desktop:
         assert self.send_event(self.display, window, 0, 0, c.byref(storage))
         self.sync(self.display, 0)
 
-    def click(self, x, y):
+    def click(self, x, y, button=1):
         self.move(self.display, 0, x, y, 0)
         self.sync(self.display, 0)
         time.sleep(0.04)
-        self.button(self.display, 1, 1, 0)
+        self.button(self.display, button, 1, 0)
         self.sync(self.display, 0)
         time.sleep(0.04)
-        self.button(self.display, 1, 0, 0)
+        self.button(self.display, button, 0, 0)
         self.sync(self.display, 0)
 
     def drag(self, left, top, right, bottom):
@@ -611,7 +612,21 @@ def run(binary, root):
         wait_for(lambda: row_thumbnail(compact_bounds), "transparent PNG thumbnail did not appear in the list")
         save_qa_window("history-list-thumbnail.png", compact_bounds)
         desktop.click(x + 356, y + 42)
-        desktop.click(x + 247, y + 42)
+        time.sleep(0.15)
+        save_qa_window("history-row-actions-all.png", compact_bounds)
+        desktop.click(x + 356, y + 42)
+        desktop.click(x + 120, y + 42, button=3)
+        time.sleep(0.15)
+        desktop.click(x + 294, y + 42)
+        def other_fav():
+            with sqlite3.connect(data_dir / "clips.db") as conn:
+                row = conn.execute("SELECT is_favorite FROM clips WHERE text_content = ?", (OTHER,)).fetchone()
+                return row[0] if row else None
+        wait_for(lambda: other_fav() == 1, "right-click overlay Favorite icon did not toggle favorite")
+        desktop.click(x + 294, y + 42)
+        wait_for(lambda: other_fav() == 0, "right-click overlay Favorite icon did not unfavorite")
+        desktop.click(x + 356, y + 42)
+        desktop.keys("Tab")
         panel_width(780)
         desktop.keys("Tab")
         panel_width(380)
@@ -657,6 +672,7 @@ def run(binary, root):
         desktop.click(x + 52, y + 79)
         assert not row_thumbnail((x, y, width, height)), "image thumbnail followed a text-only search"
         time.sleep(0.2)
+        save_qa_window("slint-history-text-preview.png", (x, y, width, height))
         desktop.click(x + width - 150, y + height - 25)
         wait_for(lambda: get_clipboard("UTF8_STRING").decode() == TEXT,
                  "side panel Copy did not use the selected Unicode row")
@@ -1430,21 +1446,16 @@ def run(binary, root):
         desktop.keys("space")
         wait_for(lambda: get_clipboard("UTF8_STRING") == b"router-second", "s + Space did not copy second row")
         desktop.keys("grave")
-        panel_width(740)
-        desktop.focus(target_id)
-        time.sleep(0.4)
-        panel_width(740)
-        desktop.focus(panel_id)
-        desktop.keys("grave")
-        panel_width(380)
-        desktop.keys("Tab")
-        panel_width(780)
-        desktop.keys("grave")
-        panel_width(1140)
+        codec_id, codec_bounds = wait_for(
+            lambda: titled_window(CODEC_TITLE), "` shortcut did not open codec window",
+        )
+        check_titlebar(codec_bounds, "codec")
+        desktop.focus(codec_id)
+        time.sleep(0.35)
+        save_qa_window("codec-window.png", codec_bounds)
+        assert panel_width(380)[0] == panel_id, "opening standalone codec hid or resized main panel"
         desktop.keys("Escape")
-        panel_width(780)
-        desktop.keys("Escape")
-        panel_width(380)
+        wait_for(lambda: not titled_window(CODEC_TITLE), "Escape did not dismiss codec window")
         desktop.focus(panel_id)
         with sqlite3.connect(data_dir / "clips.db") as connection:
             before_pins = connection.execute("SELECT count(*) FROM pin_workspace_items").fetchone()[0]
@@ -1501,45 +1512,34 @@ def run(binary, root):
         desktop.keys("Escape")
         time.sleep(0.15)
 
-        # 2D 操作条导航与 Shift+Tab / Tab 焦点往返（auto_paste=True：Copy, Paste, View, Favorite, Delete）
+        # 切换收藏并验证 3 图标非挤压浮层与 Favorites 镜像左侧动作条
+        desktop.keys("Home")
+        fav_before = favorite_count()
         desktop.keys("d")
         desktop.keys("d")
-        desktop.keys("d")
-        desktop.keys("Return")
+        desktop.keys("space")
+        wait_for(
+            lambda: favorite_count() == fav_before + 1,
+            "keyboard action Favorite toggle did not persist",
+        )
+        for _ in range(3):
+            desktop.keys("Left")
+        time.sleep(0.25)
+        desktop.keys("a")
+        time.sleep(0.15)
+        _, fav_bounds = panel_width(380)
+        save_qa_window("history-row-actions-favorites.png", fav_bounds)
+        desktop.keys("Right")
+        desktop.keys("Tab")
         panel_width(780)
         desktop.keys("Shift_L", "Tab")
         desktop.keys("Tab")
         desktop.keys("Down")
         desktop.keys("Escape")
         panel_width(380)
-
-        # 切换收藏并验证收藏标签下的镜像左侧操作栏（a 展开，Right 返回列表，d 切回全部）
-        desktop.keys("Home")
-        fav_before = favorite_count()
-        desktop.keys("Right")
-        desktop.keys("Right")
-        desktop.keys("Right")
-        desktop.keys("Right")
-        desktop.keys("space")
-        wait_for(
-            lambda: favorite_count() == fav_before + 1,
-            "keyboard action Favorite toggle did not persist",
-        )
-        for _ in range(5):
-            desktop.keys("Left")
-        time.sleep(0.25)
-        desktop.keys("a")
-        desktop.keys("a")
-        desktop.keys("a")
-        desktop.keys("Return")
-        panel_width(780)
-        desktop.keys("Escape")
-        panel_width(380)
         desktop.keys("d")
         time.sleep(0.25)
         desktop.keys("Home")
-        desktop.keys("Right")
-        desktop.keys("Right")
         desktop.keys("Right")
         desktop.keys("Right")
         desktop.keys("space")
@@ -1984,15 +1984,13 @@ def run(binary, root):
         panel_id, (px, py, pwidth, pheight) = panel_width(380)
         desktop.focus(panel_id)
         time.sleep(0.25)
-        # 关闭清理历史遗留的 21px 状态提示条后再点击底部“显示更多”。
-        desktop.click(px + pwidth - 14, py + pheight - 10)
+        # 无“查看更多”底栏，依赖滚动/键盘触底自动分页超过 50 与 100 条。
+        desktop.keys("End")
+        time.sleep(0.25)
+        desktop.keys("End")
+        time.sleep(0.25)
+        desktop.keys("End")
         time.sleep(0.15)
-        desktop.click(px + pwidth - 55, py + pheight - 54)
-        time.sleep(0.25)
-        desktop.keys("End")
-        time.sleep(0.25)
-        desktop.keys("End")
-        time.sleep(0.1)
         for _ in range(kept_rows):
             desktop.keys("Up")
         time.sleep(0.15)
