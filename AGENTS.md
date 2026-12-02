@@ -102,6 +102,15 @@ release: v0.1.16
 6. **验证证据分层记录**：本地完整门禁、可选交叉检查、同一 SHA 原生 CI、Native/人工 QA
    不能互相替代；跳过项不计为通过
 
+## 磁盘与构建产物约束（不可违反）
+
+为避免本地 `/home`（worktree / Docker）与 `/mnt/app-disk`（`target/`）被构建缓存写满：
+
+1. **禁止跨工作树长期保留重复 `target/`**：`git worktree` 或多 Agent `share` 工作树合入后须立即销毁并清理其独立缓存
+2. **临时测试容器即用即毁**：运行隔离 X11/Wayland/KWin QA Docker 容器优先使用 `docker run --rm`；任务结束须立即清理已退出的 `clippy-*` 容器与临时 fixture 镜像
+3. **约束调试符号与及时清理增量缓存**：保持根目录 `Cargo.toml` 的 `[profile.dev] debug = "line-tables-only"`；当宿主分区剩余空间低于 `20 GB` 或完成阶段验证闭环时，及时清理过期 `target/debug/incremental` 与历史 `target/test-artifacts/`
+4. **严禁误删持久依赖与用户数据**：不得擅自删除 `~/.cargo` 离线包缓存、用户运行数据目录（`~/.local/share/com.clippy.app/`）及非 Clippy 的 Docker 容器或镜像
+
 ## 功能开发流程
 
 详见 [docs/feature-lifecycle.md](docs/feature-lifecycle.md)。核心流程：

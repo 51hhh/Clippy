@@ -52,9 +52,10 @@ webm-sys = { path = "apps/legacy-tauri/native/vendor/webm-sys" }
 lto = false
 codegen-units = 16
 
-# dev 下保留行号与回溯，同时避免把纯 debug 的截图、PNG 延迟误判为产品回归。
+# dev 下保留行号与回溯，同时约束调试符号体积并避免把纯 debug 的截图、PNG 延迟误判为产品回归。
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
 [profile.dev.package.image]
 opt-level = 3
