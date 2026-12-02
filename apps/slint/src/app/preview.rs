@@ -169,6 +169,9 @@ impl App {
                     let native = window.window();
                     let height = native.size().to_logical(native.scale_factor()).height;
                     native.set_size(LogicalSize::new(window.get_panel_width(), height));
+                    if !open {
+                        preview_document::trim_cache();
+                    }
                     self.refresh_preview();
                 }
             }

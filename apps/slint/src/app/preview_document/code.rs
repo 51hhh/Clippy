@@ -1,8 +1,14 @@
 use slint::StyledText;
-use std::fmt::Write;
+use std::{
+    fmt::Write,
+    sync::{Arc, Condvar, LazyLock, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
 use two_face::re_exports::syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 
 const MAX_LINE_BYTES: usize = 4 * 1024;
+const SYNTAX_IDLE_TTL: Duration = Duration::from_secs(20);
 
 pub(super) const FONT: &str = if cfg!(target_os = "windows") {
     "Consolas"
@@ -69,9 +75,121 @@ pub(super) fn hint(source: &str) -> Option<Hint> {
         .then_some(Hint::Language("javascript"))
 }
 
+struct CacheState {
+    syntaxes: Option<Arc<SyntaxSet>>,
+    expires_at: Instant,
+    reaper_active: bool,
+}
+
+struct SyntaxCache {
+    ttl: Duration,
+    state: Mutex<CacheState>,
+    wake: Condvar,
+}
+
+static SYNTAX_CACHE: LazyLock<SyntaxCache> =
+    LazyLock::new(|| SyntaxCache::with_ttl(SYNTAX_IDLE_TTL));
+
+static PARSED_SCOPES: LazyLock<[(Scope, Palette); 8]> =
+    LazyLock::new(|| COLOR_SCOPES.map(|(name, palette)| (Scope::new(name).unwrap(), palette)));
+
+impl SyntaxCache {
+    fn with_ttl(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            state: Mutex::new(CacheState {
+                syntaxes: None,
+                expires_at: Instant::now(),
+                reaper_active: false,
+            }),
+            wake: Condvar::new(),
+        }
+    }
+
+    fn acquire(&'static self) -> Arc<SyntaxSet> {
+        let mut state = self.state.lock().expect("语法缓存锁被污染");
+        state.expires_at = Instant::now() + self.ttl;
+        if let Some(cached) = &state.syntaxes {
+            return Arc::clone(cached);
+        }
+        drop(state);
+
+        let built = Arc::new(two_face::syntax::extra_newlines());
+        let mut state = self.state.lock().expect("语法缓存锁被污染");
+        state.expires_at = Instant::now() + self.ttl;
+        let active = if let Some(cached) = &state.syntaxes {
+            Arc::clone(cached)
+        } else {
+            state.syntaxes = Some(Arc::clone(&built));
+            Arc::clone(&built)
+        };
+        if !state.reaper_active {
+            state.reaper_active = true;
+            if thread::Builder::new()
+                .name("clippy-syntax-reaper".into())
+                .spawn(move || self.run_reaper())
+                .is_err()
+            {
+                state.reaper_active = false;
+            }
+        }
+        active
+    }
+
+    fn run_reaper(&self) {
+        let mut state = self.state.lock().expect("语法缓存锁被污染");
+        loop {
+            if state.syntaxes.is_none() {
+                state.reaper_active = false;
+                return;
+            }
+            let now = Instant::now();
+            if now >= state.expires_at {
+                // 释放锁后再销毁庞大的语法集合，避免阻塞预览线程。
+                let released = state.syntaxes.take();
+                state.reaper_active = false;
+                drop(state);
+                drop(released);
+                return;
+            }
+            let wait = state.expires_at.saturating_duration_since(now);
+            let (next_state, _) = self
+                .wake
+                .wait_timeout(state, wait)
+                .expect("语法缓存条件变量等待失败");
+            state = next_state;
+        }
+    }
+
+    fn trim(&self) {
+        let mut state = self.state.lock().expect("语法缓存锁被污染");
+        let released = state.syntaxes.take();
+        self.wake.notify_all();
+        drop(state);
+        drop(released);
+    }
+
+    #[cfg(test)]
+    fn is_populated(&self) -> bool {
+        self.state
+            .lock()
+            .expect("语法缓存锁被污染")
+            .syntaxes
+            .is_some()
+    }
+}
+
+fn acquire_syntaxes() -> Arc<SyntaxSet> {
+    SYNTAX_CACHE.acquire()
+}
+
+pub(super) fn trim_cache() {
+    SYNTAX_CACHE.trim();
+}
+
 #[derive(Default)]
 pub(super) struct Highlighter {
-    syntaxes: Option<SyntaxSet>,
+    syntaxes: Option<Arc<SyntaxSet>>,
 }
 
 impl Highlighter {
@@ -89,30 +207,28 @@ impl Highlighter {
     }
 
     fn color(&mut self, source: &str, first: &str, language: &str) -> Option<Code> {
-        let syntaxes = self
-            .syntaxes
-            .get_or_insert_with(two_face::syntax::extra_newlines);
+        let syntaxes = Arc::clone(self.syntaxes.get_or_insert_with(acquire_syntaxes));
         let syntax = if language.is_empty() {
             syntaxes.find_syntax_by_first_line(first)
         } else {
             syntaxes.find_syntax_by_token(language)
         }?;
-        let scopes = COLOR_SCOPES.map(|(name, palette)| (Scope::new(name).unwrap(), palette));
+        let scopes = &*PARSED_SCOPES;
         let mut parser = ParseState::new(syntax);
         let mut stack = ScopeStack::new();
         let mut light = String::new();
         let mut dark = String::new();
         for line in source.split_inclusive('\n') {
             let mut start = 0;
-            for (end, change) in parser.parse_line(line, syntaxes).ok()? {
+            for (end, change) in parser.parse_line(line, &syntaxes).ok()? {
                 if start < end {
-                    push_span(&line[start..end], &stack, &scopes, &mut light, &mut dark);
+                    push_span(&line[start..end], &stack, scopes, &mut light, &mut dark);
                 }
                 stack.apply(&change).ok()?;
                 start = end;
             }
             if start < line.len() {
-                push_span(&line[start..], &stack, &scopes, &mut light, &mut dark);
+                push_span(&line[start..], &stack, scopes, &mut light, &mut dark);
             }
         }
         Some(Code {
@@ -203,5 +319,29 @@ mod tests {
             .render(&"let n = 42;".repeat(MAX_LINE_BYTES / 4), "rust")
             .unwrap();
         assert_eq!(long.light, long.dark);
+    }
+
+    #[test]
+    fn syntax_cache_reuses_and_expires_after_idle_ttl() {
+        static TEST_CACHE: LazyLock<SyntaxCache> =
+            LazyLock::new(|| SyntaxCache::with_ttl(Duration::from_millis(40)));
+        TEST_CACHE.trim();
+        assert!(!TEST_CACHE.is_populated());
+
+        let first = TEST_CACHE.acquire();
+        let second = TEST_CACHE.acquire();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(TEST_CACHE.is_populated());
+        drop(first);
+        drop(second);
+
+        thread::sleep(Duration::from_millis(120));
+        assert!(!TEST_CACHE.is_populated());
+
+        let third = TEST_CACHE.acquire();
+        assert!(TEST_CACHE.is_populated());
+        drop(third);
+        TEST_CACHE.trim();
+        assert!(!TEST_CACHE.is_populated());
     }
 }

@@ -313,6 +313,10 @@ pub(super) fn text(source: &str) -> Option<Document> {
     }
 }
 
+pub(super) fn trim_cache() {
+    code::trim_cache();
+}
+
 pub(super) fn code_document(source: &str, language: &str) -> Option<Document> {
     if source.is_empty() || source.len() > MAX_MARKUP_BYTES {
         return None;
