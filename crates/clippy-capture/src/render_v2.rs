@@ -1188,7 +1188,8 @@ fn vector_options(needs_font: bool) -> resvg::usvg::Options<'static> {
 fn decompress_font_bytes() -> Vec<u8> {
     let (len_bytes, compressed) = FONT_BYTES_BROTLI.split_at(4);
     let raw_len = u32::from_le_bytes(len_bytes.try_into().expect("字库长度头为 4 字节")) as usize;
-    let mut font = Vec::with_capacity(raw_len);
+    // 多预留 64 字节余量，避免 `read_to_end` 在 EOF 探测时触发 16 -> 33 MiB 二次扩容拷贝。
+    let mut font = Vec::with_capacity(raw_len + 64);
     let mut reader = brotli_decompressor::Decompressor::new(compressed, 65_536);
     std::io::Read::read_to_end(&mut reader, &mut font).expect("内嵌字体 Brotli 解压失败");
     debug_assert_eq!(font.len(), raw_len);
