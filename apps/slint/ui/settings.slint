@@ -70,6 +70,7 @@ export struct TranslationSettings {
     fallback-enabled: bool,
     destination-summary: string,
     sync-token: int,
+    credentials-nonce: int,
 }
 
 export struct AlternateLanguage { code: string, priority: int }
@@ -150,6 +151,28 @@ component SettingHint inherits Text {
     color: ClippyTheme.muted;
     font-size: 12px;
     wrap: word-wrap;
+}
+
+component StatusDotLine inherits HorizontalLayout {
+    in property <color> dot-color: ClippyTheme.muted;
+    in property <string> text;
+    in property <color> text-color: ClippyTheme.muted;
+    in property <bool> expand-text: false;
+
+    spacing: 6px;
+    Rectangle {
+        width: 8px;
+        height: 8px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 4px;
+        background: root.dot-color;
+    }
+    SettingHint {
+        text: root.text;
+        color: root.text-color;
+        vertical-alignment: center;
+        horizontal-stretch: root.expand-text ? 1 : 0;
+    }
 }
 
 component StatTile inherits SurfaceCard {
@@ -492,7 +515,7 @@ export component SettingsPane inherits Rectangle {
     in-out property <string> capture-shortcut;
     in-out property <string> save-directory-draft;
     in-out property <string> ocr-manifest-draft;
-    in-out property <bool> ocr-enabled-draft: true;
+    in-out property <bool> ocr-enabled-draft: root.general.ocr-enabled;
     callback paste-setting(bool);
     callback authorize-paste();
     callback forget-paste();
@@ -531,6 +554,7 @@ export component SettingsPane inherits Rectangle {
     private property <string> source-draft: root.translation.source;
     private property <string> target-draft: root.translation.target;
     private property <int> last-translation-sync-token: -1;
+    private property <int> last-credentials-nonce: -1;
 
     private property <string> key-draft;
     private property <string> youdao-secret;
@@ -575,6 +599,39 @@ export component SettingsPane inherits Rectangle {
         return "full";
     }
 
+    function select-page(index: int) {
+        root.recording-shortcut = ShortcutField.none;
+        root.confirm-history-clear = false;
+        root.page = index;
+        page-scroll.content-y = 0px;
+        if index == 1 {
+            if root.gnome-session && root.wayland-session {
+                root.gnome-helper-action(GnomeHelperAction.refresh);
+            }
+            root.data-action(8, (root.ocr-enabled-draft ? "1|" : "0|") + root.ocr-manifest-draft);
+        }
+        if index == 3 {
+            root.data-action(0, "");
+        }
+    }
+
+    pure function draft-general-settings(save-scope: int) -> GeneralSettings {
+        return {
+            max-history: root.history-limit-draft,
+            panel-shortcut: root.panel-shortcut,
+            pin-shortcut: root.pin-shortcut,
+            capture-shortcut: root.capture-shortcut,
+            theme: root.selected-theme-draft,
+            language: root.selected-language-draft,
+            save-directory: root.save-directory-draft,
+            filename-template: root.filename-template-draft,
+            ocr-enabled: root.ocr-enabled-draft,
+            ocr-manifest: root.ocr-manifest-draft,
+            ocr-result-mode: root.ocr-result-mode-draft,
+            save-scope: save-scope,
+        };
+    }
+
     changed general => {
         if root.general.sync-token != root.last-general-sync-token || root.last-general-sync-token < 0 {
             root.last-general-sync-token = root.general.sync-token;
@@ -588,6 +645,13 @@ export component SettingsPane inherits Rectangle {
     }
 
     changed translation => {
+        if root.translation.credentials-nonce != root.last-credentials-nonce {
+            if root.last-credentials-nonce >= 0 {
+                root.key-draft = "";
+                root.youdao-secret = "";
+            }
+            root.last-credentials-nonce = root.translation.credentials-nonce;
+        }
         if root.translation.sync-token != root.last-translation-sync-token || root.last-translation-sync-token < 0 {
             root.last-translation-sync-token = root.translation.sync-token;
             root.active-provider-draft = root.provider-index;
@@ -601,34 +665,57 @@ export component SettingsPane inherits Rectangle {
         }
     }
 
-    VerticalLayout {
-        x: max(18px, (parent.width - 616px) / 2);
+    FocusScope {
+        x: 0px;
         y: 0px;
-        width: parent.width - self.x * 2;
+        width: parent.width;
         height: parent.height;
-        padding-top: 36px;
-        padding-bottom: 14px;
-        spacing: 28px;
-
-        PageTabs {
-            tabs: [@tr("General"), @tr("Screenshot"), @tr("Translation"), @tr("About")];
-            current-index: root.page;
-            select(index) => {
-                root.recording-shortcut = ShortcutField.none;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if root.recording-shortcut != ShortcutField.none {
+                return reject;
+            }
+            if event.text == Key.Escape && root.confirm-history-clear {
                 root.confirm-history-clear = false;
-                root.page = index;
-                page-scroll.content-y = 0px;
-                if index == 1 {
-                    if root.gnome-session && root.wayland-session {
-                        root.gnome-helper-action(GnomeHelperAction.refresh);
-                    }
-                    root.data-action(8, (root.ocr-enabled-draft ? "1|" : "0|") + root.ocr-manifest-draft);
+                return accept;
+            }
+            if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt && !event.modifiers.shift {
+                if event.text == "1" {
+                    root.select-page(0);
+                    return accept;
                 }
-                if index == 3 {
-                    root.data-action(0, "");
+                if event.text == "2" {
+                    root.select-page(1);
+                    return accept;
+                }
+                if event.text == "3" {
+                    root.select-page(2);
+                    return accept;
+                }
+                if event.text == "4" {
+                    root.select-page(3);
+                    return accept;
                 }
             }
+            reject
         }
+
+        VerticalLayout {
+            x: max(18px, (parent.width - 616px) / 2);
+            y: 0px;
+            width: parent.width - self.x * 2;
+            height: parent.height;
+            padding-top: 36px;
+            padding-bottom: 14px;
+            spacing: 28px;
+
+            PageTabs {
+                tabs: [@tr("General"), @tr("Screenshot"), @tr("Translation"), @tr("About")];
+                current-index: root.page;
+                select(index) => {
+                    root.select-page(index);
+                }
+            }
 
         page-scroll := ScrollView {
             vertical-stretch: 1;
@@ -764,22 +851,12 @@ export component SettingsPane inherits Rectangle {
                         }
                     }
 
-                    if root.update-view.overview.paste-status != "": HorizontalLayout {
-                        spacing: 6px;
-                        Rectangle {
-                            width: 8px;
-                            height: 8px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 4px;
-                            background: root.update-view.overview.paste-status-tone == 1 ? ClippyTheme.success
-                                : root.update-view.overview.paste-status-tone == 2 ? ClippyTheme.warning
-                                : ClippyTheme.muted;
-                        }
-                        SettingHint {
-                            text: root.update-view.overview.paste-status;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
+                    if root.update-view.overview.paste-status != "": StatusDotLine {
+                        dot-color: root.update-view.overview.paste-status-tone == 1 ? ClippyTheme.success
+                            : root.update-view.overview.paste-status-tone == 2 ? ClippyTheme.warning
+                            : ClippyTheme.muted;
+                        text: root.update-view.overview.paste-status;
+                        expand-text: true;
                     }
 
                     if !root.wayland-session: PastePermissionActions {
@@ -806,20 +883,7 @@ export component SettingsPane inherits Rectangle {
                         enabled: !root.save-pending;
                         clicked => {
                             root.recording-shortcut = ShortcutField.none;
-                            root.apply-general({
-                                max-history: root.history-limit-draft,
-                                panel-shortcut: root.panel-shortcut,
-                                pin-shortcut: root.pin-shortcut,
-                                capture-shortcut: root.capture-shortcut,
-                                theme: root.selected-theme-draft,
-                                language: root.selected-language-draft,
-                                save-directory: root.save-directory-draft,
-                                filename-template: root.filename-template-draft,
-                                ocr-enabled: root.ocr-enabled-draft,
-                                ocr-manifest: root.ocr-manifest-draft,
-                                ocr-result-mode: root.ocr-result-mode-draft,
-                                save-scope: 1,
-                            });
+                            root.apply-general(root.draft-general-settings(1));
                         }
                     }
                 }
@@ -842,8 +906,7 @@ export component SettingsPane inherits Rectangle {
                                 width: 108px;
                                 height: 32px;
                                 clicked => {
-                                    root.page = 3;
-                                    page-scroll.content-y = 0px;
+                                    root.select-page(3);
                                     root.data-action(4, "");
                                 }
                             }
@@ -1057,20 +1120,7 @@ export component SettingsPane inherits Rectangle {
                         enabled: !root.save-pending;
                         clicked => {
                             root.recording-shortcut = ShortcutField.none;
-                            root.apply-general({
-                                max-history: root.history-limit-draft,
-                                panel-shortcut: root.panel-shortcut,
-                                pin-shortcut: root.pin-shortcut,
-                                capture-shortcut: root.capture-shortcut,
-                                theme: root.selected-theme-draft,
-                                language: root.selected-language-draft,
-                                save-directory: root.save-directory-draft,
-                                filename-template: root.filename-template-draft,
-                                ocr-enabled: root.ocr-enabled-draft,
-                                ocr-manifest: root.ocr-manifest-draft,
-                                ocr-result-mode: root.ocr-result-mode-draft,
-                                save-scope: 2,
-                            });
+                            root.apply-general(root.draft-general-settings(2));
                         }
                     }
                 }
@@ -1232,23 +1282,13 @@ export component SettingsPane inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         FieldLabel { text: @tr("System keychain"); horizontal-stretch: 1; vertical-alignment: center; }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Rectangle {
-                                width: 8px;
-                                height: 8px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 4px;
-                                background: root.translation.credentials-checking ? ClippyTheme.warning
-                                    : root.translation.has-credentials ? ClippyTheme.success
-                                    : ClippyTheme.muted;
-                            }
-                            SettingHint {
-                                text: root.translation.credentials-checking
-                                    ? @tr("Checking keychain…")
-                                    : root.translation.credentials-status;
-                                vertical-alignment: center;
-                            }
+                        StatusDotLine {
+                            dot-color: root.translation.credentials-checking ? ClippyTheme.warning
+                                : root.translation.has-credentials ? ClippyTheme.success
+                                : ClippyTheme.muted;
+                            text: root.translation.credentials-checking
+                                ? @tr("Checking keychain…")
+                                : root.translation.credentials-status;
                         }
                     }
                     SettingInput {
@@ -1273,8 +1313,6 @@ export component SettingsPane inherits Rectangle {
                             enabled: !root.save-pending && !root.key-draft.is-empty && (root.active-provider-draft != 5 || !root.youdao-secret.is-empty);
                             clicked => {
                                 root.store-credentials(root.active-provider-draft, root.key-draft, root.youdao-secret);
-                                root.key-draft = "";
-                                root.youdao-secret = "";
                             }
                         }
                         FormButton {
@@ -1283,8 +1321,6 @@ export component SettingsPane inherits Rectangle {
                             danger: true;
                             enabled: !root.save-pending && root.translation.has-credentials;
                             clicked => {
-                                root.key-draft = "";
-                                root.youdao-secret = "";
                                 root.delete-credentials(root.active-provider-draft);
                             }
                         }
@@ -1387,45 +1423,12 @@ export component SettingsPane inherits Rectangle {
                         }
                     }
 
-                    SettingDivider { }
+                    if root.update-view.overview.diagnostics-busy || root.update-view.overview.diagnostics-report != "": SettingDivider { }
 
-                    HorizontalLayout {
-                        spacing: 8px;
-                        FieldLabel { text: @tr("Platform Capabilities"); horizontal-stretch: 1; vertical-alignment: center; }
-                        if root.update-view.overview.capabilities-summary != "": SettingHint {
-                            text: root.update-view.overview.capabilities-summary;
-                            vertical-alignment: center;
-                        }
-                    }
-                    VerticalLayout {
-                        spacing: 6px;
-                        for row in Math.ceil(root.update-view.overview.capability-items.length / root.capability-columns): HorizontalLayout {
-                            spacing: 8px;
-                            for col in root.capability-columns: Rectangle {
-                                private property <int> idx: row * root.capability-columns + col;
-                                min-width: 0px;
-                                preferred-width: 0px;
-                                horizontal-stretch: 1;
-                                if idx < root.update-view.overview.capability-items.length: CapabilityLine {
-                                    width: 100%;
-                                    label: root.update-view.overview.capability-items[idx].label;
-                                    value: root.update-view.overview.capability-items[idx].value;
-                                    detail: root.update-view.overview.capability-items[idx].detail;
-                                    tone: root.update-view.overview.capability-items[idx].tone;
-                                }
-                            }
-                        }
-                    }
-                    if root.update-view.overview.portal-summary != "": SettingHint {
-                        text: root.update-view.overview.portal-summary;
-                    }
-
-                    SettingDivider { }
-
-                    SectionCard {
+                    if root.update-view.overview.diagnostics-busy || root.update-view.overview.diagnostics-report != "": SectionCard {
                         title: @tr("Screen Capture Diagnostics");
                         subtitle: @tr("Inspect monitor geometry, scale factors, and desktop capture output.");
-                        accent-bar: ClippyTheme.border;
+                        accent-bar: ClippyTheme.accent;
                         card-padding: 12px;
                         content-spacing: 8px;
 
@@ -1458,6 +1461,39 @@ export component SettingsPane inherits Rectangle {
                                 }
                             }
                         }
+                    }
+
+                    SettingDivider { }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        FieldLabel { text: @tr("Platform Capabilities"); horizontal-stretch: 1; vertical-alignment: center; }
+                        if root.update-view.overview.capabilities-summary != "": SettingHint {
+                            text: root.update-view.overview.capabilities-summary;
+                            vertical-alignment: center;
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        for row in Math.ceil(root.update-view.overview.capability-items.length / root.capability-columns): HorizontalLayout {
+                            spacing: 8px;
+                            for col in root.capability-columns: Rectangle {
+                                private property <int> idx: row * root.capability-columns + col;
+                                min-width: 0px;
+                                preferred-width: 0px;
+                                horizontal-stretch: 1;
+                                if idx < root.update-view.overview.capability-items.length: CapabilityLine {
+                                    width: 100%;
+                                    label: root.update-view.overview.capability-items[idx].label;
+                                    value: root.update-view.overview.capability-items[idx].value;
+                                    detail: root.update-view.overview.capability-items[idx].detail;
+                                    tone: root.update-view.overview.capability-items[idx].tone;
+                                }
+                            }
+                        }
+                    }
+                    if root.update-view.overview.portal-summary != "": SettingHint {
+                        text: root.update-view.overview.portal-summary;
                     }
 
                     SettingDivider { }
@@ -1580,12 +1616,34 @@ export component SettingsPane inherits Rectangle {
                         enabled: !root.busy;
                         clicked => { root.data-action(3, ""); }
                     }
-                    FormButton {
-                        label: @tr("Diagnostics");
-                        clicked => { root.data-action(4, ""); }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        height: 34px;
+                        FormButton {
+                            horizontal-stretch: 1;
+                            height: 34px;
+                            label: @tr("Diagnostics");
+                            enabled: !root.update-view.overview.diagnostics-busy;
+                            clicked => {
+                                page-scroll.content-y = 0px;
+                                root.data-action(4, "");
+                            }
+                        }
+                        FormButton {
+                            height: 34px;
+                            label: @tr("Copy Report");
+                            enabled: root.update-view.overview.diagnostics-report != "";
+                            clicked => { root.data-action(12, "copy"); }
+                        }
+                        FormButton {
+                            height: 34px;
+                            label: @tr("Report Issue");
+                            clicked => { root.data-action(12, "issue"); }
+                        }
                     }
                 }
             }
+        }
         }
     }
 }

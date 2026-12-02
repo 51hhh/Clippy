@@ -51,6 +51,7 @@ struct SettingsUiState {
     target_draft: Option<String>,
     keychain_generation: u64,
     keychain_status: Vec<Option<bool>>,
+    credentials_nonce: i32,
     system_probe: capabilities::SystemProbe,
     gnome_conflicts: Vec<(String, String)>,
     export_scope: ArchiveScope,
@@ -67,6 +68,7 @@ impl Default for SettingsUiState {
             target_draft: None,
             keychain_generation: 0,
             keychain_status: Vec::new(),
+            credentials_nonce: 0,
             system_probe: capabilities::SystemProbe::default(),
             gnome_conflicts: Vec::new(),
             export_scope: ArchiveScope::Full,
@@ -569,7 +571,7 @@ fn keychain_status_text(
 fn show_provider_draft(window: &AppWindow, config: &AppConfig, index: i32) -> Result<()> {
     let provider = provider(index)?;
     let idx = index as usize;
-    let (entry, source, target, known, summary, token) = SETTINGS_UI.with(|state| {
+    let (entry, source, target, known, summary, token, cred_nonce) = SETTINGS_UI.with(|state| {
         let mut s = state.borrow_mut();
         if s.provider_drafts.is_empty() {
             s.provider_drafts = merged_provider_drafts(config);
@@ -597,6 +599,7 @@ fn show_provider_draft(window: &AppWindow, config: &AppConfig, index: i32) -> Re
             known,
             summary,
             s.translation_sync_token,
+            s.credentials_nonce,
         )
     });
     let (credentials_status, has_credentials, credentials_checking) =
@@ -618,19 +621,29 @@ fn show_provider_draft(window: &AppWindow, config: &AppConfig, index: i32) -> Re
         fallback_enabled,
         destination_summary: summary.into(),
         sync_token: token,
+        credentials_nonce: cred_nonce,
     });
     Ok(())
 }
 
-fn refresh_translation_keychain_view(window: &AppWindow, config: &AppConfig, idx: usize) {
+fn refresh_translation_keychain_view(
+    window: &AppWindow,
+    config: &AppConfig,
+    idx: usize,
+    clear_inputs: bool,
+) {
     let Ok(provider) = provider(idx as i32) else {
         return;
     };
-    let (known, summary) = SETTINGS_UI.with(|state| {
-        let s = state.borrow();
+    let (known, summary, cred_nonce) = SETTINGS_UI.with(|state| {
+        let mut s = state.borrow_mut();
+        if clear_inputs {
+            s.credentials_nonce += 1;
+        }
         (
             s.keychain_status.get(idx).copied().flatten(),
             destination_summary(&config.translation_services),
+            s.credentials_nonce,
         )
     });
     let (credentials_status, has_credentials, credentials_checking) =
@@ -644,6 +657,7 @@ fn refresh_translation_keychain_view(window: &AppWindow, config: &AppConfig, idx
     current.credentials_status = credentials_status;
     current.fallback_enabled = fallback_enabled;
     current.destination_summary = summary.into();
+    current.credentials_nonce = cred_nonce;
     window.set_translation_settings(current);
 }
 
@@ -822,25 +836,23 @@ impl App {
     }
 
     fn apply_general(&mut self, value: GeneralSettings) -> Result<String> {
-        let max_history = match value.max_history.trim().parse::<u32>() {
-            Ok(n) if n <= 100_000 => {
-                if let Some(window) = &self.window {
-                    let mut view = window.get_update_view();
-                    view.overview.history_error = Default::default();
-                    window.set_update_view(view);
+        let save_general = value.save_scope == 0 || value.save_scope == 1;
+        let save_screenshot = value.save_scope == 0 || value.save_scope == 2;
+        let (max_history, theme, language) =
+            match resolve_general_fields(&self.config, &value, save_general) {
+                Ok(fields) => {
+                    if save_general {
+                        set_history_error(self.window.as_ref(), "");
+                    }
+                    fields
                 }
-                n
-            }
-            _ => {
-                let msg = tr("Enter a non-negative integer up to 100000 for history limit.");
-                if let Some(window) = &self.window {
-                    let mut view = window.get_update_view();
-                    view.overview.history_error = msg.into();
-                    window.set_update_view(view);
+                Err((history_err, error)) => {
+                    if let Some(msg) = history_err {
+                        set_history_error(self.window.as_ref(), msg);
+                    }
+                    return Err(error);
                 }
-                anyhow::bail!("{msg}");
-            }
-        };
+            };
         let wayland = clippy_platform::session::is_wayland();
         let gnome = clippy_platform::session::is_gnome();
         let portal = wayland && !gnome;
@@ -852,76 +864,38 @@ impl App {
             )
         } else {
             (
-                value.panel_shortcut.trim(),
-                value.pin_shortcut.trim(),
-                value.capture_shortcut.trim(),
+                if save_general {
+                    value.panel_shortcut.trim()
+                } else {
+                    &*self.config.global_shortcut
+                },
+                if save_general {
+                    value.pin_shortcut.trim()
+                } else {
+                    &*self.config.pin_shortcut
+                },
+                if save_screenshot {
+                    value.capture_shortcut.trim()
+                } else {
+                    &*self.config.capture_shortcut
+                },
             )
         };
         let shortcuts = (!portal)
             .then(|| platform_shortcuts::validate(panel, pin, capture))
             .transpose()?;
-        let theme = THEMES
-            .get(value.theme as usize)
-            .context(tr("Select a theme"))?;
-        let language =
-            locale::preference(value.language).context(tr("Select an interface language"))?;
         let shortcuts_changed = self.config.global_shortcut != panel
             || self.config.pin_shortcut != pin
             || self.config.capture_shortcut != capture;
 
-        let save_general = value.save_scope == 0 || value.save_scope == 1;
-        let save_screenshot = value.save_scope == 0 || value.save_scope == 2;
-
-        let next = AppConfig {
-            max_history: if save_general {
-                max_history
-            } else {
-                self.config.max_history
-            },
-            global_shortcut: panel.into(),
-            pin_shortcut: pin.into(),
-            capture_shortcut: capture.into(),
-            theme: if save_general {
-                (*theme).into()
-            } else {
-                self.config.theme.clone()
-            },
-            language: if save_general {
-                language.into()
-            } else {
-                self.config.language.clone()
-            },
-            screenshot_save_dir: if save_screenshot {
-                value.save_directory.trim().into()
-            } else {
-                self.config.screenshot_save_dir.clone()
-            },
-            screenshot_filename_template: if save_screenshot {
-                value.filename_template.trim().into()
-            } else {
-                self.config.screenshot_filename_template.clone()
-            },
-            ocr_enabled: if save_screenshot {
-                value.ocr_enabled
-            } else {
-                self.config.ocr_enabled
-            },
-            ocr_result_mode: if save_screenshot {
-                if value.ocr_result_mode == 1 {
-                    "clipboard".into()
-                } else {
-                    "preview".into()
-                }
-            } else {
-                self.config.ocr_result_mode.clone()
-            },
-            enhanced_ocr_manifest_path: if save_screenshot {
-                value.ocr_manifest.trim().into()
-            } else {
-                self.config.enhanced_ocr_manifest_path.clone()
-            },
-            ..self.config.clone()
-        };
+        let next = merge_general_config(
+            &self.config,
+            &value,
+            save_general,
+            save_screenshot,
+            (max_history, theme, language),
+            [panel, pin, capture],
+        );
         if shortcuts_changed {
             let shortcuts = shortcuts.expect("只有本地管理的快捷键可以编辑");
             #[cfg(target_os = "linux")]
@@ -1507,7 +1481,7 @@ impl App {
                         }
                     });
                     if let Some(window) = &self.window {
-                        refresh_translation_keychain_view(window, &self.config, idx);
+                        refresh_translation_keychain_view(window, &self.config, idx, true);
                     }
                 }
                 self.settings_result(result);
@@ -1525,7 +1499,7 @@ impl App {
                 if current {
                     if let Some(window) = owner.upgrade() {
                         if window.get_provider_index() == idx as i32 {
-                            refresh_translation_keychain_view(&window, &self.config, idx);
+                            refresh_translation_keychain_view(&window, &self.config, idx, false);
                         }
                     }
                 }
@@ -1628,6 +1602,109 @@ fn validate_credentials_input(
     Ok(())
 }
 
+fn parse_history_limit(raw: &str) -> std::result::Result<u32, &'static str> {
+    match raw.trim().parse::<u32>() {
+        Ok(n) if n <= 100_000 => Ok(n),
+        _ => Err(tr(
+            "Enter a non-negative integer up to 100000 for history limit.",
+        )),
+    }
+}
+
+fn set_history_error(window: Option<&AppWindow>, msg: &str) {
+    if let Some(window) = window {
+        let mut view = window.get_update_view();
+        view.overview.history_error = msg.into();
+        window.set_update_view(view);
+    }
+}
+
+fn resolve_general_fields(
+    current: &AppConfig,
+    value: &GeneralSettings,
+    save_general: bool,
+) -> std::result::Result<(u32, String, String), (Option<&'static str>, anyhow::Error)> {
+    if !save_general {
+        return Ok((
+            current.max_history,
+            current.theme.clone(),
+            current.language.clone(),
+        ));
+    }
+    let max_history = parse_history_limit(value.max_history.as_str())
+        .map_err(|msg| (Some(msg), anyhow::anyhow!("{msg}")))?;
+    let theme = THEMES
+        .get(value.theme as usize)
+        .context(tr("Select a theme"))
+        .map_err(|err| (None, err))?;
+    let language = locale::preference(value.language)
+        .context(tr("Select an interface language"))
+        .map_err(|err| (None, err))?;
+    Ok((max_history, (*theme).into(), language.into()))
+}
+
+fn merge_general_config(
+    current: &AppConfig,
+    value: &GeneralSettings,
+    save_general: bool,
+    save_screenshot: bool,
+    general: (u32, String, String),
+    shortcuts: [&str; 3],
+) -> AppConfig {
+    let (max_history, theme, language) = general;
+    let [panel, pin, capture] = shortcuts;
+    AppConfig {
+        max_history: if save_general {
+            max_history
+        } else {
+            current.max_history
+        },
+        global_shortcut: panel.into(),
+        pin_shortcut: pin.into(),
+        capture_shortcut: capture.into(),
+        theme: if save_general {
+            theme
+        } else {
+            current.theme.clone()
+        },
+        language: if save_general {
+            language
+        } else {
+            current.language.clone()
+        },
+        screenshot_save_dir: if save_screenshot {
+            value.save_directory.trim().into()
+        } else {
+            current.screenshot_save_dir.clone()
+        },
+        screenshot_filename_template: if save_screenshot {
+            value.filename_template.trim().into()
+        } else {
+            current.screenshot_filename_template.clone()
+        },
+        ocr_enabled: if save_screenshot {
+            value.ocr_enabled
+        } else {
+            current.ocr_enabled
+        },
+        ocr_result_mode: if save_screenshot {
+            if value.ocr_result_mode == 1 {
+                "clipboard".into()
+            } else {
+                "preview".into()
+            }
+        } else {
+            current.ocr_result_mode.clone()
+        },
+        enhanced_ocr_manifest_path: if save_screenshot {
+            value.ocr_manifest.trim().into()
+        } else {
+            current.enhanced_ocr_manifest_path.clone()
+        },
+        ..current.clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1720,5 +1797,66 @@ mod tests {
             &Some(("deepl-key".into(), "".into())),
         )
         .is_ok());
+    }
+
+    #[test]
+    fn parse_history_limit_enforces_range() {
+        assert_eq!(parse_history_limit(" 0 "), Ok(0));
+        assert_eq!(parse_history_limit("100000"), Ok(100_000));
+        assert!(parse_history_limit("100001").is_err());
+        assert!(parse_history_limit("-1").is_err());
+        assert!(parse_history_limit("abc").is_err());
+    }
+
+    #[test]
+    fn screenshot_save_scope_skips_general_validation_and_preserves_general_fields() {
+        let current = AppConfig {
+            max_history: 500,
+            theme: "dark".into(),
+            language: "zh-CN".into(),
+            global_shortcut: "Ctrl+Shift+V".into(),
+            pin_shortcut: "Ctrl+Shift+P".into(),
+            capture_shortcut: "Ctrl+Shift+A".into(),
+            ..Default::default()
+        };
+        let value = GeneralSettings {
+            max_history: "invalid".into(),
+            theme: 99,
+            language: 99,
+            save_directory: " /tmp/shots ".into(),
+            filename_template: " shot-{ts}.png ".into(),
+            ocr_enabled: false,
+            ocr_result_mode: 1,
+            ocr_manifest: " /tmp/manifest.json ".into(),
+            save_scope: 2,
+            ..Default::default()
+        };
+        assert!(resolve_general_fields(&current, &value, true).is_err());
+        let resolved = resolve_general_fields(&current, &value, false).expect("应跳过常规页校验");
+        assert_eq!(resolved, (500, "dark".into(), "zh-CN".into()));
+
+        let merged = merge_general_config(
+            &current,
+            &value,
+            false,
+            true,
+            resolved,
+            [
+                current.global_shortcut.as_str(),
+                current.pin_shortcut.as_str(),
+                "Ctrl+Alt+S",
+            ],
+        );
+        assert_eq!(merged.max_history, 500);
+        assert_eq!(merged.theme, "dark");
+        assert_eq!(merged.language, "zh-CN");
+        assert_eq!(merged.global_shortcut, "Ctrl+Shift+V");
+        assert_eq!(merged.pin_shortcut, "Ctrl+Shift+P");
+        assert_eq!(merged.capture_shortcut, "Ctrl+Alt+S");
+        assert_eq!(merged.screenshot_save_dir, "/tmp/shots");
+        assert_eq!(merged.screenshot_filename_template, "shot-{ts}.png");
+        assert!(!merged.ocr_enabled);
+        assert_eq!(merged.ocr_result_mode, "clipboard");
+        assert_eq!(merged.enhanced_ocr_manifest_path, "/tmp/manifest.json");
     }
 }

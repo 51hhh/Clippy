@@ -184,10 +184,18 @@ fn extract_portal_version(snippet: &str) -> Option<u32> {
 
 pub(in crate::app) fn paste_status_info(auto_paste: bool, wayland: bool) -> (SharedString, i32) {
     if !auto_paste {
-        return (tr("Automatic paste is disabled").into(), 0);
+        return (tr("Auto-paste disabled").into(), 0);
     }
     if wayland {
-        return (tr("Wayland clipboard permission is ready").into(), 1);
+        return (
+            format!(
+                "{} · {}",
+                tr("Auto-paste enabled"),
+                tr("Wayland · desktop permissions apply"),
+            )
+            .into(),
+            2,
+        );
     }
     #[cfg(target_os = "macos")]
     {
@@ -524,5 +532,15 @@ mod tests {
         assert_eq!(items.len(), 9);
         assert_eq!(items[6].value, "Tesseract");
         assert_eq!(items[8].detail, "tmux 3.4");
+    }
+
+    #[test]
+    fn paste_status_does_not_claim_wayland_portal_ready_from_config_alone() {
+        let (msg, tone) = paste_status_info(true, true);
+        assert_eq!(tone, 2);
+        assert!(msg.contains("Wayland"));
+        let (disabled, dtone) = paste_status_info(false, true);
+        assert_eq!(dtone, 0);
+        assert!(!disabled.is_empty());
     }
 }
