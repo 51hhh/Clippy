@@ -187,7 +187,7 @@ def run(binary, root):
                                         "cross-screen selection did not open as a pin")
         wait_closed()
         desktop.focus(pin)
-        desktop.click(round(x + width - 26 * SCALE), round(y + 288 * SCALE))
+        desktop.click(round(x + width - 31 * SCALE), round(y + 293 * SCALE))
         clipboard(AREA, expected)
         desktop.request_close(pin)
         wait_for(lambda: not qa["titled_window"](qa["PIN_TITLE"]), "cross-screen pin did not close")

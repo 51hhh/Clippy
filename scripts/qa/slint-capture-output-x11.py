@@ -72,7 +72,7 @@ def run(binary, root):
         desktop.focus(pin)
         qa["set_clipboard"]("UTF8_STRING", b"before copying pin")
         x, y, width, _ = bounds
-        desktop.click(x + width - 26, y + 288)
+        desktop.click(x + width - 31, y + 293)
         data = wait_for(qa["clipboard_png"], "pin copy did not produce an image")
         return qa["pixbuf_png"](data).get_pixels()
 
