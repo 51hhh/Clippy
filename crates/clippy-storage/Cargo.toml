@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 clippy-capture = { path = "../clippy-capture" }
 clippy-core = { path = "../clippy-core" }
-clippy-platform = { path = "../clippy-platform" }
+clippy-private-files = { path = "../clippy-private-files" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }

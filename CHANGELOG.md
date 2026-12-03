@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 多平台框架收敛、Windows 适配合入与贴图持久化防抖
+
+- 合入 `origin/dev-win`（`739f059`，含需求 `SLINT-PLATFORM-COMPAT-01`、`SLINT-PLATFORM-ARCH-01`）并与 `dev` 的 4 层多平台架构完成收敛及全量复查修复：
+  - 4 层多平台边界重构（[lib.rs](crates/clippy-private-files/src/lib.rs)、[capabilities.rs](crates/clippy-platform/src/capabilities.rs)、[shortcuts.rs](crates/clippy-platform/src/shortcuts.rs)、[paste.rs](crates/clippy-platform/src/paste.rs)、[file_dialog.rs](crates/clippy-platform/src/file_dialog.rs)、[host.rs](apps/slint/src/app/host.rs)、[capabilities.rs](apps/slint/src/app/settings/capabilities.rs)、[shortcuts.rs](apps/slint/src/app/settings/shortcuts.rs)、[file_dialog.rs](apps/slint/src/app/settings/file_dialog.rs)）：独立 `clippy-private-files` 原子私有目录与文件权限 crate；移除过渡期 `PlatformProfile`，将能力探测与后端选择统一收敛至 `Capabilities::{current, probe}`（集成新增 `WindowPickBackend` 与 `probe_tmux_version()`、`shortcuts::backend_for` 去重及 `resolves_platform_backends_and_window_pick_across_targets` 单测）；在 [host.rs](apps/slint/src/app/host.rs) 统一封装桌面窗口/托盘监控/聚焦与文件选择器分发；收敛 `paste.rs` 空闲权限检测（含 macOS `CGPreflightPostEventAccess()` 与 `DesktopSession::Unknown` 分支）及设置页 `can_forget_paste` 严格门控（仅 `PasteBackend::RemoteDesktop && paste_state.can_forget()` 允许遗忘），移除设置层重复 `gsettings` 解析；Linux `file_dialog::select` 提取句柄后立即 `drop(parent)`，并修复 `reconnect_tray` 录屏状态同步与非 Linux 下 `restart_is_busy` 对 `settings_save_pending` 的检查；[clippy-slint.po](apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po) 去重并补全 `RemoteDesktop desktop portal is unavailable`（共 893 条唯一译文）。
+  - 单实例文件锁竞争与贴图持久化队列溢出修复（[instance.rs](crates/clippy-platform/src/instance.rs)、[pins.rs](apps/slint/src/app/pins.rs)）：为 `PrimaryInstance` 实现 `Drop` 显式调用 `flock` `unlock()`，修复兄弟测试派生子进程继承文件描述符导致的 `duplicate_forwards_once_and_lock_can_be_reacquired` 并发竞争；针对高频鼠标滚轮（`StepZoom`/`StepOpacity`）与窗口拖拽（`Update`）新增按贴图 ID 合并去抖（`40 ms`）、单在途写入门控及 `StorageDispatchError::QueueFull` 退避重试（`25 ms`），并在 `Action::Close` / `Action::Resize` 立即冲洗、`Message::Remove` 清理待写，彻底消除 20 连发滚轮缩放打满 `StorageClient`（容量 8）导致的 `"存储请求队列已满"` 与缩放倍率丢写问题，补充单测 `pins_coalesce_presentation_saves_across_burst_queue_full_and_remove`。
+  - 验证覆盖与未验证边界：最后一次代码修改后于 Linux x86_64 已通过 `cargo fmt --check`、全工作区 `--all-targets -D warnings` clippy（含 `clippy-app`）、`node scripts/verify-xcap-patch.mjs`、跨目标 `--all-targets -D warnings` clippy（`x86_64-pc-windows-gnu`：`clippy-private-files`/`clippy-core`/`clippy-storage`/`clippy-platform`；`aarch64-apple-darwin`：`clippy-private-files`/`clippy-core`/`clippy-platform`）、未修改 `TMPDIR=/tmp ./scripts/ci-local.sh`（`11 通过, 0 失败, 0 跳过`：共享 crate 单测 `668` 通过 / `3` 跳过，含 `clippy-platform` `79/79`、`clippy-storage` `60/60`；`clippy-slint` 与 `QA profile` 均 `66` 通过 / `1` 跳过；`Shared A/V tests` `414` 通过 / `2` 跳过；`Slint X11 桌面回归` 全通过且 `0` 条队列满错误），以及真实启用 `--features linux-release,qa-build` 的 `winit-femtovg` 与 `winit-skia-software` 双后端全 9 组 `test-slint-x11.sh` 回归（合计 `150` 条 `PASS`）；本机缺少 `x86_64-w64-mingw32-g++` 与 macOS Clang 目标工具链，Windows/macOS 下游 crate 编译链接、原生安装包与运行时行为、物理多屏与实体音频录屏、同 SHA 三平台远端原生 CI 及 GNOME Shell 扩展 v7 注销重登验证均保留为未验证边界。
+
 ### 贴图内联编辑旧版对齐与全量复查修复
 
 - 对齐 Slint v0.2 贴图内联编辑（`PinnedWindow` / `EditableCanvas`）与旧版多工具编辑能力，并修复近期贴图重构复查问题（需求 `SLINT-UI-PARITY-01`、`SLINT-MIGRATION-CLOSURE-01`）：
@@ -28,6 +35,20 @@
   - 修复 Wayland `RemoteDesktop` + `Clipboard` 权限生命周期与设置页状态同步（[paste.rs](crates/clippy-platform/src/paste.rs)、[portal.rs](crates/clippy-platform/src/paste/portal.rs)、[clipboard.rs](crates/clippy-platform/src/clipboard.rs)、[clipboard.rs](apps/slint/src/app/clipboard.rs)、[settings.slint](apps/slint/ui/settings.slint)）：Portal 线程无条件监听 `org.freedesktop.portal.Session.Closed` 信号、续期轮换 `restore_token` 时重置 `attempted_restore` 并区分用户取消与会话失效、通过 `PermissionState`（`NotRequired`/`Unauthorized`/`TokenSaved`/`Active`/`ActiveWithClipboard`）实时同步设置页 Behavior 卡片与按钮可用性并修复 `ForgetPermission` 立即释放 Portal 剪贴板会话，同时修正设置页截图卡片对 GNOME Mutter ScreenCast（PipeWire）与 `GNOME keybindings` 的真实绿/黄/红状态显示。
   - 收敛跨平台系统接口与自动分发架构（[capabilities.rs](crates/clippy-platform/src/capabilities.rs)、[file_dialog.rs](crates/clippy-platform/src/file_dialog.rs)、[capabilities.rs](apps/slint/src/app/settings/capabilities.rs)、[file_dialog.rs](apps/slint/src/app/settings/file_dialog.rs)、[shortcuts.rs](apps/slint/src/app/settings/shortcuts.rs)、[launcher.rs](apps/slint/src/app/launcher.rs)）：在 `clippy-platform` 集中定义 `PlatformProfile::current()` 自动分派 `DesktopSession`/`ShortcutBackend`/`CaptureBackend`/`PastePermissionModel`/`WindowPickBackend`/`ClipboardBackend`，新增原生 `zbus` `probe_portals()` 与 `Shortcuts::rebind` / `file_dialog::select` 统一边界，移除前端/设置层零散 `gdbus`/`gsettings` 子进程派生与重复按键解析。
   - Linux x86_64 已验证 `cargo fmt --check`、`cargo clippy --locked --offline --all-targets -- -D warnings`、`clippy-platform`（79/79）、`clippy-slint`（59 通过 / 1 pre-existing ignored）、`winit-femtovg` 与真实启用 `--features linux-release,qa-build` 的 `winit-skia-software` 双后端全量 X11 QA 回归、未修改 `./scripts/ci-local.sh`（11 通过 / 0 失败 / 0 跳过）及本机 GNOME 50.1 Wayland 实机验证；Windows/macOS 原生构建与运行时（`NativeHotKey`/`MacAccessibility`/`AutoLaunch`/`rfd`）、同 SHA 三平台远端 CI、GNOME Shell v7 需用户注销重登后生效，以及 `dev` 基线 `3e90e05` 遗留的 [audio_devices.rs](apps/legacy-tauri/native/src/recording/audio_devices.rs) 孤儿规则编译错误均已明确保留为未验证/既有边界。（需求 `SLINT-MIGRATION-CLOSURE-01`、`SLINT-UI-PARITY-01`）
+
+### Slint 平台层
+
+- Ubuntu 显式 X11 会话忽略残留的 Wayland 显示变量。设置显示实际截图后端、快捷键类型和可确认的 Portal 接口版本。后台探测不会弹出授权窗口。
+- 长截图与录屏从冻结帧继承显示器来源。X11 输出身份、成员或布局变化后停止续采，Windows 可取消等待中的 WGC 首帧。
+- 快捷键保存、托盘恢复和文件选择器通过统一入口接入 Slint。SQLite 存储直接复用私有文件权限和原子提交工具。（需求 [SLINT-PLATFORM-ARCH-01](docs/superpowers/specs/2026-12-03-platform-backends.md)）
+- Windows 当前版完整门禁通过 11 项。Ubuntu 通过 WSL 检查和隔离 X11 续采测试，macOS 通过 ARM64 交叉检查。实际 Explorer 重启、实体多屏与音频、桌面授权及签名安装包仍待验收。
+
+### Slint 平台兼容与升级
+
+- 正式版在打开数据库前协调旧版单实例端点，两套宿主共用数据目录锁，Windows 更新助手在安装时也持锁。Windows 托盘在任务栏重建时恢复。Windows 和 macOS 的长截图、录屏沿用选区对应的原生显示器 ID。
+- 历史刷新保留已加载分页、视口和选中条目。首次升级及已存在的升级快照清理非收藏敏感内容，并保留普通历史、收藏和原设置。
+- 跨平台 SQLite 迁移测试按宿主检查私有权限。GNOME 和 Portal 诊断、快捷键及 OCR 安装入口按目标平台编译。修正旧宿主编译时引用的录音设备排序辅助方法。
+- Windows 共享 Rust 门禁和 WGC 测试已通过。Ubuntu 22.04 WSL 的平台、存储和 Slint 检查以及 macOS ARM64 的平台与录音交叉检查已通过。正式签名升级和安装包回放、Windows Explorer 重启、macOS 双屏与 Ubuntu 桌面仍需验收。（需求与验证记录 [SLINT-PLATFORM-COMPAT-01](docs/superpowers/specs/2026-12-03-native-platform-compatibility.md)）
 
 ### Linux 平台与存储优化
 

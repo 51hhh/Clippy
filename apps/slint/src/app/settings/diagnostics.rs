@@ -2,11 +2,17 @@ use std::fmt::Write as _;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use clippy_core::{config::AppConfig, image_output::DEFAULT_FILENAME_TEMPLATE};
-use clippy_platform::{capture::freeze, identity::DeploymentIdentity, paths::AppPaths, session};
+#[cfg(target_os = "linux")]
+use clippy_platform::session::DesktopSession;
+use clippy_platform::{
+    capabilities::Capabilities, capture::freeze, identity::DeploymentIdentity, paths::AppPaths,
+};
 
+#[cfg(target_os = "linux")]
+use crate::GnomeHelperView;
 use crate::{
     locale::{message, tr},
-    GnomeHelperView, OcrStatus,
+    OcrStatus,
 };
 
 /// 截图多屏几何与缩放诊断 Issue 模板链接。
@@ -24,7 +30,7 @@ pub(in crate::app) fn collect_report(
     identity: &DeploymentIdentity,
     paths: &AppPaths,
     config: &AppConfig,
-    gnome_helper: &GnomeHelperView,
+    #[cfg(target_os = "linux")] gnome_helper: &GnomeHelperView,
     ocr_status: &OcrStatus,
     build_label: &str,
 ) -> DiagnosticsReport {
@@ -43,17 +49,25 @@ pub(in crate::app) fn collect_report(
         identity.current_platform().data_namespace
     );
     let _ = writeln!(out, "timestamp_unix: {epoch}");
+    let platform = Capabilities::probe();
+    let _ = writeln!(
+        out,
+        "session: {:?} (xwayland={})",
+        platform.session, platform.xwayland
+    );
+    let _ = writeln!(
+        out,
+        "capture_backend: {:?} ({:?})",
+        platform.capture, platform.capture_status
+    );
+    let _ = writeln!(
+        out,
+        "shortcut_backend: {:?} ({:?})",
+        platform.shortcuts, platform.shortcut_status
+    );
 
     #[cfg(target_os = "linux")]
     {
-        let wayland = session::is_wayland();
-        let gnome = session::is_gnome();
-        let _ = writeln!(
-            out,
-            "session: {} (gnome={})",
-            if wayland { "wayland" } else { "x11" },
-            gnome
-        );
         for key in [
             "XDG_SESSION_TYPE",
             "XDG_CURRENT_DESKTOP",
@@ -72,7 +86,7 @@ pub(in crate::app) fn collect_report(
                 }
             }
         }
-        if wayland && gnome {
+        if platform.session == DesktopSession::Wayland && platform.gnome {
             let _ = writeln!(
                 out,
                 "gnome_helper: {} ({})",
@@ -107,14 +121,19 @@ pub(in crate::app) fn collect_report(
         Ok(outputs) => {
             let summaries: Vec<OutputSummary> = outputs
                 .iter()
-                .map(|o| OutputSummary {
-                    name: o.name.clone(),
-                    x: o.geometry.x,
-                    y: o.geometry.y,
-                    logical_w: o.geometry.width,
-                    logical_h: o.geometry.height,
-                    pixel_w: o.pixels.width,
-                    pixel_h: o.pixels.height,
+                .map(|frame| {
+                    let output = &frame.output;
+                    let geometry = output.geometry();
+                    let (pixel_w, pixel_h) = output.size();
+                    OutputSummary {
+                        name: output.name().to_owned(),
+                        x: geometry.x,
+                        y: geometry.y,
+                        logical_w: geometry.width,
+                        logical_h: geometry.height,
+                        pixel_w,
+                        pixel_h,
+                    }
                 })
                 .collect();
             for line in format_outputs(&summaries) {

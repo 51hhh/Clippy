@@ -61,16 +61,16 @@ jobs:
           workspaces: . -> target
 
       - name: Rust format check
-        run: cargo fmt -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision -p clippy-slint -- --check
+        run: cargo fmt -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision -p clippy-slint -- --check
 
       - name: Shared Rust check
-        run: cargo check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets
+        run: cargo check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets
 
       - name: Shared Rust clippy
-        run: cargo clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings
+        run: cargo clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings
 
       - name: Shared Rust tests
-        run: cargo test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision
+        run: cargo test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision
 
       - name: Slint Rust check
         run: cargo check --locked -p clippy-slint --all-targets
@@ -158,13 +158,13 @@ jobs:
           workspaces: . -> target
 
       - name: Shared Rust check
-        run: cargo check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets
+        run: cargo check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets
 
       - name: Shared Rust clippy
-        run: cargo clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings
+        run: cargo clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings
 
       - name: Shared Rust tests
-        run: cargo test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision
+        run: cargo test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision
 
       - name: Slint Rust check
         run: cargo check --locked -p clippy-slint --all-targets

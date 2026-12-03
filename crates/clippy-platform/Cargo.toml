@@ -19,6 +19,7 @@ macos-recording-audio = [
 anyhow = "1"
 arboard = "3"
 clippy-core = { path = "../clippy-core" }
+clippy-private-files = { path = "../clippy-private-files" }
 dirs = "7"
 global-hotkey = "0.7"
 image = { version = "0.25", default-features = false }
@@ -83,11 +84,11 @@ objc2-io-surface = { version = "0.3", default-features = false, features = [
 windows-version = "=0.1.7"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
-    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
     "Win32_System_Performance",
-    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_DataExchange",
     "Win32_UI_Input_KeyboardAndMouse",

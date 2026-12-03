@@ -1,10 +1,13 @@
 use clippy_core::config::AppConfig;
 use clippy_platform::{
     capabilities::{
-        self as platform_caps, CaptureBackend, ClipboardBackend, PastePermissionModel,
-        PlatformProfile, PortalInterface, ShortcutBackend, WindowPickBackend,
+        self as platform_caps, Availability, Capabilities, ClipboardBackend, PasteBackend,
+        WindowPickBackend,
     },
+    capture::Backend as CaptureBackend,
     paste::PermissionState,
+    session::DesktopSession,
+    shortcuts::Backend as ShortcutBackend,
 };
 use serde_json::Value;
 use slint::{ModelRc, SharedString, VecModel};
@@ -15,10 +18,10 @@ use crate::{
 };
 
 /// 根据后端探测状态构建运行时系统概览视图。
-#[derive(Default)]
 pub(in crate::app) struct SystemProbe {
     pub(in crate::app) tmux_version: Option<String>,
     pub(in crate::app) portal_summary: String,
+    platform: Capabilities,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,60 +35,83 @@ pub(in crate::app) struct StatsFields {
     pub(in crate::app) summary: String,
 }
 
-/// 在后台线程中执行耗时的系统能力探测（tmux 版本与 Wayland Portal 接口）。
-pub(in crate::app) fn collect_system_probe() -> SystemProbe {
-    let profile = PlatformProfile::current();
-    let tmux_version = platform_caps::probe_tmux_version();
-    let portal_interfaces = platform_caps::probe_portals();
-    let portal_summary = format_portal_summary(&profile, &portal_interfaces);
-    SystemProbe {
-        tmux_version,
-        portal_summary,
+impl Default for SystemProbe {
+    fn default() -> Self {
+        Self {
+            tmux_version: None,
+            portal_summary: String::new(),
+            platform: Capabilities::current(),
+        }
     }
 }
 
-pub(in crate::app) fn format_portal_summary(
-    profile: &PlatformProfile,
-    interfaces: &[PortalInterface],
-) -> String {
-    let labels: Vec<String> = interfaces
-        .iter()
-        .map(PortalInterface::format_label)
-        .collect();
-    if profile.is_wayland() {
-        if labels.is_empty() {
-            return tr(
-                "Desktop portal service did not respond; screenshot and global shortcut permissions may be limited.",
-            )
-            .to_string();
-        }
-        let prefix = if profile.is_gnome() {
-            tr("GNOME Wayland portal interfaces")
-        } else {
-            tr("Wayland portal interfaces")
-        };
-        return format!("{prefix}: {}", labels.join(" · "));
+/// 在后台线程中执行耗时的系统能力探测（tmux 版本与 Wayland Portal 接口）。
+pub(in crate::app) fn collect_system_probe() -> SystemProbe {
+    let platform = Capabilities::probe();
+    SystemProbe {
+        tmux_version: platform_caps::probe_tmux_version(),
+        portal_summary: probe_portal_summary(&platform),
+        platform,
     }
-    if !labels.is_empty() {
-        return format!("{}: {}", tr("Desktop portals"), labels.join(" · "));
+}
+
+fn probe_portal_summary(platform: &Capabilities) -> String {
+    let wayland = platform.session == DesktopSession::Wayland;
+    let portal = &platform.portal;
+    let interfaces: Vec<_> = [
+        ("Screenshot", portal.screenshot),
+        ("ScreenCast", portal.screen_cast),
+        ("GlobalShortcuts", portal.global_shortcuts),
+        ("RemoteDesktop", portal.remote_desktop),
+        ("Clipboard", portal.clipboard),
+    ]
+    .into_iter()
+    .filter_map(|(label, status)| {
+        status
+            .version()
+            .map(|version| format!("{label} v{version}"))
+    })
+    .collect();
+    if interfaces.is_empty() && wayland {
+        return tr("Desktop portal interfaces could not be verified.").into();
     }
-    String::new()
+    if interfaces.is_empty() {
+        return String::new();
+    }
+    let title = match (wayland, platform.gnome) {
+        (true, true) => tr("GNOME Wayland portal interfaces"),
+        (true, false) => tr("Wayland portal interfaces"),
+        _ => tr("Desktop portals"),
+    };
+    format!("{title}: {}", interfaces.join(" · "))
+}
+
+fn tone(status: Availability) -> i32 {
+    match status {
+        Availability::Available => 1,
+        Availability::PermissionRequired | Availability::Unverified => 2,
+        Availability::Unavailable => 3,
+    }
 }
 
 pub(in crate::app) fn paste_status_info(
     auto_paste: bool,
-    model: PastePermissionModel,
+    backend: PasteBackend,
+    availability: Availability,
     state: PermissionState,
 ) -> (SharedString, i32) {
-    match model {
-        PastePermissionModel::NotRequired => {
+    if backend == PasteBackend::Unavailable || availability == Availability::Unavailable {
+        return (tr("Auto-paste unavailable").into(), 3);
+    }
+    match backend {
+        PasteBackend::Native => {
             if auto_paste {
                 (tr("Paste permission is ready").into(), 1)
             } else {
                 (tr("Auto-paste disabled").into(), 0)
             }
         }
-        PastePermissionModel::WaylandPortal => match state {
+        PasteBackend::RemoteDesktop => match state {
             PermissionState::ActiveWithClipboard => (
                 tr(if auto_paste {
                     "Wayland input & clipboard session active"
@@ -123,8 +149,8 @@ pub(in crate::app) fn paste_status_info(
                 }
             }
         },
-        PastePermissionModel::MacAccessibility => {
-            if state == PermissionState::Active {
+        PasteBackend::Accessibility => {
+            if state == PermissionState::Active || availability == Availability::Available {
                 if auto_paste {
                     (tr("Accessibility permission ready").into(), 1)
                 } else {
@@ -139,6 +165,7 @@ pub(in crate::app) fn paste_status_info(
                 (tr("Auto-paste disabled").into(), 0)
             }
         }
+        PasteBackend::Unavailable => unreachable!("unavailable handled above"),
     }
 }
 
@@ -153,19 +180,27 @@ pub(in crate::app) fn autostart_status_text(available: bool, enabled: bool) -> S
     }
 }
 
-pub(in crate::app) fn capabilities_header(profile: &PlatformProfile) -> SharedString {
-    let mut parts = vec![tr(&profile.session.to_string()).to_string()];
-    if profile.xwayland {
-        parts.push(tr("XWayland active").to_string());
+pub(in crate::app) fn capabilities_header(probe: &SystemProbe) -> SharedString {
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    let platform = &probe.platform;
+    let session = match platform.session {
+        DesktopSession::Wayland if platform.gnome => tr("Wayland (GNOME)"),
+        DesktopSession::Wayland => tr("Wayland"),
+        DesktopSession::X11 => tr("X11"),
+        DesktopSession::Native => tr("Native desktop session"),
+        DesktopSession::Unknown => tr("No desktop session detected"),
+    };
+    let mut parts = vec![session.to_owned()];
+    if platform.xwayland {
+        parts.push(tr("XWayland available").to_owned());
     }
-    parts.push(format!("{} {}", profile.os, profile.arch));
+    parts.push(format!("{os} {arch}"));
     parts.join(" · ").into()
 }
 
 /// 生成 9 项平台运行时能力条目，用于设置页 Capabilities 网格。
-#[allow(clippy::too_many_arguments)]
-pub(in crate::app) fn build_capability_items_for(
-    profile: &PlatformProfile,
+pub(in crate::app) fn build_capability_items(
     config: &AppConfig,
     autostart_available: bool,
     ocr: &OcrStatus,
@@ -174,9 +209,11 @@ pub(in crate::app) fn build_capability_items_for(
     paste_state: PermissionState,
     shortcut_status: &str,
 ) -> Vec<CapabilityItem> {
-    let (clipboard_val, clipboard_tone, clipboard_detail) = match profile.clipboard {
+    let platform = &probe.platform;
+    let (clipboard_val, clipboard_tone, clipboard_detail) = match platform.clipboard {
         ClipboardBackend::Native => (tr("Available"), 1, ""),
-        ClipboardBackend::WaylandXWaylandOrPortal => match paste_state {
+        ClipboardBackend::Unavailable => (tr("Unavailable"), 3, ""),
+        ClipboardBackend::Wayland => match paste_state {
             PermissionState::ActiveWithClipboard => (
                 tr("Wayland portal"),
                 1,
@@ -195,25 +232,38 @@ pub(in crate::app) fn build_capability_items_for(
         },
     };
 
-    let (paste_val, paste_tone, paste_detail) = match profile.paste_permission {
-        PastePermissionModel::NotRequired => (tr("Native input"), 1, ""),
-        PastePermissionModel::WaylandPortal => match paste_state {
-            PermissionState::Active | PermissionState::ActiveWithClipboard => {
-                (tr("Wayland portal"), 1, tr("RemoteDesktop session active"))
+    let (paste_val, paste_tone, paste_detail) = match platform.paste {
+        PasteBackend::Unavailable => (tr("Unavailable"), 3, ""),
+        PasteBackend::Native => (tr("Native input"), 1, ""),
+        PasteBackend::RemoteDesktop => {
+            if platform.paste_status == Availability::Unavailable {
+                (
+                    tr("Wayland portal"),
+                    3,
+                    tr("RemoteDesktop desktop portal is unavailable"),
+                )
+            } else {
+                match paste_state {
+                    PermissionState::Active | PermissionState::ActiveWithClipboard => {
+                        (tr("Wayland portal"), 1, tr("RemoteDesktop session active"))
+                    }
+                    PermissionState::TokenSaved => (
+                        tr("Wayland portal"),
+                        if config.auto_paste { 1 } else { 0 },
+                        tr("Saved token ready to restore automatically"),
+                    ),
+                    PermissionState::Unauthorized | PermissionState::NotRequired => (
+                        tr("Wayland portal"),
+                        if config.auto_paste { 2 } else { 0 },
+                        tr("Authorize Wayland input to enable auto paste"),
+                    ),
+                }
             }
-            PermissionState::TokenSaved => (
-                tr("Wayland portal"),
-                if config.auto_paste { 1 } else { 0 },
-                tr("Saved token ready to restore automatically"),
-            ),
-            PermissionState::Unauthorized | PermissionState::NotRequired => (
-                tr("Wayland portal"),
-                if config.auto_paste { 2 } else { 0 },
-                tr("Authorize Wayland input to enable auto paste"),
-            ),
-        },
-        PastePermissionModel::MacAccessibility => {
-            if paste_state == PermissionState::Active {
+        }
+        PasteBackend::Accessibility => {
+            if paste_state == PermissionState::Active
+                || platform.paste_status == Availability::Available
+            {
                 (
                     tr("Accessibility"),
                     1,
@@ -229,8 +279,8 @@ pub(in crate::app) fn build_capability_items_for(
         }
     };
 
-    let (shortcut_val, shortcut_tone, shortcut_detail) = match profile.shortcuts {
-        ShortcutBackend::GnomeCustomKeybindings => {
+    let (shortcut_val, shortcut_tone, shortcut_detail) = match platform.shortcuts {
+        ShortcutBackend::Gnome => {
             if shortcut_status.is_empty() {
                 (
                     tr("GNOME keybindings"),
@@ -241,43 +291,57 @@ pub(in crate::app) fn build_capability_items_for(
                 (tr("GNOME keybindings"), 3, shortcut_status)
             }
         }
-        ShortcutBackend::WaylandGlobalShortcutsPortal => {
+        ShortcutBackend::Portal => {
             if shortcut_status.is_empty() {
                 (
                     tr("Desktop portal"),
-                    2,
+                    tone(platform.shortcut_status),
                     tr("Managed through XDG GlobalShortcuts portal"),
                 )
             } else {
                 (tr("Desktop portal"), 3, shortcut_status)
             }
         }
-        ShortcutBackend::NativeHotKey => {
+        ShortcutBackend::Native => {
             if shortcut_status.is_empty() {
                 (tr("Native registration"), 1, "")
             } else {
                 (tr("Native registration"), 3, shortcut_status)
             }
         }
+        ShortcutBackend::Unavailable => (tr("Unavailable"), 3, shortcut_status),
     };
 
-    let (capture_val, capture_tone, capture_detail) = match profile.capture {
-        CaptureBackend::GnomeMutterScreenCast => (
+    let (capture_val, capture_tone, capture_detail) = match platform.capture {
+        Some(CaptureBackend::Mutter) => (
             tr("GNOME ScreenCast"),
             1,
             tr("Uses GNOME Mutter ScreenCast (PipeWire)"),
         ),
-        CaptureBackend::WaylandPortalOrScreencopy => (
+        Some(CaptureBackend::Wlroots) => ("wlroots screencopy", 1, ""),
+        Some(CaptureBackend::ScreenCastPortal) => (
             tr("Desktop portal"),
-            2,
-            tr("Uses ScreenCast / Screenshot desktop portal"),
+            tone(platform.capture_status),
+            tr("Select a display through the ScreenCast portal"),
         ),
-        CaptureBackend::X11Randr
-        | CaptureBackend::WindowsGraphicsCapture
-        | CaptureBackend::MacScreenCaptureKit => (tr("Native capture"), 1, ""),
+        Some(CaptureBackend::X11) => ("X11 RandR", tone(platform.capture_status), ""),
+        Some(CaptureBackend::Windows) => (
+            tr("Native capture"),
+            tone(platform.capture_status),
+            tr("Uses Windows Graphics Capture for recording"),
+        ),
+        Some(CaptureBackend::Macos) => (
+            tr("Native capture"),
+            tone(platform.capture_status),
+            tr("Uses macOS screen capture permissions"),
+        ),
+        None if platform.capture_status == Availability::Unverified => {
+            (tr("Checking desktop capture…"), 0, "")
+        }
+        None => (tr("Unavailable"), 3, ""),
     };
 
-    let (pick_val, pick_tone, pick_detail) = match profile.window_pick {
+    let (pick_val, pick_tone, pick_detail) = match platform.window_pick {
         WindowPickBackend::GnomeShellHelper => {
             let detail = if gnome_helper.tone == 1 {
                 ""
@@ -286,7 +350,7 @@ pub(in crate::app) fn build_capability_items_for(
             };
             (gnome_helper.title.as_str(), gnome_helper.tone, detail)
         }
-        WindowPickBackend::Unavailable => (
+        WindowPickBackend::CompositeFallback => (
             tr("Composite fallback"),
             0,
             tr("Per-window picking is supported on GNOME and X11"),
@@ -294,6 +358,7 @@ pub(in crate::app) fn build_capability_items_for(
         WindowPickBackend::X11NetWm
         | WindowPickBackend::WindowsNative
         | WindowPickBackend::MacCoreGraphics => (tr("Native"), 1, ""),
+        WindowPickBackend::Unavailable => (tr("Unavailable"), 3, ""),
     };
 
     let (ocr_val, ocr_tone, ocr_detail) = if !config.ocr_enabled {
@@ -319,7 +384,7 @@ pub(in crate::app) fn build_capability_items_for(
 
     let (tmux_val, tmux_tone, tmux_detail) = match &probe.tmux_version {
         Some(ver) => (tr("Available"), 1, ver.as_str()),
-        None if profile.supports_tmux => (tr("Unavailable"), 0, tr("tmux binary not found")),
+        None if platform.supports_tmux => (tr("Unavailable"), 0, tr("tmux binary not found")),
         None => (tr("Linux only"), 0, ""),
     };
 
@@ -426,16 +491,18 @@ pub(in crate::app) fn build_overview(
     paste_state: PermissionState,
     shortcut_status: &str,
 ) -> SettingsOverview {
-    let profile = PlatformProfile::current();
-    let paste_permission_model = match profile.paste_permission {
-        PastePermissionModel::NotRequired => 0,
-        PastePermissionModel::WaylandPortal => 1,
-        PastePermissionModel::MacAccessibility => 2,
+    let paste_permission_model = match probe.platform.paste {
+        PasteBackend::RemoteDesktop => 1,
+        PasteBackend::Accessibility => 2,
+        PasteBackend::Native | PasteBackend::Unavailable => 0,
     };
-    let (paste_status, paste_status_tone) =
-        paste_status_info(config.auto_paste, profile.paste_permission, paste_state);
-    let items = build_capability_items_for(
-        &profile,
+    let (paste_status, paste_status_tone) = paste_status_info(
+        config.auto_paste,
+        probe.platform.paste,
+        probe.platform.paste_status,
+        paste_state,
+    );
+    let items = build_capability_items(
         config,
         autostart_available,
         ocr,
@@ -446,11 +513,12 @@ pub(in crate::app) fn build_overview(
     );
     SettingsOverview {
         paste_permission_model,
-        can_forget_paste: paste_state.can_forget(),
+        can_forget_paste: probe.platform.paste == PasteBackend::RemoteDesktop
+            && paste_state.can_forget(),
         paste_status,
         paste_status_tone,
         autostart_status: autostart_status_text(autostart_available, autostart_enabled),
-        capabilities_summary: capabilities_header(&profile),
+        capabilities_summary: capabilities_header(probe),
         capability_items: ModelRc::new(VecModel::from(items)),
         portal_summary: probe.portal_summary.as_str().into(),
         ..existing
@@ -460,19 +528,26 @@ pub(in crate::app) fn build_overview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clippy_platform::capabilities::Interface;
 
-    fn linux_gnome_profile() -> PlatformProfile {
-        PlatformProfile {
-            session: platform_caps::DesktopSession::LinuxGnomeWayland,
-            xwayland: true,
-            shortcuts: ShortcutBackend::GnomeCustomKeybindings,
-            capture: CaptureBackend::GnomeMutterScreenCast,
-            paste_permission: PastePermissionModel::WaylandPortal,
-            window_pick: WindowPickBackend::GnomeShellHelper,
-            clipboard: ClipboardBackend::WaylandXWaylandOrPortal,
-            supports_tmux: true,
-            os: "linux",
-            arch: "x86_64",
+    fn gnome_probe() -> SystemProbe {
+        let mut platform = Capabilities::current();
+        platform.session = DesktopSession::Wayland;
+        platform.gnome = true;
+        platform.xwayland = true;
+        platform.supports_tmux = true;
+        platform.capture = Some(CaptureBackend::Mutter);
+        platform.capture_status = Availability::Unverified;
+        platform.shortcuts = ShortcutBackend::Gnome;
+        platform.shortcut_status = Availability::Unverified;
+        platform.clipboard = ClipboardBackend::Wayland;
+        platform.paste = PasteBackend::RemoteDesktop;
+        platform.paste_status = Availability::PermissionRequired;
+        platform.window_pick = WindowPickBackend::GnomeShellHelper;
+        SystemProbe {
+            tmux_version: Some("tmux 3.4".into()),
+            portal_summary: String::new(),
+            platform,
         }
     }
 
@@ -504,20 +579,13 @@ mod tests {
     }
 
     #[test]
-    fn portal_summary_formats_detected_interfaces() {
-        let profile = linux_gnome_profile();
-        let interfaces = vec![
-            PortalInterface {
-                name: "Screenshot",
-                version: Some(2),
-            },
-            PortalInterface {
-                name: "GlobalShortcuts",
-                version: Some(1),
-            },
-        ];
-        let summary = format_portal_summary(&profile, &interfaces);
-        assert!(summary.contains("Screenshot v2 · GlobalShortcuts v1"));
+    fn portal_summary_displays_versions_only_for_verified_interfaces() {
+        let mut probe = gnome_probe();
+        probe.platform.portal.screen_cast = Interface::Version(4);
+        probe.platform.portal.global_shortcuts = Interface::Missing;
+        let summary = probe_portal_summary(&probe.platform);
+        assert!(summary.contains("ScreenCast v4"));
+        assert!(!summary.contains("GlobalShortcuts"));
     }
 
     #[test]
@@ -536,13 +604,8 @@ mod tests {
             tone: 2,
             ..Default::default()
         };
-        let probe = SystemProbe {
-            tmux_version: Some("tmux 3.4".into()),
-            ..Default::default()
-        };
-        let profile = linux_gnome_profile();
-        let items = build_capability_items_for(
-            &profile,
+        let probe = gnome_probe();
+        let items = build_capability_items(
             &config,
             true,
             &ocr,
@@ -560,34 +623,50 @@ mod tests {
         assert_eq!(items[5].detail, gnome.detail);
         assert_eq!(items[6].value, "Tesseract");
         assert_eq!(items[8].detail, "tmux 3.4");
+
+        let failed_shortcuts = build_capability_items(
+            &config,
+            true,
+            &ocr,
+            &gnome,
+            &probe,
+            PermissionState::TokenSaved,
+            "Pin shortcut conflict",
+        );
+        assert_eq!(failed_shortcuts[3].tone, 3);
+        assert_eq!(failed_shortcuts[3].detail, "Pin shortcut conflict");
     }
 
     #[test]
     fn paste_status_reports_real_wayland_portal_state() {
         let (_, unauthorized_off) = paste_status_info(
             false,
-            PastePermissionModel::WaylandPortal,
+            PasteBackend::RemoteDesktop,
+            Availability::PermissionRequired,
             PermissionState::Unauthorized,
         );
         assert_eq!(unauthorized_off, 0);
 
         let (_, unauthorized_on) = paste_status_info(
             true,
-            PastePermissionModel::WaylandPortal,
+            PasteBackend::RemoteDesktop,
+            Availability::PermissionRequired,
             PermissionState::Unauthorized,
         );
         assert_eq!(unauthorized_on, 2);
 
         let (_, token_on) = paste_status_info(
             true,
-            PastePermissionModel::WaylandPortal,
+            PasteBackend::RemoteDesktop,
+            Availability::PermissionRequired,
             PermissionState::TokenSaved,
         );
         assert_eq!(token_on, 1);
 
         let (_, active) = paste_status_info(
             false,
-            PastePermissionModel::WaylandPortal,
+            PasteBackend::RemoteDesktop,
+            Availability::PermissionRequired,
             PermissionState::ActiveWithClipboard,
         );
         assert_eq!(active, 1);

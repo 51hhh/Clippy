@@ -18,7 +18,7 @@ const recorder = readFileSync(
 const patches = readFileSync(join(vendorRoot, "PATCHES.md"), "utf8");
 
 const patchedFiles = {
-  "src/lib.rs": "6e1992bb6ffb1e907c52bb35a8a8bc4ccf9e7ad2c21685fc704dd2001843c68c",
+  "src/lib.rs": "42df9581f8074b2ca23a78240daef048df791a02b7113b316cfab9a0e9f723e4",
   "src/window.rs": "e29cacdb676015b539dd69a373fb62db629369837bfd2dea887ec8593f82185d",
   "src/windows/impl_window.rs":
     "ce8533c9ccc81809e4bed2c965177697c94b1390bbb71433acc32d49853c526f",
@@ -29,7 +29,7 @@ const patchedFiles = {
   "src/windows/wgc_frame_slot.rs":
     "b9856b154564f5a825808076c056d28def32c428960189dcbde49956a9ffa3d5",
   "src/windows/wgc_region_reader.rs":
-    "acad132b6f6313c98530c6e84856594d22e55055bc56aac6c15fa8951f3469f2",
+    "72ea0a94f93fc56d7486887112b1932d6bae704004d3ada886abbae4b7c99fcd",
   "src/windows/registry_build.rs":
     "ca8d56329161c39d46c7a0756f7ce060f999a4d95e5ce436012afdd8b2b7bc6f",
   "src/windows/wgc_init.rs":

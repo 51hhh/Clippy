@@ -142,6 +142,10 @@ impl Clipboard {
 				}
 			}
 		}
+		Self::new_x11()
+	}
+
+	pub(crate) fn new_x11() -> Result<Self, Error> {
 		Ok(Self::X11(x11::Clipboard::new()?))
 	}
 }

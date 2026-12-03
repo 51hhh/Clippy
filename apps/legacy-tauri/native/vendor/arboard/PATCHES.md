@@ -10,6 +10,11 @@
 
 `X11 Inner::write` 对 `set_selection_owner` 返回的实际 `VoidCookie` 调用 `check()`，等待服务器完成写连接请求并传播错误，保留原 `flush()`。原先只有 flush；另一连接 roundtrip 不能证明写连接已完成，watcher 可能先读取内部文本并消费抑制、下一轮才收到 SelectionNotify，从而把 OCR / 译文重新录入历史。
 
+## 显式连接 X11
+
+Linux 的 `Clipboard::new_x11` 供已经判定会话类型的 Clippy 平台层使用。显式 X11 会话只连接
+X11 剪贴板，即使启动环境带有 Wayland 变量。既有 `Clipboard::new` 保留自动选择。
+
 ## 格式协商
 
 有些 owner 对不支持的 HTML 请求照样返回当前文本。收到与请求不符的属性类型时，该格式标记为不可用，调用方仍能继续请求文本或图片。新版 Xvfb 桌面回归用真实的 xclip owner 覆盖这个路径。

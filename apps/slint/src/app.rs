@@ -37,6 +37,7 @@ mod capture;
 mod clipboard;
 mod codec_pane;
 mod editor;
+mod host;
 mod image_project;
 mod launcher;
 mod longshot;
@@ -53,37 +54,6 @@ mod vision;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
-    #[cfg(target_os = "linux")]
-    static PENDING_ACTIVATION_TOKEN: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-fn wayland_window_attributes(
-    attributes: slint::winit_030::winit::window::WindowAttributes,
-) -> slint::winit_030::winit::window::WindowAttributes {
-    let attributes = capture::wayland_window_attributes(attributes);
-    #[cfg(target_os = "linux")]
-    if let Some(token) = PENDING_ACTIVATION_TOKEN
-        .with(|slot| slot.borrow_mut().take())
-        .filter(|token| !token.is_empty())
-    {
-        use slint::winit_030::winit::{
-            platform::startup_notify::WindowAttributesExtStartupNotify, window::ActivationToken,
-        };
-        return attributes.with_activation_token(ActivationToken::from_raw(token));
-    }
-    attributes
-}
-
-#[cfg(target_os = "linux")]
-struct ActivationTokenGuard;
-
-#[cfg(target_os = "linux")]
-impl Drop for ActivationTokenGuard {
-    fn drop(&mut self) {
-        PENDING_ACTIVATION_TOKEN.with(|slot| {
-            slot.borrow_mut().take();
-        });
-    }
 }
 
 fn create_tray(product_name: &str) -> Result<ClippyTray> {
@@ -136,23 +106,14 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     restrict_directory(&paths.data_dir)?;
     #[cfg(target_os = "macos")]
     let macos_startup = update::begin_macos_startup(identity, &paths)?;
-    let instance = Instance::acquire(
-        &paths.data_dir,
-        identity.current_platform().single_instance_key,
-    )?;
+    let instance = Instance::acquire_for(&paths.data_dir, identity)?;
     if matches!(instance, Instance::Forwarded) {
         return Ok(());
     }
     #[cfg(target_os = "macos")]
     let macos_acknowledgement =
         macos_startup.and_then(clippy_update::macos::Startup::after_instance);
-    if clippy_platform::session::is_wayland() {
-        slint::BackendSelector::new()
-            .with_winit_custom_application_handler(capture::CaptureWindowEvents)
-            .with_winit_window_attributes_hook(wayland_window_attributes)
-            .select()
-            .context("Cannot initialize the Wayland event loop")?;
-    }
+    host::initialize_window_backend()?;
     let config = load_config(&paths, identity)?;
     if identity.channel == DistributionChannel::Production {
         upgrade::backup_existing(&paths)?;
@@ -168,6 +129,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     let paste_permission = clipboard.permission_state();
     let tray = create_tray(identity.product_name)?;
     crate::locale::apply(&config.language);
+    let tray_watcher = host::watch_tray();
     let tray_result = tray.show();
 
     let shortcuts = Shortcuts::start(
@@ -194,9 +156,6 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     } else {
         ""
     };
-    #[cfg(target_os = "linux")]
-    let tray_watcher =
-        clippy_platform::tray_watcher::Watcher::start(|| post(Event::ReconnectTray)).ok();
     APP.with(|app| {
         app.replace(Some(App {
             identity,
@@ -220,8 +179,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             update: update::State::default(),
             #[cfg(target_os = "linux")]
             gnome_helper_busy: false,
-            #[cfg(target_os = "linux")]
-            gnome_settings_pending: None,
+            settings_save_pending: None,
             shortcuts: shortcuts.ok(),
             shortcut_status,
             #[cfg(target_os = "linux")]
@@ -244,7 +202,6 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             preview: preview::Preview::default(),
             thumbnails: thumbnails::Thumbnails::default(),
             tray,
-            #[cfg(target_os = "linux")]
             tray_watcher,
             longshot: None,
             capture_task_id: 0,
@@ -256,8 +213,10 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
         }))
     });
     let timer = Timer::default();
+    let instance = std::rc::Rc::new(instance);
+    let activation = std::rc::Rc::clone(&instance);
     timer.start(TimerMode::Repeated, Duration::from_millis(300), move || {
-        if instance.take_activation().unwrap_or(false) {
+        if activation.take_activation().unwrap_or(false) {
             handle(Event::Open(false));
         }
     });
@@ -276,7 +235,6 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
         .with(|state| state.borrow_mut().take())
         .expect("事件循环的应用状态已初始化");
     app.capture_shutdown.cancel();
-    #[cfg(target_os = "linux")]
     app.tray_watcher.take();
     app.vision.shutdown();
     app.join_archive_export();
@@ -284,6 +242,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     drop(app);
     // 单实例锁要保留到应用状态清理完，再交给启动的新进程。
     drop(timer);
+    drop(instance);
     result?;
     if let Some(prepared) = prepared_update {
         prepared.finish()?;
@@ -388,7 +347,6 @@ enum Event {
     Vision(vision::Message),
     RecordingStart(Result<(Region, (u32, u32))>),
     Recordings(recording::Message),
-    #[cfg(target_os = "linux")]
     ReconnectTray,
 }
 
@@ -409,10 +367,10 @@ fn use_app(f: impl FnOnce(&mut App)) {
 }
 
 #[derive(Clone, Copy)]
-struct HistoryQuerySpec {
-    offset: i64,
-    limit: i64,
-    append: bool,
+enum HistoryQuerySpec {
+    Reload,
+    Refresh { limit: i64 },
+    Append { offset: i64 },
 }
 
 struct App {
@@ -437,8 +395,7 @@ struct App {
     update: update::State,
     #[cfg(target_os = "linux")]
     gnome_helper_busy: bool,
-    #[cfg(target_os = "linux")]
-    gnome_settings_pending: Option<Box<AppConfig>>,
+    settings_save_pending: Option<Box<AppConfig>>,
     shortcuts: Option<Shortcuts>,
     shortcut_status: String,
     #[cfg(target_os = "linux")]
@@ -458,7 +415,6 @@ struct App {
     preview: preview::Preview,
     thumbnails: thumbnails::Thumbnails,
     tray: ClippyTray,
-    #[cfg(target_os = "linux")]
     tray_watcher: Option<clippy_platform::tray_watcher::Watcher>,
     longshot: Option<longshot::View>,
     capture_task_id: u64,
@@ -562,7 +518,10 @@ impl App {
                     }
                     return;
                 }
-                self.history_pending = None;
+                let preserve_scroll = matches!(
+                    self.history_pending.take(),
+                    Some(HistoryQuerySpec::Refresh { .. })
+                );
                 if let Some(window) = &self.window {
                     window.set_loading_history(false);
                     window.set_loading_more(false);
@@ -597,9 +556,27 @@ impl App {
                                 let prev_index = window.get_selected_index();
                                 let (next_index, next_id) =
                                     compute_next_selection(&incoming, prev_id.as_str(), prev_index);
+                                let scroll = preserve_scroll.then(|| {
+                                    history_scroll_after_refresh(
+                                        window.get_clips(),
+                                        &incoming,
+                                        window.get_history_scroll_position(),
+                                    )
+                                });
                                 window.set_selected_index(next_index);
                                 window.set_selected_id(next_id);
                                 window.set_clips(ModelRc::new(VecModel::from(incoming)));
+                                if let Some(scroll) = scroll {
+                                    window.set_history_scroll_request(
+                                        crate::HistoryScrollRequest {
+                                            position: scroll,
+                                            revision: window
+                                                .get_history_scroll_request()
+                                                .revision
+                                                .wrapping_add(1),
+                                        },
+                                    );
+                                }
                             }
                             window.set_all_count(counts.all as i32);
                             window.set_favorite_count(counts.favorites as i32);
@@ -925,7 +902,6 @@ impl App {
             Event::Vision(message) => self.vision_message(message),
             Event::RecordingStart(input) => self.start_recording(input),
             Event::Recordings(message) => self.recording_message(message),
-            #[cfg(target_os = "linux")]
             Event::ReconnectTray => self.reconnect_tray(),
         }
     }
@@ -935,7 +911,6 @@ impl App {
         self.tray.set_recording_paused(self.recordings.is_paused());
     }
 
-    #[cfg(target_os = "linux")]
     fn reconnect_tray(&mut self) {
         let scrolling = self.tray.get_scrolling();
         match create_tray(self.identity.product_name) {
@@ -1035,17 +1010,7 @@ impl App {
             self.target = next_target;
         }
 
-        #[cfg(target_os = "linux")]
-        let _token_guard = {
-            if let Some(token) = activation_token.filter(|token| !token.trim().is_empty()) {
-                PENDING_ACTIVATION_TOKEN.with(|slot| {
-                    *slot.borrow_mut() = Some(token);
-                });
-            }
-            ActivationTokenGuard
-        };
-        #[cfg(not(target_os = "linux"))]
-        let _ = activation_token;
+        let _token = host::Activation::for_next_window(activation_token);
 
         self.panel_had_focus = false;
         self.blur_hide.stop();
@@ -1056,11 +1021,9 @@ impl App {
         window.set_show_settings(settings);
         window.set_busy(self.busy);
         window.set_file_dialog_pending(self.file_dialog_pending);
+        window.set_settings_save_pending(self.settings_save_pending.is_some());
         #[cfg(target_os = "linux")]
-        {
-            window.set_settings_save_pending(self.gnome_settings_pending.is_some());
-            settings::show_portal_shortcuts(&window, &self.portal_shortcuts);
-        }
+        settings::show_portal_shortcuts(&window, &self.portal_shortcuts);
         window.set_action_status(tr(self.action_status.as_str()).into());
         window.set_shortcut_status(self.shortcut_status.clone().into());
         window.set_settings_error(Default::default());
@@ -1141,38 +1104,13 @@ impl App {
         let Some(window) = &self.window else {
             return;
         };
-        let mut focused = true;
-        let _ = window.window().with_winit_window(|native| {
-            focused = native.has_focus();
-        });
-        if focused {
-            return;
-        }
-        #[cfg(target_os = "linux")]
-        if clippy_platform::session::is_gnome() && clippy_platform::session::is_wayland() {
-            let show_settings = window.get_show_settings();
-            let title = if show_settings {
-                tr("Clippy Settings")
-            } else {
-                self.identity.product_name
-            };
-            if clippy_platform::gnome_extension::activate_window(
-                std::process::id(),
-                title,
-                !show_settings,
-            )
-            .unwrap_or(false)
-            {
-                return;
-            }
-        }
-        let _ = window.window().with_winit_window(|native| {
-            if !native.has_focus() {
-                native.request_user_attention(Some(
-                    slint::winit_030::winit::window::UserAttentionType::Informational,
-                ));
-            }
-        });
+        let show_settings = window.get_show_settings();
+        let title = if show_settings {
+            tr("Clippy Settings")
+        } else {
+            self.identity.product_name
+        };
+        host::request_window_attention(window, title, !show_settings);
     }
 
     fn hide(&mut self) {
@@ -1295,27 +1233,29 @@ impl App {
     }
 
     fn reload(&mut self) {
-        self.schedule_history_query(HistoryQuerySpec {
-            offset: 0,
-            limit: HISTORY_PAGE_SIZE,
-            append: false,
-        });
+        self.schedule_history_query(HistoryQuerySpec::Reload);
     }
 
     fn refresh_loaded_history(&mut self) {
         let Some(window) = &self.window else { return };
-        let limit = i64::try_from(
-            window
-                .get_clips()
-                .row_count()
-                .clamp(HISTORY_PAGE_SIZE as usize, 200),
-        )
-        .unwrap_or(200);
-        self.schedule_history_query(HistoryQuerySpec {
-            offset: 0,
-            limit,
-            append: false,
-        });
+        if matches!(self.history_pending, Some(HistoryQuerySpec::Reload)) {
+            self.reload();
+            return;
+        }
+        let loaded = i64::try_from(window.get_clips().row_count()).unwrap_or(i64::MAX);
+        let mut limit = loaded.max(HISTORY_PAGE_SIZE);
+        let anchor = (window.get_history_scroll_position() as i64)
+            .max(i64::from(window.get_selected_index()));
+        if matches!(self.history_pending, Some(HistoryQuerySpec::Append { .. }))
+            || (anchor >= (loaded - 10).max(1) && loaded > 0)
+        {
+            // 接近页尾时留出新条目插入所需的空间，保住可见行和选中行。
+            limit = limit.saturating_add(HISTORY_PAGE_SIZE);
+        }
+        if let Some(HistoryQuerySpec::Refresh { limit: pending }) = self.history_pending {
+            limit = limit.max(pending);
+        }
+        self.schedule_history_query(HistoryQuerySpec::Refresh { limit });
     }
 
     fn load_more(&mut self) {
@@ -1329,16 +1269,12 @@ impl App {
         }
         let offset = i64::try_from(window.get_clips().row_count()).unwrap_or(i64::MAX);
         window.set_loading_more(true);
-        self.schedule_history_query(HistoryQuerySpec {
-            offset,
-            limit: HISTORY_PAGE_SIZE,
-            append: true,
-        });
+        self.schedule_history_query(HistoryQuerySpec::Append { offset });
     }
 
     fn schedule_history_query(&mut self, spec: HistoryQuerySpec) {
         let Some(window) = &self.window else { return };
-        if !spec.append {
+        if !matches!(spec, HistoryQuerySpec::Append { .. }) {
             window.set_loading_history(true);
             window.set_loading_more(false);
         }
@@ -1358,15 +1294,25 @@ impl App {
             return;
         };
         let query = window.get_query();
-        let append = spec.append;
-        let result = ClipListRequest::new(
-            self.generation,
-            (!query.is_empty()).then(|| query.to_string()),
-            window.get_favorites_only(),
-            spec.offset,
-            spec.limit,
-        )
-        .and_then(|request| {
+        let query = (!query.is_empty()).then(|| query.to_string());
+        let favorites = window.get_favorites_only();
+        let append = matches!(spec, HistoryQuerySpec::Append { .. });
+        let request = match spec {
+            HistoryQuerySpec::Refresh { limit } => Ok(ClipListRequest::refresh_prefix(
+                self.generation,
+                query,
+                favorites,
+                limit,
+            )),
+            HistoryQuerySpec::Reload | HistoryQuerySpec::Append { .. } => {
+                let offset = match spec {
+                    HistoryQuerySpec::Append { offset } => offset,
+                    _ => 0,
+                };
+                ClipListRequest::new(self.generation, query, favorites, offset, HISTORY_PAGE_SIZE)
+            }
+        };
+        let result = request.and_then(|request| {
             self.storage
                 .client()
                 .list_clips_page(request, move |generation, result| {
@@ -1465,9 +1411,8 @@ impl App {
     }
 
     fn save_config(&self, config: &AppConfig) -> Result<()> {
-        #[cfg(target_os = "linux")]
         anyhow::ensure!(
-            self.gnome_settings_pending.is_none(),
+            self.settings_save_pending.is_none(),
             "Wait for the shortcut save to finish"
         );
         Self::write_config(&self.paths.config_file, config)
@@ -1690,6 +1635,22 @@ fn compute_next_selection(
     (next_index as i32, rows[next_index].id.clone())
 }
 
+/// 让原来位于视口顶部的条目继续停在相同的像素位置。
+fn history_scroll_after_refresh(
+    previous: ModelRc<ClipRow>,
+    next: &[ClipRow],
+    position: f32,
+) -> f32 {
+    let index = position.floor() as usize;
+    if index == 0 {
+        return position;
+    }
+    previous
+        .row_data(index)
+        .and_then(|row| next.iter().position(|item| item.id == row.id))
+        .map_or(position, |index| index as f32 + position.fract())
+}
+
 fn window_has_focus(window: &AppWindow) -> bool {
     window
         .window()
@@ -1720,6 +1681,34 @@ fn raise_existing_window(window: &AppWindow, focus_history: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_keeps_the_deep_viewport_and_selection_when_new_history_is_prepended() {
+        let rows = (0..250)
+            .map(|index| ClipRow {
+                id: index.to_string().into(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        let previous = ModelRc::new(VecModel::from(rows.clone()));
+        let mut refreshed = rows;
+        refreshed.insert(
+            0,
+            ClipRow {
+                id: "new".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            history_scroll_after_refresh(previous.clone(), &refreshed, 220.25),
+            221.25
+        );
+        assert_eq!(
+            compute_next_selection(&refreshed, "229", 229),
+            (230, "229".into())
+        );
+        assert_eq!(history_scroll_after_refresh(previous, &refreshed, 0.0), 0.0);
+    }
 
     #[test]
     fn toggle_hides_focused_panel_and_raises_or_recreates_unfocused_panel() {

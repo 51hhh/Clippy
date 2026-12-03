@@ -30,16 +30,16 @@ where
     std::thread::Builder::new()
         .name("clippy-file-dialog".into())
         .spawn(move || {
-            let _ = send.send(select_blocking(request, parent.as_ref()));
+            let _ = send.send(select_blocking(request, parent));
         })?;
     receive.await?
 }
 
 #[cfg(target_os = "linux")]
-fn select_blocking(
-    request: Request,
-    parent: &(impl HasWindowHandle + HasDisplayHandle),
-) -> Result<Option<PathBuf>> {
+fn select_blocking<W>(request: Request, parent: Arc<W>) -> Result<Option<PathBuf>>
+where
+    W: HasWindowHandle + HasDisplayHandle,
+{
     use anyhow::{ensure, Context};
     use ashpd::{
         desktop::{
@@ -64,6 +64,7 @@ fn select_blocking(
             Some(&parent.display_handle()?.as_raw()),
         )
         .await;
+        drop(parent);
         let result = match request.mode {
             Mode::Save { suggested_name } => {
                 SelectedFiles::save_file()

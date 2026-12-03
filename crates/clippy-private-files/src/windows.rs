@@ -1,4 +1,4 @@
-//! Windows 私有文件 ACL：只给当前登录用户完整控制，并阻断父目录的宽松 DACL 继承。
+//! Windows 私有文件 ACL 只给当前登录用户完整控制，并阻断父目录的宽松 DACL 继承。
 
 use std::ffi::c_void;
 use std::io;

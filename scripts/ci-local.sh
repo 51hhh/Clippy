@@ -194,10 +194,10 @@ echo ""
 check_prerequisites
 
 run_core_segment() {
-  run_step "Shared Rust fmt --check" cargo fmt -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision -- --check
-  run_step "Shared Rust check" cargo check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets
-  run_step "Shared Rust clippy" cargo clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings
-  run_step "Shared Rust test" cargo test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision
+  run_step "Shared Rust fmt --check" cargo fmt -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision -- --check
+  run_step "Shared Rust check" cargo check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets
+  run_step "Shared Rust clippy" cargo clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings
+  run_step "Shared Rust test" cargo test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision
 }
 
 run_slint_segment() {

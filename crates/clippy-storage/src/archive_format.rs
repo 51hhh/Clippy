@@ -9,9 +9,7 @@ use crate::{
 };
 use clippy_capture::{image_validation::validate_strict_png, render_v2};
 use clippy_core::models::ContentType;
-use clippy_platform::private_files::{
-    commit_new_file, create_private_new_file, replace_private_file,
-};
+use clippy_private_files::{commit_new_file, create_private_new_file, replace_private_file};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};

@@ -1412,6 +1412,7 @@ dependencies = [
  "auto-launch",
  "block2 0.6.2",
  "clippy-core",
+ "clippy-private-files",
  "dirs 7.0.0",
  "dispatch2 0.3.1",
  "enigo",
@@ -1452,6 +1453,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "clippy-private-files"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "clippy-slint"
 version = "0.2.0"
 dependencies = [
@@ -1486,7 +1495,7 @@ version = "0.2.0"
 dependencies = [
  "clippy-capture",
  "clippy-core",
- "clippy-platform",
+ "clippy-private-files",
  "image 0.25.10",
  "log",
  "rusqlite",

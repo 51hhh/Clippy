@@ -11,8 +11,9 @@ use clippy_capture::{
 use clippy_core::{clipboard::strip_html_tags, image_output::SaveTarget, models::ContentType};
 use clippy_storage::{
     BoundedImageData, PinWorkspaceGroup, PinWorkspaceItemWrite, PinWorkspacePresentation,
-    StorageClient, StorageEngine, StorageError, StoredImageRevision, StoredPinPlacement,
-    StoredPinWorkspaceContent, StoredPinWorkspaceItem, StoredPinWorkspaceSummary,
+    StorageClient, StorageDispatchError, StorageEngine, StorageError, StoredImageRevision,
+    StoredPinPlacement, StoredPinWorkspaceContent, StoredPinWorkspaceItem,
+    StoredPinWorkspaceSummary,
 };
 use image::RgbaImage;
 use slint::winit_030::{
@@ -27,7 +28,14 @@ use slint::winit_030::{
 use slint::{CloseRequestResponse, ComponentHandle, LogicalSize, Timer};
 #[cfg(target_os = "linux")]
 use std::sync::Mutex;
-use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc, thread, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 
 mod workspace;
 use workspace::Workspace;
@@ -41,6 +49,8 @@ const MIN_OPACITY: f64 = 0.15;
 const MAX_OPACITY: f64 = 1.0;
 const WHEEL_OPACITY_STEP: f64 = 0.05;
 const PIXEL_SCROLL_STEP: f64 = 24.0;
+const PRESENTATION_DEBOUNCE: Duration = Duration::from_millis(40);
+const PRESENTATION_RETRY_DELAY: Duration = Duration::from_millis(25);
 
 pub(super) enum Message {
     Workspace,
@@ -55,6 +65,8 @@ pub(super) enum Message {
     Move(i64, Option<i64>),
     Remove(i64),
     Updated(Result<(), StorageError>),
+    FlushPresentation(i64),
+    PresentationSaved(i64, Result<(), StorageError>),
     Open(i64),
     Ready(Result<Prepared>),
     Created(PinRequest, Result<Prepared>),
@@ -235,6 +247,10 @@ pub(super) struct Pins {
     revision_generations: HashMap<i64, u64>,
     status_generations: HashMap<i64, u64>,
     copy_generations: HashMap<i64, u64>,
+    // 滚轮缩放/透明度和窗口拖拽按贴图 ID 合并去抖，避免打满 StorageClient 有界队列。
+    presentation_in_flight: HashSet<i64>,
+    pending_presentations: HashMap<i64, PinWorkspacePresentation>,
+    presentation_flush_scheduled: HashSet<i64>,
     #[cfg(target_os = "linux")]
     placement_generations: Arc<Mutex<HashMap<i64, u64>>>,
 }
@@ -432,6 +448,36 @@ impl Pins {
 
     fn is_current_revision(&self, id: i64, generation: u64) -> bool {
         self.revision_generations.get(&id).copied() == Some(generation)
+    }
+
+    fn queue_presentation(&mut self, id: i64, state: PinWorkspacePresentation) -> bool {
+        self.pending_presentations.insert(id, state);
+        !self.presentation_in_flight.contains(&id) && self.presentation_flush_scheduled.insert(id)
+    }
+
+    fn take_presentation_for_dispatch(&mut self, id: i64) -> Option<PinWorkspacePresentation> {
+        if self.presentation_in_flight.contains(&id) {
+            return None;
+        }
+        let state = self.pending_presentations.remove(&id)?;
+        self.presentation_in_flight.insert(id);
+        Some(state)
+    }
+
+    fn requeue_after_queue_full(&mut self, id: i64, state: PinWorkspacePresentation) -> bool {
+        self.presentation_in_flight.remove(&id);
+        self.pending_presentations.entry(id).or_insert(state);
+        self.presentation_flush_scheduled.insert(id)
+    }
+
+    fn finish_presentation_write(&mut self, id: i64) -> bool {
+        self.presentation_in_flight.remove(&id);
+        self.pending_presentations.contains_key(&id)
+    }
+
+    fn cancel_pending_presentation(&mut self, id: i64) {
+        self.pending_presentations.remove(&id);
+        self.presentation_flush_scheduled.remove(&id);
     }
 
     fn bump_status_generation(&mut self, id: i64) -> u64 {
@@ -1329,6 +1375,7 @@ impl App {
                 self.pins.revision_generations.remove(&id);
                 self.pins.status_generations.remove(&id);
                 self.pins.copy_generations.remove(&id);
+                self.pins.cancel_pending_presentation(id);
                 self.storage.client().execute(
                     move |db| db.delete_pin_workspace_item(id).map(|_| ()),
                     |result| send(Message::Updated(result)),
@@ -1338,6 +1385,20 @@ impl App {
             Message::Updated(result) => {
                 result?;
                 self.refresh_pins();
+            }
+            Message::FlushPresentation(id) => {
+                self.pins.presentation_flush_scheduled.remove(&id);
+                self.flush_pin_state(id)?;
+            }
+            Message::PresentationSaved(id, result) => {
+                let has_more = self.pins.finish_presentation_write(id);
+                if has_more {
+                    self.flush_pin_state(id)?;
+                }
+                result?;
+                if !has_more {
+                    self.refresh_pins();
+                }
             }
             Message::Open(id) => {
                 if let Some(view) = self.pins.views.get(&id) {
@@ -1841,12 +1902,13 @@ impl App {
                 }
                 view.window.set_opacity_value(next as f32);
                 let state = presentation(&view.window);
-                self.save_pin_state(id, state)?;
+                self.queue_pin_state(id, state);
             }
             Action::Resize(_) | Action::StepZoom(_) => {
                 if view.window.get_locked() {
                     return Ok(());
                 }
+                let is_step_zoom = matches!(action, Action::StepZoom(_));
                 let raw = match action {
                     Action::Resize(scale) => f64::from(scale),
                     Action::StepZoom(steps) => {
@@ -1863,13 +1925,17 @@ impl App {
                 let window = view.window.clone_strong();
                 let state = presentation(&window);
                 self.pins.apply_presentation(id, &window, None, false);
-                self.save_pin_state(id, state)?;
+                if is_step_zoom {
+                    self.queue_pin_state(id, state);
+                } else {
+                    self.save_pin_state_now(id, state)?;
+                }
             }
             Action::Update => {
                 let window = view.window.clone_strong();
                 let state = presentation(&window);
                 self.pins.apply_presentation(id, &window, None, false);
-                self.save_pin_state(id, state)?;
+                self.queue_pin_state(id, state);
             }
             Action::Close => {
                 let state = presentation(&view.window);
@@ -1901,7 +1967,7 @@ impl App {
                                 send(Message::RevisionEncoded(id, rev_gen, viewport, result));
                             });
                 }
-                self.save_pin_state(id, state)?;
+                self.save_pin_state_now(id, state)?;
                 self.pins.views.remove(&id);
                 self.refresh_pins();
                 self.schedule_idle_reclaim();
@@ -1910,12 +1976,43 @@ impl App {
         Ok(())
     }
 
-    fn save_pin_state(&self, id: i64, state: PinWorkspacePresentation) -> Result<()> {
-        self.storage.client().execute(
+    fn queue_pin_state(&mut self, id: i64, state: PinWorkspacePresentation) {
+        if self.pins.queue_presentation(id, state) {
+            Timer::single_shot(PRESENTATION_DEBOUNCE, move || {
+                send(Message::FlushPresentation(id))
+            });
+        }
+    }
+
+    fn save_pin_state_now(&mut self, id: i64, state: PinWorkspacePresentation) -> Result<()> {
+        self.pins.pending_presentations.insert(id, state);
+        self.pins.presentation_flush_scheduled.remove(&id);
+        self.flush_pin_state(id)
+    }
+
+    fn flush_pin_state(&mut self, id: i64) -> Result<()> {
+        let Some(state) = self.pins.take_presentation_for_dispatch(id) else {
+            return Ok(());
+        };
+        let fallback = state.clone();
+        match self.storage.client().execute(
             move |db| db.update_pin_workspace_presentation(id, &state).map(|_| ()),
-            |result| send(Message::Updated(result)),
-        )?;
-        Ok(())
+            move |result| send(Message::PresentationSaved(id, result)),
+        ) {
+            Ok(()) => Ok(()),
+            Err(StorageDispatchError::QueueFull) => {
+                if self.pins.requeue_after_queue_full(id, fallback) {
+                    Timer::single_shot(PRESENTATION_RETRY_DELAY, move || {
+                        send(Message::FlushPresentation(id))
+                    });
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.pins.presentation_in_flight.remove(&id);
+                Err(error.into())
+            }
+        }
     }
 }
 
@@ -2154,5 +2251,50 @@ mod tests {
             restore_physical_position(&missing_display, &monitors, Some("eDP-1"), (460.0, 410.0)),
             Some((1947, 2019))
         );
+    }
+
+    #[test]
+    fn pins_coalesce_presentation_saves_across_burst_queue_full_and_remove() {
+        let mut pins = Pins::default();
+        let make_state = |scale: f64| PinWorkspacePresentation {
+            scale,
+            ..new_presentation()
+        };
+
+        // 连续 20 次缩放只触发一次防抖定时，待写队列保留最终缩放倍率。
+        for step in 1..=20 {
+            let scheduled = pins.queue_presentation(11, make_state(1.0 + f64::from(step) * 0.05));
+            assert_eq!(scheduled, step == 1);
+        }
+        pins.presentation_flush_scheduled.remove(&11);
+        let first = pins
+            .take_presentation_for_dispatch(11)
+            .expect("latest scale should flush");
+        assert!((first.scale - 2.0).abs() < 1e-9);
+        assert!(pins.take_presentation_for_dispatch(11).is_none());
+
+        // 在途期间到来的更新不重复入队，完成后自动续写最新状态。
+        assert!(!pins.queue_presentation(11, make_state(2.5)));
+        assert!(pins.finish_presentation_write(11));
+        let second = pins
+            .take_presentation_for_dispatch(11)
+            .expect("queued update should dispatch after in-flight completion");
+        assert!((second.scale - 2.5).abs() < 1e-9);
+
+        // 遇到 QueueFull 时回退保留最新值并重新安排冲洗；若已有更新值到达则不被旧值覆盖。
+        pins.pending_presentations.insert(11, make_state(2.75));
+        assert!(pins.requeue_after_queue_full(11, second));
+        assert!((pins.pending_presentations.get(&11).expect("kept").scale - 2.75).abs() < 1e-9);
+        pins.presentation_flush_scheduled.remove(&11);
+        let retried = pins
+            .take_presentation_for_dispatch(11)
+            .expect("retried state should keep newer update");
+        assert!((retried.scale - 2.75).abs() < 1e-9);
+        assert!(!pins.finish_presentation_write(11));
+
+        // 无待写时遇到 QueueFull 会保留当前失败状态待重试，Remove 会取消待写。
+        assert!(pins.requeue_after_queue_full(11, make_state(3.0)));
+        pins.cancel_pending_presentation(11);
+        assert!(pins.take_presentation_for_dispatch(11).is_none());
     }
 }

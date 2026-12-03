@@ -3,7 +3,7 @@ use super::{
     stream_with_output, NativeClock, SCStreamDelegate, SCStreamOutput, FIRST_FRAME_TIMEOUT,
     STOP_TIMEOUT,
 };
-use crate::capture::{resolve_native_monitor, DesktopRect, FrameTime};
+use crate::capture::{resolve_native_monitor, DesktopRect, FrameTime, Region};
 use anyhow::{bail, ensure, Context, Result};
 use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use objc2::{
@@ -47,6 +47,20 @@ pub fn system_audio_available() -> bool {
 pub enum AudioInput {
     System,
     Microphone(Option<String>),
+}
+
+pub struct AudioDisplay {
+    id: u32,
+    geometry: DesktopRect,
+}
+
+impl AudioDisplay {
+    pub fn for_region(region: &Region) -> Self {
+        Self {
+            id: region.native_id(),
+            geometry: region.geometry(),
+        }
+    }
 }
 
 pub struct AudioPacket {
@@ -150,7 +164,7 @@ pub struct AudioStream {
 }
 
 impl AudioStream {
-    pub fn open(output: &str, geometry: DesktopRect, input: AudioInput) -> Result<Self> {
+    pub fn open(display: AudioDisplay, input: AudioInput) -> Result<Self> {
         autoreleasepool(|_| {
             let microphone = match &input {
                 AudioInput::System => {
@@ -162,9 +176,9 @@ impl AudioStream {
                 }
                 AudioInput::Microphone(id) => Some(microphone::resolve(id.as_deref())?),
             };
-            let monitor = resolve_native_monitor(output, geometry)?;
+            resolve_native_monitor(display.id, display.geometry)?;
             let (filter, configuration) =
-                display_configuration(monitor.id()?, None, Instant::now() + FIRST_FRAME_TIMEOUT)?;
+                display_configuration(display.id, None, Instant::now() + FIRST_FRAME_TIMEOUT)?;
             let device_id = microphone
                 .as_ref()
                 .map(|device| unsafe { device.uniqueID() });

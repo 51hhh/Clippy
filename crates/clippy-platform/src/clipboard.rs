@@ -28,7 +28,7 @@ pub struct ClipboardWake {
 impl ClipboardWake {
     pub fn new() -> Option<Self> {
         #[cfg(target_os = "linux")]
-        if crate::session::is_wayland() {
+        if crate::session::current() != crate::session::DesktopSession::X11 {
             return None;
         }
         #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -74,10 +74,24 @@ enum Backend {
 
 impl Clipboard {
     pub fn open() -> Result<Self, Error> {
+        #[cfg(target_os = "linux")]
+        let x11 = match crate::session::current() {
+            crate::session::DesktopSession::X11 => true,
+            crate::session::DesktopSession::Wayland => false,
+            _ => return Err(Error::ClipboardNotSupported),
+        };
+        #[cfg(target_os = "linux")]
+        let clipboard = if x11 {
+            arboard::Clipboard::new_x11()?
+        } else {
+            arboard::Clipboard::new()?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let clipboard = arboard::Clipboard::new()?;
         Ok(Self {
-            handle: Backend::Native(arboard::Clipboard::new()?),
+            handle: Backend::Native(clipboard),
             #[cfg(target_os = "linux")]
-            notifications: (!crate::session::is_wayland())
+            notifications: x11
                 .then(x11::SelectionChanges::connect)
                 .and_then(Result::ok),
             #[cfg(target_os = "windows")]

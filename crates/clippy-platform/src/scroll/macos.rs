@@ -1,5 +1,5 @@
 use super::{coordinates, ControlWindow, Direction};
-use crate::capture::{resolve_native_monitor, Region};
+use crate::capture::Region;
 use anyhow::{ensure, Context, Result};
 use objc2::rc::{autoreleasepool, Retained};
 use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
@@ -35,13 +35,13 @@ impl Target {
             CGPreflightPostEventAccess(),
             "Enable Accessibility for Clippy, then start a new scrolling capture"
         );
-        let display = resolve_native_monitor(&region.output, region.geometry)?;
+        let display = region.native_monitor()?;
         let display = CGDisplayBounds(display.id()?);
         let (x, y) = coordinates::logical(
             [display.origin.x, display.origin.y],
             [display.size.width, display.size.height],
-            region.source_size,
-            region.bounds,
+            region.source_size(),
+            region.bounds(),
         )?;
         let anchor = CGPoint { x, y };
         let Some(locked) = identity_at(anchor)?

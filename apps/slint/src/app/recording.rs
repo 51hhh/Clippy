@@ -315,7 +315,7 @@ impl Job {
                     let bounds = control::recorded_rectangle(&region, size);
                     let config = DiagnosticRecordingConfig {
                         session_id: unique_image_id(),
-                        source_id: region.output.clone(),
+                        source_id: region.output_name().to_owned(),
                         physical_x: bounds.x,
                         physical_y: bounds.y,
                         width: bounds.width,
@@ -683,7 +683,7 @@ impl App {
                     .recordings
                     .control
                     .as_ref()
-                    .is_some_and(|control| !control.arm(&mut region.source))
+                    .is_some_and(|control| !control.arm(&mut region))
                 {
                     self.recordings.control.take();
                     Timer::single_shot(Duration::from_millis(32), move || {

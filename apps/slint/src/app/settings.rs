@@ -10,8 +10,9 @@ use clippy_core::{
     image_output::expand_user_path,
 };
 use clippy_platform::{
-    capabilities::{PlatformProfile, ShortcutBackend},
+    capabilities::Capabilities,
     identity::{DeploymentIdentity, DistributionChannel},
+    session::DesktopSession,
     shortcuts as platform_shortcuts, startup,
 };
 use clippy_storage::{read_archive, write_new_archive, ArchiveScope};
@@ -104,8 +105,7 @@ pub(super) enum Message {
     DiagnosticsReady(slint::Weak<AppWindow>, diagnostics::DiagnosticsReport),
     #[cfg(target_os = "linux")]
     GnomeHelper(Result<clippy_platform::gnome_extension::Status>),
-    #[cfg(target_os = "linux")]
-    GnomeSettingsSaved(Result<()>),
+    ShortcutsSaved(Result<()>),
     #[cfg(target_os = "linux")]
     PortalConfigured(Result<()>),
 }
@@ -274,8 +274,8 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
         .unwrap_or(0);
     window.set_provider_index(index as i32);
     translation(window, config, index as i32).expect("设置页中的翻译服务索引有效");
-    let profile = PlatformProfile::current();
-    window.set_tmux_available(profile.supports_tmux);
+    let caps = Capabilities::current();
+    window.set_tmux_available(caps.supports_tmux);
     connect_app_inputs(window);
     if window.get_show_settings() {
         window.set_alternate_languages(ModelRc::new(VecModel::from(alternate_language_options(
@@ -287,8 +287,9 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
             defaults.pin_shortcut.into(),
             defaults.capture_shortcut.into(),
         ])));
-        window.set_wayland_session(profile.is_wayland());
-        window.set_gnome_session(profile.is_gnome());
+        let wayland = caps.session == DesktopSession::Wayland;
+        window.set_wayland_session(wayland);
+        window.set_gnome_session(wayland && caps.gnome);
         #[cfg(target_os = "linux")]
         if window.get_wayland_session() && window.get_gnome_session() {
             gnome_helper::connect(window);
@@ -890,8 +891,8 @@ impl App {
                     return Err(error);
                 }
             };
-        let profile = PlatformProfile::current();
-        let portal = profile.shortcuts == ShortcutBackend::WaylandGlobalShortcutsPortal;
+        let backend = platform_shortcuts::backend();
+        let portal = backend == platform_shortcuts::Backend::Portal;
         let (panel, pin, capture) = if portal {
             (
                 &*self.config.global_shortcut,
@@ -935,20 +936,16 @@ impl App {
         );
         if rebind_needed {
             let shortcuts = shortcuts.expect("只有本地管理的快捷键可以编辑");
-            let gnome_mode = profile.shortcuts == ShortcutBackend::GnomeCustomKeybindings;
-            #[cfg(target_os = "linux")]
-            if gnome_mode {
-                ensure!(
-                    self.gnome_settings_pending.is_none(),
-                    "Wait for the shortcut save to finish"
-                );
-            }
+            ensure!(
+                self.settings_save_pending.is_none(),
+                "Wait for the shortcut save to finish"
+            );
             let path = self.paths.config_file.clone();
             let config = next.clone();
-            match self
+            let rebind = self
                 .shortcuts
                 .as_mut()
-                .context(if gnome_mode {
+                .context(if backend == platform_shortcuts::Backend::Gnome {
                     "GNOME global shortcuts are unavailable"
                 } else {
                     "Global shortcuts are unavailable on this desktop"
@@ -956,30 +953,18 @@ impl App {
                 .rebind(
                     shortcuts,
                     move || Self::write_config(&path, &config),
-                    |result| {
-                        #[cfg(target_os = "linux")]
-                        send(Message::GnomeSettingsSaved(result));
-                        #[cfg(not(target_os = "linux"))]
-                        let _ = result;
-                    },
-                )? {
-                platform_shortcuts::RebindOutcome::Pending => {
-                    #[cfg(target_os = "linux")]
-                    {
-                        self.gnome_settings_pending = Some(Box::new(next));
-                        self.window
-                            .as_ref()
-                            .expect("设置窗口已打开")
-                            .set_settings_save_pending(true);
-                    }
-                    return Ok("Applying shortcuts…".into());
+                    |result| send(Message::ShortcutsSaved(result)),
+                )?;
+            if rebind == platform_shortcuts::Rebind::Pending {
+                self.settings_save_pending = Some(Box::new(next));
+                if let Some(window) = &self.window {
+                    window.set_settings_save_pending(true);
                 }
-                platform_shortcuts::RebindOutcome::Applied => {
-                    self.handle(Event::ShortcutStatus(platform_shortcuts::Status::Message(
-                        String::new(),
-                    )));
-                }
+                return Ok("Applying shortcuts…".into());
             }
+            self.handle(Event::ShortcutStatus(platform_shortcuts::Status::Message(
+                String::new(),
+            )));
         } else {
             self.save_config(&next)?;
         }
@@ -1331,6 +1316,7 @@ impl App {
         let identity = self.identity;
         let paths = self.paths.clone();
         let config = self.config.clone();
+        #[cfg(target_os = "linux")]
         let gnome_helper = window.get_gnome_helper();
         let ocr_status = window.get_ocr_status();
         let build_label = window.get_build_label().to_string();
@@ -1341,6 +1327,7 @@ impl App {
                     identity,
                     &paths,
                     &config,
+                    #[cfg(target_os = "linux")]
                     &gnome_helper,
                     &ocr_status,
                     &build_label,
@@ -1591,10 +1578,9 @@ impl App {
             }
             #[cfg(target_os = "linux")]
             Message::GnomeHelper(result) => gnome_helper::completed(self, result),
-            #[cfg(target_os = "linux")]
-            Message::GnomeSettingsSaved(result) => {
+            Message::ShortcutsSaved(result) => {
                 let next = self
-                    .gnome_settings_pending
+                    .settings_save_pending
                     .take()
                     .expect("设置保存请求有待应用的配置");
                 if let Some(window) = &self.window {

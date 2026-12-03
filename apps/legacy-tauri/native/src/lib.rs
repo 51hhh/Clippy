@@ -117,6 +117,13 @@ pub fn run() {
             // ── 1. 确定数据目录 ──────────────────────────────────────────────
             let app_data_dir = app.path().app_data_dir().expect("无法获取应用数据目录");
             std::fs::create_dir_all(&app_data_dir).expect("无法创建应用数据目录");
+            use clippy_platform::instance::Instance;
+            let instance = Instance::acquire(&app_data_dir, &app.config().identifier)?;
+            if matches!(instance, Instance::Forwarded) {
+                app.handle().exit(0);
+                return Ok(());
+            }
+            app.manage(instance);
             let recording_data_dir = app_data_dir.clone();
             tauri::async_runtime::spawn(async move {
                 match tauri::async_runtime::spawn_blocking(move || {

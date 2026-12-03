@@ -1,5 +1,5 @@
 use super::{coordinates, ControlWindow, Direction};
-use crate::capture::{resolve_native_monitor, Region};
+use crate::capture::Region;
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     io, mem,
@@ -46,15 +46,16 @@ pub(super) struct Target {
 
 impl Target {
     pub(super) fn open(region: &Region) -> Result<Option<Self>> {
-        let monitor = resolve_native_monitor(&region.output, region.geometry)?;
+        let monitor = region.native_monitor()?;
+        let geometry = region.geometry();
         ensure!(
-            (monitor.width()?, monitor.height()?) == region.source_size,
+            (monitor.width()?, monitor.height()?) == region.source_size(),
             "Capture output changed size"
         );
         let anchor = coordinates::physical(
-            [region.geometry.x, region.geometry.y],
-            region.source_size,
-            region.bounds,
+            [geometry.x, geometry.y],
+            region.source_size(),
+            region.bounds(),
         )?;
         let Some(locked) = identity_at(anchor).filter(|target| target.pid != std::process::id())
         else {

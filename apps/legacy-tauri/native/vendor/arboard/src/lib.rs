@@ -82,6 +82,12 @@ impl Clipboard {
 		Ok(Clipboard { platform: platform::Clipboard::new()? })
 	}
 
+	/// 显式连接 X11。应用已判定会话类型时可以忽略残留的 Wayland 环境变量。
+	#[cfg(target_os = "linux")]
+	pub fn new_x11() -> Result<Self, Error> {
+		Ok(Clipboard { platform: platform::Clipboard::new_x11()? })
+	}
+
 	/// Fetches UTF-8 text from the clipboard and returns it.
 	///
 	/// # Errors

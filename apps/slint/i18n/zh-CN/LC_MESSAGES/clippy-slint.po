@@ -2639,3 +2639,48 @@ msgstr "输入文字后点击图片放置"
 
 msgid "Editable saving requires disk storage"
 msgstr "保存可编辑副本需要磁盘存储模式"
+
+msgid "Desktop portal interfaces could not be verified."
+msgstr "暂时无法确认桌面 Portal 接口。"
+
+msgid "Auto-paste unavailable"
+msgstr "自动粘贴不可用"
+
+msgid "No desktop session detected"
+msgstr "未检测到桌面会话"
+
+msgid "XWayland available"
+msgstr "XWayland 可用"
+
+msgid "Wayland clipboard"
+msgstr "Wayland 剪贴板"
+
+msgid "Background access depends on the compositor and portal authorization"
+msgstr "后台访问取决于合成器和 Portal 授权"
+
+msgid "Uses the RemoteDesktop portal"
+msgstr "使用 RemoteDesktop Portal"
+
+msgid "GNOME shortcuts"
+msgstr "GNOME 快捷键"
+
+msgid "Managed through GNOME settings and the desktop extension"
+msgstr "由 GNOME 设置和桌面扩展管理"
+
+msgid "Select a display through the ScreenCast portal"
+msgstr "通过 ScreenCast Portal 选择显示器"
+
+msgid "Uses the GNOME screen capture service"
+msgstr "使用 GNOME 屏幕采集服务"
+
+msgid "Uses Windows Graphics Capture for recording"
+msgstr "录屏使用 Windows Graphics Capture"
+
+msgid "Uses macOS screen capture permissions"
+msgstr "使用 macOS 屏幕录制权限"
+
+msgid "Checking desktop capture…"
+msgstr "正在检查桌面采集…"
+
+msgid "RemoteDesktop desktop portal is unavailable"
+msgstr "RemoteDesktop 桌面 Portal 不可用"

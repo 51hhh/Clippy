@@ -10,11 +10,12 @@ pub mod identity;
 pub mod instance;
 pub mod paste;
 pub mod paths;
-pub mod private_files;
+pub use clippy_private_files as private_files;
 pub mod recording_control;
 pub mod scroll;
 pub mod session;
 pub mod shortcuts;
 pub mod startup;
-#[cfg(target_os = "linux")]
 pub mod tray_watcher;
+#[cfg(target_os = "windows")]
+mod windows_events;

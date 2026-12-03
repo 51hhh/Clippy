@@ -1,4 +1,4 @@
-use crate::capabilities::{PastePermissionModel, PlatformProfile};
+use crate::session::{self, DesktopSession};
 use anyhow::{bail, Result};
 use std::path::Path;
 use std::sync::{
@@ -72,8 +72,10 @@ enum Focus {
 pub fn capture_target() -> Option<Target> {
     #[cfg(target_os = "linux")]
     {
-        if crate::session::is_wayland() {
-            return Some(Target(Focus::Wayland));
+        match crate::session::current() {
+            crate::session::DesktopSession::Wayland => return Some(Target(Focus::Wayland)),
+            crate::session::DesktopSession::X11 => {}
+            _ => return None,
         }
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::ConnectionExt;
@@ -131,20 +133,10 @@ impl Paste {
         #[cfg(not(target_os = "linux"))]
         let _ = data_directory;
 
-        let initial = match PlatformProfile::current().paste_permission {
-            PastePermissionModel::NotRequired => PermissionState::NotRequired,
-            PastePermissionModel::MacAccessibility => PermissionState::Unauthorized,
-            PastePermissionModel::WaylandPortal => {
-                #[cfg(target_os = "linux")]
-                if portal::has_saved_token(&token_path) {
-                    PermissionState::TokenSaved
-                } else {
-                    PermissionState::Unauthorized
-                }
-                #[cfg(not(target_os = "linux"))]
-                PermissionState::Unauthorized
-            }
-        };
+        let initial = idle_permission_state(
+            #[cfg(target_os = "linux")]
+            &token_path,
+        );
         Self {
             #[cfg(target_os = "linux")]
             portal: None,
@@ -161,9 +153,16 @@ impl Paste {
 
     pub fn authorize(&mut self, complete: Completion) {
         #[cfg(target_os = "linux")]
-        if crate::session::is_wayland() {
-            self.dispatch_portal(portal::Operation::Authorize, complete);
-            return;
+        match session::current() {
+            DesktopSession::Wayland => {
+                self.dispatch_portal(portal::Operation::Authorize, complete);
+                return;
+            }
+            DesktopSession::Unknown => {
+                complete(Err(anyhow::anyhow!("No desktop session available")));
+                return;
+            }
+            DesktopSession::X11 | DesktopSession::Native => {}
         }
         #[cfg(target_os = "macos")]
         {
@@ -176,7 +175,6 @@ impl Paste {
                 self.publish_state(PermissionState::Active);
             }
             complete(result);
-            return;
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -237,20 +235,10 @@ impl Paste {
     }
 
     fn refresh_idle_state(&self) {
-        let next = match PlatformProfile::current().paste_permission {
-            PastePermissionModel::NotRequired => PermissionState::NotRequired,
-            PastePermissionModel::MacAccessibility => PermissionState::Unauthorized,
-            PastePermissionModel::WaylandPortal => {
-                #[cfg(target_os = "linux")]
-                if portal::has_saved_token(&self.token_path) {
-                    PermissionState::TokenSaved
-                } else {
-                    PermissionState::Unauthorized
-                }
-                #[cfg(not(target_os = "linux"))]
-                PermissionState::Unauthorized
-            }
-        };
+        let next = idle_permission_state(
+            #[cfg(target_os = "linux")]
+            &self.token_path,
+        );
         self.publish_state(next);
     }
 
@@ -276,25 +264,41 @@ impl Paste {
     }
 }
 
-/// 查询当前平台的无状态默认/持久化权限状态（用于 UI 启动与静态快照）。
-pub fn initial_permission_state(data_directory: &Path) -> PermissionState {
-    match PlatformProfile::current().paste_permission {
-        PastePermissionModel::NotRequired => PermissionState::NotRequired,
-        PastePermissionModel::MacAccessibility => PermissionState::Unauthorized,
-        PastePermissionModel::WaylandPortal => {
+fn idle_permission_state(#[cfg(target_os = "linux")] token_path: &Path) -> PermissionState {
+    match session::current() {
+        DesktopSession::Wayland => {
             #[cfg(target_os = "linux")]
-            if portal::has_saved_token(&data_directory.join("remote-desktop-restore-token")) {
+            if portal::has_saved_token(token_path) {
                 PermissionState::TokenSaved
             } else {
                 PermissionState::Unauthorized
             }
             #[cfg(not(target_os = "linux"))]
-            {
-                let _ = data_directory;
+            PermissionState::Unauthorized
+        }
+        #[cfg(target_os = "macos")]
+        DesktopSession::Native => {
+            if objc2_core_graphics::CGPreflightPostEventAccess() {
+                PermissionState::Active
+            } else {
                 PermissionState::Unauthorized
             }
         }
+        #[cfg(not(target_os = "macos"))]
+        DesktopSession::Native => PermissionState::NotRequired,
+        DesktopSession::X11 => PermissionState::NotRequired,
+        DesktopSession::Unknown => PermissionState::Unauthorized,
     }
+}
+
+/// 查询当前平台的无状态默认/持久化权限状态（用于 UI 启动与静态快照）。
+pub fn initial_permission_state(
+    #[allow(unused_variables)] data_directory: &Path,
+) -> PermissionState {
+    idle_permission_state(
+        #[cfg(target_os = "linux")]
+        &data_directory.join("remote-desktop-restore-token"),
+    )
 }
 
 fn inject_native(target: Target) -> Result<()> {

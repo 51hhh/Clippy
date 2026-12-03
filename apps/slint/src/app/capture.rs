@@ -15,7 +15,7 @@ use clippy_core::image_output::{filename_candidates, SaveTarget};
 use clippy_platform::capture::{
     self,
     desktop::{Composition, Frame, OutputGeometry},
-    window_pick, CaptureSource, DesktopRect, FrozenCapture, FrozenOutput, Region,
+    window_pick, CaptureOutput, DesktopRect, FrozenCapture, FrozenOutput, FrozenPixels, Region,
     RegionCancellation,
 };
 use clippy_platform::shortcuts::CaptureHandoff;
@@ -60,7 +60,6 @@ pub(super) use scan::Message as ScanMessage;
 
 pub(super) struct Selection {
     views: Vec<View>,
-    source: CaptureSource,
     started: Instant,
     scan: Rc<scan::Overlay>,
 }
@@ -126,29 +125,38 @@ struct View {
 
 struct OverlayFrame {
     pixels: SharedPixelBuffer<Rgba8Pixel>,
-    name: String,
-    geometry: DesktopRect,
+    output: Option<CaptureOutput>,
 }
 
 impl OverlayFrame {
+    fn output(&self) -> &CaptureOutput {
+        self.output.as_ref().expect("框选中的冻结帧持有显示器")
+    }
+
+    fn geometry(&self) -> DesktopRect {
+        self.output().geometry()
+    }
+
     fn output_geometry(&self) -> OutputGeometry {
         OutputGeometry {
-            desktop: self.geometry,
-            pixels: (self.pixels.width(), self.pixels.height()),
+            desktop: self.geometry(),
+            pixels: self.output().size(),
         }
     }
 }
 
 impl From<FrozenOutput> for OverlayFrame {
-    fn from(output: FrozenOutput) -> Self {
-        let pixels = &output.pixels;
-        // 转成 Slint 缓冲后释放采集帧，预览和裁剪共同持有同一份像素。
+    fn from(FrozenOutput { output, pixels }: FrozenOutput) -> Self {
         Self {
-            pixels: SharedPixelBuffer::clone_from_slice(&pixels.rgba, pixels.width, pixels.height),
-            name: output.name,
-            geometry: output.geometry,
+            pixels: overlay_pixels(pixels),
+            output: Some(output),
         }
     }
+}
+
+fn overlay_pixels(pixels: FrozenPixels) -> SharedPixelBuffer<Rgba8Pixel> {
+    // 转成 Slint 缓冲后释放采集帧，预览和裁剪共同持有同一份像素。
+    SharedPixelBuffer::clone_from_slice(&pixels.rgba, pixels.width, pixels.height)
 }
 
 pub(super) enum StillDestination {
@@ -218,14 +226,19 @@ impl PendingOutput {
             self.clearing_overlay.is_none(),
             "The capture overlay closed before its transparent frame"
         );
-        self.job.region.source.overlay_closed(closed)?;
+        self.job
+            .region
+            .as_mut()
+            .expect("Portal 续采需要选区")
+            .overlay_closed(closed)?;
         self.job.start()?;
         Ok(())
     }
 }
 
 struct OutputJob {
-    region: Region,
+    region: Option<Region>,
+    bounds: [f32; 4],
     marks: Vec<OutputMark>,
     pixels: SharedPixelBuffer<Rgba8Pixel>,
     destination: Destination,
@@ -278,13 +291,12 @@ impl slint::winit_030::CustomApplicationHandler for CaptureWindowEvents {
         &mut self,
         _: &ActiveEventLoop,
         id: WindowId,
-        native: Option<&slint::winit_030::winit::window::Window>,
+        _native: Option<&slint::winit_030::winit::window::Window>,
         _: Option<&slint::Window>,
         event: &WindowEvent,
     ) -> EventResult {
-        let _ = native;
         #[cfg(target_os = "linux")]
-        if let (Some(window), WindowEvent::Focused(true)) = (native, event) {
+        if let (Some(window), WindowEvent::Focused(true)) = (_native, event) {
             clipboard::foreground::attach(window);
         }
         if matches!(event, WindowEvent::Destroyed) {
@@ -331,14 +343,12 @@ pub(super) fn start(
                 let outputs = result
                     .as_ref()
                     .ok()
-                    .filter(|capture| !capture.source.uses_portal())
+                    .filter(|capture| !capture.uses_portal())
                     .map(|capture| {
                         capture
                             .outputs
                             .iter()
-                            .map(|output| {
-                                (output.geometry, (output.pixels.width, output.pixels.height))
-                            })
+                            .map(|frame| (frame.output.geometry(), frame.output.size()))
                             .collect::<Vec<_>>()
                     });
                 if clippy_platform::session::is_wayland() {
@@ -408,7 +418,7 @@ pub(super) fn present(
     monitors: &[MonitorHandle],
 ) -> Result<Selection> {
     let single_output = capture.output_count == 1;
-    let portal_stream = capture.source.uses_portal();
+    let portal_stream = capture.uses_portal();
     let views: Vec<_> = capture
         .outputs
         .into_iter()
@@ -416,7 +426,7 @@ pub(super) fn present(
         .map(|(index, output)| {
             let wayland = clippy_platform::session::is_wayland();
             let window = if wayland {
-                new_wayland_window(&output.name, single_output, monitors)?
+                new_wayland_window(output.output.name(), single_output, monitors)?
             } else {
                 CaptureWindow::new()?
             };
@@ -425,7 +435,7 @@ pub(super) fn present(
             window.set_ocr_enabled(ocr_enabled);
             let frame = OverlayFrame::from(output);
             let view = View { window, frame };
-            let geometry = view.frame.geometry;
+            let geometry = view.frame.geometry();
             let pixels = &view.frame.pixels;
             let source_size = (pixels.width(), pixels.height());
             view.window.set_source_width(pixels.width() as i32);
@@ -488,7 +498,7 @@ pub(super) fn present(
                     });
                 }
             });
-            let ready_name = view.frame.name.clone();
+            let ready_name = view.frame.output().name().to_owned();
             let placement_window = view.window.as_weak();
             let mut first_redraw = true;
             let mut blank_frame_submitted = false;
@@ -542,7 +552,6 @@ pub(super) fn present(
     }
     Ok(Selection {
         views,
-        source: capture.source,
         started,
         scan,
     })
@@ -1086,14 +1095,12 @@ pub(super) fn output(
         }
     };
     let Selection {
-        mut views,
-        source,
-        started,
-        ..
+        mut views, started, ..
     } = selection;
-    let selected = views.swap_remove(index);
+    let mut selected = views.swap_remove(index);
     let needs_stream = matches!(destination, Destination::Longshot | Destination::Record);
-    let window_id = if needs_stream && source.uses_portal() {
+    let output = selected.frame.output.take().expect("选区来自冻结帧");
+    let window_id = if needs_stream && output.uses_portal() {
         Some(
             selected
                 .window
@@ -1104,21 +1111,10 @@ pub(super) fn output(
     } else {
         None
     };
-    let region = Region {
-        output: selected.frame.name.clone(),
-        geometry: selected.frame.geometry,
-        source_size: (
-            selected.frame.pixels.width(),
-            selected.frame.pixels.height(),
-        ),
-        bounds,
-        source: if needs_stream {
-            source
-        } else {
-            let _closed_source = source;
-            CaptureSource::default()
-        },
-    };
+    let region = needs_stream
+        .then(|| output.select(bounds))
+        .transpose()
+        .map_err(io::Error::other)?;
     let marks = if needs_stream {
         Vec::new()
     } else {
@@ -1129,11 +1125,11 @@ pub(super) fn output(
             .map(OutputMark::from)
             .collect()
     };
-    let pixels = selected.frame.pixels.clone();
     let job = OutputJob {
         region,
+        bounds,
         marks,
-        pixels,
+        pixels: selected.frame.pixels.clone(),
         destination,
     };
     if let Some(window_id) = window_id {
@@ -1197,7 +1193,7 @@ impl DesktopSnapshot {
     fn new(views: &[View], composition: Composition) -> Self {
         let frames = views
             .iter()
-            .filter(|view| composition.intersects(view.frame.geometry))
+            .filter(|view| composition.intersects(view.frame.geometry()))
             .map(|view| (view.frame.output_geometry(), view.frame.pixels.clone()))
             .collect();
         Self {
@@ -1219,17 +1215,18 @@ impl OutputJob {
     fn start(self) -> io::Result<()> {
         let Self {
             region,
+            bounds,
             marks,
             pixels,
             destination,
         } = self;
-        let bounds = region.bounds;
         thread::Builder::new()
             .name("clippy-screenshot-output".into())
             .spawn(move || {
                 let started = Instant::now();
                 let (width, height) = (pixels.width(), pixels.height());
                 if matches!(destination, Destination::Record) {
+                    let region = region.expect("录屏需要续采选区");
                     post(Event::RecordingStart(
                         capture::pixel_rect(width, height, bounds).map(
                             |[left, top, right, bottom]| (region, (right - left, bottom - top)),
@@ -1243,6 +1240,7 @@ impl OutputJob {
                         finish_still(result, &marks, destination, started)
                     }
                     Destination::Longshot => {
+                        let region = region.expect("长截图需要续采选区");
                         post(Event::LongshotStart(result.map(|image| (region, image))))
                     }
                     Destination::Record => unreachable!(),
@@ -1385,7 +1383,7 @@ pub(super) fn save_screens(target: SaveTarget) -> io::Result<()> {
                         .with_context(|| {
                             message(
                                 "Saved {0} screen(s). Could not save {1}",
-                                &[&paths.len(), &screen.name],
+                                &[&paths.len(), &screen.output.name()],
                             )
                         })?;
                     paths.push(saved.display().to_string());
@@ -1445,25 +1443,14 @@ mod tests {
         let source: clippy_platform::capture::FrozenPixels =
             RgbaImage::from_fn(4, 2, |x, y| Rgba([x as u8, y as u8, 32, 127])).into();
         let original = Arc::downgrade(&source.rgba);
-        let frame = OverlayFrame::from(FrozenOutput {
-            name: String::from("test"),
-            geometry: DesktopRect {
-                x: 0,
-                y: 0,
-                width: 4,
-                height: 2,
-            },
-            pixels: source,
-        });
+        let pixels = overlay_pixels(source);
         assert!(original.upgrade().is_none());
-        let display = slint::Image::from_rgba8(frame.pixels.clone())
-            .to_rgba8()
-            .unwrap();
-        assert!(std::ptr::eq(display.as_bytes(), frame.pixels.as_bytes()));
+        let display = slint::Image::from_rgba8(pixels.clone()).to_rgba8().unwrap();
+        assert!(std::ptr::eq(display.as_bytes(), pixels.as_bytes()));
         let crop = capture::crop_rgba(
-            frame.pixels.as_bytes(),
-            frame.pixels.width(),
-            frame.pixels.height(),
+            pixels.as_bytes(),
+            pixels.width(),
+            pixels.height(),
             [0.5, 0.5, 0.75, 1.0],
         )
         .unwrap();
