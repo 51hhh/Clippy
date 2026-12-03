@@ -11,8 +11,8 @@ import time
 qa = runpy.run_path(str(Path(__file__).with_name("slint-x11.py")))
 Gdk, GdkPixbuf, GLib, Gtk = (qa[name] for name in ("Gdk", "GdkPixbuf", "GLib", "Gtk"))
 wait_for, window = qa["wait_for"], qa["titled_window"]
-LONGSHOT, CAPTURE, EDITOR, PIN = (
-    qa[name] for name in ("LONGSHOT_TITLE", "CAPTURE_TITLE", "EDITOR_TITLE", "PIN_TITLE")
+LONGSHOT, CAPTURE, VIEWER, PIN = (
+    qa[name] for name in ("LONGSHOT_TITLE", "CAPTURE_TITLE", "VIEWER_TITLE", "PIN_TITLE")
 )
 VIEW_WIDTH, VIEW_HEIGHT = 320, 240
 PAGE_END, STEP, HEADER_HEIGHT = 72, 24, 24
@@ -156,13 +156,13 @@ def save_result(desktop, shots, undo=False):
         control_button(desktop, bounds, 1)
         _, bounds = ready_control()
     control_button(desktop, bounds, 2)
-    _, (x, y, width, height) = wait_for(lambda: window(EDITOR), "stitched image did not open")
+    viewer_id, (x, y, width, height) = wait_for(lambda: window(VIEWER), "stitched image did not open")
     before = set(shots.glob("*.png"))
-    desktop.click(x + width - 155, y + height - 55)
+    desktop.click(round(x + width / 2 + 80), y + height - 97)
     output = wait_for(lambda: next(iter(set(shots.glob("*.png")) - before), None),
                       "could not save stitched PNG")
-    desktop.click(x + width - 57, y + height - 55)
-    wait_for(lambda: not window(EDITOR), "editor stayed open")
+    desktop.request_close(viewer_id)
+    wait_for(lambda: not window(VIEWER), "viewer stayed open")
     return qa["pixbuf_png"](output.read_bytes())
 
 
@@ -196,7 +196,7 @@ def verify_direct_outputs(desktop, shots):
     pin_id, _ = wait_for(lambda: window(PIN), "direct longshot pin did not open")
     desktop.request_close(pin_id)
     wait_for(lambda: not window(PIN), "pin did not close")
-    assert window(LONGSHOT) and not window(EDITOR)
+    assert window(LONGSHOT) and not window(VIEWER) and not window(qa["EDITOR_TITLE"])
     print("PASS direct longshot copy, atomic PNG and pinned image without opening the editor", flush=True)
 
 

@@ -170,15 +170,16 @@ def run(binary, root):
         desktop.focus(open_capture()[LEFT])
         drag_across(START, END)
         toolbar_click(desktop, RIGHT, 0)
-        editor, (x, y, width, height) = wait_for(lambda: qa["titled_window"](qa["EDITOR_TITLE"]),
-                                                 "composite image did not open in the editor")
+        pin, (x, y, width, _) = wait_for(lambda: qa["titled_window"](qa["PIN_TITLE"]),
+                                         "composite image did not open in the pinned editor")
+        assert not qa["titled_window"](qa["EDITOR_TITLE"]), "standalone editor should not open"
         wait_closed()
-        desktop.focus(editor)
-        desktop.click(round(x + width - 253 * SCALE), round(y + height - 55 * SCALE))
+        desktop.focus(pin)
+        desktop.click(round(x + width - 31 * SCALE), round(y + 293 * SCALE))
         clipboard(AREA, expected)
-        desktop.request_close(editor)
-        wait_for(lambda: not qa["titled_window"](qa["EDITOR_TITLE"]), "editor did not close")
-        print("PASS the editor received the same composed pixels", flush=True)
+        desktop.request_close(pin)
+        wait_for(lambda: not qa["titled_window"](qa["PIN_TITLE"]), "pinned editor did not close")
+        print("PASS the pinned inline editor received the same composed pixels", flush=True)
 
         desktop.focus(open_capture()[LEFT])
         drag_across(START, END)

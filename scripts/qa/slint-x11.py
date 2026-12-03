@@ -73,6 +73,17 @@ class ClientMessage(c.Structure):
     ]
 
 
+class XImage(c.Structure):
+    _fields_ = [
+        ("width", c.c_int), ("height", c.c_int), ("xoffset", c.c_int), ("format", c.c_int),
+        ("data", c.c_void_p), ("byte_order", c.c_int), ("bitmap_unit", c.c_int),
+        ("bitmap_bit_order", c.c_int), ("bitmap_pad", c.c_int), ("depth", c.c_int),
+        ("bytes_per_line", c.c_int), ("bits_per_pixel", c.c_int),
+        ("red_mask", c.c_ulong), ("green_mask", c.c_ulong), ("blue_mask", c.c_ulong),
+        ("obdata", c.c_void_p),
+    ]
+
+
 class Desktop:
     def __init__(self):
         self.lib = c.CDLL("libX11.so.6")
@@ -110,6 +121,14 @@ class Desktop:
         self.key = bind(xtst, "XTestFakeKeyEvent", (c.c_uint, c.c_int, c.c_ulong))
         self.move = bind(xtst, "XTestFakeMotionEvent", (c.c_int, c.c_int, c.c_int, c.c_ulong))
         self.button = bind(xtst, "XTestFakeButtonEvent", (c.c_uint, c.c_int, c.c_ulong))
+        self.get_image = bind(
+            self.lib, "XGetImage",
+            (c.c_ulong, c.c_int, c.c_int, c.c_uint, c.c_uint, c.c_ulong, c.c_int),
+            c.POINTER(XImage),
+        )
+        self.destroy_image = self.lib.XDestroyImage
+        self.destroy_image.argtypes = (c.POINTER(XImage),)
+        self.destroy_image.restype = c.c_int
 
     def keys(self, *keys):
         codes = [self.keycode(self.display, self.keysym(key.encode())) for key in keys]
@@ -174,6 +193,43 @@ class Desktop:
             self.button(self.display, 5, 0, 0)
         self.sync(self.display, 0)
         time.sleep(0.25)
+
+    def wheel(self, x, y, count=1, button=4):
+        self.move(self.display, 0, x, y, 0)
+        self.sync(self.display, 0)
+        time.sleep(0.04)
+        for _ in range(count):
+            self.button(self.display, button, 1, 0)
+            self.button(self.display, button, 0, 0)
+        self.sync(self.display, 0)
+
+    def ctrl_wheel(self, x, y, count=1, button=5):
+        code = self.keycode(self.display, self.keysym(b"Control_L"))
+        assert code
+        self.move(self.display, 0, x, y, 0)
+        self.key(self.display, code, 1, 0)
+        self.sync(self.display, 0)
+        time.sleep(0.04)
+        try:
+            for _ in range(count):
+                self.button(self.display, button, 1, 0)
+                self.button(self.display, button, 0, 0)
+            self.sync(self.display, 0)
+        finally:
+            self.key(self.display, code, 0, 0)
+            self.sync(self.display, 0)
+
+    def window_alpha(self, window, rel_x, rel_y):
+        image = self.get_image(self.display, window, rel_x, rel_y, 1, 1, 0xFFFFFFFF, 2)
+        assert image, (window, rel_x, rel_y)
+        try:
+            assert image.contents.depth == 32 and image.contents.bits_per_pixel == 32, (
+                image.contents.depth, image.contents.bits_per_pixel,
+            )
+            pixel = c.cast(image.contents.data, c.POINTER(c.c_uint32))[0]
+            return (pixel >> 24) & 0xFF
+        finally:
+            self.destroy_image(image)
 
     def background(self, rgb):
         root = self.root_window(self.display)
@@ -255,7 +311,12 @@ def titled_window(title):
             break
         time.sleep(0.025)
     tree.check_returncode()
-    match = re.search(r'\b(0x[\da-f]+)\s+"' + re.escape(title) + '"', tree.stdout)
+    pattern = (
+        r'\b(0x[\da-f]+)\s+"' + re.escape(title) + r'(?: #\d+)?"'
+        if title == PIN_TITLE
+        else r'\b(0x[\da-f]+)\s+"' + re.escape(title) + '"'
+    )
+    match = re.search(pattern, tree.stdout)
     if match is None:
         return None
     window = int(match[1], 16)
@@ -1090,138 +1151,127 @@ def run(binary, root):
         assert pixbuf_png(marked_file.read_bytes()).get_pixels() == marked_copy.get_pixels()
 
         click_capture_action(mark_selection(), 2)
-        editor_id, (x, y, width, height) = wait_for(lambda: titled_window(EDITOR_TITLE), "editor never opened")
-        check_titlebar((x, y, width, height), "editor")
-        copy_x, copy_y = x + width - 253, y + height - 55
-        start_x, start_y = x + width // 3, y + height // 3
+        assert not titled_window(EDITOR_TITLE), "standalone editor window should not open"
+        pin_id, (x, y, width, height) = wait_for(lambda: titled_window(PIN_TITLE), "pinned inline editor never opened")
+        copy_x, copy_y = x + width - 31, y + 293
         screen = Gdk.get_default_root_window()
 
-        def copy_button_color():
-            pixel = Gdk.pixbuf_get_from_window(screen, copy_x - 28, copy_y, 1, 1)
-            return pixel.get_pixels()[:3]
+        def pin_shows_rectangle():
+            border = Gdk.pixbuf_get_from_window(screen, x + 48, y + 26, 36, 16)
+            return border and b"\xff\x3b\x30" in border.get_pixels()
 
-        ready_color = copy_button_color()
+        def pin_shows_moved_rectangle():
+            border = Gdk.pixbuf_get_from_window(screen, x + 48, y + 50, 36, 16)
+            return border and b"\xff\x3b\x30" in border.get_pixels()
 
-        def wait_for_editor_idle():
-            # 剪贴板获得图像后，编辑器还要处理完成事件再启用下一次操作。
-            desktop.move(desktop.display, 0, x + width // 2, y + height // 2, 0)
-            desktop.sync(desktop.display, 0)
-            wait_for(lambda: copy_button_color() == ready_color, "editor Copy stayed disabled")
-
-        def editor_shows_rectangle():
-            # 这一小块画布同时覆盖原标注和下面重画的矩形上边。
-            border = Gdk.pixbuf_get_from_window(screen, start_x + 12, start_y - 20, 32, 30)
-            return b"\xff\x3b\x30" in border.get_pixels()
-
-        wait_for(editor_shows_rectangle, "editor did not draw the inherited rectangle")
+        wait_for(pin_shows_rectangle, "pinned editor did not draw the inherited rectangle")
         set_clipboard("UTF8_STRING", OTHER.encode())
         desktop.click(copy_x, copy_y)
-        assert wait_for(edited_clipboard, "editor did not restore the selection markup").get_pixels() == marked_copy.get_pixels()
-        wait_for_editor_idle()
-        desktop.click(x + width - 110, y + 80)
-        wait_for(lambda: not editor_shows_rectangle(), "undo did not clear the editor preview")
+        assert wait_for(edited_clipboard, "pinned editor did not restore the selection markup").get_pixels() == marked_copy.get_pixels()
+        desktop.focus(pin_id)
+        desktop.keys("Control_L", "z")
+        wait_for(lambda: not pin_shows_rectangle(), "undo did not clear the inline pin preview")
         desktop.click(copy_x, copy_y)
 
         def plain_clipboard():
             png = clipboard_png()
             return png and pixbuf_png(png).get_pixels() == plain_pixels
 
-        wait_for(plain_clipboard, "editor could not undo the inherited rectangle")
-        wait_for_editor_idle()
+        wait_for(plain_clipboard, "pinned editor could not undo the inherited rectangle")
         print("PASS selection undo/redo shortcuts and toolbar, matching clipboard/PNG pixels and editable transfer", flush=True)
 
-        desktop.drag(start_x, start_y, x + width * 2 // 3, y + height * 2 // 3)
-        # 用已绘制的矩形确认后台渲染结束，再通过启用的复制入口读取结果。
-        wait_for(editor_shows_rectangle, "editor did not draw the new red rectangle")
-        desktop.click(copy_x, copy_y)
-        edited_copy = wait_for(edited_clipboard, "editor copy did not contain the red rectangle")
-        wait_for_editor_idle()
-        desktop.click(x + width - 155, y + height - 55)
-        edited_file = output.with_name("fixture-3.png")
-        wait_for(edited_file.is_file, "edited PNG was not committed")
-        assert pixbuf_png(edited_file.read_bytes()).get_pixels() == edited_copy.get_pixels()
-        assert (edited_copy.get_width(), edited_copy.get_height()) == expected[0]
-        wait_for_editor_idle()
+        desktop.focus(pin_id)
+        desktop.drag(x + 34, y + 34, x + 104, y + 88)
+        wait_for(pin_shows_rectangle, "pinned editor did not draw the new red rectangle")
 
-        def editor_shows_moved_rectangle():
-            border = Gdk.pixbuf_get_from_window(screen, start_x + 12, start_y + 18, 32, 24)
-            return b"\xff\x3b\x30" in border.get_pixels()
-
-        # 验证编辑器内 Object 拖动/Delete/撤销、Eraser 单点擦除、Crop 裁剪/撤销
-        # 注意：无窗口管理器的 Xvfb 下必须在 Pin 窗覆盖画布之前完成编辑器画布交互，并显式聚焦编辑窗。
-        desktop.focus(editor_id)
-        desktop.click(x + width - 301, y + 79)
-        desktop.drag(start_x + 28, start_y, start_x + 28, start_y + 28)
+        # 验证贴图内联编辑的 Object 拖动/Delete/撤销、Eraser 单点擦除、Crop 裁剪/撤销
+        desktop.focus(pin_id)
+        desktop.click(x + 33, y + height - 35)
+        desktop.drag(x + 68, y + 34, x + 68, y + 58)
         wait_for(
-            lambda: not editor_shows_rectangle() and editor_shows_moved_rectangle(),
-            "object move did not shift the rectangle down",
+            lambda: not pin_shows_rectangle() and pin_shows_moved_rectangle(),
+            "object move did not shift the rectangle down on pin",
         )
-        wait_for_editor_idle()
         desktop.keys("Delete")
-        wait_for(lambda: not editor_shows_moved_rectangle(), "Delete did not remove the selected rectangle")
-        wait_for_editor_idle()
+        wait_for(lambda: not pin_shows_moved_rectangle(), "Delete did not remove the selected rectangle on pin")
         desktop.keys("Control_L", "z")
-        wait_for(editor_shows_moved_rectangle, "first undo did not restore the deleted rectangle")
-        wait_for_editor_idle()
+        wait_for(pin_shows_moved_rectangle, "first undo did not restore the deleted rectangle on pin")
         desktop.keys("Control_L", "z")
-        wait_for(editor_shows_rectangle, "second undo did not restore the moved rectangle back to its original position")
-        wait_for_editor_idle()
+        wait_for(pin_shows_rectangle, "second undo did not restore the moved rectangle back to its original position")
 
-        desktop.click(x + width - 270, y + 79)
-        desktop.click(start_x + 28, start_y)
-        wait_for(lambda: not editor_shows_rectangle(), "eraser click did not remove the rectangle")
-        wait_for_editor_idle()
+        desktop.click(x + 64, y + height - 35)
+        desktop.click(x + 68, y + 34)
+        wait_for(lambda: not pin_shows_rectangle(), "eraser click did not remove the rectangle on pin")
         desktop.keys("Control_L", "z")
-        wait_for(editor_shows_rectangle, "undo did not restore the erased rectangle")
-        wait_for_editor_idle()
+        wait_for(pin_shows_rectangle, "undo did not restore the erased rectangle on pin")
 
-        desktop.click(x + width - 239, y + 79)
-        desktop.drag(x + width // 2 - 40, y + height // 2 - 30, x + width // 2 + 40, y + height // 2 + 30)
-        wait_for(lambda: not editor_shows_rectangle(), "crop did not rerender the cropped canvas")
-        wait_for_editor_idle()
+        desktop.click(x + 95, y + height - 35)
+        desktop.drag(x + 24, y + 24, x + 124, y + 84)
+        wait_for(lambda: not pin_shows_rectangle(), "crop did not rerender the cropped pin canvas")
         set_clipboard("UTF8_STRING", OTHER.encode())
         desktop.click(copy_x, copy_y)
-        cropped = pixbuf_png(wait_for(clipboard_png, "cropped image was not copied"))
+        cropped = pixbuf_png(wait_for(clipboard_png, "cropped pin image was not copied"))
         assert (cropped.get_width(), cropped.get_height()) < expected[0], "crop did not reduce output dimensions"
-        wait_for_editor_idle()
+        desktop.focus(pin_id)
         desktop.keys("Control_L", "z")
-        wait_for(editor_shows_rectangle, "crop undo did not restore the original canvas")
-        wait_for_editor_idle()
+        wait_for(pin_shows_rectangle, "crop undo did not restore the original pin canvas")
         set_clipboard("UTF8_STRING", OTHER.encode())
         desktop.click(copy_x, copy_y)
-        restored = wait_for(edited_clipboard, "crop undo did not restore original dimensions")
-        assert (restored.get_width(), restored.get_height()) == expected[0]
-        wait_for_editor_idle()
+        edited_copy = wait_for(edited_clipboard, "pin copy did not match the edited rectangle")
+        assert (edited_copy.get_width(), edited_copy.get_height()) == expected[0]
+        desktop.click(x + width - 31, y + 263)
+        edited_file = output.with_name("fixture-3.png")
+        wait_for(edited_file.is_file, "edited PNG was not committed from pin")
+        assert pixbuf_png(edited_file.read_bytes()).get_pixels() == edited_copy.get_pixels()
 
-        desktop.click(x + width - 67, y + height - 26)
+        def stored_pin_rect():
+            with sqlite3.connect(data_dir / "clips.db") as connection:
+                row = connection.execute(
+                    "SELECT r.annotations_json FROM image_revisions r "
+                    "JOIN pin_workspace_items p ON p.revision_id = r.id",
+                ).fetchone()
+                return row and json.loads(row[0]) and json.loads(row[0])[0]["type"] == "rect"
+
+        wait_for(stored_pin_rect, "pin inline edit did not persist the rectangle revision")
+        assert not titled_window(EDITOR_TITLE), "standalone editor opened unexpectedly"
+        print("PASS pin inline editor and identical copy/save pixels", flush=True)
+
+        # 退出内联编辑并验证滚轮缩放、超过 150% 放大、锁尺寸、Ctrl+滚轮调节透明度与真透明背景
+        desktop.click(x + width - 31, y + 173)
         pin_id, (pin_x, pin_y, pin_width, pin_height) = wait_for(
-            lambda: titled_window(PIN_TITLE), "edited image did not open as a pin",
+            lambda: (found := titled_window(PIN_TITLE)) and found[1][2] < 400 and found,
+            "pin did not leave inline edit mode",
         )
-        with sqlite3.connect(data_dir / "clips.db") as connection:
-            annotations, = connection.execute(
-                "SELECT r.annotations_json FROM image_revisions r "
-                "JOIN pin_workspace_items p ON p.revision_id = r.id",
-            ).fetchone()
-            assert json.loads(annotations)[0]["type"] == "rect"
-
-        desktop.click(x + width - 57, y + height - 55)
-        wait_for(lambda: not titled_window(EDITOR_TITLE), "editor stayed open after close")
-        print("PASS screenshot editor and identical copy/save pixels", flush=True)
 
         def pin_presentation():
             with sqlite3.connect(data_dir / "clips.db") as conn:
                 return conn.execute("SELECT scale, opacity, locked, above FROM pin_workspace_items").fetchone()
 
+        assert pin_presentation()[3] == 1, "new pin should start kept on top"
         desktop.focus(pin_id)
+        desktop.wheel(pin_x + 70, pin_y + 60, count=20, button=4)
+        wait_for(lambda: pin_presentation()[0] >= 1.95, "mouse wheel did not zoom pin beyond 150%")
+        pin_id, (pin_x, pin_y, pin_width, pin_height) = wait_for(
+            lambda: (found := titled_window(PIN_TITLE)) and found[1][2] >= 350 and found,
+            "zoomed pin window did not expand past 150%",
+        )
+
         desktop.click(pin_x + pin_width - 31, pin_y + 143)
         locked = wait_for(lambda: pin_presentation()[2] == 1 and pin_presentation(),
                           "pin size lock was not saved")
         desktop.click(pin_x + pin_width - 31, pin_y + 30)
+        desktop.wheel(pin_x + 70, pin_y + 60, count=4, button=4)
+        time.sleep(0.1)
         assert pin_presentation()[0] == locked[0], "locked pin accepted zoom"
-        desktop.click(pin_x + pin_width - 31, pin_y + 203)
-        desktop.click(pin_x + pin_width - 192, pin_y + 202)
-        wait_for(lambda: pin_presentation()[1] < locked[1], "pin opacity was not persisted")
-        desktop.click(pin_x + pin_width - 31, pin_y + 203)
+
+        desktop.ctrl_wheel(pin_x + 70, pin_y + 60, count=8, button=5)
+        wait_for(lambda: pin_presentation()[1] <= 0.65, "Ctrl+wheel did not lower pin opacity")
+        translucent_alpha = wait_for(
+            lambda: (a := desktop.window_alpha(pin_id, 60, 50)) < 210 and a,
+            "lowered pin opacity painted an opaque dark backdrop instead of transparency",
+        )
+        assert 40 <= translucent_alpha < 210, translucent_alpha
+
         set_clipboard("UTF8_STRING", OTHER.encode())
         desktop.click(pin_x + pin_width - 31, pin_y + 293)
         copied_pin = wait_for(edited_clipboard, "pin toolbar did not copy the stored image")
@@ -1229,7 +1279,7 @@ def run(binary, root):
         save_qa_window("pin-toolbar.png", (pin_x, pin_y, pin_width, pin_height))
         desktop.click(pin_x + pin_width - 31, pin_y + 353)
         wait_for(lambda: not titled_window(PIN_TITLE), "pin did not hide")
-        print("PASS pin toolbar stores opacity and size lock and copies unchanged pixels", flush=True)
+        print("PASS pin wheel zoom >150%, Ctrl+wheel true alpha transparency, size lock and copy", flush=True)
         tray.activate("Pinned Workspace")
         workspace_id, (work_x, work_y, work_width, work_height) = wait_for(
             lambda: titled_window(WORKSPACE_TITLE), "workspace did not open",
@@ -1312,13 +1362,13 @@ def run(binary, root):
             lambda: titled_window(LONGSHOT_TITLE), "scrolling capture controls did not return",
         )
         desktop.click(long_x + 244, long_y + long_height - 29)
-        _, (x, y, width, height) = wait_for(lambda: titled_window(EDITOR_TITLE), "stitched image did not open")
-        desktop.click(x + width - 155, y + height - 55)
+        viewer_id, (x, y, width, height) = wait_for(lambda: titled_window(VIEWER_TITLE), "stitched image did not open")
+        desktop.click(round(x + width / 2 + 80), y + height - 97)
         stitched = output.with_name("fixture-4.png")
         wait_for(stitched.is_file, "long screenshot was not exported")
         assert decode_png(stitched.read_bytes())[0] == (140, 132), decode_png(stitched.read_bytes())
-        desktop.click(x + width - 57, y + height - 55)
-        wait_for(lambda: not titled_window(EDITOR_TITLE), "long screenshot editor stayed open")
+        desktop.request_close(viewer_id)
+        wait_for(lambda: not titled_window(VIEWER_TITLE), "long screenshot viewer stayed open")
         tray.activate("Screenshot")
         click_capture_action(select_area(), 3)
         longshot_id, _ = wait_for(lambda: titled_window(LONGSHOT_TITLE), "scrolling cancellation fixture did not open")
@@ -1686,15 +1736,16 @@ def run(binary, root):
 
         toolbar, _ = annotate_selection()
         click_capture_action(toolbar, 2)
-        editor_id, (x, y, width, height) = wait_for(lambda: titled_window(EDITOR_TITLE),
-                                                  "inline annotations did not open in the editor")
+        pin_id, (x, y, width, _) = wait_for(lambda: titled_window(PIN_TITLE),
+                                            "inline annotations did not open in the pinned editor")
+        assert not titled_window(EDITOR_TITLE), "standalone editor should not open"
         set_clipboard("UTF8_STRING", OTHER.encode())
-        desktop.click(x + width - 253, y + height - 55)
+        desktop.click(x + width - 31, y + 293)
         wait_for(lambda: (png := clipboard_png()) and pixbuf_png(png).get_pixels() == inline_copy.get_pixels(),
-                 "editor did not inherit the three inline tools")
-        desktop.request_close(editor_id)
-        wait_for(lambda: not titled_window(EDITOR_TITLE), "inline annotation editor did not close")
-        print("PASS inline pen path, text input and mosaic undo/redo, matching clipboard/PNG/editor", flush=True)
+                 "pinned editor did not inherit the three inline tools")
+        desktop.request_close(pin_id)
+        wait_for(lambda: not titled_window(PIN_TITLE), "inline annotation pin did not close")
+        print("PASS inline pen path, text input and mosaic undo/redo, matching clipboard/PNG/pinned editor", flush=True)
 
         # 验证截图覆盖层内的 Object 选择移动/Delete/撤销 与 Eraser 工具
         tray.activate("Screenshot")
