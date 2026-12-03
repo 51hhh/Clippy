@@ -1,5 +1,5 @@
 use super::{send, use_app, App, Message};
-use crate::locale::tr;
+use crate::locale::{message, tr};
 use crate::{AppWindow, GnomeHelperAction, GnomeHelperView};
 use anyhow::Result;
 use clippy_platform::{
@@ -147,9 +147,17 @@ fn view(status: Status) -> GnomeHelperView {
     } else {
         title.into()
     };
+    let detail: slint::SharedString = match (status.state, status.version, status.running_version) {
+        (State::AwaitingLogin, Some(installed), Some(running)) if running != installed => message(
+            "Installed v{0} (currently running v{1}). Sign out and back in to load the new helper.",
+            &[&installed, &running],
+        )
+        .into(),
+        _ => tr(detail).into(),
+    };
     GnomeHelperView {
         title,
-        detail: tr(detail).into(),
+        detail,
         action,
         action_label: tr(label).into(),
         removable: status.removable,

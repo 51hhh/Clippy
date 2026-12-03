@@ -165,6 +165,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     };
     let clipboard =
         clipboard::Worker::start(storage.client(), paths.data_dir.clone(), config.max_history)?;
+    let paste_permission = clipboard.permission_state();
     let tray = create_tray(identity.product_name)?;
     crate::locale::apply(&config.language);
     let tray_result = tray.show();
@@ -204,6 +205,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             window: None,
             target: None,
             clipboard,
+            paste_permission,
             storage,
             generation: 0,
             history_in_flight: false,
@@ -303,6 +305,7 @@ fn load_config(paths: &AppPaths, identity: &DeploymentIdentity) -> Result<AppCon
             };
             if identity.channel == DistributionChannel::Qa {
                 config.global_shortcut = "Ctrl+Alt+Shift+J".into();
+                config.pin_shortcut = "Ctrl+Alt+Shift+P".into();
                 config.capture_shortcut = "Ctrl+Alt+Shift+K".into();
             }
             Ok(config)
@@ -336,6 +339,7 @@ enum Event {
     ),
     Pasted(Result<()>),
     Permission(Result<()>, bool),
+    PermissionStateChanged(clippy_platform::paste::PermissionState),
     #[cfg(target_os = "linux")]
     PermissionForgotten(Result<()>),
     #[cfg(target_os = "linux")]
@@ -418,6 +422,7 @@ struct App {
     window: Option<AppWindow>,
     target: Option<Target>,
     clipboard: clipboard::Worker,
+    paste_permission: clippy_platform::paste::PermissionState,
     storage: StorageRuntime,
     generation: u64,
     history_in_flight: bool,
@@ -634,6 +639,7 @@ impl App {
                 if let Some(window) = &self.window {
                     window.set_shortcut_status(self.shortcut_status.clone().into());
                 }
+                settings::sync_overview(self);
             }
             #[cfg(target_os = "linux")]
             Event::ShortcutStatus(ShortcutStatus::Portal(bindings)) => {
@@ -663,18 +669,38 @@ impl App {
                 self.complete(format!("Copied. Auto paste unavailable: {error}"));
             }
             Event::Permission(result, clipboard) => {
-                self.complete(match result {
-                    Ok(()) if clipboard => "Wayland clipboard permission is ready".to_owned(),
-                    Ok(()) => "Paste permission is ready".to_owned(),
-                    Err(error) => format!("Paste permission unavailable: {error}"),
-                });
+                self.paste_permission = self.clipboard.permission_state();
+                settings::sync_overview(self);
+                if self.window.as_ref().is_some_and(|w| w.get_show_settings()) {
+                    self.finish_settings_permission(
+                        result.map_err(|error| {
+                            anyhow::anyhow!("Paste permission unavailable: {error}")
+                        }),
+                    );
+                } else {
+                    self.complete(match result {
+                        Ok(()) if clipboard => "Wayland clipboard permission is ready".to_owned(),
+                        Ok(()) => "Paste permission is ready".to_owned(),
+                        Err(error) => format!("Paste permission unavailable: {error}"),
+                    });
+                }
+            }
+            Event::PermissionStateChanged(state) => {
+                self.paste_permission = state;
+                settings::sync_overview(self);
             }
             #[cfg(target_os = "linux")]
             Event::PermissionForgotten(result) => {
-                self.complete(match result {
-                    Ok(()) => "Saved paste permission removed".to_owned(),
-                    Err(error) => error.to_string(),
-                });
+                self.paste_permission = self.clipboard.permission_state();
+                settings::sync_overview(self);
+                if self.window.as_ref().is_some_and(|w| w.get_show_settings()) {
+                    self.finish_settings_permission(result);
+                } else {
+                    self.complete(match result {
+                        Ok(()) => "Saved paste permission removed".to_owned(),
+                        Err(error) => error.to_string(),
+                    });
+                }
             }
             #[cfg(target_os = "linux")]
             Event::TmuxCaptured(result) => {
@@ -898,6 +924,11 @@ impl App {
         }
     }
 
+    pub(super) fn sync_recording_tray(&self) {
+        self.tray.set_recording(self.recordings.is_recording());
+        self.tray.set_recording_paused(self.recordings.is_paused());
+    }
+
     #[cfg(target_os = "linux")]
     fn reconnect_tray(&mut self) {
         let scrolling = self.tray.get_scrolling();
@@ -905,6 +936,7 @@ impl App {
             Ok(tray) => {
                 tray.set_scrolling(scrolling);
                 self.tray = tray;
+                self.sync_recording_tray();
                 if let Err(error) = self.tray.show() {
                     eprintln!("Clippy: Unable to restore system tray icon: {error}");
                 }
@@ -1103,6 +1135,31 @@ impl App {
         let Some(window) = &self.window else {
             return;
         };
+        let mut focused = true;
+        let _ = window.window().with_winit_window(|native| {
+            focused = native.has_focus();
+        });
+        if focused {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if clippy_platform::session::is_gnome() && clippy_platform::session::is_wayland() {
+            let show_settings = window.get_show_settings();
+            let title = if show_settings {
+                tr("Clippy Settings")
+            } else {
+                self.identity.product_name
+            };
+            if clippy_platform::gnome_extension::activate_window(
+                std::process::id(),
+                title,
+                !show_settings,
+            )
+            .unwrap_or(false)
+            {
+                return;
+            }
+        }
         let _ = window.window().with_winit_window(|native| {
             if !native.has_focus() {
                 native.request_user_attention(Some(
@@ -1387,7 +1444,7 @@ impl App {
             ..self.config.clone()
         };
         if let Err(error) = self.save_config(&next) {
-            self.status(message("Could not save settings: {0}", &[&error]));
+            self.set_settings_error(message("Could not save settings: {0}", &[&error]));
             return;
         }
         self.config = next;
@@ -1398,6 +1455,7 @@ impl App {
             self.target = None;
             let _ = self.clipboard.submit(clipboard::Request::ClosePermission);
         }
+        settings::sync_overview(self);
     }
 
     fn save_config(&self, config: &AppConfig) -> Result<()> {
@@ -1423,9 +1481,15 @@ impl App {
         if !self.busy && available {
             match self.clipboard.submit(clipboard::Request::Authorize) {
                 Ok(()) => self.set_busy(true),
-                Err(error) => self.status(error.to_string()),
+                Err(error) => self.set_settings_error(error.to_string()),
             }
         }
+    }
+
+    fn finish_settings_permission(&mut self, result: Result<()>) {
+        self.set_busy(false);
+        self.settings_result(result.map(|()| String::new()));
+        self.schedule_idle_reclaim();
     }
 
     fn set_busy(&mut self, busy: bool) {

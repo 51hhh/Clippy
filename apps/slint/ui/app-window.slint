@@ -19,6 +19,8 @@ export { CaptureWindow, CaptureAction, CaptureMark, CaptureTool } from "capture.
 export component ClippyTray inherits SystemTrayIcon {
     in property <string> product-name;
     in property <bool> scrolling;
+    in property <bool> recording;
+    in property <bool> recording-paused;
     callback open-panel();
     callback open-png();
     callback screenshot();
@@ -38,18 +40,43 @@ export component ClippyTray inherits SystemTrayIcon {
     clicked => { root.open-panel(); }
 
     Menu {
+        if root.recording || root.scrolling : MenuItem {
+            title: @tr("Running");
+            enabled: false;
+        }
+        if root.recording : MenuItem {
+            title: root.recording-paused ? @tr("Resume recording") : @tr("Pause recording");
+            activated => { root.recording-pause(); }
+        }
+        if root.recording : MenuItem {
+            title: @tr("Stop recording");
+            activated => { root.recording-stop(); }
+        }
+        if root.scrolling : MenuItem {
+            title: @tr("Stop scrolling capture");
+            activated => { root.stop-scrolling(); }
+        }
+        if root.recording || root.scrolling : MenuSeparator { }
+
+        MenuItem { title: @tr("Clipboard"); enabled: false; }
         MenuItem { title: @tr("Open Clipboard"); activated => { root.open-panel(); } }
-        MenuItem { title: @tr("Open PNG…"); activated => { root.open-png(); } }
-        MenuItem { title: @tr("Screenshot"); activated => { root.screenshot(); } }
-        MenuItem { title: @tr("Screenshot in 3 seconds"); activated => { root.delayed-screenshot(); } }
-        MenuItem { title: @tr("Save screens to PNG"); activated => { root.save-screens(); } }
         MenuItem { title: @tr("Actions"); activated => { root.open-actions(); } }
         MenuItem { title: @tr("Pinned Workspace"); activated => { root.open-workspace(); } }
+        MenuSeparator { }
+
+        MenuItem { title: @tr("Capture"); enabled: false; }
+        MenuItem { title: @tr("Screenshot"); activated => { root.screenshot(); } }
         MenuItem { title: @tr("Recordings"); activated => { root.recordings(); } }
-        MenuItem { title: @tr("Pause / Resume recording"); activated => { root.recording-pause(); } }
-        MenuItem { title: @tr("Stop recording"); activated => { root.recording-stop(); } }
-        if root.scrolling : MenuItem { title: @tr("Stop scrolling capture"); activated => { root.stop-scrolling(); } }
+        Menu {
+            title: @tr("More");
+            MenuItem { title: @tr("Screenshot in 3 seconds"); activated => { root.delayed-screenshot(); } }
+            MenuItem { title: @tr("Save screens to PNG"); activated => { root.save-screens(); } }
+            MenuItem { title: @tr("Open PNG…"); activated => { root.open-png(); } }
+        }
+        MenuSeparator { }
+
         MenuItem { title: @tr("Settings"); activated => { root.open-settings(); } }
+        MenuSeparator { }
         MenuItem { title: @tr("Quit"); activated => { root.quit(); } }
     }
 }

@@ -1,7 +1,11 @@
-use std::process::Command;
-
 use clippy_core::config::AppConfig;
-use clippy_platform::session;
+use clippy_platform::{
+    capabilities::{
+        self as platform_caps, CaptureBackend, ClipboardBackend, PastePermissionModel,
+        PlatformProfile, PortalInterface, ShortcutBackend, WindowPickBackend,
+    },
+    paste::PermissionState,
+};
 use serde_json::Value;
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -11,10 +15,10 @@ use crate::{
 };
 
 /// 根据后端探测状态构建运行时系统概览视图。
+#[derive(Default)]
 pub(in crate::app) struct SystemProbe {
     pub(in crate::app) tmux_version: Option<String>,
     pub(in crate::app) portal_summary: String,
-    pub(in crate::app) xwayland: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,185 +32,113 @@ pub(in crate::app) struct StatsFields {
     pub(in crate::app) summary: String,
 }
 
-impl Default for SystemProbe {
-    fn default() -> Self {
-        Self {
-            tmux_version: None,
-            portal_summary: String::new(),
-            xwayland: detect_xwayland(),
-        }
-    }
-}
-
 /// 在后台线程中执行耗时的系统能力探测（tmux 版本与 Wayland Portal 接口）。
 pub(in crate::app) fn collect_system_probe() -> SystemProbe {
-    let wayland = wayland_session();
-    let gnome = gnome_session();
+    let profile = PlatformProfile::current();
+    let tmux_version = platform_caps::probe_tmux_version();
+    let portal_interfaces = platform_caps::probe_portals();
+    let portal_summary = format_portal_summary(&profile, &portal_interfaces);
     SystemProbe {
-        tmux_version: detect_tmux_version(),
-        portal_summary: probe_portal_summary(wayland, gnome),
-        xwayland: detect_xwayland(),
+        tmux_version,
+        portal_summary,
     }
 }
 
-pub(in crate::app) fn detect_tmux_version() -> Option<String> {
-    #[cfg(target_os = "linux")]
-    {
-        let output = Command::new("tmux").arg("-V").output().ok()?;
-        if output.status.success() {
-            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            return (!text.is_empty()).then_some(text);
-        }
-        None
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        None
-    }
-}
-
-fn detect_xwayland() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let has_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
-        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-        wayland_session() && has_display || (!wayland_session() && has_wayland)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
-}
-
-fn wayland_session() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        session::is_wayland()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
-}
-
-fn gnome_session() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        session::is_gnome()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
-}
-
-pub(in crate::app) fn probe_portal_summary(wayland: bool, gnome: bool) -> String {
-    #[cfg(target_os = "linux")]
-    {
-        let interfaces = introspect_portal_interfaces();
-        if wayland {
-            if interfaces.is_empty() {
-                return tr(
-                    "Desktop portal service did not respond; screenshot and global shortcut permissions may be limited.",
-                )
-                .to_string();
-            }
-            let prefix = if gnome {
-                tr("GNOME Wayland portal interfaces")
-            } else {
-                tr("Wayland portal interfaces")
-            };
-            return format!("{prefix}: {}", interfaces.join(" · "));
-        }
-        if !interfaces.is_empty() {
-            return format!("{}: {}", tr("Desktop portals"), interfaces.join(" · "));
-        }
-        String::new()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (wayland, gnome);
-        String::new()
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn introspect_portal_interfaces() -> Vec<String> {
-    let Ok(output) = Command::new("gdbus")
-        .args([
-            "introspect",
-            "--session",
-            "--dest",
-            "org.freedesktop.portal.Desktop",
-            "--object-path",
-            "/org/freedesktop/portal/desktop",
-        ])
-        .output()
-    else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    parse_portal_interfaces(&text)
-}
-
-pub(in crate::app) fn parse_portal_interfaces(introspection: &str) -> Vec<String> {
-    let wanted = [
-        ("org.freedesktop.portal.Screenshot", "Screenshot"),
-        ("org.freedesktop.portal.ScreenCast", "ScreenCast"),
-        ("org.freedesktop.portal.GlobalShortcuts", "GlobalShortcuts"),
-        ("org.freedesktop.portal.RemoteDesktop", "RemoteDesktop"),
-        ("org.freedesktop.portal.Clipboard", "Clipboard"),
-    ];
-    let mut found = Vec::new();
-    for (iface, label) in wanted {
-        if let Some(pos) = introspection.find(iface) {
-            let tail = &introspection[pos..introspection.len().min(pos + 600)];
-            if let Some(ver) = extract_portal_version(tail) {
-                found.push(format!("{label} v{ver}"));
-            } else {
-                found.push(label.to_string());
-            }
-        }
-    }
-    found
-}
-
-fn extract_portal_version(snippet: &str) -> Option<u32> {
-    let marker = "readonly u version = ";
-    let idx = snippet.find(marker)?;
-    let rest = &snippet[idx + marker.len()..];
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse().ok()
-}
-
-pub(in crate::app) fn paste_status_info(auto_paste: bool, wayland: bool) -> (SharedString, i32) {
-    if !auto_paste {
-        return (tr("Auto-paste disabled").into(), 0);
-    }
-    if wayland {
-        return (
-            format!(
-                "{} · {}",
-                tr("Auto-paste enabled"),
-                tr("Wayland · desktop permissions apply"),
+pub(in crate::app) fn format_portal_summary(
+    profile: &PlatformProfile,
+    interfaces: &[PortalInterface],
+) -> String {
+    let labels: Vec<String> = interfaces
+        .iter()
+        .map(PortalInterface::format_label)
+        .collect();
+    if profile.is_wayland() {
+        if labels.is_empty() {
+            return tr(
+                "Desktop portal service did not respond; screenshot and global shortcut permissions may be limited.",
             )
-            .into(),
-            2,
-        );
+            .to_string();
+        }
+        let prefix = if profile.is_gnome() {
+            tr("GNOME Wayland portal interfaces")
+        } else {
+            tr("Wayland portal interfaces")
+        };
+        return format!("{prefix}: {}", labels.join(" · "));
     }
-    #[cfg(target_os = "macos")]
-    {
-        return (
-            tr("Ensure Accessibility access is granted in System Settings if paste fails").into(),
-            2,
-        );
+    if !labels.is_empty() {
+        return format!("{}: {}", tr("Desktop portals"), labels.join(" · "));
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        (tr("Paste permission is ready").into(), 1)
+    String::new()
+}
+
+pub(in crate::app) fn paste_status_info(
+    auto_paste: bool,
+    model: PastePermissionModel,
+    state: PermissionState,
+) -> (SharedString, i32) {
+    match model {
+        PastePermissionModel::NotRequired => {
+            if auto_paste {
+                (tr("Paste permission is ready").into(), 1)
+            } else {
+                (tr("Auto-paste disabled").into(), 0)
+            }
+        }
+        PastePermissionModel::WaylandPortal => match state {
+            PermissionState::ActiveWithClipboard => (
+                tr(if auto_paste {
+                    "Wayland input & clipboard session active"
+                } else {
+                    "Wayland clipboard session active · auto-paste off"
+                })
+                .into(),
+                1,
+            ),
+            PermissionState::Active => (
+                tr(if auto_paste {
+                    "Wayland input session active"
+                } else {
+                    "Wayland session active · auto-paste off"
+                })
+                .into(),
+                1,
+            ),
+            PermissionState::TokenSaved => {
+                if auto_paste {
+                    (tr("Saved Wayland permission token ready").into(), 1)
+                } else {
+                    (tr("Saved Wayland token ready · auto-paste off").into(), 0)
+                }
+            }
+            PermissionState::Unauthorized | PermissionState::NotRequired => {
+                if auto_paste {
+                    (tr("Wayland permission required for auto-paste").into(), 2)
+                } else {
+                    (
+                        tr("Not authorized · optional until auto-paste or background sync is needed")
+                            .into(),
+                        0,
+                    )
+                }
+            }
+        },
+        PastePermissionModel::MacAccessibility => {
+            if state == PermissionState::Active {
+                if auto_paste {
+                    (tr("Accessibility permission ready").into(), 1)
+                } else {
+                    (tr("Accessibility ready · auto-paste off").into(), 0)
+                }
+            } else if auto_paste {
+                (
+                    tr("Grant Accessibility access in System Settings if paste fails").into(),
+                    2,
+                )
+            } else {
+                (tr("Auto-paste disabled").into(), 0)
+            }
+        }
     }
 }
 
@@ -221,111 +153,147 @@ pub(in crate::app) fn autostart_status_text(available: bool, enabled: bool) -> S
     }
 }
 
-pub(in crate::app) fn capabilities_header(probe: &SystemProbe) -> SharedString {
-    let os = std::env::consts::OS;
-    let arch = std::env::consts::ARCH;
-    let wayland = wayland_session();
-    let gnome = gnome_session();
-    let mut parts = Vec::new();
-    #[cfg(target_os = "linux")]
-    {
-        if wayland {
-            parts.push(if gnome {
-                tr("Wayland (GNOME)").to_string()
-            } else {
-                tr("Wayland").to_string()
-            });
-            if probe.xwayland {
-                parts.push(tr("XWayland active").to_string());
-            }
-        } else {
-            parts.push(tr("X11").to_string());
-        }
+pub(in crate::app) fn capabilities_header(profile: &PlatformProfile) -> SharedString {
+    let mut parts = vec![tr(&profile.session.to_string()).to_string()];
+    if profile.xwayland {
+        parts.push(tr("XWayland active").to_string());
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (wayland, gnome, probe.xwayland);
-        parts.push(tr("Native desktop session").to_string());
-    }
-    parts.push(format!("{os} {arch}"));
+    parts.push(format!("{} {}", profile.os, profile.arch));
     parts.join(" · ").into()
 }
 
 /// 生成 9 项平台运行时能力条目，用于设置页 Capabilities 网格。
-pub(in crate::app) fn build_capability_items(
+#[allow(clippy::too_many_arguments)]
+pub(in crate::app) fn build_capability_items_for(
+    profile: &PlatformProfile,
     config: &AppConfig,
     autostart_available: bool,
     ocr: &OcrStatus,
     gnome_helper: &GnomeHelperView,
     probe: &SystemProbe,
+    paste_state: PermissionState,
+    shortcut_status: &str,
 ) -> Vec<CapabilityItem> {
-    let wayland = wayland_session();
-    let gnome = gnome_session();
-
-    let (clipboard_val, clipboard_tone, clipboard_detail) = if wayland {
-        (
-            tr("Desktop portal"),
-            2,
-            tr("Wayland requires window focus or portal authorization"),
-        )
-    } else {
-        (tr("Available"), 1, "")
+    let (clipboard_val, clipboard_tone, clipboard_detail) = match profile.clipboard {
+        ClipboardBackend::Native => (tr("Available"), 1, ""),
+        ClipboardBackend::WaylandXWaylandOrPortal => match paste_state {
+            PermissionState::ActiveWithClipboard => (
+                tr("Wayland portal"),
+                1,
+                tr("Background clipboard sync active"),
+            ),
+            PermissionState::TokenSaved => (
+                tr("Focus / saved token"),
+                1,
+                tr("Ready to restore background portal access"),
+            ),
+            _ => (
+                tr("Focus / portal"),
+                2,
+                tr("Wayland requires window focus or portal authorization"),
+            ),
+        },
     };
 
-    let (paste_val, paste_tone, paste_detail) = if wayland {
-        (
-            tr("Wayland portal"),
-            if config.auto_paste { 1 } else { 2 },
-            if config.auto_paste {
-                ""
+    let (paste_val, paste_tone, paste_detail) = match profile.paste_permission {
+        PastePermissionModel::NotRequired => (tr("Native input"), 1, ""),
+        PastePermissionModel::WaylandPortal => match paste_state {
+            PermissionState::Active | PermissionState::ActiveWithClipboard => {
+                (tr("Wayland portal"), 1, tr("RemoteDesktop session active"))
+            }
+            PermissionState::TokenSaved => (
+                tr("Wayland portal"),
+                if config.auto_paste { 1 } else { 0 },
+                tr("Saved token ready to restore automatically"),
+            ),
+            PermissionState::Unauthorized | PermissionState::NotRequired => (
+                tr("Wayland portal"),
+                if config.auto_paste { 2 } else { 0 },
+                tr("Authorize Wayland input to enable auto paste"),
+            ),
+        },
+        PastePermissionModel::MacAccessibility => {
+            if paste_state == PermissionState::Active {
+                (
+                    tr("Accessibility"),
+                    1,
+                    tr("Accessibility permission granted"),
+                )
             } else {
-                tr("Enable and authorize Wayland input")
-            },
-        )
-    } else if cfg!(target_os = "macos") {
-        (
-            tr("Accessibility"),
-            if config.auto_paste { 1 } else { 0 },
-            tr("Uses System Accessibility permission"),
-        )
-    } else {
-        (tr("Native input"), 1, "")
+                (
+                    tr("Accessibility"),
+                    if config.auto_paste { 2 } else { 0 },
+                    tr("Uses System Accessibility permission"),
+                )
+            }
+        }
     };
 
-    let (shortcut_val, shortcut_tone, shortcut_detail) = if wayland {
-        (
-            tr("Desktop portal"),
-            2,
-            tr("Managed through XDG GlobalShortcuts portal"),
-        )
-    } else {
-        (tr("Native registration"), 1, "")
+    let (shortcut_val, shortcut_tone, shortcut_detail) = match profile.shortcuts {
+        ShortcutBackend::GnomeCustomKeybindings => {
+            if shortcut_status.is_empty() {
+                (
+                    tr("GNOME keybindings"),
+                    1,
+                    tr("Managed via GNOME custom keybindings & D-Bus"),
+                )
+            } else {
+                (tr("GNOME keybindings"), 3, shortcut_status)
+            }
+        }
+        ShortcutBackend::WaylandGlobalShortcutsPortal => {
+            if shortcut_status.is_empty() {
+                (
+                    tr("Desktop portal"),
+                    2,
+                    tr("Managed through XDG GlobalShortcuts portal"),
+                )
+            } else {
+                (tr("Desktop portal"), 3, shortcut_status)
+            }
+        }
+        ShortcutBackend::NativeHotKey => {
+            if shortcut_status.is_empty() {
+                (tr("Native registration"), 1, "")
+            } else {
+                (tr("Native registration"), 3, shortcut_status)
+            }
+        }
     };
 
-    let (capture_val, capture_tone, capture_detail) = if wayland {
-        (
+    let (capture_val, capture_tone, capture_detail) = match profile.capture {
+        CaptureBackend::GnomeMutterScreenCast => (
+            tr("GNOME ScreenCast"),
+            1,
+            tr("Uses GNOME Mutter ScreenCast (PipeWire)"),
+        ),
+        CaptureBackend::WaylandPortalOrScreencopy => (
             tr("Desktop portal"),
             2,
             tr("Uses ScreenCast / Screenshot desktop portal"),
-        )
-    } else {
-        (tr("Native capture"), 1, "")
+        ),
+        CaptureBackend::X11Randr
+        | CaptureBackend::WindowsGraphicsCapture
+        | CaptureBackend::MacScreenCaptureKit => (tr("Native capture"), 1, ""),
     };
 
-    let (pick_val, pick_tone, pick_detail) = if wayland && gnome {
-        (
-            gnome_helper.title.as_str(),
-            if gnome_helper.tone == 1 { 1 } else { 2 },
-            "",
-        )
-    } else if wayland {
-        (
+    let (pick_val, pick_tone, pick_detail) = match profile.window_pick {
+        WindowPickBackend::GnomeShellHelper => {
+            let detail = if gnome_helper.tone == 1 {
+                ""
+            } else {
+                gnome_helper.detail.as_str()
+            };
+            (gnome_helper.title.as_str(), gnome_helper.tone, detail)
+        }
+        WindowPickBackend::Unavailable => (
             tr("Composite fallback"),
             0,
             tr("Per-window picking is supported on GNOME and X11"),
-        )
-    } else {
-        (tr("Native"), 1, "")
+        ),
+        WindowPickBackend::X11NetWm
+        | WindowPickBackend::WindowsNative
+        | WindowPickBackend::MacCoreGraphics => (tr("Native"), 1, ""),
     };
 
     let (ocr_val, ocr_tone, ocr_detail) = if !config.ocr_enabled {
@@ -351,7 +319,7 @@ pub(in crate::app) fn build_capability_items(
 
     let (tmux_val, tmux_tone, tmux_detail) = match &probe.tmux_version {
         Some(ver) => (tr("Available"), 1, ver.as_str()),
-        None if cfg!(target_os = "linux") => (tr("Unavailable"), 0, tr("tmux binary not found")),
+        None if profile.supports_tmux => (tr("Unavailable"), 0, tr("tmux binary not found")),
         None => (tr("Linux only"), 0, ""),
     };
 
@@ -446,6 +414,7 @@ pub(in crate::app) fn format_stats_fields(stats: &Value) -> StatsFields {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn build_overview(
     existing: SettingsOverview,
     config: &AppConfig,
@@ -454,14 +423,34 @@ pub(in crate::app) fn build_overview(
     ocr: &OcrStatus,
     gnome_helper: &GnomeHelperView,
     probe: &SystemProbe,
+    paste_state: PermissionState,
+    shortcut_status: &str,
 ) -> SettingsOverview {
-    let (paste_status, paste_status_tone) = paste_status_info(config.auto_paste, wayland_session());
-    let items = build_capability_items(config, autostart_available, ocr, gnome_helper, probe);
+    let profile = PlatformProfile::current();
+    let paste_permission_model = match profile.paste_permission {
+        PastePermissionModel::NotRequired => 0,
+        PastePermissionModel::WaylandPortal => 1,
+        PastePermissionModel::MacAccessibility => 2,
+    };
+    let (paste_status, paste_status_tone) =
+        paste_status_info(config.auto_paste, profile.paste_permission, paste_state);
+    let items = build_capability_items_for(
+        &profile,
+        config,
+        autostart_available,
+        ocr,
+        gnome_helper,
+        probe,
+        paste_state,
+        shortcut_status,
+    );
     SettingsOverview {
+        paste_permission_model,
+        can_forget_paste: paste_state.can_forget(),
         paste_status,
         paste_status_tone,
         autostart_status: autostart_status_text(autostart_available, autostart_enabled),
-        capabilities_summary: capabilities_header(probe),
+        capabilities_summary: capabilities_header(&profile),
         capability_items: ModelRc::new(VecModel::from(items)),
         portal_summary: probe.portal_summary.as_str().into(),
         ..existing
@@ -471,6 +460,21 @@ pub(in crate::app) fn build_overview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn linux_gnome_profile() -> PlatformProfile {
+        PlatformProfile {
+            session: platform_caps::DesktopSession::LinuxGnomeWayland,
+            xwayland: true,
+            shortcuts: ShortcutBackend::GnomeCustomKeybindings,
+            capture: CaptureBackend::GnomeMutterScreenCast,
+            paste_permission: PastePermissionModel::WaylandPortal,
+            window_pick: WindowPickBackend::GnomeShellHelper,
+            clipboard: ClipboardBackend::WaylandXWaylandOrPortal,
+            supports_tmux: true,
+            os: "linux",
+            arch: "x86_64",
+        }
+    }
 
     #[test]
     fn format_bytes_uses_b_kb_and_mb() {
@@ -500,47 +504,92 @@ mod tests {
     }
 
     #[test]
-    fn portal_introspection_extracts_versions() {
-        let sample = r#"
-            interface org.freedesktop.portal.Screenshot {
-              properties:
-                readonly u version = 2;
-            };
-            interface org.freedesktop.portal.GlobalShortcuts {
-              properties:
-                readonly u version = 1;
-            };
-        "#;
-        let parsed = parse_portal_interfaces(sample);
-        assert_eq!(parsed, vec!["Screenshot v2", "GlobalShortcuts v1"]);
+    fn portal_summary_formats_detected_interfaces() {
+        let profile = linux_gnome_profile();
+        let interfaces = vec![
+            PortalInterface {
+                name: "Screenshot",
+                version: Some(2),
+            },
+            PortalInterface {
+                name: "GlobalShortcuts",
+                version: Some(1),
+            },
+        ];
+        let summary = format_portal_summary(&profile, &interfaces);
+        assert!(summary.contains("Screenshot v2 · GlobalShortcuts v1"));
     }
 
     #[test]
-    fn capability_items_include_all_nine_entries() {
+    fn capability_items_reflect_gnome_wayland_backends_and_helper_errors() {
         let config = AppConfig::default();
         let ocr = OcrStatus {
             available: true,
             engine: "Tesseract".into(),
             ..Default::default()
         };
-        let gnome = GnomeHelperView::default();
+        let gnome = GnomeHelperView {
+            title: "Sign out to finish setup · v7".into(),
+            detail:
+                "Installed v7 (currently running v6). Sign out and back in to load the new helper."
+                    .into(),
+            tone: 2,
+            ..Default::default()
+        };
         let probe = SystemProbe {
             tmux_version: Some("tmux 3.4".into()),
             ..Default::default()
         };
-        let items = build_capability_items(&config, true, &ocr, &gnome, &probe);
+        let profile = linux_gnome_profile();
+        let items = build_capability_items_for(
+            &profile,
+            &config,
+            true,
+            &ocr,
+            &gnome,
+            &probe,
+            PermissionState::TokenSaved,
+            "",
+        );
         assert_eq!(items.len(), 9);
+        assert_eq!(items[0].tone, 1);
+        assert_eq!(items[3].value, "GNOME keybindings");
+        assert_eq!(items[3].tone, 1);
+        assert_eq!(items[4].value, "GNOME ScreenCast");
+        assert_eq!(items[4].tone, 1);
+        assert_eq!(items[5].detail, gnome.detail);
         assert_eq!(items[6].value, "Tesseract");
         assert_eq!(items[8].detail, "tmux 3.4");
     }
 
     #[test]
-    fn paste_status_does_not_claim_wayland_portal_ready_from_config_alone() {
-        let (msg, tone) = paste_status_info(true, true);
-        assert_eq!(tone, 2);
-        assert!(msg.contains("Wayland"));
-        let (disabled, dtone) = paste_status_info(false, true);
-        assert_eq!(dtone, 0);
-        assert!(!disabled.is_empty());
+    fn paste_status_reports_real_wayland_portal_state() {
+        let (_, unauthorized_off) = paste_status_info(
+            false,
+            PastePermissionModel::WaylandPortal,
+            PermissionState::Unauthorized,
+        );
+        assert_eq!(unauthorized_off, 0);
+
+        let (_, unauthorized_on) = paste_status_info(
+            true,
+            PastePermissionModel::WaylandPortal,
+            PermissionState::Unauthorized,
+        );
+        assert_eq!(unauthorized_on, 2);
+
+        let (_, token_on) = paste_status_info(
+            true,
+            PastePermissionModel::WaylandPortal,
+            PermissionState::TokenSaved,
+        );
+        assert_eq!(token_on, 1);
+
+        let (_, active) = paste_status_info(
+            false,
+            PastePermissionModel::WaylandPortal,
+            PermissionState::ActiveWithClipboard,
+        );
+        assert_eq!(active, 1);
     }
 }

@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use clippy_platform::shortcuts;
 use clippy_storage::ArchiveScope;
 use slint::winit_030::winit::keyboard::{KeyCode, ModifiersState};
@@ -97,61 +95,9 @@ fn chords_same_text(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
-/// 在 GNOME 桌面查询常见系统快捷键（如截图与窗口切换）以便向用户提示冲突风险。
+/// 查询当前桌面系统快捷键以便在设置页向用户提示冲突风险。
 pub(in crate::app) fn probe_gnome_system_bindings() -> Vec<(String, String)> {
-    #[cfg(target_os = "linux")]
-    {
-        if !clippy_platform::session::is_gnome() {
-            return Vec::new();
-        }
-        let keys = [
-            (
-                "org.gnome.shell.keybindings",
-                "show-screenshot-ui",
-                "GNOME Screenshot",
-            ),
-            (
-                "org.gnome.shell.keybindings",
-                "screenshot",
-                "GNOME Screenshot",
-            ),
-            (
-                "org.gnome.shell.keybindings",
-                "toggle-overview",
-                "GNOME Overview",
-            ),
-            (
-                "org.gnome.desktop.wm.keybindings",
-                "switch-applications",
-                "GNOME App Switcher",
-            ),
-        ];
-        let mut bindings = Vec::new();
-        for (schema, key, label) in keys {
-            let Ok(output) = Command::new("gsettings")
-                .args(["get", schema, key])
-                .output()
-            else {
-                continue;
-            };
-            if !output.status.success() {
-                continue;
-            }
-            let raw = String::from_utf8_lossy(&output.stdout);
-            for accel in parse_gsettings_accel_list(&raw) {
-                if let Some(normalized) = gtk_accel_to_portable(&accel) {
-                    if shortcuts::can_parse(&normalized) {
-                        bindings.push((normalized, label.to_string()));
-                    }
-                }
-            }
-        }
-        bindings
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        Vec::new()
-    }
+    shortcuts::probe_system_conflicts()
 }
 
 pub(in crate::app) fn match_system_conflict(
@@ -168,59 +114,6 @@ pub(in crate::app) fn match_system_conflict(
         }
     }
     String::new()
-}
-
-fn parse_gsettings_accel_list(raw: &str) -> Vec<String> {
-    let mut results = Vec::new();
-    let mut rest = raw.trim();
-    while let Some(start) = rest.find('\'') {
-        let after = &rest[start + 1..];
-        let Some(end) = after.find('\'') else {
-            break;
-        };
-        let item = after[..end].trim();
-        if !item.is_empty() && item != "disabled" {
-            results.push(item.to_string());
-        }
-        rest = &after[end + 1..];
-    }
-    results
-}
-
-fn gtk_accel_to_portable(accel: &str) -> Option<String> {
-    let mut rest = accel.trim();
-    let mut mods = Vec::new();
-    while let Some(open) = rest.find('<') {
-        let Some(close) = rest[open + 1..].find('>') else {
-            break;
-        };
-        let tag = &rest[open + 1..open + 1 + close];
-        match tag.to_ascii_lowercase().as_str() {
-            "control" | "ctrl" | "primary" => mods.push("Ctrl"),
-            "alt" | "mod1" => mods.push("Alt"),
-            "shift" => mods.push("Shift"),
-            "super" | "mod4" | "meta" => mods.push("Super"),
-            _ => {}
-        }
-        rest = &rest[open + 1 + close + 1..];
-    }
-    let key = rest.trim();
-    if key.is_empty() {
-        return None;
-    }
-    let mapped_key = match key.to_ascii_lowercase().as_str() {
-        "print" | "sys_req" => "PrintScreen".to_string(),
-        "tab" | "iso_left_tab" => "Tab".to_string(),
-        "return" => "Enter".to_string(),
-        "space" => "Space".to_string(),
-        _ if key.len() == 1 => key.to_ascii_uppercase(),
-        _ => key.to_string(),
-    };
-    if mods.is_empty() {
-        return Some(mapped_key);
-    }
-    mods.push(&mapped_key);
-    Some(mods.join("+"))
 }
 
 /// 解析导出请求：支持 `"clippy-export:<scope>|<0|1>|<path>"` 结构化载荷与旧版纯路径。
@@ -273,16 +166,5 @@ mod tests {
             parse_export_payload("/tmp/plain.clippy.zip"),
             (ArchiveScope::Full, false, "/tmp/plain.clippy.zip")
         );
-    }
-
-    #[test]
-    fn gsettings_accelerators_normalize_to_portable_chords() {
-        let raw = "['<Control><Shift>Print', '<Super>s']";
-        let list = parse_gsettings_accel_list(raw);
-        assert_eq!(
-            gtk_accel_to_portable(&list[0]).as_deref(),
-            Some("Ctrl+Shift+PrintScreen")
-        );
-        assert_eq!(gtk_accel_to_portable(&list[1]).as_deref(), Some("Super+S"));
     }
 }

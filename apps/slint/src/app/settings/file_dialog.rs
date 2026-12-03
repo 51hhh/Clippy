@@ -83,18 +83,7 @@ async fn choose(requester: &Weak<AppWindow>, request: Request) -> Result<Option<
     let window = requester.upgrade().context("Window closed")?;
     let native = window.window().winit_window().await?;
     drop(window);
-    #[cfg(target_os = "linux")]
-    {
-        let (send, receive) = tokio::sync::oneshot::channel();
-        std::thread::Builder::new()
-            .name("clippy-file-dialog".into())
-            .spawn(move || {
-                let _ = send.send(select(request, native));
-            })?;
-        receive.await?
-    }
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    select(request, native.as_ref()).await
+    select(request, native).await
 }
 
 pub(super) fn completed(

@@ -441,6 +441,14 @@ impl Recordings {
         self.sync_controls();
     }
 
+    pub(super) fn is_recording(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub(super) fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     fn note(&mut self, result: Result<String>) {
         self.status = result.unwrap_or_else(|error| error.to_string());
         self.sync_controls();
@@ -621,6 +629,7 @@ impl App {
         match result {
             Ok(job) => {
                 self.recordings.job = Some(job);
+                self.sync_recording_tray();
                 self.recordings.note(Ok("Opening recording source…".into()));
             }
             Err(error) => {
@@ -725,6 +734,7 @@ impl App {
                     tr("Recording · use the tray to pause or stop")
                 });
                 self.recordings.note(Ok("Recording".into()));
+                self.sync_recording_tray();
             }
             Message::Toggled(id, result)
                 if self.recordings.job.as_ref().is_some_and(|job| job.id == id) =>
@@ -739,6 +749,7 @@ impl App {
                     }
                     .into()
                 });
+                self.sync_recording_tray();
                 if self.recordings.finishing {
                     self.recordings.sync_controls();
                 } else {
@@ -753,6 +764,7 @@ impl App {
                 self.recordings.paused = false;
                 self.recordings.toggle_pending = false;
                 self.recordings.finishing = false;
+                self.sync_recording_tray();
                 self.set_busy(false);
                 self.recordings.note(result);
                 self.status(self.recordings.status.clone());

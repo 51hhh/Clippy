@@ -10,6 +10,7 @@ use clippy_core::{
     image_output::expand_user_path,
 };
 use clippy_platform::{
+    capabilities::{PlatformProfile, ShortcutBackend},
     identity::{DeploymentIdentity, DistributionChannel},
     shortcuts as platform_shortcuts, startup,
 };
@@ -273,7 +274,8 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
         .unwrap_or(0);
     window.set_provider_index(index as i32);
     translation(window, config, index as i32).expect("设置页中的翻译服务索引有效");
-    window.set_tmux_available(cfg!(target_os = "linux"));
+    let profile = PlatformProfile::current();
+    window.set_tmux_available(profile.supports_tmux);
     connect_app_inputs(window);
     if window.get_show_settings() {
         window.set_alternate_languages(ModelRc::new(VecModel::from(alternate_language_options(
@@ -285,8 +287,8 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
             defaults.pin_shortcut.into(),
             defaults.capture_shortcut.into(),
         ])));
-        window.set_wayland_session(clippy_platform::session::is_wayland());
-        window.set_gnome_session(clippy_platform::session::is_gnome());
+        window.set_wayland_session(profile.is_wayland());
+        window.set_gnome_session(profile.is_gnome());
         #[cfg(target_os = "linux")]
         if window.get_wayland_session() && window.get_gnome_session() {
             gnome_helper::connect(window);
@@ -830,6 +832,8 @@ pub(super) fn sync_overview(app: &App) {
             &ocr,
             &gnome,
             &s.system_probe,
+            app.paste_permission,
+            app.shortcut_status.as_str(),
         )
     });
     window.set_update_view(view);
@@ -861,7 +865,7 @@ impl App {
         }
     }
 
-    fn settings_result(&mut self, result: Result<String>) {
+    pub(super) fn settings_result(&mut self, result: Result<String>) {
         match result {
             Ok(_) => self.clear_settings_error(),
             Err(error) => self.set_settings_error(error.to_string()),
@@ -886,9 +890,8 @@ impl App {
                     return Err(error);
                 }
             };
-        let wayland = clippy_platform::session::is_wayland();
-        let gnome = clippy_platform::session::is_gnome();
-        let portal = wayland && !gnome;
+        let profile = PlatformProfile::current();
+        let portal = profile.shortcuts == ShortcutBackend::WaylandGlobalShortcutsPortal;
         let (panel, pin, capture) = if portal {
             (
                 &*self.config.global_shortcut,
@@ -920,6 +923,7 @@ impl App {
         let shortcuts_changed = self.config.global_shortcut != panel
             || self.config.pin_shortcut != pin
             || self.config.capture_shortcut != capture;
+        let rebind_needed = !portal && (shortcuts_changed || !self.shortcut_status.is_empty());
 
         let next = merge_general_config(
             &self.config,
@@ -929,20 +933,53 @@ impl App {
             (max_history, theme, language),
             [panel, pin, capture],
         );
-        if shortcuts_changed {
+        if rebind_needed {
             let shortcuts = shortcuts.expect("只有本地管理的快捷键可以编辑");
+            let gnome_mode = profile.shortcuts == ShortcutBackend::GnomeCustomKeybindings;
             #[cfg(target_os = "linux")]
-            if wayland && gnome {
-                return self.apply_gnome_shortcuts(shortcuts, next);
+            if gnome_mode {
+                ensure!(
+                    self.gnome_settings_pending.is_none(),
+                    "Wait for the shortcut save to finish"
+                );
             }
-            let path = &self.paths.config_file;
-            self.shortcuts
+            let path = self.paths.config_file.clone();
+            let config = next.clone();
+            match self
+                .shortcuts
                 .as_mut()
-                .context("Global shortcuts are unavailable on this desktop")?
-                .rebind_native(shortcuts, || Self::write_config(path, &next))?;
-            self.handle(Event::ShortcutStatus(platform_shortcuts::Status::Message(
-                String::new(),
-            )));
+                .context(if gnome_mode {
+                    "GNOME global shortcuts are unavailable"
+                } else {
+                    "Global shortcuts are unavailable on this desktop"
+                })?
+                .rebind(
+                    shortcuts,
+                    move || Self::write_config(&path, &config),
+                    |result| {
+                        #[cfg(target_os = "linux")]
+                        send(Message::GnomeSettingsSaved(result));
+                        #[cfg(not(target_os = "linux"))]
+                        let _ = result;
+                    },
+                )? {
+                platform_shortcuts::RebindOutcome::Pending => {
+                    #[cfg(target_os = "linux")]
+                    {
+                        self.gnome_settings_pending = Some(Box::new(next));
+                        self.window
+                            .as_ref()
+                            .expect("设置窗口已打开")
+                            .set_settings_save_pending(true);
+                    }
+                    return Ok("Applying shortcuts…".into());
+                }
+                platform_shortcuts::RebindOutcome::Applied => {
+                    self.handle(Event::ShortcutStatus(platform_shortcuts::Status::Message(
+                        String::new(),
+                    )));
+                }
+            }
         } else {
             self.save_config(&next)?;
         }
@@ -960,34 +997,6 @@ impl App {
             .as_ref()
             .context(tr("The desktop shortcut service is unavailable"))?
             .configure_portal(|result| send(Message::PortalConfigured(result)))
-    }
-
-    #[cfg(target_os = "linux")]
-    fn apply_gnome_shortcuts(
-        &mut self,
-        shortcuts: platform_shortcuts::Bindings,
-        next: AppConfig,
-    ) -> Result<String> {
-        ensure!(
-            self.gnome_settings_pending.is_none(),
-            "Wait for the shortcut save to finish"
-        );
-        let path = self.paths.config_file.clone();
-        let config = next.clone();
-        self.shortcuts
-            .as_ref()
-            .context("GNOME global shortcuts are unavailable")?
-            .rebind_gnome(
-                shortcuts,
-                move || Self::write_config(&path, &config),
-                |result| send(Message::GnomeSettingsSaved(result)),
-            )?;
-        self.gnome_settings_pending = Some(Box::new(next));
-        self.window
-            .as_ref()
-            .expect("设置窗口已打开")
-            .set_settings_save_pending(true);
-        Ok("Applying shortcuts…".into())
     }
 
     fn apply_saved_general(&mut self, next: AppConfig) {

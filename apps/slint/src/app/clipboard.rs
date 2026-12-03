@@ -7,7 +7,7 @@ use clippy_core::clipboard::{
 use clippy_core::models::{ClipItem, ContentType};
 use clippy_platform::{
     clipboard::{Clipboard, ClipboardWake, Content, ImageData, Snapshot},
-    paste::{Paste, Target},
+    paste::{initial_permission_state, Paste, PermissionState, Target},
 };
 use clippy_storage::{BoundedImageData, StorageClient, StorageEngine, StorageError};
 use image::{ImageFormat, ImageReader};
@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicU32, AtomicU8, Ordering},
     mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError},
     Arc,
 };
@@ -91,6 +91,7 @@ pub(super) struct Worker {
     wake: Option<ClipboardWake>,
     thread: Option<JoinHandle<()>>,
     limit: Arc<AtomicU32>,
+    permission_state: Arc<AtomicU8>,
     #[cfg(target_os = "linux")]
     ready: Arc<AtomicBool>,
 }
@@ -104,6 +105,8 @@ impl Worker {
         let (sender, receiver) = mpsc::sync_channel(3);
         let limit = Arc::new(AtomicU32::new(limit));
         let worker_limit = limit.clone();
+        let permission_state = Arc::new(AtomicU8::new(initial_permission_state(&data) as u8));
+        let worker_permission = permission_state.clone();
         let wake = ClipboardWake::new();
         let worker_wake = wake.clone();
         #[cfg(target_os = "linux")]
@@ -119,6 +122,7 @@ impl Worker {
                     storage,
                     data,
                     &worker_limit,
+                    worker_permission,
                     #[cfg(target_os = "linux")]
                     &worker_ready,
                 )
@@ -128,9 +132,14 @@ impl Worker {
             wake,
             thread: Some(thread),
             limit,
+            permission_state,
             #[cfg(target_os = "linux")]
             ready,
         })
+    }
+
+    pub(super) fn permission_state(&self) -> PermissionState {
+        PermissionState::from_u8(self.permission_state.load(Ordering::Acquire))
     }
 
     pub(super) fn submit(&self, request: Request) -> Result<()> {
@@ -217,9 +226,18 @@ fn watch(
     storage: StorageClient,
     data: PathBuf,
     limit: &AtomicU32,
+    permission_state: Arc<AtomicU8>,
     #[cfg(target_os = "linux")] ready: &AtomicBool,
 ) {
-    let mut paste = Paste::new(&data);
+    let listener_state = permission_state.clone();
+    let mut paste = Paste::with_state_listener(
+        &data,
+        Arc::new(move |state| {
+            listener_state.store(state as u8, Ordering::Release);
+            post(Event::PermissionStateChanged(state));
+        }),
+    );
+    permission_state.store(paste.permission_state() as u8, Ordering::Release);
     let mut clipboard = None;
     let mut generation = None;
     let mut previous = None;
@@ -284,7 +302,15 @@ fn watch(
             }
             #[cfg(target_os = "linux")]
             Some(Request::ForgetPermission) => {
-                post(Event::PermissionForgotten(paste.forget_permission()));
+                let result = paste.forget_permission();
+                if clipboard.as_ref().is_some_and(Clipboard::is_portal) {
+                    clipboard.take();
+                    generation = None;
+                    previous = None;
+                    retry = false;
+                    ready.store(false, Ordering::Release);
+                }
+                post(Event::PermissionForgotten(result));
                 continue;
             }
             #[cfg(target_os = "linux")]

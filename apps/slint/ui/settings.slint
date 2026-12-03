@@ -27,6 +27,8 @@ export struct CapabilityItem {
 }
 
 export struct SettingsOverview {
+    paste-permission-model: int,
+    can-forget-paste: bool,
     paste-status: string,
     paste-status-tone: int,
     autostart-status: string,
@@ -223,7 +225,8 @@ component AlternateLanguages inherits VerticalLayout {
 }
 
 component PastePermissionActions inherits HorizontalLayout {
-    in property <bool> wayland-session;
+    in property <int> permission-model;
+    in property <bool> can-forget: true;
     in property <bool> auto-paste;
     in property <bool> busy;
     callback authorize();
@@ -233,14 +236,14 @@ component PastePermissionActions inherits HorizontalLayout {
     spacing: 8px;
     FormButton {
         height: 34px;
-        label: root.wayland-session ? @tr("Authorize Wayland access") : @tr("Authorize paste");
-        enabled: (root.wayland-session || root.auto-paste) && !root.busy;
+        label: root.permission-model == 1 ? @tr("Authorize Wayland access") : @tr("Authorize Accessibility");
+        enabled: (root.permission-model == 1 || root.auto-paste) && !root.busy;
         clicked => { root.authorize(); }
     }
-    FormButton {
+    if root.permission-model == 1: FormButton {
         height: 34px;
-        label: root.wayland-session ? @tr("Forget Wayland permission") : @tr("Forget paste permission");
-        enabled: !root.busy;
+        label: @tr("Forget Wayland permission");
+        enabled: !root.busy && root.can-forget;
         clicked => { root.forget(); }
     }
 }
@@ -880,21 +883,6 @@ export component SettingsPane inherits Rectangle {
                                     expand-text: true;
                                 }
 
-                                if root.wayland-session: VerticalLayout {
-                                    spacing: 8px;
-                                    PastePermissionActions {
-                                        wayland-session: true;
-                                        busy: root.busy;
-                                        auto-paste: root.auto-paste;
-                                        authorize => { root.authorize-paste(); }
-                                        forget => { root.forget-paste(); }
-                                    }
-                                    SettingHint {
-                                        text: @tr("This permission also enables clipboard access when the desktop requires it. Forgetting it closes the session.");
-                                    }
-                                    SettingRowDivider { }
-                                }
-
                                 if root.desktop-managed-shortcuts: DesktopShortcuts {
                                     view: root.portal-shortcuts;
                                     screenshot-only: false;
@@ -1023,12 +1011,16 @@ export component SettingsPane inherits Rectangle {
                                     expand-text: true;
                                 }
 
-                                if !root.wayland-session: PastePermissionActions {
-                                    wayland-session: false;
+                                if root.update-view.overview.paste-permission-model != 0: PastePermissionActions {
+                                    permission-model: root.update-view.overview.paste-permission-model;
+                                    can-forget: root.update-view.overview.can-forget-paste;
                                     busy: root.busy;
                                     auto-paste: root.auto-paste;
                                     authorize => { root.authorize-paste(); }
                                     forget => { root.forget-paste(); }
+                                }
+                                if root.update-view.overview.paste-permission-model == 1: SettingHint {
+                                    text: @tr("This permission also enables clipboard access when the desktop requires it. Forgetting it closes the session.");
                                 }
 
                                 SettingRowDivider { }
@@ -1064,14 +1056,15 @@ export component SettingsPane inherits Rectangle {
                                         horizontal-stretch: 1;
                                         spacing: 4px;
                                         StatusDotLine {
-                                            dot-color: root.wayland-session ? ClippyTheme.warning : ClippyTheme.success;
+                                            dot-color: (root.wayland-session && !root.gnome-session) ? ClippyTheme.warning : ClippyTheme.success;
                                             text: !root.wayland-session ? @tr("Not needed on this desktop")
-                                                : root.gnome-session ? @tr("GNOME capture is selected") : @tr("Using the desktop portal");
+                                                : root.gnome-session ? @tr("GNOME ScreenCast") : @tr("Using the desktop portal");
                                             text-color: ClippyTheme.foreground;
                                             expand-text: true;
                                         }
                                         SettingHint {
                                             text: !root.wayland-session ? @tr("Clippy reads the screen with the native desktop API.")
+                                                : root.gnome-session ? @tr("Uses GNOME Mutter ScreenCast (PipeWire) for native per-monitor capture.")
                                                 : @tr("The compositor provides the screen pixels. Your desktop controls capture permissions.");
                                         }
                                     }

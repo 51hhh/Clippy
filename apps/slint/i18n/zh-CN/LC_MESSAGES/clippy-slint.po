@@ -2524,3 +2524,100 @@ msgstr "翻译服务商配置、目标语言及系统密钥串凭据。"
 
 msgid "App info, platform capabilities, backups, and diagnostics."
 msgstr "版本信息、平台能力状态、本地备份与截图诊断。"
+
+
+msgid "Running"
+msgstr "正在运行"
+
+msgid "Clipboard"
+msgstr "剪贴板"
+
+msgid "Capture"
+msgstr "截图与录屏"
+
+msgid "More"
+msgstr "更多"
+
+msgid "Authorize Accessibility"
+msgstr "授权辅助功能"
+
+msgid "GNOME keybindings"
+msgstr "GNOME 快捷键"
+
+msgid "GNOME ScreenCast"
+msgstr "GNOME 原生捕获"
+
+msgid "Uses GNOME Mutter ScreenCast (PipeWire) for native per-monitor capture."
+msgstr "使用 GNOME Mutter ScreenCast (PipeWire) 进行按屏幕原生抓取。"
+
+msgid "Uses GNOME Mutter ScreenCast (PipeWire)"
+msgstr "使用 GNOME Mutter ScreenCast (PipeWire)"
+
+msgid "Managed via GNOME custom keybindings & D-Bus"
+msgstr "通过 GNOME 自定义快捷键与 D-Bus 注册"
+
+msgid "Wayland input & clipboard session active"
+msgstr "Wayland 输入与剪贴板会话已激活"
+
+msgid "Wayland clipboard session active · auto-paste off"
+msgstr "Wayland 剪贴板会话已激活 · 自动粘贴未开启"
+
+msgid "Wayland input session active"
+msgstr "Wayland 输入会话已激活"
+
+msgid "Wayland session active · auto-paste off"
+msgstr "Wayland 会话已激活 · 自动粘贴未开启"
+
+msgid "Saved Wayland permission token ready"
+msgstr "已保存的 Wayland 权限令牌就绪"
+
+msgid "Saved Wayland token ready · auto-paste off"
+msgstr "已保存 Wayland 令牌 · 自动粘贴未开启"
+
+msgid "Wayland permission required for auto-paste"
+msgstr "自动粘贴需要授权 Wayland 桌面权限"
+
+msgid "Not authorized · optional until auto-paste or background sync is needed"
+msgstr "未授权 · 仅在需要自动粘贴或后台同步时授权即可"
+
+msgid "Accessibility permission ready"
+msgstr "辅助功能权限已就绪"
+
+msgid "Accessibility ready · auto-paste off"
+msgstr "辅助功能已就绪 · 自动粘贴未开启"
+
+msgid "Grant Accessibility access in System Settings if paste fails"
+msgstr "若自动粘贴失败，请在系统设置中授予辅助功能权限"
+
+msgid "Background clipboard sync active"
+msgstr "后台剪贴板同步已激活"
+
+msgid "Focus / saved token"
+msgstr "聚焦读取 / 已保存令牌"
+
+msgid "Ready to restore background portal access"
+msgstr "已有保存的令牌，可自动恢复后台同步权限"
+
+msgid "Focus / portal"
+msgstr "聚焦读取 / Portal"
+
+msgid "RemoteDesktop session active"
+msgstr "RemoteDesktop 输入会话已激活"
+
+msgid "Saved token ready to restore automatically"
+msgstr "已保存的权限令牌就绪，粘贴时可自动恢复"
+
+msgid "Authorize Wayland input to enable auto paste"
+msgstr "请授权 Wayland 输入权限以启用自动粘贴"
+
+msgid "Accessibility permission granted"
+msgstr "已授予辅助功能权限"
+
+msgid "Installed v{0} (currently running v{1}). Sign out and back in to load the new helper."
+msgstr "已安装 v{0}（当前运行中的是 v{1}）。请注销一次并重新登录以加载新版本。"
+
+msgid "Windows"
+msgstr "Windows"
+
+msgid "macOS"
+msgstr "macOS"

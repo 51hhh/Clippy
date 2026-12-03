@@ -137,7 +137,7 @@ impl Launcher {
         }
         let window = LauncherWindow::new()?;
         window.global::<ClippyTheme>().set_index(theme);
-        let system_capture = cfg!(target_os = "linux") && clippy_platform::session::is_wayland();
+        let system_capture = clippy_platform::capabilities::PlatformProfile::current().is_wayland();
         window.set_actions(ModelRc::new(VecModel::from(filtered_actions(
             "",
             selection,
