@@ -294,16 +294,16 @@ mod wayland {
     use futures_util::StreamExt;
     use global_hotkey::hotkey::{Code, Modifiers};
     use std::collections::HashMap;
+    use std::thread;
     use std::time::Duration;
-    use std::{sync::mpsc, thread};
-    use tokio::sync::oneshot;
+    use tokio::sync::{mpsc, oneshot};
     use zbus::zvariant::{OwnedValue, Value};
 
     type Configure = Box<dyn FnOnce(Result<()>) + Send>;
 
     pub(super) struct Worker {
-        gnome_commands: Option<mpsc::SyncSender<gnome::Command>>,
-        portal_configuration: Option<tokio::sync::mpsc::Sender<Configure>>,
+        gnome_commands: Option<mpsc::Sender<gnome::Command>>,
+        portal_configuration: Option<mpsc::Sender<Configure>>,
         stop: Option<oneshot::Sender<()>>,
         thread: Option<thread::JoinHandle<()>>,
     }
@@ -316,21 +316,24 @@ mod wayland {
             report: Report,
         ) -> std::io::Result<Self> {
             let gnome = crate::session::is_gnome();
-            let (send_command, commands) = mpsc::sync_channel(2);
+            let (send_command, commands) = mpsc::channel(8);
             let endpoint = send_command.clone();
-            let (configure, configuration) = tokio::sync::mpsc::channel(1);
+            let (configure, configuration) = mpsc::channel(1);
             let (stop, stopped) = oneshot::channel();
             let thread = thread::Builder::new()
                 .name("clippy-shortcuts".into())
                 .spawn(move || {
-                    let result = if gnome {
-                        gnome::run(identity, &bindings, dispatch, &report, endpoint, commands)
-                    } else {
-                        tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                            .map_err(anyhow::Error::from)
-                            .and_then(|runtime| {
+                    let result = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(anyhow::Error::from)
+                        .and_then(|runtime| {
+                            if gnome {
+                                runtime.block_on(gnome::run(
+                                    identity, &bindings, &dispatch, &report, endpoint, commands,
+                                    stopped,
+                                ))
+                            } else {
                                 runtime.block_on(portal_loop(
                                     identity,
                                     &bindings,
@@ -339,8 +342,8 @@ mod wayland {
                                     configuration,
                                     stopped,
                                 ))
-                            })
-                    };
+                            }
+                        });
                     if let Err(error) = result {
                         if !gnome {
                             report(Status::Portal(None));
@@ -377,9 +380,7 @@ mod wayland {
 
     impl Drop for Worker {
         fn drop(&mut self) {
-            if let Some(commands) = self.gnome_commands.take() {
-                let _ = commands.send(gnome::Command::Stop);
-            }
+            self.gnome_commands.take();
             if let Some(stop) = self.stop.take() {
                 let _ = stop.send(());
             }

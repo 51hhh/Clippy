@@ -4,15 +4,12 @@ use serde::Deserialize;
 use std::{
     collections::HashMap,
     fs,
+    future::Future,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    thread,
     time::{Duration, Instant},
 };
-use zbus::{
-    blocking::{connection::Builder, Connection, Proxy},
-    zvariant::OwnedValue,
-};
+use zbus::{connection::Builder, zvariant::OwnedValue, Connection, Proxy};
 
 const UUID: &str = "clippy-windows@clippy.local";
 const VERSION: u32 = 5;
@@ -111,13 +108,17 @@ pub fn manage(action: Action) -> Result<Status> {
         crate::session::is_gnome() && crate::session::is_wayland(),
         "The helper is used on GNOME Wayland"
     );
+    block_on(manage_async(action))
+}
+
+async fn manage_async(action: Action) -> Result<Status> {
     let shell = Shell {
-        bus: connect(Duration::from_millis(750))?,
+        bus: connect(Duration::from_millis(750)).await?,
         directory: directory()?,
     };
-    let current = shell.snapshot()?;
+    let current = shell.snapshot().await?;
     if action == Action::Refresh {
-        return shell.status(current);
+        return shell.status(current).await;
     }
     ensure!(
         !shell.protected(&current),
@@ -131,23 +132,23 @@ pub fn manage(action: Action) -> Result<Status> {
     match action {
         Action::Install => {
             install_files(&shell.directory, current.bundle)?;
-            shell.set_enabled(true, registered)?;
+            shell.set_enabled(true, registered).await?;
         }
         Action::Enable => {
             ensure!(
                 matches!(current.bundle, Bundle::Local { complete: true, .. }),
                 "Install the helper before enabling it"
             );
-            shell.set_enabled(true, registered)?;
+            shell.set_enabled(true, registered).await?;
         }
         Action::Disable | Action::Remove => {
             ensure!(
                 matches!(current.bundle, Bundle::Local { .. }),
                 "The helper is no longer installed"
             );
-            shell.set_enabled(false, registered)?;
+            shell.set_enabled(false, registered).await?;
             ensure!(
-                shell.wait_for_running(false)?,
+                shell.wait_for_running(false).await?,
                 "GNOME has not finished disabling the helper"
             );
             if action == Action::Remove {
@@ -158,24 +159,29 @@ pub fn manage(action: Action) -> Result<Status> {
         Action::Refresh => unreachable!(),
     }
     if matches!(action, Action::Install | Action::Enable) && registered && current.user_extensions {
-        shell.wait_for_running(true)?;
+        shell.wait_for_running(true).await?;
     }
-    shell.status(shell.snapshot()?)
+    let updated = shell.snapshot().await?;
+    shell.status(updated).await
+}
+
+fn block_on<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("Cannot initialize the GNOME extension D-Bus runtime")?
+        .block_on(future)
 }
 
 impl Shell {
-    fn extensions(&self) -> Result<Proxy<'_>> {
-        Ok(Proxy::new(
-            &self.bus,
-            SHELL_BUS,
-            SHELL_PATH,
-            EXTENSIONS_INTERFACE,
-        )?)
+    async fn extensions(&self) -> Result<Proxy<'_>> {
+        Ok(Proxy::new(&self.bus, SHELL_BUS, SHELL_PATH, EXTENSIONS_INTERFACE).await?)
     }
 
-    fn snapshot(&self) -> Result<Snapshot> {
-        let extensions = self.extensions()?;
-        let info: HashMap<String, OwnedValue> = extensions.call("GetExtensionInfo", &(UUID,))?;
+    async fn snapshot(&self) -> Result<Snapshot> {
+        let extensions = self.extensions().await?;
+        let info: HashMap<String, OwnedValue> =
+            extensions.call("GetExtensionInfo", &(UUID,)).await?;
         let registration = if info.is_empty() {
             None
         } else {
@@ -193,24 +199,25 @@ impl Shell {
                 version,
             })
         };
-        let shell_version: String = extensions.get_property("ShellVersion")?;
+        let shell_version: String = extensions.get_property("ShellVersion").await?;
         let major = shell_version
             .split('.')
             .next()
             .expect("split has at least one entry");
         let bundle = bundle_at(&self.directory)?;
-        let running = self.running_version()?;
+        let running = self.running_version().await?;
         Ok(Snapshot {
             bundle,
             registration,
             running,
             capture_ready: running == Some(VERSION)
-                && helper_version(&self.bus, "GetCaptureApiVersion")? == Some(CAPTURE_API_VERSION),
+                && helper_version(&self.bus, "GetCaptureApiVersion").await?
+                    == Some(CAPTURE_API_VERSION),
             compatible: embedded()
                 .shell_versions
                 .iter()
                 .any(|version| version == major),
-            user_extensions: extensions.get_property("UserExtensionsEnabled")?,
+            user_extensions: extensions.get_property("UserExtensionsEnabled").await?,
             enabled: matches!(bundle, Bundle::Local { .. })
                 && listed(ENABLED)?
                 && !listed(DISABLED)?,
@@ -226,7 +233,7 @@ impl Shell {
                 .is_some_and(|entry| entry.path != self.directory)
     }
 
-    fn status(&self, snapshot: Snapshot) -> Result<Status> {
+    async fn status(&self, snapshot: Snapshot) -> Result<Status> {
         let protected = self.protected(&snapshot);
         let state = if protected {
             State::ManagedElsewhere
@@ -259,7 +266,7 @@ impl Shell {
                 Bundle::Local { .. } => {
                     let token = read_token(&self.directory)?
                         .context("The helper's private token is unavailable")?;
-                    window_reply(&self.bus, &token)?;
+                    window_reply(&self.bus, &token).await?;
                     State::Ready
                 }
             }
@@ -277,18 +284,18 @@ impl Shell {
         })
     }
 
-    fn running_version(&self) -> Result<Option<u32>> {
-        helper_version(&self.bus, "GetVersion")
+    async fn running_version(&self) -> Result<Option<u32>> {
+        helper_version(&self.bus, "GetVersion").await
     }
 
-    fn set_enabled(&self, enabled: bool, registered: bool) -> Result<()> {
+    async fn set_enabled(&self, enabled: bool, registered: bool) -> Result<()> {
         if registered {
             let method = if enabled {
                 "EnableExtension"
             } else {
                 "DisableExtension"
             };
-            let accepted: bool = self.extensions()?.call(method, &(UUID,))?;
+            let accepted: bool = self.extensions().await?.call(method, &(UUID,)).await?;
             ensure!(accepted, "GNOME rejected the helper's requested state");
         } else {
             // 新目录要等下次登录才会进入 GNOME 的注册表，先保存用户选择。
@@ -300,16 +307,16 @@ impl Shell {
         Ok(())
     }
 
-    fn wait_for_running(&self, expected: bool) -> Result<bool> {
+    async fn wait_for_running(&self, expected: bool) -> Result<bool> {
         let deadline = Instant::now() + Duration::from_millis(400);
         loop {
-            if self.running_version()?.is_some() == expected {
+            if self.running_version().await?.is_some() == expected {
                 return Ok(true);
             }
             if Instant::now() >= deadline {
                 return Ok(false);
             }
-            thread::sleep(Duration::from_millis(40));
+            tokio::time::sleep(Duration::from_millis(40)).await;
         }
     }
 }
@@ -539,21 +546,27 @@ pub(crate) fn windows() -> Result<Vec<ShellWindow>> {
         return Ok(Vec::new());
     };
     // 窗口列表在冻结图交付后单独读取，Shell 应答慢也不阻塞框选。
-    window_reply(&connect(Duration::from_millis(300))?, &token)
+    block_on(async move {
+        let connection = connect(Duration::from_millis(300)).await?;
+        window_reply(&connection, &token).await
+    })
 }
 
-fn connect(timeout: Duration) -> Result<Connection> {
-    Ok(Builder::session()?.method_timeout(timeout).build()?)
+async fn connect(timeout: Duration) -> Result<Connection> {
+    Ok(Builder::session()?.method_timeout(timeout).build().await?)
 }
 
-fn helper_version(bus: &Connection, method: &str) -> Result<Option<u32>> {
-    match bus.call_method(
-        Some(SHELL_BUS),
-        HELPER_PATH,
-        Some(HELPER_INTERFACE),
-        method,
-        &(),
-    ) {
+async fn helper_version(bus: &Connection, method: &str) -> Result<Option<u32>> {
+    match bus
+        .call_method(
+            Some(SHELL_BUS),
+            HELPER_PATH,
+            Some(HELPER_INTERFACE),
+            method,
+            &(),
+        )
+        .await
+    {
         Ok(reply) => Ok(Some(reply.body().deserialize()?)),
         Err(zbus::Error::MethodError(name, _, _))
             if matches!(
@@ -583,22 +596,21 @@ pub(crate) struct CaptureShortcuts<'a> {
 }
 
 impl<'a> CaptureShortcuts<'a> {
-    pub(crate) fn detect(bus: &'a Connection, service: &'a str) -> Result<Option<Self>> {
+    pub(crate) async fn detect(bus: &'a Connection, service: &'a str) -> Result<Option<Self>> {
         let Some(token) = read_token(&directory()?)? else {
             return Ok(None);
         };
         Ok(
-            (helper_version(bus, "GetCaptureApiVersion")? == Some(CAPTURE_API_VERSION)).then_some(
-                Self {
+            (helper_version(bus, "GetCaptureApiVersion").await? == Some(CAPTURE_API_VERSION))
+                .then_some(Self {
                     bus,
                     service,
                     token,
-                },
-            ),
+                }),
         )
     }
 
-    pub(crate) fn claim(&self) -> Result<()> {
+    pub(crate) async fn claim(&self) -> Result<()> {
         let registered: bool = self
             .bus
             .call_method(
@@ -607,7 +619,8 @@ impl<'a> CaptureShortcuts<'a> {
                 Some(HELPER_INTERFACE),
                 "ClaimCaptureShortcut",
                 &(&self.token, self.service),
-            )?
+            )
+            .await?
             .body()
             .deserialize()?;
         ensure!(
@@ -617,19 +630,21 @@ impl<'a> CaptureShortcuts<'a> {
         Ok(())
     }
 
-    pub(crate) fn release(&self) -> Result<()> {
-        self.bus.call_method(
-            Some(SHELL_BUS),
-            HELPER_PATH,
-            Some(HELPER_INTERFACE),
-            "ReleaseCaptureShortcut",
-            &(&self.token, self.service),
-        )?;
+    pub(crate) async fn release(&self) -> Result<()> {
+        self.bus
+            .call_method(
+                Some(SHELL_BUS),
+                HELPER_PATH,
+                Some(HELPER_INTERFACE),
+                "ReleaseCaptureShortcut",
+                &(&self.token, self.service),
+            )
+            .await?;
         Ok(())
     }
 }
 
-pub(crate) fn finish_capture(
+pub(crate) async fn finish_capture(
     bus: &Connection,
     service: &str,
     token: &str,
@@ -641,18 +656,20 @@ pub(crate) fn finish_capture(
         .interface(HELPER_INTERFACE)?
         .with_flags(zbus::message::Flags::NoReplyExpected)?
         .build(&(token, service, serial))?;
-    bus.send(&message)?;
+    bus.send(&message).await?;
     Ok(())
 }
 
-fn window_reply(connection: &Connection, token: &str) -> Result<Vec<ShellWindow>> {
-    let reply = connection.call_method(
-        Some(SHELL_BUS),
-        HELPER_PATH,
-        Some(HELPER_INTERFACE),
-        "GetWindows",
-        &(token,),
-    )?;
+async fn window_reply(connection: &Connection, token: &str) -> Result<Vec<ShellWindow>> {
+    let reply = connection
+        .call_method(
+            Some(SHELL_BUS),
+            HELPER_PATH,
+            Some(HELPER_INTERFACE),
+            "GetWindows",
+            &(token,),
+        )
+        .await?;
     let json: String = reply.body().deserialize()?;
     Ok(serde_json::from_str(&json)?)
 }

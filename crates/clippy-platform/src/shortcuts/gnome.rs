@@ -7,11 +7,9 @@ use crate::{
 };
 use anyhow::{bail, ensure, Result};
 use global_hotkey::hotkey::HotKey;
-use std::{
-    sync::mpsc::{Receiver, SyncSender},
-    time::Duration,
-};
-use zbus::blocking::Connection;
+use std::{future::Future, sync::Arc, time::Duration};
+use tokio::sync::{mpsc, oneshot};
+use zbus::Connection;
 
 const SCHEMA: &str = "org.gnome.settings-daemon.plugins.media-keys";
 const LIST: &str = "custom-keybindings";
@@ -34,13 +32,12 @@ pub(super) struct Update {
 pub(super) enum Command {
     Update(Update),
     ShellHelperReady,
-    Stop,
 }
 
 struct Endpoint {
     dispatch: Dispatch,
     service: String,
-    commands: SyncSender<Command>,
+    commands: mpsc::Sender<Command>,
 }
 
 #[zbus::interface(name = "com.clippy.app")]
@@ -72,28 +69,35 @@ impl Endpoint {
         &self,
         token: &str,
         serial: u32,
-        #[zbus(connection)] bus: &zbus::Connection,
+        #[zbus(connection)] bus: &Connection,
     ) -> bool {
         if serial == 0 || !gnome_extension::capture_token_matches(token) {
             return false;
         }
-        let bus = Connection::from(bus.clone());
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return false;
+        };
+        let bus = bus.clone();
         let service = self.service.clone();
         let token = token.to_owned();
         (self.dispatch)(Activation::Capture(Some(Box::new(move || {
-            if let Err(error) = gnome_extension::finish_capture(&bus, &service, &token, serial) {
-                eprintln!("GNOME screenshot handoff: {error}");
-            }
+            runtime.spawn(async move {
+                if let Err(error) =
+                    gnome_extension::finish_capture(&bus, &service, &token, serial).await
+                {
+                    eprintln!("GNOME screenshot handoff: {error}");
+                }
+            });
         }))));
         true
     }
 }
 
-fn serve_endpoint(
-    builder: zbus::blocking::connection::Builder<'_>,
+async fn serve_endpoint(
+    builder: zbus::connection::Builder<'_>,
     service: &str,
     dispatch: Dispatch,
-    commands: SyncSender<Command>,
+    commands: mpsc::Sender<Command>,
 ) -> Result<Connection> {
     Ok(builder
         .method_timeout(Duration::from_millis(1200))
@@ -106,24 +110,27 @@ fn serve_endpoint(
                 commands,
             },
         )?
-        .build()?)
+        .build()
+        .await?)
 }
 
-pub(super) fn run(
+pub(super) async fn run(
     identity: PlatformIdentity,
     bindings: &[(Action, HotKey)],
-    dispatch: Dispatch,
+    dispatch: &Dispatch,
     report: &Report,
-    endpoint_commands: SyncSender<Command>,
-    commands: Receiver<Command>,
+    endpoint_commands: mpsc::Sender<Command>,
+    mut commands: mpsc::Receiver<Command>,
+    mut stop: oneshot::Receiver<()>,
 ) -> Result<()> {
     let service = format!("{}.Shortcuts", identity.application_id);
     let bus = serve_endpoint(
-        zbus::blocking::connection::Builder::session()?,
+        zbus::connection::Builder::session()?,
         &service,
-        dispatch,
+        Arc::clone(dispatch),
         endpoint_commands,
-    )?;
+    )
+    .await?;
     let namespace = identity.shortcut_namespace.replace('.', "-");
     let requested = |binding: (Action, HotKey)| Requested::new(binding, &service, &namespace);
     let mut targets = Vec::new();
@@ -147,15 +154,22 @@ pub(super) fn run(
         },
     );
     if has_capture {
-        claim_current(&bus, &service, report);
+        claim_current(&bus, &service, report).await;
     }
-    while let Ok(command) = commands.recv() {
+    loop {
+        let command = tokio::select! {
+            _ = &mut stop => break,
+            command = commands.recv() => match command {
+                Some(command) => command,
+                None => break,
+            },
+        };
         match command {
             Command::Update(update) => {
-                let result = (|| {
-                    let proxy = zbus::blocking::fdo::DBusProxy::new(&bus)?;
+                let result = async {
+                    let proxy = zbus::fdo::DBusProxy::new(&bus).await?;
                     ensure!(
-                        proxy.name_has_owner(MEDIA_KEYS.try_into()?)?,
+                        proxy.name_has_owner(MEDIA_KEYS.try_into()?).await?,
                         "GNOME media keys service is unavailable"
                     );
                     let targets = update
@@ -164,38 +178,41 @@ pub(super) fn run(
                         .map(requested)
                         .into_iter()
                         .collect::<Result<Vec<_>>>()?;
-                    let helper = CaptureShortcuts::detect(&bus, &service)?;
-                    save_bindings(&targets, helper.as_ref(), has_capture, update.persist)
-                })();
+                    let helper = CaptureShortcuts::detect(&bus, &service).await?;
+                    save_bindings(&targets, helper.as_ref(), has_capture, update.persist).await
+                }
+                .await;
                 has_capture |= result.is_ok();
                 (update.completed)(result);
             }
-            Command::ShellHelperReady if has_capture => claim_current(&bus, &service, report),
+            Command::ShellHelperReady if has_capture => {
+                claim_current(&bus, &service, report).await;
+            }
             Command::ShellHelperReady => {}
-            Command::Stop => break,
         }
     }
     if has_capture {
-        if let Some(helper) = CaptureShortcuts::detect(&bus, &service)? {
-            helper.release()?;
+        if let Some(helper) = CaptureShortcuts::detect(&bus, &service).await? {
+            helper.release().await?;
         }
     }
     Ok(())
 }
 
-fn claim_current(bus: &Connection, service: &str, report: &Report) {
-    let result = CaptureShortcuts::detect(bus, service).and_then(|helper| {
-        if let Some(helper) = helper {
-            helper.claim()?;
+async fn claim_current(bus: &Connection, service: &str, report: &Report) {
+    let result = async {
+        if let Some(helper) = CaptureShortcuts::detect(bus, service).await? {
+            helper.claim().await?;
         }
-        Ok(())
-    });
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
     if let Err(error) = result {
         report(Status::Message(format!("Screenshot shortcut: {error}")));
     }
 }
 
-fn save_bindings(
+async fn save_bindings(
     targets: &[Requested],
     helper: Option<&CaptureShortcuts<'_>>,
     had_capture: bool,
@@ -204,21 +221,22 @@ fn save_bindings(
     let Some(helper) = helper else {
         return replace(targets, true, persist);
     };
-    helper.release()?;
-    let result = replace(targets, true, || {
-        helper.claim()?;
+    helper.release().await?;
+    let result = replace_async(targets, true, || async {
+        helper.claim().await?;
         if let Err(error) = persist() {
             // 先还原 helper 暂停的条目，再由原有事务恢复 dconf。
-            if let Err(restore) = helper.release() {
+            if let Err(restore) = helper.release().await {
                 bail!("{error}. Could not release the new GNOME shortcut: {restore}");
             }
             return Err(error);
         }
         Ok(())
-    });
+    })
+    .await;
     if let Err(error) = result {
         if had_capture {
-            if let Err(restore) = helper.claim() {
+            if let Err(restore) = helper.claim().await {
                 bail!("{error}. Could not restore the GNOME Shell shortcut: {restore}");
             }
         }
@@ -529,6 +547,22 @@ fn replace(
     check_system: bool,
     persist: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
+    let changes = stage_replace_changes(targets, check_system)?;
+    let applied = apply_changes(&changes)?;
+    finish_replace(&applied, persist())
+}
+
+async fn replace_async<F, Fut>(targets: &[Requested], check_system: bool, persist: F) -> Result<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<()>>,
+{
+    let changes = stage_replace_changes(targets, check_system)?;
+    let applied = apply_changes(&changes)?;
+    finish_replace(&applied, persist().await)
+}
+
+fn stage_replace_changes(targets: &[Requested], check_system: bool) -> Result<Vec<Change>> {
     let raw = gsettings(&["get", SCHEMA, LIST])?;
     let paths = parse_entries(&raw)?;
     let slots = paths
@@ -576,34 +610,46 @@ fn replace(
         );
     }
 
+    Ok(changes)
+}
+
+fn apply_changes(changes: &[Change]) -> Result<Vec<&Change>> {
     let mut applied = Vec::new();
-    let result = (|| {
-        for change in &changes {
-            change.replace(&change.before, &change.after)?;
-            applied.push(change);
+    for change in changes {
+        if let Err(error) = change.replace(&change.before, &change.after) {
+            return Err(rollback_changes(&applied, error));
         }
-        persist()
-    })();
-    if let Err(error) = result {
-        let failures = applied
-            .into_iter()
-            .rev()
-            .filter_map(|change| {
-                change
-                    .replace(&change.after, &change.before)
-                    .err()
-                    .map(|error| error.to_string())
-            })
-            .collect::<Vec<_>>();
-        if !failures.is_empty() {
-            bail!(
-                "{error}. Could not restore GNOME shortcuts: {}",
-                failures.join(", ")
-            );
-        }
-        return Err(error);
+        applied.push(change);
     }
-    Ok(())
+    Ok(applied)
+}
+
+fn finish_replace(applied: &[&Change], outcome: Result<()>) -> Result<()> {
+    match outcome {
+        Ok(()) => Ok(()),
+        Err(error) => Err(rollback_changes(applied, error)),
+    }
+}
+
+fn rollback_changes(applied: &[&Change], error: anyhow::Error) -> anyhow::Error {
+    let failures = applied
+        .iter()
+        .rev()
+        .filter_map(|change| {
+            change
+                .replace(&change.after, &change.before)
+                .err()
+                .map(|error| error.to_string())
+        })
+        .collect::<Vec<_>>();
+    if failures.is_empty() {
+        error
+    } else {
+        anyhow::anyhow!(
+            "{error}. Could not restore GNOME shortcuts: {}",
+            failures.join(", ")
+        )
+    }
 }
 
 fn stage_slot(
@@ -926,7 +972,7 @@ mod tests {
 
         let events = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&events);
-        let (commands, _rx) = std::sync::mpsc::sync_channel(1);
+        let (commands, _rx) = mpsc::channel(1);
         let endpoint = Endpoint {
             dispatch: Arc::new(move |activation| {
                 recorded.lock().unwrap().push(activation_tag(activation));
@@ -1019,16 +1065,40 @@ mod tests {
         }
 
         let (tx, rx) = std::sync::mpsc::channel();
-        let (commands, _rx) = std::sync::mpsc::sync_channel(1);
-        let _bus = serve_endpoint(
-            zbus::blocking::connection::Builder::address(address).unwrap(),
-            "com.clippy.qa.slint.Shortcuts",
-            Arc::new(move |activation| {
-                tx.send(activation_tag(activation)).unwrap();
-            }),
-            commands,
-        )
-        .unwrap();
+        let (commands, _rx) = mpsc::channel(1);
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let bus_address = address.to_owned();
+        let endpoint_thread = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let bus = serve_endpoint(
+                    zbus::connection::Builder::address(bus_address.as_str()).unwrap(),
+                    "com.clippy.qa.slint.Shortcuts",
+                    Arc::new(move |activation| {
+                        tx.send(activation_tag(activation)).unwrap();
+                    }),
+                    commands,
+                )
+                .await;
+                let bus = match bus {
+                    Ok(bus) => {
+                        let _ = ready_tx.send(Ok(()));
+                        bus
+                    }
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error));
+                        return;
+                    }
+                };
+                let _ = stop_rx.await;
+                drop(bus);
+            });
+        });
+        ready_rx.recv().unwrap().unwrap();
 
         for (method, expect_reply_true) in [
             ("com.clippy.app.Toggle", false),
@@ -1066,5 +1136,7 @@ mod tests {
             .map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap())
             .collect::<Vec<_>>();
         assert_eq!(received, vec!["open", "pin", "pin", "capture"]);
+        let _ = stop_tx.send(());
+        endpoint_thread.join().unwrap();
     }
 }
