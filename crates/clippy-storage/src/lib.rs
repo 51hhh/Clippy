@@ -35,7 +35,7 @@ pub struct ClipListPage {
 }
 
 use clippy_core::models::{ClipItem, ContentType};
-use clippy_platform::private_files::{ensure_private_file, restrict_file};
+use clippy_private_files::{ensure_private_file, restrict_file};
 use rusqlite::{params, Connection, OptionalExtension, Result as SqlResult};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -141,7 +141,7 @@ pub fn sanitize_upgrade_backup(path: &Path) -> Result<(), StorageError> {
     tx.commit()?;
     // 普通 DELETE 即便启用 secure_delete，也无法清掉早先留在空闲页的字节。
     conn.execute_batch("VACUUM;")?;
-    clippy_platform::private_files::restrict_file(path)?;
+    restrict_file(path)?;
     Ok(())
 }
 

@@ -3,7 +3,7 @@ use super::{
     screencast_stream::{ScreenCastStream, StreamMode},
     validate_outputs,
     wayland_outputs::Registry,
-    CaptureSource, DesktopRect, FrozenCapture, FrozenOutput, FrozenPixels, Reader,
+    Backend, DesktopRect, FrozenCapture, FrozenOutput, FrozenPixels, Origin, Reader,
     RegionCancellation, RegionFrame,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -13,7 +13,8 @@ use std::{sync::mpsc, time::Instant};
 use wayland_client::protocol::wl_output::Transform;
 
 pub(super) fn freeze() -> Result<Vec<FrozenOutput>> {
-    let connection = if crate::session::is_gnome() {
+    let mutter = super::linux::backend_hint() == Some(Backend::Mutter);
+    let connection = if mutter {
         WayshotConnection::new().context("Cannot read Wayland outputs")?
     } else {
         let registry = Registry::connect()?;
@@ -24,20 +25,29 @@ pub(super) fn freeze() -> Result<Vec<FrozenOutput>> {
         WayshotConnection::from_connection(registry.connection)
             .context("Cannot read Wayland outputs")?
     };
-    freeze_outputs(&connection)
+    freeze_outputs(&connection, mutter)
 }
 
 fn supports_direct_capture(registry: &Registry) -> bool {
     registry.has("zwlr_screencopy_manager_v1", 3) && registry.has("zxdg_output_manager_v1", 3)
 }
 
-fn freeze_outputs(connection: &WayshotConnection) -> Result<Vec<FrozenOutput>> {
+pub(super) fn probe_backend() -> Result<Backend> {
+    let registry = Registry::connect()?;
+    Ok(if supports_direct_capture(&registry) {
+        Backend::Wlroots
+    } else {
+        Backend::ScreenCastPortal
+    })
+}
+
+fn freeze_outputs(connection: &WayshotConnection, mutter: bool) -> Result<Vec<FrozenOutput>> {
     let outputs = connection.get_all_outputs();
     let areas = outputs
         .iter()
         .map(|output| (output.name.clone(), logical_geometry(output)))
         .collect::<Vec<_>>();
-    let gnome = if crate::session::is_gnome() {
+    let gnome = if mutter {
         Some(gnome::capture_areas(&areas))
     } else {
         None
@@ -58,11 +68,12 @@ fn freeze_outputs(connection: &WayshotConnection) -> Result<Vec<FrozenOutput>> {
             if pixels.width < geometry.width || pixels.height < geometry.height {
                 bail!("Captured output {name} is smaller than its logical viewport");
             }
-            Ok(FrozenOutput {
-                name,
-                geometry,
-                pixels,
-            })
+            let origin = if frames.is_some() {
+                Origin::Mutter
+            } else {
+                Origin::Wayland
+            };
+            Ok(FrozenOutput::new(name, geometry, pixels, origin))
         })
         .collect()
 }
@@ -71,20 +82,21 @@ pub(super) fn freeze_selection(
     cancellation: &RegionCancellation,
     publish: impl FnOnce(Result<FrozenCapture>),
 ) {
-    let result = prepare_selection(cancellation);
+    let result = prepare_selection(cancellation).and_then(|selection| {
+        cancellation.check_active()?;
+        Ok(selection)
+    });
     let (mut frozen, portal) = match result {
         Ok(selection) => selection,
         Err(error) => return publish(Err(error)),
     };
     if let Some(portal) = portal {
         let (claim, requested) = mpsc::sync_channel(1);
-        frozen.source = CaptureSource {
-            portal: Some(PortalHandoff {
-                claim,
-                fresh_from: None,
-                transform: portal.transform,
-            }),
-        };
+        frozen.outputs[0].output.handoff = Some(PortalHandoff {
+            claim,
+            fresh_from: None,
+            transform: portal.transform,
+        });
         publish(Ok(frozen));
         // 回调只交付图片和一次性句柄，D-Bus 与 PipeWire 的关闭不会阻塞界面。
         if let Ok(receiver) = requested.recv() {
@@ -98,7 +110,7 @@ pub(super) fn freeze_selection(
 fn prepare_selection(
     cancellation: &RegionCancellation,
 ) -> Result<(FrozenCapture, Option<PortalCapture>)> {
-    if crate::session::is_gnome() {
+    if super::linux::backend_hint() == Some(Backend::Mutter) {
         let outputs = freeze()?;
         validate_outputs(&outputs)?;
         return Ok((FrozenCapture::direct(outputs), None));
@@ -108,7 +120,7 @@ fn prepare_selection(
     if supports_direct_capture(&registry) {
         let connection = WayshotConnection::from_connection(registry.connection)
             .context("Cannot read Wayland outputs")?;
-        let outputs = freeze_outputs(&connection)?;
+        let outputs = freeze_outputs(&connection, false)?;
         validate_outputs(&outputs)?;
         return Ok((FrozenCapture::direct(outputs), None));
     }
@@ -138,17 +150,12 @@ fn prepare_selection(
     let node = granted.pipe_wire_node_id();
     let (stream, pixels) =
         portal.open_stream(node, size, StreamMode::Freeze(authorized_at), cancellation)?;
-    let outputs = vec![FrozenOutput {
-        name,
-        geometry,
-        pixels,
-    }];
+    let outputs = vec![FrozenOutput::new(name, geometry, pixels, Origin::Wayland)];
     validate_outputs(&outputs)?;
     Ok((
         FrozenCapture {
             outputs,
             output_count,
-            source: CaptureSource::default(),
         },
         Some(PortalCapture {
             stream,
@@ -278,6 +285,11 @@ fn selected_output<'a>(
     Ok(output)
 }
 
+pub(super) fn verify_output(name: &str, geometry: DesktopRect) -> Result<()> {
+    let connection = WayshotConnection::new().context("Cannot read Wayland outputs")?;
+    selected_output(&connection, name, geometry).map(|_| ())
+}
+
 pub(super) fn with_region<T>(
     name: &str,
     geometry: DesktopRect,
@@ -332,6 +344,7 @@ pub(super) fn with_region<T>(
     let connection = WayshotConnection::new().context("Cannot read Wayland outputs")?;
     let output = selected_output(&connection, name, geometry)?;
     consume(&mut |_| {
+        cancellation.check_active()?;
         let frame = native_frame(&connection, output)?;
         let observed = Instant::now();
         ensure!(

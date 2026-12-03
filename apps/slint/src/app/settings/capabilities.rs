@@ -2,8 +2,12 @@
 use std::process::Command;
 
 use clippy_core::config::AppConfig;
-#[cfg(target_os = "linux")]
-use clippy_platform::session;
+use clippy_platform::{
+    capabilities::{Availability, Capabilities, ClipboardBackend, PasteBackend},
+    capture::Backend as CaptureBackend,
+    session::DesktopSession,
+    shortcuts::Backend as ShortcutBackend,
+};
 use serde_json::Value;
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -16,7 +20,7 @@ use crate::{
 pub(in crate::app) struct SystemProbe {
     pub(in crate::app) tmux_version: Option<String>,
     pub(in crate::app) portal_summary: String,
-    pub(in crate::app) xwayland: bool,
+    platform: Capabilities,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,19 +39,18 @@ impl Default for SystemProbe {
         Self {
             tmux_version: None,
             portal_summary: String::new(),
-            xwayland: detect_xwayland(),
+            platform: Capabilities::current(),
         }
     }
 }
 
 /// 在后台线程中执行耗时的系统能力探测（tmux 版本与 Wayland Portal 接口）。
 pub(in crate::app) fn collect_system_probe() -> SystemProbe {
-    let wayland = wayland_session();
-    let gnome = gnome_session();
+    let platform = Capabilities::probe();
     SystemProbe {
         tmux_version: detect_tmux_version(),
-        portal_summary: probe_portal_summary(wayland, gnome),
-        xwayland: detect_xwayland(),
+        portal_summary: probe_portal_summary(&platform),
+        platform,
     }
 }
 
@@ -67,151 +70,68 @@ pub(in crate::app) fn detect_tmux_version() -> Option<String> {
     }
 }
 
-fn detect_xwayland() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let has_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
-        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-        wayland_session() && has_display || (!wayland_session() && has_wayland)
+fn probe_portal_summary(platform: &Capabilities) -> String {
+    let wayland = platform.session == DesktopSession::Wayland;
+    let portal = &platform.portal;
+    let interfaces: Vec<_> = [
+        ("Screenshot", portal.screenshot),
+        ("ScreenCast", portal.screen_cast),
+        ("GlobalShortcuts", portal.global_shortcuts),
+        ("RemoteDesktop", portal.remote_desktop),
+        ("Clipboard", portal.clipboard),
+    ]
+    .into_iter()
+    .filter_map(|(label, status)| {
+        status
+            .version()
+            .map(|version| format!("{label} v{version}"))
+    })
+    .collect();
+    if interfaces.is_empty() && wayland {
+        return tr("Desktop portal interfaces could not be verified.").into();
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
+    if interfaces.is_empty() {
+        return String::new();
     }
-}
-
-fn wayland_session() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        session::is_wayland()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
-}
-
-fn gnome_session() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        session::is_gnome()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
-}
-
-pub(in crate::app) fn probe_portal_summary(wayland: bool, gnome: bool) -> String {
-    #[cfg(target_os = "linux")]
-    {
-        let interfaces = introspect_portal_interfaces();
-        if wayland {
-            if interfaces.is_empty() {
-                return tr(
-                    "Desktop portal service did not respond; screenshot and global shortcut permissions may be limited.",
-                )
-                .to_string();
-            }
-            let prefix = if gnome {
-                tr("GNOME Wayland portal interfaces")
-            } else {
-                tr("Wayland portal interfaces")
-            };
-            return format!("{prefix}: {}", interfaces.join(" · "));
-        }
-        if !interfaces.is_empty() {
-            return format!("{}: {}", tr("Desktop portals"), interfaces.join(" · "));
-        }
-        String::new()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (wayland, gnome);
-        String::new()
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn introspect_portal_interfaces() -> Vec<String> {
-    let Ok(output) = Command::new("gdbus")
-        .args([
-            "introspect",
-            "--session",
-            "--dest",
-            "org.freedesktop.portal.Desktop",
-            "--object-path",
-            "/org/freedesktop/portal/desktop",
-        ])
-        .output()
-    else {
-        return Vec::new();
+    let title = match (wayland, platform.gnome) {
+        (true, true) => tr("GNOME Wayland portal interfaces"),
+        (true, false) => tr("Wayland portal interfaces"),
+        _ => tr("Desktop portals"),
     };
-    if !output.status.success() {
-        return Vec::new();
+    format!("{title}: {}", interfaces.join(" · "))
+}
+
+fn tone(status: Availability) -> i32 {
+    match status {
+        Availability::Available => 1,
+        Availability::PermissionRequired | Availability::Unverified => 2,
+        Availability::Unavailable => 3,
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    parse_portal_interfaces(&text)
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn parse_portal_interfaces(introspection: &str) -> Vec<String> {
-    let wanted = [
-        ("org.freedesktop.portal.Screenshot", "Screenshot"),
-        ("org.freedesktop.portal.ScreenCast", "ScreenCast"),
-        ("org.freedesktop.portal.GlobalShortcuts", "GlobalShortcuts"),
-        ("org.freedesktop.portal.RemoteDesktop", "RemoteDesktop"),
-        ("org.freedesktop.portal.Clipboard", "Clipboard"),
-    ];
-    let mut found = Vec::new();
-    for (iface, label) in wanted {
-        if let Some(pos) = introspection.find(iface) {
-            let tail = &introspection[pos..introspection.len().min(pos + 600)];
-            if let Some(ver) = extract_portal_version(tail) {
-                found.push(format!("{label} v{ver}"));
-            } else {
-                found.push(label.to_string());
-            }
-        }
-    }
-    found
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn extract_portal_version(snippet: &str) -> Option<u32> {
-    let marker = "readonly u version = ";
-    let idx = snippet.find(marker)?;
-    let rest = &snippet[idx + marker.len()..];
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse().ok()
-}
-
-pub(in crate::app) fn paste_status_info(auto_paste: bool, wayland: bool) -> (SharedString, i32) {
+fn paste_status_info(
+    auto_paste: bool,
+    backend: PasteBackend,
+    status: Availability,
+) -> (SharedString, i32) {
     if !auto_paste {
         return (tr("Auto-paste disabled").into(), 0);
     }
-    if wayland {
-        return (
-            format!(
-                "{} · {}",
-                tr("Auto-paste enabled"),
-                tr("Wayland · desktop permissions apply"),
-            )
-            .into(),
-            2,
-        );
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return (
-            tr("Ensure Accessibility access is granted in System Settings if paste fails").into(),
-            2,
-        );
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        (tr("Paste permission is ready").into(), 1)
-    }
+    let value = match (backend, status) {
+        (_, Availability::Unavailable) => tr("Auto-paste unavailable").to_owned(),
+        (PasteBackend::RemoteDesktop, _) => format!(
+            "{} · {}",
+            tr("Auto-paste enabled"),
+            tr("Wayland · desktop permissions apply"),
+        ),
+        (
+            PasteBackend::Accessibility,
+            Availability::PermissionRequired | Availability::Unverified,
+        ) => tr("Ensure Accessibility access is granted in System Settings if paste fails")
+            .to_owned(),
+        _ => tr("Paste permission is ready").to_owned(),
+    };
+    (value.into(), tone(status))
 }
 
 pub(in crate::app) fn autostart_status_text(available: bool, enabled: bool) -> SharedString {
@@ -228,28 +148,17 @@ pub(in crate::app) fn autostart_status_text(available: bool, enabled: bool) -> S
 pub(in crate::app) fn capabilities_header(probe: &SystemProbe) -> SharedString {
     let os = std::env::consts::OS;
     let arch = std::env::consts::ARCH;
-    let wayland = wayland_session();
-    let gnome = gnome_session();
-    let mut parts = Vec::new();
-    #[cfg(target_os = "linux")]
-    {
-        if wayland {
-            parts.push(if gnome {
-                tr("Wayland (GNOME)").to_string()
-            } else {
-                tr("Wayland").to_string()
-            });
-            if probe.xwayland {
-                parts.push(tr("XWayland active").to_string());
-            }
-        } else {
-            parts.push(tr("X11").to_string());
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (wayland, gnome, probe.xwayland);
-        parts.push(tr("Native desktop session").to_string());
+    let platform = &probe.platform;
+    let session = match platform.session {
+        DesktopSession::Wayland if platform.gnome => tr("Wayland (GNOME)"),
+        DesktopSession::Wayland => tr("Wayland"),
+        DesktopSession::X11 => tr("X11"),
+        DesktopSession::Native => tr("Native desktop session"),
+        DesktopSession::Unknown => tr("No desktop session detected"),
+    };
+    let mut parts = vec![session.to_owned()];
+    if platform.xwayland {
+        parts.push(tr("XWayland available").to_owned());
     }
     parts.push(format!("{os} {arch}"));
     parts.join(" · ").into()
@@ -263,60 +172,61 @@ pub(in crate::app) fn build_capability_items(
     gnome_helper: &GnomeHelperView,
     probe: &SystemProbe,
 ) -> Vec<CapabilityItem> {
-    let wayland = wayland_session();
-    let gnome = gnome_session();
-
-    let (clipboard_val, clipboard_tone, clipboard_detail) = if wayland {
-        (
-            tr("Desktop portal"),
+    let platform = &probe.platform;
+    let wayland = platform.session == DesktopSession::Wayland;
+    let (clipboard_val, clipboard_tone, clipboard_detail) = match platform.clipboard {
+        ClipboardBackend::Wayland => (
+            tr("Wayland clipboard"),
             2,
-            tr("Wayland requires window focus or portal authorization"),
-        )
-    } else {
-        (tr("Available"), 1, "")
+            tr("Background access depends on the compositor and portal authorization"),
+        ),
+        ClipboardBackend::Native => (tr("Available"), 1, ""),
+        ClipboardBackend::Unavailable => (tr("Unavailable"), 3, ""),
     };
-
-    let (paste_val, paste_tone, paste_detail) = if wayland {
-        (
-            tr("Wayland portal"),
-            if config.auto_paste { 1 } else { 2 },
-            if config.auto_paste {
-                ""
-            } else {
-                tr("Enable and authorize Wayland input")
-            },
-        )
-    } else if cfg!(target_os = "macos") {
-        (
+    let (paste_val, paste_detail) = match platform.paste {
+        PasteBackend::RemoteDesktop => (tr("Wayland portal"), tr("Uses the RemoteDesktop portal")),
+        PasteBackend::Accessibility => (
             tr("Accessibility"),
-            if config.auto_paste { 1 } else { 0 },
             tr("Uses System Accessibility permission"),
-        )
-    } else {
-        (tr("Native input"), 1, "")
+        ),
+        PasteBackend::Native => (tr("Native input"), ""),
+        PasteBackend::Unavailable => (tr("Unavailable"), ""),
     };
-
-    let (shortcut_val, shortcut_tone, shortcut_detail) = if wayland {
-        (
+    let (shortcut_val, shortcut_detail) = match platform.shortcuts {
+        ShortcutBackend::Portal => (
             tr("Desktop portal"),
-            2,
             tr("Managed through XDG GlobalShortcuts portal"),
-        )
-    } else {
-        (tr("Native registration"), 1, "")
+        ),
+        ShortcutBackend::Gnome => (
+            tr("GNOME shortcuts"),
+            tr("Managed through GNOME settings and the desktop extension"),
+        ),
+        ShortcutBackend::Native => (tr("Native registration"), ""),
+        ShortcutBackend::Unavailable => (tr("Unavailable"), ""),
     };
-
-    let (capture_val, capture_tone, capture_detail) = if wayland {
-        (
+    let (capture_val, capture_detail) = match platform.capture {
+        Some(CaptureBackend::ScreenCastPortal) => (
             tr("Desktop portal"),
-            2,
-            tr("Uses ScreenCast / Screenshot desktop portal"),
-        )
-    } else {
-        (tr("Native capture"), 1, "")
+            tr("Select a display through the ScreenCast portal"),
+        ),
+        Some(CaptureBackend::Mutter) => ("Mutter", tr("Uses the GNOME screen capture service")),
+        Some(CaptureBackend::Wlroots) => ("wlroots screencopy", ""),
+        Some(CaptureBackend::X11) => ("X11 RandR", ""),
+        Some(CaptureBackend::Windows) => (
+            tr("Native capture"),
+            tr("Uses Windows Graphics Capture for recording"),
+        ),
+        Some(CaptureBackend::Macos) => (
+            tr("Native capture"),
+            tr("Uses macOS screen capture permissions"),
+        ),
+        None if platform.capture_status == Availability::Unverified => {
+            (tr("Checking desktop capture…"), "")
+        }
+        None => (tr("Unavailable"), ""),
     };
 
-    let (pick_val, pick_tone, pick_detail) = if wayland && gnome {
+    let (pick_val, pick_tone, pick_detail) = if wayland && platform.gnome {
         (
             gnome_helper.title.as_str(),
             if gnome_helper.tone == 1 { 1 } else { 2 },
@@ -328,8 +238,10 @@ pub(in crate::app) fn build_capability_items(
             0,
             tr("Per-window picking is supported on GNOME and X11"),
         )
-    } else {
+    } else if platform.session != DesktopSession::Unknown {
         (tr("Native"), 1, "")
+    } else {
+        (tr("Unavailable"), 3, "")
     };
 
     let (ocr_val, ocr_tone, ocr_detail) = if !config.ocr_enabled {
@@ -376,19 +288,23 @@ pub(in crate::app) fn build_capability_items(
             label: tr("Automatic paste").into(),
             value: paste_val.into(),
             detail: paste_detail.into(),
-            tone: paste_tone,
+            tone: if config.auto_paste {
+                tone(platform.paste_status)
+            } else {
+                0
+            },
         },
         CapabilityItem {
             label: tr("Global shortcuts").into(),
             value: shortcut_val.into(),
             detail: shortcut_detail.into(),
-            tone: shortcut_tone,
+            tone: tone(platform.shortcut_status),
         },
         CapabilityItem {
             label: tr("Screen capture").into(),
             value: capture_val.into(),
             detail: capture_detail.into(),
-            tone: capture_tone,
+            tone: tone(platform.capture_status),
         },
         CapabilityItem {
             label: tr("Window highlight").into(),
@@ -459,7 +375,11 @@ pub(in crate::app) fn build_overview(
     gnome_helper: &GnomeHelperView,
     probe: &SystemProbe,
 ) -> SettingsOverview {
-    let (paste_status, paste_status_tone) = paste_status_info(config.auto_paste, wayland_session());
+    let (paste_status, paste_status_tone) = paste_status_info(
+        config.auto_paste,
+        probe.platform.paste,
+        probe.platform.paste_status,
+    );
     let items = build_capability_items(config, autostart_available, ocr, gnome_helper, probe);
     SettingsOverview {
         paste_status,
@@ -504,19 +424,15 @@ mod tests {
     }
 
     #[test]
-    fn portal_introspection_extracts_versions() {
-        let sample = r#"
-            interface org.freedesktop.portal.Screenshot {
-              properties:
-                readonly u version = 2;
-            };
-            interface org.freedesktop.portal.GlobalShortcuts {
-              properties:
-                readonly u version = 1;
-            };
-        "#;
-        let parsed = parse_portal_interfaces(sample);
-        assert_eq!(parsed, vec!["Screenshot v2", "GlobalShortcuts v1"]);
+    fn portal_summary_displays_versions_only_for_verified_interfaces() {
+        use clippy_platform::capabilities::Interface;
+        let mut platform = Capabilities::current();
+        platform.session = DesktopSession::Wayland;
+        platform.portal.screen_cast = Interface::Version(4);
+        platform.portal.global_shortcuts = Interface::Missing;
+        let summary = probe_portal_summary(&platform);
+        assert!(summary.contains("ScreenCast v4"));
+        assert!(!summary.contains("GlobalShortcuts"));
     }
 
     #[test]
@@ -540,10 +456,18 @@ mod tests {
 
     #[test]
     fn paste_status_does_not_claim_wayland_portal_ready_from_config_alone() {
-        let (msg, tone) = paste_status_info(true, true);
+        let (msg, tone) = paste_status_info(
+            true,
+            PasteBackend::RemoteDesktop,
+            Availability::PermissionRequired,
+        );
         assert_eq!(tone, 2);
         assert!(msg.contains("Wayland"));
-        let (disabled, dtone) = paste_status_info(false, true);
+        let (disabled, dtone) = paste_status_info(
+            false,
+            PasteBackend::RemoteDesktop,
+            Availability::PermissionRequired,
+        );
         assert_eq!(dtone, 0);
         assert!(!disabled.is_empty());
     }

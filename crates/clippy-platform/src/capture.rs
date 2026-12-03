@@ -4,7 +4,7 @@ use image::RgbaImage;
 use std::{
     sync::{
         mpsc::{self, SyncSender},
-        Arc,
+        Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::Instant,
@@ -17,6 +17,8 @@ pub mod desktop;
 pub mod gnome;
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 mod latest;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -40,11 +42,44 @@ mod wayland_outputs;
 #[cfg(target_os = "linux")]
 pub mod wayland_scroll;
 pub mod window_pick;
+#[cfg(target_os = "windows")]
+mod windows;
 #[cfg(target_os = "linux")]
 mod x11;
+#[cfg(target_os = "linux")]
+pub(crate) use x11::Monitor as X11Monitor;
 
 #[cfg(target_os = "linux")]
 pub use portal::system_screenshot;
+
+/// 截图选区首次冻结所使用的后端。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Backend {
+    Windows,
+    Macos,
+    X11,
+    Mutter,
+    Wlroots,
+    ScreenCastPortal,
+}
+
+pub(crate) fn backend_hint() -> Option<Backend> {
+    #[cfg(target_os = "windows")]
+    return Some(Backend::Windows);
+    #[cfg(target_os = "macos")]
+    return Some(Backend::Macos);
+    #[cfg(target_os = "linux")]
+    linux::backend_hint()
+}
+
+pub(crate) fn probe_backend() -> Option<Backend> {
+    let hint = backend_hint();
+    #[cfg(target_os = "linux")]
+    if hint.is_none() && crate::session::is_wayland() {
+        return wayland::probe_backend().ok();
+    }
+    hint
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DesktopRect {
@@ -72,17 +107,29 @@ impl From<RgbaImage> for FrozenPixels {
 }
 
 pub struct FrozenOutput {
-    pub name: String,
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    pub display_id: u32,
-    pub geometry: DesktopRect,
+    pub output: CaptureOutput,
     pub pixels: FrozenPixels,
+}
+
+impl FrozenOutput {
+    fn new(name: String, geometry: DesktopRect, pixels: FrozenPixels, origin: Origin) -> Self {
+        Self {
+            output: CaptureOutput {
+                name,
+                geometry,
+                size: (pixels.width, pixels.height),
+                origin,
+                #[cfg(target_os = "linux")]
+                handoff: None,
+            },
+            pixels,
+        }
+    }
 }
 
 pub struct FrozenCapture {
     pub outputs: Vec<FrozenOutput>,
     pub output_count: usize,
-    pub source: CaptureSource,
 }
 
 impl FrozenCapture {
@@ -90,17 +137,34 @@ impl FrozenCapture {
         Self {
             output_count: outputs.len(),
             outputs,
-            source: CaptureSource::default(),
         }
+    }
+
+    pub fn uses_portal(&self) -> bool {
+        self.outputs.iter().any(|frame| frame.output.uses_portal())
     }
 }
 
-#[derive(Default)]
-pub struct CaptureSource {
+#[derive(Clone)]
+enum Origin {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    Native(u32),
     #[cfg(target_os = "linux")]
-    portal: Option<wayland::PortalHandoff>,
-    #[cfg(target_os = "macos")]
-    excluded_control: Option<MacControlWindow>,
+    X11(X11Monitor),
+    #[cfg(target_os = "linux")]
+    Mutter,
+    #[cfg(target_os = "linux")]
+    Wayland,
+}
+
+/// 冻结帧对应的显示器。宿主可以释放像素缓冲，继续持有显示器身份和一次性授权。
+pub struct CaptureOutput {
+    name: String,
+    geometry: DesktopRect,
+    size: (u32, u32),
+    origin: Origin,
+    #[cfg(target_os = "linux")]
+    handoff: Option<wayland::PortalHandoff>,
 }
 
 #[cfg(target_os = "macos")]
@@ -121,36 +185,111 @@ impl MacControlWindow {
     }
 }
 
-impl CaptureSource {
+impl CaptureOutput {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn geometry(&self) -> DesktopRect {
+        self.geometry
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
     pub fn uses_portal(&self) -> bool {
         #[cfg(target_os = "linux")]
-        return self.portal.is_some();
+        return self.handoff.is_some();
         #[cfg(not(target_os = "linux"))]
         false
     }
 
+    pub fn select(self, bounds: [f32; 4]) -> Result<Region> {
+        pixel_rect(self.size.0, self.size.1, bounds)?;
+        Ok(Region {
+            output: self,
+            bounds,
+            #[cfg(target_os = "macos")]
+            excluded_control: None,
+        })
+    }
+}
+
+pub struct Region {
+    output: CaptureOutput,
+    bounds: [f32; 4],
+    #[cfg(target_os = "macos")]
+    excluded_control: Option<MacControlWindow>,
+}
+
+impl Region {
+    pub fn output_name(&self) -> &str {
+        self.output.name()
+    }
+
+    pub fn geometry(&self) -> DesktopRect {
+        self.output.geometry()
+    }
+
+    pub fn source_size(&self) -> (u32, u32) {
+        self.output.size()
+    }
+
+    pub fn bounds(&self) -> [f32; 4] {
+        self.bounds
+    }
+
     pub fn overlay_closed(&mut self, _closed: std::time::Instant) -> Result<()> {
         #[cfg(target_os = "linux")]
-        if let Some(handoff) = &mut self.portal {
+        if let Some(handoff) = &mut self.output.handoff {
             handoff.overlay_closed(_closed)?;
         }
         Ok(())
+    }
+
+    /// 自动长截图会授予独立的 RemoteDesktop 会话，原来的授权不可重用。
+    #[cfg(target_os = "linux")]
+    pub fn for_new_wayland_session(&self) -> Option<Self> {
+        let output = &self.output;
+        if matches!(output.origin, Origin::X11(_)) {
+            return None;
+        }
+        Some(Self {
+            output: CaptureOutput {
+                name: output.name.clone(),
+                geometry: output.geometry,
+                size: output.size,
+                origin: output.origin.clone(),
+                handoff: None,
+            },
+            bounds: self.bounds,
+        })
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn native_id(&self) -> u32 {
+        let Origin::Native(id) = self.output.origin;
+        id
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(crate) fn native_monitor(&self) -> Result<xcap::Monitor> {
+        resolve_native_monitor(self.native_id(), self.geometry())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn x11_monitor(&self) -> Option<&X11Monitor> {
+        match &self.output.origin {
+            Origin::X11(monitor) => Some(monitor),
+            _ => None,
+        }
     }
 
     #[cfg(target_os = "macos")]
     pub fn exclude_recording_control(&mut self, control: MacControlWindow) {
         self.excluded_control = Some(control);
     }
-}
-
-pub struct Region {
-    pub output: String,
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    pub display_id: u32,
-    pub geometry: DesktopRect,
-    pub source_size: (u32, u32),
-    pub bounds: [f32; 4],
-    pub source: CaptureSource,
 }
 
 #[derive(Debug)]
@@ -166,10 +305,13 @@ impl std::error::Error for ScreenSharingCancelled {}
 
 #[derive(Clone, Default)]
 pub struct RegionCancellation {
+    reader: Arc<Mutex<Option<SyncSender<RegionCommand>>>>,
     #[cfg(target_os = "linux")]
     signal: tokio::sync::watch::Sender<bool>,
     #[cfg(target_os = "macos")]
     signal: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(target_os = "windows")]
+    signal: Arc<windows::Cancellation>,
 }
 
 impl RegionCancellation {
@@ -179,6 +321,19 @@ impl RegionCancellation {
         #[cfg(target_os = "macos")]
         self.signal
             .store(true, std::sync::atomic::Ordering::Release);
+        #[cfg(target_os = "windows")]
+        self.signal.cancel();
+        if let Some(reader) = self.reader.lock().unwrap().take() {
+            let _ = reader.try_send(RegionCommand::Stop);
+        }
+    }
+
+    fn register_reader(&self, commands: SyncSender<RegionCommand>) -> Result<RegisteredReader> {
+        let mut reader = self.reader.lock().unwrap();
+        self.check_active()?;
+        ensure!(reader.is_none(), "A capture reader is already active");
+        *reader = Some(commands);
+        Ok(RegisteredReader(Arc::clone(&self.reader)))
     }
 
     #[cfg(target_os = "macos")]
@@ -196,10 +351,24 @@ impl RegionCancellation {
         let _ = signal.wait_for(|cancelled| *cancelled).await;
     }
 
-    #[cfg(target_os = "linux")]
     fn check_active(&self) -> Result<()> {
-        ensure!(!*self.signal.borrow(), ScreenSharingCancelled);
-        Ok(())
+        #[cfg(target_os = "linux")]
+        {
+            ensure!(!*self.signal.borrow(), ScreenSharingCancelled);
+            Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        return self.check_recording_start();
+        #[cfg(target_os = "windows")]
+        self.signal.check_active()
+    }
+}
+
+struct RegisteredReader(Arc<Mutex<Option<SyncSender<RegionCommand>>>>);
+
+impl Drop for RegisteredReader {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().take();
     }
 }
 
@@ -240,27 +409,39 @@ enum FrameDemand {
 
 type Reader<'a> = dyn FnMut(FrameDemand) -> Result<Option<RegionFrame>> + 'a;
 
-struct ReadRequest {
-    demand: FrameDemand,
-    reply: SyncSender<Result<Option<RegionFrame>>>,
+enum RegionCommand {
+    Read {
+        demand: FrameDemand,
+        reply: SyncSender<Result<Option<RegionFrame>>>,
+    },
+    Stop,
 }
+
 pub struct RegionReader {
-    commands: Option<SyncSender<ReadRequest>>,
+    cancellation: RegionCancellation,
+    commands: SyncSender<RegionCommand>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl RegionReader {
     pub fn open(region: Region, cancellation: RegionCancellation) -> Result<Self> {
-        let (commands, requests) = mpsc::sync_channel::<ReadRequest>(1);
+        let (commands, requests) = mpsc::sync_channel(1);
         let (ready, started) = mpsc::sync_channel(1);
+        let registered = cancellation.register_reader(commands.clone())?;
+        let worker_signal = cancellation.clone();
         let thread = thread::Builder::new()
             .name("clippy-region-source".into())
             .spawn(move || {
+                let _registered = registered;
                 let mut ready = Some(ready);
-                let result = with_region_reader(region, &cancellation, |read| {
+                let result = with_region_reader(region, &worker_signal, |read| {
+                    worker_signal.check_active()?;
                     ready.take().expect("采集源只打开一次").send(Ok(()))?;
-                    while let Ok(request) = requests.recv() {
-                        if request.reply.send(read(request.demand)).is_err() {
+                    while let Ok(RegionCommand::Read { demand, reply }) = requests.recv() {
+                        let frame = worker_signal.check_active().and_then(|()| read(demand));
+                        let active = worker_signal.check_active();
+                        let stopped = active.is_err();
+                        if reply.send(active.and(frame)).is_err() || stopped {
                             break;
                         }
                     }
@@ -275,7 +456,8 @@ impl RegionReader {
             return Err(error);
         }
         Ok(Self {
-            commands: Some(commands),
+            cancellation,
+            commands,
             thread: Some(thread),
         })
     }
@@ -292,18 +474,16 @@ impl RegionReader {
     }
 
     fn read_with(&mut self, demand: FrameDemand) -> Result<Option<RegionFrame>> {
+        self.cancellation.check_active()?;
         let (reply, image) = mpsc::sync_channel(1);
-        self.commands
-            .as_ref()
-            .expect("采集源处于读状态")
-            .send(ReadRequest { demand, reply })?;
+        self.commands.send(RegionCommand::Read { demand, reply })?;
         image.recv()?
     }
 }
 
 impl Drop for RegionReader {
     fn drop(&mut self) {
-        self.commands.take();
+        let _ = self.commands.try_send(RegionCommand::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -312,125 +492,19 @@ impl Drop for RegionReader {
 
 fn with_region_reader<T>(
     region: Region,
-    _cancellation: &RegionCancellation,
+    cancellation: &RegionCancellation,
     consume: impl FnOnce(&mut Reader<'_>) -> Result<T>,
 ) -> Result<T> {
-    let Region {
-        #[cfg(target_os = "linux")]
-        output,
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        display_id,
-        geometry,
-        source_size,
-        bounds: [left, top, right, bottom],
-        source: _source,
-        ..
-    } = region;
     #[cfg(target_os = "linux")]
-    if let Some(handoff) = _source.portal {
-        return handoff.with_region(
-            &output,
-            geometry,
-            source_size,
-            [left, top, right, bottom],
-            _cancellation,
-            consume,
-        );
-    }
-    #[cfg(target_os = "linux")]
-    if crate::session::is_wayland() {
-        if crate::session::is_gnome() {
-            let (area, crop, expected_size) =
-                gnome_region(geometry, source_size, [left, top, right, bottom])?;
-            return gnome::with_area(output, area, |read| {
-                consume(&mut |demand| {
-                    let frame = read()?;
-                    if demand == FrameDemand::New && !frame.fresh {
-                        return Ok(None);
-                    }
-                    let pixels = frame.pixels;
-                    ensure!(
-                        (pixels.width, pixels.height) == expected_size,
-                        "Capture output changed size: expected {}x{}, received {}x{}",
-                        expected_size.0,
-                        expected_size.1,
-                        pixels.width,
-                        pixels.height
-                    );
-                    Ok(Some(RegionFrame {
-                        pixels: crop_rgba(&pixels.rgba, pixels.width, pixels.height, crop)?,
-                        time: frame.time,
-                    }))
-                })
-            });
-        }
-        return wayland::with_region(
-            &output,
-            geometry,
-            source_size,
-            [left, top, right, bottom],
-            _cancellation,
-            consume,
-        );
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let rectangle = x11_region_rect(geometry, [left, top, right, bottom])?;
-        let source = x11::Source::open()?;
-        consume(&mut |_| {
-            let pixels = source.read(rectangle)?;
-            Ok(Some(RegionFrame::observed(pixels, Instant::now())))
-        })
-    }
+    return linux::with_region(region, cancellation, consume);
     #[cfg(target_os = "windows")]
-    {
-        let monitor = resolve_native_monitor(display_id, geometry)?;
-        let pixels = pixel_rect(source_size.0, source_size.1, [left, top, right, bottom])?;
-        let clock = clock::NativeClock::performance_counter()?;
-        let mut source = monitor.wgc_region_reader(source_size, pixels)?;
-        consume(&mut |demand| {
-            Ok(source
-                .read_sample(demand == FrameDemand::New)?
-                .map(|frame| RegionFrame {
-                    pixels: frame.pixels.clone(),
-                    time: clock.windows_frame_time(frame.system_time_100ns, frame.observed_at),
-                }))
-        })
-    }
+    return windows::with_region(region, &cancellation.signal, consume);
     #[cfg(target_os = "macos")]
-    {
-        _cancellation.check_recording_start()?;
-        let monitor = resolve_native_monitor(display_id, geometry)?;
-        let bounds = [left, top, right, bottom];
-        if macos::stream_supported() {
-            let mut source = macos::ScreenStream::open(
-                display_id,
-                source_size,
-                bounds,
-                _source.excluded_control,
-                _cancellation,
-            )?;
-            return consume(&mut |demand| source.read(demand));
-        }
-        ensure!(
-            _source.excluded_control.is_none(),
-            "Recording control exclusion requires ScreenCaptureKit"
-        );
-        consume(&mut |_| {
-            let image = monitor.capture_image()?;
-            let time = Instant::now();
-            ensure!(
-                image.dimensions() == source_size,
-                "Capture output changed size"
-            );
-            let pixels = crop_rgba(image.as_raw(), source_size.0, source_size.1, bounds)?;
-            Ok(Some(RegionFrame::observed(pixels, time)))
-        })
-    }
+    macos::with_region(region, cancellation, consume)
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) fn resolve_native_monitor(id: u32, geometry: DesktopRect) -> Result<xcap::Monitor> {
+fn resolve_native_monitor(id: u32, geometry: DesktopRect) -> Result<xcap::Monitor> {
     // macOS 的显示名称来自型号，同型号屏幕也会共用此名称。
     let monitor = select_native_display(xcap::Monitor::all()?, id, |monitor| monitor.id().ok())?;
     ensure!(
@@ -547,11 +621,7 @@ pub fn pixel_rect(width: u32, height: u32, bounds: [f32; 4]) -> Result<[u32; 4]>
 
 pub fn freeze() -> Result<Vec<FrozenOutput>> {
     #[cfg(target_os = "linux")]
-    let outputs = if crate::session::is_wayland() {
-        wayland::freeze()?
-    } else {
-        x11::freeze()?
-    };
+    let outputs = linux::freeze()?;
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let outputs = native_freeze()?;
     validate_outputs(&outputs)?;
@@ -560,14 +630,20 @@ pub fn freeze() -> Result<Vec<FrozenOutput>> {
 
 // 回调交付冻结图后，后台线程继续持有可移交的 Portal 会话，直到选区确认或放弃。
 pub fn freeze_selection(
-    _cancellation: &RegionCancellation,
+    cancellation: &RegionCancellation,
     publish: impl FnOnce(Result<FrozenCapture>),
 ) {
+    if let Err(error) = cancellation.check_active() {
+        return publish(Err(error));
+    }
     #[cfg(target_os = "linux")]
     if crate::session::is_wayland() {
-        return wayland::freeze_selection(_cancellation, publish);
+        return wayland::freeze_selection(cancellation, publish);
     }
-    publish(freeze().map(FrozenCapture::direct));
+    publish(freeze().and_then(|outputs| {
+        cancellation.check_active()?;
+        Ok(FrozenCapture::direct(outputs))
+    }));
 }
 
 fn validate_outputs(outputs: &[FrozenOutput]) -> Result<()> {
@@ -594,34 +670,85 @@ fn native_freeze() -> Result<Vec<FrozenOutput>> {
             let (width, height) = (monitor.width()?, monitor.height()?);
             #[cfg(target_os = "windows")]
             let (width, height) = image.dimensions();
-            Ok(FrozenOutput {
-                name: monitor.name()?,
-                display_id: monitor.id()?,
-                geometry: DesktopRect {
+            Ok(FrozenOutput::new(
+                monitor.name()?,
+                DesktopRect {
                     x: monitor.x()?,
                     y: monitor.y()?,
                     width,
                     height,
                 },
-                pixels: image.into(),
-            })
+                image.into(),
+                Origin::Native(monitor.id()?),
+            ))
         })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cancellation_wakes_an_idle_region_worker() {
+        let signal = RegionCancellation::default();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let _registration = signal.register_reader(sender).unwrap();
+        signal.cancel();
+        assert!(matches!(
+            receiver.recv_timeout(std::time::Duration::from_secs(1)),
+            Ok(RegionCommand::Stop)
+        ));
+        assert!(signal.register_reader(mpsc::sync_channel(1).0).is_err());
+    }
+
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     fn native_resume_selects_the_original_id_with_two_displays_of_the_same_model() {
         let displays = [(11, "Display #42"), (12, "Display #42")];
+        let frame = FrozenOutput::new(
+            displays[1].1.to_owned(),
+            DesktopRect {
+                x: -4,
+                y: 0,
+                width: 4,
+                height: 2,
+            },
+            RgbaImage::new(8, 4).into(),
+            Origin::Native(displays[1].0),
+        );
+        let region = frame.output.select([0.5, 0.0, 1.0, 1.0]).unwrap();
+        assert_eq!(region.source_size(), (8, 4));
+        assert_eq!(region.geometry().x, -4);
         assert_eq!(
-            super::select_native_display(displays, 12, |display| Some(display.0)).unwrap(),
+            super::select_native_display(displays, region.native_id(), |display| Some(display.0))
+                .unwrap(),
             (12, "Display #42")
         );
         assert!(
             super::select_native_display([displays[0]], 12, |display| Some(display.0)).is_err()
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn cancelled_region_reader_stops_before_resolving_the_monitor() {
+        let frame = FrozenOutput::new(
+            "Fixture".into(),
+            DesktopRect {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2,
+            },
+            RgbaImage::new(2, 2).into(),
+            Origin::Native(u32::MAX),
+        );
+        let region = frame.output.select([0.0, 0.0, 1.0, 1.0]).unwrap();
+        let cancel = RegionCancellation::default();
+        cancel.clone().cancel();
+        let error = RegionReader::open(region, cancel)
+            .err()
+            .expect("取消后不能打开显示器");
+        assert_eq!(error.to_string(), "Capture cancelled");
     }
     use super::*;
     use image::Rgba;

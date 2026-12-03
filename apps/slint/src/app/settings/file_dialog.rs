@@ -1,9 +1,10 @@
 use super::{send, App, AppWindow, FileChoice, Message};
+use crate::app::host;
 use crate::locale::tr;
 use anyhow::{ensure, Context, Result};
 use clippy_core::image_output::expand_user_path;
-use clippy_platform::file_dialog::{select, Mode, Request};
-use slint::{winit_030::WinitWindowAccessor, ComponentHandle, Weak};
+use clippy_platform::file_dialog::{Mode, Request};
+use slint::{ComponentHandle, Weak};
 use std::path::{Path, PathBuf};
 
 const ARCHIVE_SUFFIX: &str = ".clippy.zip";
@@ -81,20 +82,7 @@ pub(super) fn start(app: &mut App, kind: FileChoice, path: &str) -> Result<()> {
 
 async fn choose(requester: &Weak<AppWindow>, request: Request) -> Result<Option<PathBuf>> {
     let window = requester.upgrade().context("Window closed")?;
-    let native = window.window().winit_window().await?;
-    drop(window);
-    #[cfg(target_os = "linux")]
-    {
-        let (send, receive) = tokio::sync::oneshot::channel();
-        std::thread::Builder::new()
-            .name("clippy-file-dialog".into())
-            .spawn(move || {
-                let _ = send.send(select(request, native));
-            })?;
-        receive.await?
-    }
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    select(request, native.as_ref()).await
+    host::choose_file(window, request).await
 }
 
 pub(super) fn completed(

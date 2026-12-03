@@ -195,6 +195,19 @@ pub fn current_install_type() -> InstallType {
     )
 }
 
+impl From<clippy_platform::session::DesktopSession> for DesktopSession {
+    fn from(session: clippy_platform::session::DesktopSession) -> Self {
+        use clippy_platform::session::DesktopSession as Shared;
+        match session {
+            Shared::X11 => Self::X11,
+            Shared::Wayland => Self::Wayland,
+            Shared::Native => Self::Native,
+            Shared::Unknown => Self::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
 fn detect_session_from(
     operating_system: OperatingSystem,
     session_type: Option<&str>,
@@ -208,54 +221,22 @@ fn detect_session_from(
         };
     }
 
-    match session_type
-        .map(str::trim)
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("wayland") => DesktopSession::Wayland,
-        Some("x11") => DesktopSession::X11,
-        _ if has_wayland_display => DesktopSession::Wayland,
-        _ if has_x11_display => DesktopSession::X11,
-        _ => DesktopSession::Unknown,
-    }
+    clippy_platform::session::DesktopSession::from_linux_environment(
+        session_type,
+        has_wayland_display,
+        has_x11_display,
+    )
+    .into()
 }
 
 pub fn current_session() -> DesktopSession {
-    detect_session_from(
-        current_operating_system(),
-        std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
-        std::env::var_os("WAYLAND_DISPLAY").is_some(),
-        std::env::var_os("DISPLAY").is_some(),
-    )
+    clippy_platform::session::current().into()
 }
 
-fn normalize_desktop(desktop: Option<&str>, session: Option<&str>) -> Option<String> {
-    let parts = [desktop, session]
-        .into_iter()
-        .flatten()
-        .flat_map(|value| value.split(':'))
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect::<Vec<_>>();
-    if parts.iter().any(|part| part == "gnome") {
-        Some("gnome".to_string())
-    } else if parts
-        .iter()
-        .any(|part| part == "kde" || part.starts_with("plasma"))
-    {
-        Some("kde".to_string())
-    } else {
-        parts.into_iter().next()
-    }
-}
+use clippy_platform::session::linux_desktop_name as normalize_desktop;
 
 pub fn current_desktop_environment() -> Option<String> {
-    normalize_desktop(
-        std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
-        std::env::var("XDG_SESSION_DESKTOP").ok().as_deref(),
-    )
+    clippy_platform::session::desktop_name()
 }
 
 pub fn is_wayland() -> bool {
@@ -273,10 +254,6 @@ pub fn uses_gnome_shortcuts() -> bool {
 #[cfg(target_os = "linux")]
 pub fn uses_portal_shortcuts() -> bool {
     is_wayland() && !is_gnome_desktop()
-}
-
-fn detect_xwayland(session: DesktopSession, has_x11_display: bool) -> bool {
-    session == DesktopSession::Wayland && has_x11_display
 }
 
 #[cfg(any(test, target_os = "linux"))]
@@ -515,7 +492,7 @@ pub fn current_info() -> PlatformInfo {
         capabilities,
         desktop_environment,
         architecture: std::env::consts::ARCH.to_string(),
-        xwayland_available: detect_xwayland(session, std::env::var_os("DISPLAY").is_some()),
+        xwayland_available: clippy_platform::session::has_xwayland(),
         portal,
     }
 }
@@ -595,14 +572,6 @@ mod tests {
             detect_session_from(OperatingSystem::Linux, Some("tty"), false, false),
             DesktopSession::Unknown
         );
-    }
-
-    #[test]
-    fn xwayland_is_only_reported_inside_a_wayland_session() {
-        assert!(detect_xwayland(DesktopSession::Wayland, true));
-        assert!(!detect_xwayland(DesktopSession::Wayland, false));
-        assert!(!detect_xwayland(DesktopSession::X11, true));
-        assert!(!detect_xwayland(DesktopSession::Native, true));
     }
 
     #[test]

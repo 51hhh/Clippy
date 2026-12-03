@@ -513,7 +513,7 @@ impl App {
 
     fn restart_is_busy(&self) -> bool {
         #[cfg(target_os = "linux")]
-        let desktop_busy = self.gnome_helper_busy || self.gnome_settings_pending.is_some();
+        let desktop_busy = self.gnome_helper_busy || self.settings_save_pending.is_some();
         #[cfg(not(target_os = "linux"))]
         let desktop_busy = false;
         self.busy

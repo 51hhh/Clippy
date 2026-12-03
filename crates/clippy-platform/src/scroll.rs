@@ -62,9 +62,7 @@ pub trait Target {
 }
 
 fn is_x11() -> bool {
-    cfg!(target_os = "linux")
-        && !crate::session::is_wayland()
-        && std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty())
+    crate::session::current() == crate::session::DesktopSession::X11
 }
 
 pub fn uses_native_target() -> bool {
@@ -77,9 +75,9 @@ pub fn for_region(region: &Region) -> Result<Option<Box<dyn Target>>> {
     #[cfg(target_os = "macos")]
     let target = macos::Target::open(region)?;
     #[cfg(target_os = "linux")]
-    let target = if is_x11() {
-        let rect = crate::capture::x11_region_rect(region.geometry, region.bounds)?;
-        x11::Target::open(rect)?
+    let target = if let Some(monitor) = region.x11_monitor() {
+        let rect = crate::capture::x11_region_rect(region.geometry(), region.bounds())?;
+        x11::Target::open(rect, monitor.clone())?
     } else {
         None
     };

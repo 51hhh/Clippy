@@ -16,7 +16,7 @@ use tokio::sync::mpsc::Receiver;
 use {
     super::ControlClose,
     anyhow::{ensure, Context},
-    clippy_platform::{capture::wayland_scroll::AuthorizedScroll, session},
+    clippy_platform::capture::wayland_scroll::AuthorizedScroll,
     std::time::{Duration, Instant},
 };
 
@@ -56,10 +56,10 @@ pub(super) fn run(
         send(Message::Preparing(id));
     }
     #[cfg(target_os = "linux")]
-    let portal = if session::is_wayland() {
+    let portal = if let Some(region) = region.for_new_wayland_session() {
         match AuthorizedScroll::available(&cancellation) {
             Ok(true) => Some(PortalCapture {
-                region: without_source(&region),
+                region,
                 cancellation: cancellation.clone(),
                 authorized: None,
             }),
@@ -199,7 +199,10 @@ impl Worker {
         if self.manual.is_none() {
             let portal = self.portal.as_ref().expect("只有 Wayland 授权会切换采集源");
             self.manual = Some(RegionReader::open(
-                without_source(&portal.region),
+                portal
+                    .region
+                    .for_new_wayland_session()
+                    .expect("已保存 Wayland 选区"),
                 portal.cancellation.clone(),
             )?);
         }
@@ -288,15 +291,4 @@ fn hidden_at(close: ControlClose) -> Result<Instant> {
     close
         .recv_timeout(Duration::from_millis(500))
         .context(tr("Scrolling controls did not hide in time").to_owned())
-}
-
-#[cfg(target_os = "linux")]
-fn without_source(region: &Region) -> Region {
-    Region {
-        output: region.output.clone(),
-        geometry: region.geometry,
-        source_size: region.source_size,
-        bounds: region.bounds,
-        source: Default::default(),
-    }
 }

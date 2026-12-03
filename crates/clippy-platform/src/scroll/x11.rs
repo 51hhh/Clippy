@@ -1,5 +1,5 @@
 use super::{ControlWindow, Direction};
-use crate::capture::DesktopRect;
+use crate::capture::{DesktopRect, X11Monitor};
 use anyhow::{ensure, Result};
 use x11rb::{
     connection::{Connection, RequestConnection},
@@ -21,6 +21,7 @@ type Point = (i16, i16);
 pub(super) struct Target {
     connection: RustConnection,
     root: Window,
+    monitor: X11Monitor,
     anchor: Point,
     window: Window,
     client: Option<(Window, u32)>,
@@ -29,7 +30,7 @@ pub(super) struct Target {
 }
 
 impl Target {
-    pub(super) fn open(region: DesktopRect) -> Result<Option<Self>> {
+    pub(super) fn open(region: DesktopRect, monitor: X11Monitor) -> Result<Option<Self>> {
         let (connection, screen) = x11rb::connect(None)?;
         if connection
             .extension_information(X11_EXTENSION_NAME)?
@@ -38,6 +39,7 @@ impl Target {
             return Ok(None);
         }
         let root = connection.setup().roots[screen].root;
+        monitor.verify(&connection, root)?;
         let anchor = (
             i16::try_from(i64::from(region.x) + i64::from(region.width / 2))?,
             i16::try_from(i64::from(region.y) + i64::from(region.height / 2))?,
@@ -63,6 +65,7 @@ impl Target {
         Ok(Some(Self {
             connection,
             root,
+            monitor,
             anchor,
             window,
             client,
@@ -103,6 +106,7 @@ impl super::Target for Target {
     }
 
     fn position_pointer(&mut self) -> Result<()> {
+        self.monitor.verify(&self.connection, self.root)?;
         ensure!(
             child_at(&self.connection, self.root, self.root, self.anchor)? == self.window,
             "Scroll target changed"
@@ -117,6 +121,7 @@ impl super::Target for Target {
     }
 
     fn check(&self) -> Result<()> {
+        self.monitor.verify(&self.connection, self.root)?;
         let pointer = self.pointer()?;
         ensure!(
             pointer.same_screen && (pointer.root_x, pointer.root_y) == self.anchor,

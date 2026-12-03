@@ -1338,7 +1338,7 @@ fn legacy_none_auto_vacuum_database_migrates_and_reclaims_freelist_on_open() {
             0o600
         );
         #[cfg(target_os = "windows")]
-        assert!(clippy_platform::private_files::is_private(path), "{path:?}");
+        assert!(clippy_private_files::is_private(path), "{path:?}");
     };
     let directory = tempfile::tempdir().unwrap();
     let db_path = directory.path().join("legacy-freelist.db");

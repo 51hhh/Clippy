@@ -275,7 +275,7 @@ impl Coordinates {
             Self::Desktop(composition) => {
                 let [x, y] = composition.desktop_point([x, y]);
                 views.iter().enumerate().find_map(|(index, view)| {
-                    let rect = view.frame.geometry;
+                    let rect = view.frame.geometry();
                     let x = (x - f64::from(rect.x)) / f64::from(rect.width);
                     let y = (y - f64::from(rect.y)) / f64::from(rect.height);
                     ((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y))

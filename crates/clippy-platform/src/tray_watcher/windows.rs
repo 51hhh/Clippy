@@ -41,16 +41,20 @@ mod tests {
     #[test]
     fn hidden_top_level_window_keeps_listening_across_taskbar_broadcasts() {
         let (sent, received) = mpsc::channel();
-        let watcher = Watcher::start(move || {
-            let _ = sent.send(());
+        let watcher = crate::tray_watcher::Watcher::start(move |event| {
+            let _ = sent.send(event);
         })
+        .unwrap()
         .unwrap();
-        let handle = watcher._window.handle();
+        let handle = watcher._backend._window.handle();
         assert!(unsafe { GetParent(handle) }.is_null());
         let message = taskbar_created_message().unwrap();
         for _ in 0..2 {
             assert_ne!(unsafe { PostMessageW(handle, message, 0, 0) }, 0);
-            received.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(
+                received.recv_timeout(Duration::from_secs(2)).unwrap(),
+                crate::tray_watcher::Event::Recreate
+            );
         }
         drop(watcher);
         assert_eq!(unsafe { IsWindow(handle) }, 0);

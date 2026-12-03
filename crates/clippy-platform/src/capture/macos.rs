@@ -1,8 +1,9 @@
 use super::{
     clock::{ticks_to_ns, NativeClock},
+    crop_rgba,
     latest::LatestFrames,
     macos_frame::{bgra_span, bgra_to_rgba, region_layout},
-    FrameDemand, FrameTime, MacControlWindow, RegionCancellation, RegionFrame,
+    FrameDemand, FrameTime, MacControlWindow, Reader, Region, RegionCancellation, RegionFrame,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use block2::RcBlock;
@@ -38,6 +39,42 @@ use std::{
     sync::{mpsc, Arc, OnceLock},
     time::{Duration, Instant},
 };
+
+pub(super) fn with_region<T>(
+    region: Region,
+    cancellation: &RegionCancellation,
+    consume: impl FnOnce(&mut Reader<'_>) -> Result<T>,
+) -> Result<T> {
+    cancellation.check_recording_start()?;
+    let monitor = region.native_monitor()?;
+    let size = region.source_size();
+    let bounds = region.bounds();
+    if stream_supported() {
+        let mut source = ScreenStream::open(
+            region.native_id(),
+            size,
+            bounds,
+            region.excluded_control,
+            cancellation,
+        )?;
+        return consume(&mut |demand| {
+            cancellation.check_recording_start()?;
+            source.read(demand)
+        });
+    }
+    ensure!(
+        region.excluded_control.is_none(),
+        "Recording control exclusion requires ScreenCaptureKit"
+    );
+    consume(&mut |_| {
+        cancellation.check_recording_start()?;
+        let image = monitor.capture_image()?;
+        let time = Instant::now();
+        ensure!(image.dimensions() == size, "Capture output changed size");
+        let pixels = crop_rgba(image.as_raw(), size.0, size.1, bounds)?;
+        Ok(Some(RegionFrame::observed(pixels, time)))
+    })
+}
 
 #[cfg(feature = "macos-recording-audio")]
 pub mod audio;

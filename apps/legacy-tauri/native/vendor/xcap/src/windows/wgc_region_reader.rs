@@ -52,6 +52,16 @@ pub struct WgcRegionFrame {
     pub observed_at: Instant,
 }
 
+/// 关闭等待帧的队列。采集会话和 GPU 资源仍由读取线程释放。
+#[derive(Clone)]
+pub struct WgcRegionCancel(Arc<FrameSlot<ReceivedFrame>>);
+
+impl WgcRegionCancel {
+    pub fn cancel(&self) {
+        self.0.close("WGC region capture cancelled".into());
+    }
+}
+
 /// A monitor-local region read from one Windows Graphics Capture session.
 pub struct WgcRegionReader {
     _monitor_closed: MonitorClosed,
@@ -64,6 +74,10 @@ pub struct WgcRegionReader {
 }
 
 impl WgcRegionReader {
+    pub fn cancel_handle(&self) -> WgcRegionCancel {
+        WgcRegionCancel(self.pending.clone())
+    }
+
     pub(crate) fn open(
         monitor: HMONITOR,
         source_size: (u32, u32),
@@ -261,6 +275,30 @@ fn check_region((width, height): (u32, u32), pixels: [u32; 4]) -> XCapResult<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_handle_ends_the_first_frame_wait() {
+        let pending = Arc::new(FrameSlot::<ReceivedFrame>::default());
+        let cancel = WgcRegionCancel(pending.clone());
+        let (started, ready) = std::sync::mpsc::channel();
+        let (completed, result) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                started.send(()).unwrap();
+                let error = pending.take(FIRST_FRAME_TIMEOUT).err();
+                completed.send(error).unwrap();
+            });
+            ready.recv().unwrap();
+            cancel.cancel();
+            assert_eq!(
+                result
+                    .recv_timeout(Duration::from_secs(1))
+                    .unwrap()
+                    .as_deref(),
+                Some("WGC region capture cancelled")
+            );
+        });
+    }
 
     #[test]
     fn rejects_a_smaller_or_rotated_source_even_when_the_region_still_fits() {

@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### Slint 平台层
+
+- Ubuntu 显式 X11 会话忽略残留的 Wayland 显示变量。设置显示实际截图后端、快捷键类型和可确认的 Portal 接口版本。后台探测不会弹出授权窗口。
+- 长截图与录屏从冻结帧继承显示器来源。X11 输出身份、成员或布局变化后停止续采，Windows 可取消等待中的 WGC 首帧。
+- 快捷键保存、托盘恢复和文件选择器通过统一入口接入 Slint。SQLite 存储直接复用私有文件权限和原子提交工具。（需求 [SLINT-PLATFORM-ARCH-01](docs/superpowers/specs/2026-12-03-platform-backends.md)）
+- Windows 当前版完整门禁通过 11 项。Ubuntu 通过 WSL 检查和隔离 X11 续采测试，macOS 通过 ARM64 交叉检查。实际 Explorer 重启、实体多屏与音频、桌面授权及签名安装包仍待验收。
+
 ### Slint 平台兼容与升级
 
 - 正式版在打开数据库前协调旧版单实例端点，两套宿主共用数据目录锁，Windows 更新助手在安装时也持锁。Windows 托盘在任务栏重建时恢复。Windows 和 macOS 的长截图、录屏沿用选区对应的原生显示器 ID。

@@ -26,8 +26,10 @@ enum Focus {
 pub fn capture_target() -> Option<Target> {
     #[cfg(target_os = "linux")]
     {
-        if crate::session::is_wayland() {
-            return Some(Target(Focus::Wayland));
+        match crate::session::current() {
+            crate::session::DesktopSession::Wayland => return Some(Target(Focus::Wayland)),
+            crate::session::DesktopSession::X11 => {}
+            _ => return None,
         }
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::ConnectionExt;

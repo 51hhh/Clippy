@@ -5,7 +5,6 @@ use std::io;
 use std::path::Path;
 
 #[cfg(target_os = "windows")]
-#[path = "private_files/windows.rs"]
 mod windows;
 
 /// 将文件权限收紧为仅当前用户可读写。

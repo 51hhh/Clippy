@@ -8,7 +8,7 @@ use anyhow::Result;
 #[cfg(target_os = "macos")]
 use clippy_platform::capture::MacControlWindow;
 use clippy_platform::{
-    capture::{CaptureSource, Region},
+    capture::Region,
     recording_control::{
         plan_control_window, ControlSize, ControlWindowPlan, PhysicalRect,
         WindowExclusionCapability,
@@ -62,10 +62,11 @@ fn exclusion_capability() -> Option<WindowExclusionCapability> {
 }
 
 pub(super) fn recorded_rectangle(region: &Region, size: (u32, u32)) -> PhysicalRect {
-    let geometry = region.geometry;
+    let geometry = region.geometry();
+    let bounds = region.bounds();
     PhysicalRect {
-        x: geometry.x + (region.bounds[0] * geometry.width as f32).floor() as i32,
-        y: geometry.y + (region.bounds[1] * geometry.height as f32).floor() as i32,
+        x: geometry.x + (bounds[0] * geometry.width as f32).floor() as i32,
+        y: geometry.y + (bounds[1] * geometry.height as f32).floor() as i32,
         width: size.0,
         height: size.1,
     }
@@ -91,12 +92,12 @@ impl View {
         let Some(capability) = exclusion_capability() else {
             return Ok(None);
         };
-        let geometry = region.geometry;
+        let geometry = region.geometry();
         let selection = if cfg!(target_os = "macos") {
             let [left, top, right, bottom] = clippy_platform::capture::pixel_rect(
                 geometry.width,
                 geometry.height,
-                region.bounds,
+                region.bounds(),
             )?;
             PhysicalRect {
                 x: geometry.x + left as i32,
@@ -197,7 +198,7 @@ impl View {
         Ok(())
     }
 
-    pub(super) fn arm(&self, _source: &mut CaptureSource) -> bool {
+    pub(super) fn arm(&self, _region: &mut Region) -> bool {
         self.window.window().with_winit_window(|native| {
             native.set_window_level(WindowLevel::AlwaysOnTop);
             native.set_resizable(false);
@@ -206,7 +207,7 @@ impl View {
             WindowExclusionCapability::GeometryOnly => safe(self.window.window(), self.selection),
             WindowExclusionCapability::Native => {
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
-                match self.prepare_native_exclusion(_source) {
+                match self.prepare_native_exclusion(_region) {
                     Ok(id) => {
                         self.prepared_window.set(Some(id));
                         true
@@ -225,7 +226,7 @@ impl View {
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    fn prepare_native_exclusion(&self, _source: &mut CaptureSource) -> Result<ControlWindowId> {
+    fn prepare_native_exclusion(&self, _region: &mut Region) -> Result<ControlWindowId> {
         self.window
             .window()
             .with_winit_window(|native| {
@@ -240,7 +241,7 @@ impl View {
                 #[cfg(target_os = "macos")]
                 {
                     let window = MacControlWindow::from_handle(handle)?;
-                    _source.exclude_recording_control(window);
+                    _region.exclude_recording_control(window);
                     Ok(window)
                 }
             })

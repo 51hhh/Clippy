@@ -241,7 +241,8 @@ impl AuthorizedScroll {
         drop(parent);
         let authorized_at = monotonic_ns()?;
         validate_monitor(&granted, region)?;
-        let pixels = pixel_rect(region.source_size.0, region.source_size.1, region.bounds)?;
+        let size = region.source_size();
+        let pixels = pixel_rect(size.0, size.1, region.bounds())?;
         let node = granted.pipe_wire_node_id();
         let remote = portals
             .runtime
@@ -254,7 +255,7 @@ impl AuthorizedScroll {
         let (stream, first) = ScreenCastStream::start(
             remote,
             node,
-            region.source_size,
+            size,
             StreamMode::RegionAfter(pixels, authorized_at),
         )?;
         wait_for_frame(&portals.runtime, first, cancellation)?;
@@ -265,7 +266,7 @@ impl AuthorizedScroll {
             cancellation: cancellation.clone(),
             node,
             pixels,
-            anchor: pointer_anchor(region.geometry, region.source_size, pixels),
+            anchor: pointer_anchor(region.geometry(), size, pixels),
         };
         active.check()?;
         Ok(active)
@@ -350,11 +351,11 @@ fn validate_monitor(stream: &Stream, region: &Region) -> Result<()> {
     let index = monitor_index(stream, displays.iter().map(|display| display.geometry))?;
     let display = &displays[index];
     ensure!(
-        display.name == region.output && display.geometry == region.geometry,
+        display.name == region.output_name() && display.geometry == region.geometry(),
         "Share the same display that was used for the screenshot"
     );
     ensure!(
-        display.portal_pixel_size(crate::session::is_kde()) == Some(region.source_size),
+        display.portal_pixel_size(crate::session::is_kde()) == Some(region.source_size()),
         "The shared display has a different pixel mode than the screenshot"
     );
     Ok(())

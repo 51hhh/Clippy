@@ -8,16 +8,18 @@ fn main() -> anyhow::Result<()> {
         let started = std::time::Instant::now();
         let outputs = clippy_platform::capture::freeze()?;
         println!("freeze_ms={:.1}", started.elapsed().as_secs_f64() * 1000.0);
-        for output in outputs {
+        for frame in outputs {
+            let geometry = frame.output.geometry();
+            let (width, height) = frame.output.size();
             println!(
                 "{}: logical={}x{}@{},{} pixels={}x{}",
-                output.name,
-                output.geometry.width,
-                output.geometry.height,
-                output.geometry.x,
-                output.geometry.y,
-                output.pixels.width,
-                output.pixels.height,
+                frame.output.name(),
+                geometry.width,
+                geometry.height,
+                geometry.x,
+                geometry.y,
+                width,
+                height,
             );
         }
         return Ok(());

@@ -28,7 +28,7 @@ pub use image;
 pub use error::{XCapError, XCapResult};
 pub use monitor::Monitor;
 #[cfg(all(target_os = "windows", feature = "wgc"))]
-pub use platform::wgc_region_reader::{WgcRegionFrame, WgcRegionReader};
+pub use platform::wgc_region_reader::{WgcRegionCancel, WgcRegionFrame, WgcRegionReader};
 pub use window::Window;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub use window::WindowSnapshot;

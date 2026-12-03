@@ -126,7 +126,7 @@ impl Activation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tray_watcher::tests::spawn_isolated_bus;
+    use crate::tray_watcher::spawn_isolated_bus;
 
     #[tokio::test(flavor = "current_thread")]
     async fn published_tauri_dbus_name_and_callback_work_in_both_startup_orders() {

@@ -37,6 +37,7 @@ mod capture;
 mod clipboard;
 mod codec_pane;
 mod editor;
+mod host;
 mod image_project;
 mod launcher;
 mod longshot;
@@ -53,37 +54,6 @@ mod vision;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
-    #[cfg(target_os = "linux")]
-    static PENDING_ACTIVATION_TOKEN: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-fn wayland_window_attributes(
-    attributes: slint::winit_030::winit::window::WindowAttributes,
-) -> slint::winit_030::winit::window::WindowAttributes {
-    let attributes = capture::wayland_window_attributes(attributes);
-    #[cfg(target_os = "linux")]
-    if let Some(token) = PENDING_ACTIVATION_TOKEN
-        .with(|slot| slot.borrow_mut().take())
-        .filter(|token| !token.is_empty())
-    {
-        use slint::winit_030::winit::{
-            platform::startup_notify::WindowAttributesExtStartupNotify, window::ActivationToken,
-        };
-        return attributes.with_activation_token(ActivationToken::from_raw(token));
-    }
-    attributes
-}
-
-#[cfg(target_os = "linux")]
-struct ActivationTokenGuard;
-
-#[cfg(target_os = "linux")]
-impl Drop for ActivationTokenGuard {
-    fn drop(&mut self) {
-        PENDING_ACTIVATION_TOKEN.with(|slot| {
-            slot.borrow_mut().take();
-        });
-    }
 }
 
 fn create_tray(product_name: &str) -> Result<ClippyTray> {
@@ -143,13 +113,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     #[cfg(target_os = "macos")]
     let macos_acknowledgement =
         macos_startup.and_then(clippy_update::macos::Startup::after_instance);
-    if clippy_platform::session::is_wayland() {
-        slint::BackendSelector::new()
-            .with_winit_custom_application_handler(capture::CaptureWindowEvents)
-            .with_winit_window_attributes_hook(wayland_window_attributes)
-            .select()
-            .context("Cannot initialize the Wayland event loop")?;
-    }
+    host::initialize_window_backend()?;
     let config = load_config(&paths, identity)?;
     if identity.channel == DistributionChannel::Production {
         upgrade::backup_existing(&paths)?;
@@ -164,12 +128,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
         clipboard::Worker::start(storage.client(), paths.data_dir.clone(), config.max_history)?;
     let tray = create_tray(identity.product_name)?;
     crate::locale::apply(&config.language);
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    let tray_watcher = clippy_platform::tray_watcher::Watcher::start(|| post(Event::ReconnectTray))
-        .inspect_err(|error| {
-            eprintln!("Clippy: Could not monitor system tray availability: {error}")
-        })
-        .ok();
+    let tray_watcher = host::watch_tray();
     let tray_result = tray.show();
 
     let shortcuts = Shortcuts::start(
@@ -218,8 +177,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             update: update::State::default(),
             #[cfg(target_os = "linux")]
             gnome_helper_busy: false,
-            #[cfg(target_os = "linux")]
-            gnome_settings_pending: None,
+            settings_save_pending: None,
             shortcuts: shortcuts.ok(),
             shortcut_status,
             #[cfg(target_os = "linux")]
@@ -242,7 +200,6 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             preview: preview::Preview::default(),
             thumbnails: thumbnails::Thumbnails::default(),
             tray,
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
             tray_watcher,
             longshot: None,
             capture_task_id: 0,
@@ -276,7 +233,6 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
         .with(|state| state.borrow_mut().take())
         .expect("事件循环的应用状态已初始化");
     app.capture_shutdown.cancel();
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     app.tray_watcher.take();
     app.vision.shutdown();
     app.join_archive_export();
@@ -387,7 +343,6 @@ enum Event {
     Vision(vision::Message),
     RecordingStart(Result<(Region, (u32, u32))>),
     Recordings(recording::Message),
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     ReconnectTray,
 }
 
@@ -435,8 +390,7 @@ struct App {
     update: update::State,
     #[cfg(target_os = "linux")]
     gnome_helper_busy: bool,
-    #[cfg(target_os = "linux")]
-    gnome_settings_pending: Option<Box<AppConfig>>,
+    settings_save_pending: Option<Box<AppConfig>>,
     shortcuts: Option<Shortcuts>,
     shortcut_status: String,
     #[cfg(target_os = "linux")]
@@ -456,7 +410,6 @@ struct App {
     preview: preview::Preview,
     thumbnails: thumbnails::Thumbnails,
     tray: ClippyTray,
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     tray_watcher: Option<clippy_platform::tray_watcher::Watcher>,
     longshot: Option<longshot::View>,
     capture_task_id: u64,
@@ -917,12 +870,10 @@ impl App {
             Event::Vision(message) => self.vision_message(message),
             Event::RecordingStart(input) => self.start_recording(input),
             Event::Recordings(message) => self.recording_message(message),
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
             Event::ReconnectTray => self.reconnect_tray(),
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     fn reconnect_tray(&mut self) {
         let scrolling = self.tray.get_scrolling();
         match create_tray(self.identity.product_name) {
@@ -1021,17 +972,7 @@ impl App {
             self.target = next_target;
         }
 
-        #[cfg(target_os = "linux")]
-        let _token_guard = {
-            if let Some(token) = activation_token.filter(|token| !token.trim().is_empty()) {
-                PENDING_ACTIVATION_TOKEN.with(|slot| {
-                    *slot.borrow_mut() = Some(token);
-                });
-            }
-            ActivationTokenGuard
-        };
-        #[cfg(not(target_os = "linux"))]
-        let _ = activation_token;
+        let _token = host::Activation::for_next_window(activation_token);
 
         self.panel_had_focus = false;
         self.blur_hide.stop();
@@ -1042,11 +983,9 @@ impl App {
         window.set_show_settings(settings);
         window.set_busy(self.busy);
         window.set_file_dialog_pending(self.file_dialog_pending);
+        window.set_settings_save_pending(self.settings_save_pending.is_some());
         #[cfg(target_os = "linux")]
-        {
-            window.set_settings_save_pending(self.gnome_settings_pending.is_some());
-            settings::show_portal_shortcuts(&window, &self.portal_shortcuts);
-        }
+        settings::show_portal_shortcuts(&window, &self.portal_shortcuts);
         window.set_action_status(tr(self.action_status.as_str()).into());
         window.set_shortcut_status(self.shortcut_status.clone().into());
         window.set_settings_error(Default::default());
@@ -1433,9 +1372,8 @@ impl App {
     }
 
     fn save_config(&self, config: &AppConfig) -> Result<()> {
-        #[cfg(target_os = "linux")]
         anyhow::ensure!(
-            self.gnome_settings_pending.is_none(),
+            self.settings_save_pending.is_none(),
             "Wait for the shortcut save to finish"
         );
         Self::write_config(&self.paths.config_file, config)

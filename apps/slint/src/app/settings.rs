@@ -103,8 +103,7 @@ pub(super) enum Message {
     DiagnosticsReady(slint::Weak<AppWindow>, diagnostics::DiagnosticsReport),
     #[cfg(target_os = "linux")]
     GnomeHelper(Result<clippy_platform::gnome_extension::Status>),
-    #[cfg(target_os = "linux")]
-    GnomeSettingsSaved(Result<()>),
+    ShortcutsSaved(Result<()>),
     #[cfg(target_os = "linux")]
     PortalConfigured(Result<()>),
 }
@@ -886,9 +885,7 @@ impl App {
                     return Err(error);
                 }
             };
-        let wayland = clippy_platform::session::is_wayland();
-        let gnome = clippy_platform::session::is_gnome();
-        let portal = wayland && !gnome;
+        let portal = platform_shortcuts::backend() == platform_shortcuts::Backend::Portal;
         let (panel, pin, capture) = if portal {
             (
                 &*self.config.global_shortcut,
@@ -931,15 +928,28 @@ impl App {
         );
         if shortcuts_changed {
             let shortcuts = shortcuts.expect("只有本地管理的快捷键可以编辑");
-            #[cfg(target_os = "linux")]
-            if wayland && gnome {
-                return self.apply_gnome_shortcuts(shortcuts, next);
-            }
-            let path = &self.paths.config_file;
-            self.shortcuts
+            ensure!(
+                self.settings_save_pending.is_none(),
+                "Wait for the shortcut save to finish"
+            );
+            let path = self.paths.config_file.clone();
+            let config = next.clone();
+            let rebind = self
+                .shortcuts
                 .as_mut()
                 .context("Global shortcuts are unavailable on this desktop")?
-                .rebind_native(shortcuts, || Self::write_config(path, &next))?;
+                .rebind(
+                    shortcuts,
+                    move || Self::write_config(&path, &config),
+                    |result| send(Message::ShortcutsSaved(result)),
+                )?;
+            if rebind == platform_shortcuts::Rebind::Pending {
+                self.settings_save_pending = Some(Box::new(next));
+                if let Some(window) = &self.window {
+                    window.set_settings_save_pending(true);
+                }
+                return Ok("Applying shortcuts…".into());
+            }
             self.handle(Event::ShortcutStatus(platform_shortcuts::Status::Message(
                 String::new(),
             )));
@@ -960,34 +970,6 @@ impl App {
             .as_ref()
             .context(tr("The desktop shortcut service is unavailable"))?
             .configure_portal(|result| send(Message::PortalConfigured(result)))
-    }
-
-    #[cfg(target_os = "linux")]
-    fn apply_gnome_shortcuts(
-        &mut self,
-        shortcuts: platform_shortcuts::Bindings,
-        next: AppConfig,
-    ) -> Result<String> {
-        ensure!(
-            self.gnome_settings_pending.is_none(),
-            "Wait for the shortcut save to finish"
-        );
-        let path = self.paths.config_file.clone();
-        let config = next.clone();
-        self.shortcuts
-            .as_ref()
-            .context("GNOME global shortcuts are unavailable")?
-            .rebind_gnome(
-                shortcuts,
-                move || Self::write_config(&path, &config),
-                |result| send(Message::GnomeSettingsSaved(result)),
-            )?;
-        self.gnome_settings_pending = Some(Box::new(next));
-        self.window
-            .as_ref()
-            .expect("设置窗口已打开")
-            .set_settings_save_pending(true);
-        Ok("Applying shortcuts…".into())
     }
 
     fn apply_saved_general(&mut self, next: AppConfig) {
@@ -1581,10 +1563,9 @@ impl App {
             }
             #[cfg(target_os = "linux")]
             Message::GnomeHelper(result) => gnome_helper::completed(self, result),
-            #[cfg(target_os = "linux")]
-            Message::GnomeSettingsSaved(result) => {
+            Message::ShortcutsSaved(result) => {
                 let next = self
-                    .gnome_settings_pending
+                    .settings_save_pending
                     .take()
                     .expect("设置保存请求有待应用的配置");
                 if let Some(window) = &self.window {

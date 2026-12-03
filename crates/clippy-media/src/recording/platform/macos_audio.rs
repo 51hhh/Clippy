@@ -9,8 +9,8 @@ pub use clippy_platform::capture::macos_audio::{
     microphone_available, request_microphone_permission, system_audio_available,
 };
 use clippy_platform::capture::{
-    macos_audio::{enumerate_microphones, AudioInput, AudioStream, StereoPcm},
-    DesktopRect, Region,
+    macos_audio::{enumerate_microphones, AudioDisplay, AudioInput, AudioStream, StereoPcm},
+    Region,
 };
 use std::{
     collections::VecDeque,
@@ -19,16 +19,14 @@ use std::{
 };
 
 pub struct MacAudioPlan {
-    display_id: u32,
-    geometry: DesktopRect,
+    display: AudioDisplay,
     input: AudioInput,
 }
 
 impl MacAudioPlan {
     pub fn for_region(region: &Region, input: AudioInput) -> Self {
         Self {
-            display_id: region.display_id,
-            geometry: region.geometry,
+            display: AudioDisplay::for_region(region),
             input,
         }
     }
@@ -38,8 +36,7 @@ impl MacAudioPlan {
     }
 
     pub fn connect(self, clock: RecordingSessionClock) -> io::Result<MacAudioSource> {
-        let stream = AudioStream::open(self.display_id, self.geometry, self.input)
-            .map_err(io::Error::other)?;
+        let stream = AudioStream::open(self.display, self.input).map_err(io::Error::other)?;
         Ok(MacAudioSource {
             stream,
             clock,

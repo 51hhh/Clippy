@@ -1,4 +1,9 @@
-use crate::identity::PlatformIdentity;
+use crate::{
+    identity::PlatformIdentity,
+    session::{self, DesktopSession},
+};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
 use anyhow::{bail, Result};
 use global_hotkey::{hotkey::HotKey, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use std::sync::{Arc, Mutex};
@@ -76,6 +81,87 @@ pub struct Shortcuts {
 
 pub struct Bindings([(Action, HotKey); 3]);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Backend {
+    Native,
+    Gnome,
+    Portal,
+    Unavailable,
+}
+
+pub fn backend() -> Backend {
+    match session::current() {
+        DesktopSession::Native | DesktopSession::X11 => Backend::Native,
+        DesktopSession::Wayland if session::is_gnome() => Backend::Gnome,
+        DesktopSession::Wayland => Backend::Portal,
+        DesktopSession::Unknown => Backend::Unavailable,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Rebind {
+    Applied,
+    Pending,
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod windows_tests {
+    use super::*;
+    use crate::{identity::SLINT_QA_IDENTITY, private_files};
+
+    #[test]
+    fn native_rebind_releases_the_replacement_on_persistence_failure() {
+        const PANEL: &str = "Ctrl+Alt+Shift+F17";
+        const PIN: &str = "Ctrl+Alt+Shift+F18";
+        const CAPTURE: &str = "Ctrl+Alt+Shift+F19";
+        const REPLACEMENT: &str = "Ctrl+Alt+Shift+F20";
+        let mut shortcuts = Shortcuts::start(
+            SLINT_QA_IDENTITY.current_platform(),
+            PANEL,
+            PIN,
+            CAPTURE,
+            |_| {},
+            |Status::Message(message)| panic!("{message}"),
+        )
+        .unwrap();
+        let original_key = PANEL.parse::<HotKey>().unwrap();
+        let replacement_key = REPLACEMENT.parse::<HotKey>().unwrap();
+        let probe = GlobalHotKeyManager::new().unwrap();
+        assert!(probe.register(original_key).is_err());
+
+        let error = shortcuts
+            .rebind(
+                validate(REPLACEMENT, PIN, CAPTURE).unwrap(),
+                || bail!("Fixture failed to write config"),
+                |_| panic!("Win32 rebind is synchronous"),
+            )
+            .err()
+            .unwrap();
+        assert_eq!(error.to_string(), "Fixture failed to write config");
+        assert!(probe.register(original_key).is_err());
+        probe.register(replacement_key).unwrap();
+        probe.unregister(replacement_key).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shortcuts.json");
+        let saved = path.clone();
+        let outcome = shortcuts
+            .rebind(
+                validate(REPLACEMENT, PIN, CAPTURE).unwrap(),
+                move || {
+                    private_files::write_private(&saved, REPLACEMENT.as_bytes()).map_err(Into::into)
+                },
+                |_| panic!("Win32 rebind is synchronous"),
+            )
+            .unwrap();
+        assert!(outcome == Rebind::Applied);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), REPLACEMENT);
+        assert!(probe.register(replacement_key).is_err());
+        probe.register(original_key).unwrap();
+        probe.unregister(original_key).unwrap();
+    }
+}
+
 struct NativeShortcuts {
     manager: GlobalHotKeyManager,
     registered: Vec<HotKey>,
@@ -140,10 +226,12 @@ impl Shortcuts {
             }
         }
         let dispatch: Dispatch = Arc::new(dispatch);
+        let backend = backend();
         #[cfg(target_os = "linux")]
-        if crate::session::is_wayland() {
+        if matches!(backend, Backend::Gnome | Backend::Portal) {
+            let gnome = backend == Backend::Gnome;
             if bindings.is_empty() {
-                if !crate::session::is_gnome() {
+                if !gnome {
                     report(Status::Portal(None));
                     bail!("No global shortcut is configured");
                 }
@@ -152,11 +240,14 @@ impl Shortcuts {
             return Ok(Self {
                 native: None,
                 wayland: Some(wayland::Worker::start(
-                    *identity, bindings, dispatch, report,
+                    *identity, gnome, bindings, dispatch, report,
                 )?),
             });
         }
         let _ = identity;
+        if backend == Backend::Unavailable {
+            bail!("Global shortcuts require a desktop session");
+        }
         if bindings.is_empty() {
             report(Status::Message("No global shortcut is configured".into()));
         }
@@ -194,32 +285,26 @@ impl Shortcuts {
         })
     }
 
-    pub fn rebind_native(
+    pub fn rebind(
         &mut self,
-        next: Bindings,
-        persist: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        self.native
-            .as_mut()
-            .expect("调用方使用原生快捷键后端")
-            .rebind(next, persist)
-    }
-
-    #[cfg(target_os = "linux")]
-    pub fn rebind_gnome(
-        &self,
         bindings: Bindings,
         persist: impl FnOnce() -> Result<()> + Send + 'static,
-        completed: impl FnOnce(Result<()>) + Send + 'static,
-    ) -> Result<()> {
-        self.wayland
-            .as_ref()
-            .expect("调用方使用 GNOME Wayland 快捷键后端")
-            .update_gnome(gnome::Update {
+        _completed: impl FnOnce(Result<()>) + Send + 'static,
+    ) -> Result<Rebind> {
+        if let Some(native) = self.native.as_mut() {
+            native.rebind(bindings, persist)?;
+            return Ok(Rebind::Applied);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(worker) = &self.wayland {
+            worker.update_gnome(gnome::Update {
                 bindings,
                 persist: Box::new(persist),
-                completed: Box::new(completed),
-            })
+                completed: Box::new(_completed),
+            })?;
+            return Ok(Rebind::Pending);
+        }
+        bail!("Global shortcuts are unavailable on this desktop")
     }
 
     #[cfg(target_os = "linux")]
@@ -229,7 +314,7 @@ impl Shortcuts {
     ) -> Result<()> {
         self.wayland
             .as_ref()
-            .expect("调用方使用 Wayland 快捷键 Portal")
+            .context("The desktop shortcut service is unavailable")?
             .configure_portal(Box::new(completed))
     }
 }
@@ -312,11 +397,11 @@ mod wayland {
     impl Worker {
         pub(super) fn start(
             identity: PlatformIdentity,
+            gnome: bool,
             bindings: Vec<(Action, HotKey)>,
             dispatch: Dispatch,
             report: Report,
         ) -> std::io::Result<Self> {
-            let gnome = crate::session::is_gnome();
             let (send_command, commands) = mpsc::channel(8);
             let endpoint = send_command.clone();
             let (configure, configuration) = mpsc::channel(1);
@@ -365,7 +450,7 @@ mod wayland {
         pub(super) fn update_gnome(&self, update: gnome::Update) -> Result<()> {
             self.gnome_commands
                 .as_ref()
-                .expect("调用方使用 GNOME 快捷键后端")
+                .context("Use your desktop settings to manage shortcuts")?
                 .try_send(gnome::Command::Update(update))
                 .map_err(|_| anyhow::anyhow!("GNOME global shortcuts are unavailable"))
         }
@@ -373,7 +458,7 @@ mod wayland {
         pub(super) fn configure_portal(&self, configure: Configure) -> Result<()> {
             self.portal_configuration
                 .as_ref()
-                .expect("调用方使用快捷键 Portal")
+                .context("The desktop shortcut service is unavailable")?
                 .try_send(configure)
                 .map_err(|_| anyhow::anyhow!("The desktop shortcut service is unavailable"))
         }
