@@ -2,6 +2,16 @@
 
 ## 未发布
 
+### 贴图缩放、置顶、透明背景与内联编辑修复
+
+- 修复 Slint v0.2 贴图窗口（`PinnedWindow`）交互、透明度与编辑器窗口行为，全面对齐旧版体验：
+  - 滚轮缩放与 `Ctrl + 滚轮` 透明度调节（[pins.rs](apps/slint/src/app/pins.rs)、[pins.slint](apps/slint/ui/pins.slint)、[settings.rs](apps/slint/src/app/settings.rs)）：复用 `connect_window_events` 挂载 `MouseWheel` 与 `ModifiersChanged` 事件监听（采用相对步长消息 `StepZoom`/`StepOpacity` 避免高刷滚轮吞帧），支持在画布区域直接鼠标滚轮按 `±0.05` 缩放（尺寸锁定时禁止缩放），按住 `Ctrl + 滚轮`（macOS 兼容 `Super + 滚轮`）按 `±0.05` 在 `0.15..=1.0` 间无级调整不透明度并实时持久化（锁尺寸时仍可调透明度）。
+  - 解除缩放卡在 `150%` 上限（[pins.rs](apps/slint/src/app/pins.rs)、[pins.slint](apps/slint/ui/pins.slint)）：修复 Wayland 下 `current_monitor_logical_size` 误用整数 `monitor.scale_factor()` 并将逻辑屏幕缩小导致的高度提前顶满截断，改用 `window.window().scale_factor()` 真实小数缩放因子（尚未映射时使用安全兜底逻辑尺寸）；移除 `1600×1200` 硬编码上限并重构 `pin_layout`，在超出屏幕边界后同步抬升画布 `content-scale` 居中裁剪放大、缩小低于工具栏最小尺寸时通过 `desired-width` 精确缩放，确保贴图在 `25%..=400%` 全程平滑放大缩小。
+  - 修复贴图置顶不生效（[gnome_extension.rs](crates/clippy-platform/src/gnome_extension.rs)、[window_pick.rs](crates/clippy-platform/src/capture/window_pick.rs)、[pins.slint](apps/slint/ui/pins.slint)、[pins.rs](apps/slint/src/app/pins.rs)）：在 UI 增加 `always-on-top: root.above` 与每张贴图唯一标题 `Clippy Pin #{id}`（兼容 `window_pick` 识别编号贴图）；新增并调用 `gnome_extension::place_window` D-Bus `PlaceWindow` 接口配合按窗口代次防抖重试线程，在 GNOME Wayland 下由 Shell 内部执行 `MetaWindow.make_above()`/`unmake_above()` 并保留窗口初始定位。
+  - 修复降低透明度时背景发黑问题（[pins.slint](apps/slint/ui/pins.slint)）：图片贴图卡片背景改为恒定 `transparent`（不再渲染 `ClippyTheme.surface` 实底），降低透明度或包含透明通道时隐藏底层阴影并按透明度等比衰减描边 alpha；文本贴图卡片同步改为 `elevated.with-alpha(opacity)` 与 `border.with-alpha(opacity)`，彻底消除低透明度发黑。
+  - 删除独立 `Clippy Image Editor` 窗口并移至贴图内联编辑（[editor.slint](apps/slint/ui/editor.slint)、[editor.rs](apps/slint/src/app/editor.rs)、[pins.slint](apps/slint/ui/pins.slint)、[pins.rs](apps/slint/src/app/pins.rs)、[pin_workspace.rs](crates/clippy-storage/src/pin_workspace.rs)、[app.rs](apps/slint/src/app.rs)、[launcher.rs](apps/slint/src/app/launcher.rs)、[tools.rs](apps/slint/src/app/tools.rs)、[longshot.rs](apps/slint/src/app/longshot.rs)、[clippy-slint.po](apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po)）：删除 `EditorWindow` 中的 `!root.browse` 独立编辑窗，将查看器抽出的共用 `CanvasSession`/`DraftPreview`/取色辅助嵌入 `PinnedWindow` 内联编辑栏（含全部绘图工具、色板、线宽、对象选择/擦除/裁剪/取色、Undo/Redo、文字标注、`CanvasAdjustmentsPanel` 图像调节、异步渲染与 `update_pin_workspace_revision` 无覆盖分组落库）；截图 Edit、启动器 EditImage 与系统截图均直接打开可编辑贴图，长截图拼接完成改为打开 `Clippy Image Viewer`。
+  - 同步更新 X11 QA 回归脚本（[slint-x11.py](scripts/qa/slint-x11.py)、[slint-desktop-x11.py](scripts/qa/slint-desktop-x11.py)、[slint-longshot-x11.py](scripts/qa/slint-longshot-x11.py)），新增贴图内联全工具链验证、滚轮超 `150%` 缩放、`Ctrl + 滚轮` 透明度与 ARGB32 半透明像素 alpha 检查（`< 210`）及无独立编辑窗断言；Linux x86_64 已通过 `cargo fmt --check`、全工作区 `--all-targets -D warnings` clippy、`clippy-platform`（79/79）、`clippy-storage`（59/59）、`clippy-slint`（61 通过 / 1 依赖系统 Tesseract 跳过）、`winit-femtovg` 与真实启用 `--features linux-release,qa-build` 的 `winit-skia-software` 双后端全 9 组 X11 QA 回归，以及未修改 `./scripts/ci-local.sh`（`11 通过, 0 失败, 0 跳过`）；Windows/macOS 原生构建与运行时行为、物理多屏与远端同 SHA 三平台 CI 尚未在本机验证。（需求 `SLINT-UI-PARITY-01`、`SLINT-MIGRATION-CLOSURE-01`）
+
 ### 系统托盘、Wayland 权限与 GNOME 平台接口修复
 
 - 重构系统托盘分区布局，修复 `Alt+V` 呼出失效、Wayland 权限生命周期与 GNOME Shell 扩展版本冲突，并收敛跨平台后端自动分发：
