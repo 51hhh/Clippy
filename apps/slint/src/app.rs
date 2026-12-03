@@ -940,6 +940,7 @@ impl App {
                     ReopenExistingAction::ReuseInPlace => {
                         self.blur_hide.stop();
                         if settings {
+                            window.set_settings_error(Default::default());
                             settings::show(window, self.identity);
                             self.update.show(window, self.identity);
                         }
@@ -990,6 +991,7 @@ impl App {
         }
         window.set_action_status(tr(self.action_status.as_str()).into());
         window.set_shortcut_status(self.shortcut_status.clone().into());
+        window.set_settings_error(Default::default());
         settings::connect(&window, &self.config);
         if settings {
             settings::show(&window, self.identity);

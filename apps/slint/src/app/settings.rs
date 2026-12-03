@@ -296,7 +296,7 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
             window.on_configure_portal_shortcuts(|| {
                 use_app(|app| {
                     if let Err(error) = app.configure_portal_shortcuts() {
-                        app.status(error.to_string());
+                        app.set_settings_error(error.to_string());
                     }
                 })
             });
@@ -315,7 +315,7 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
             let window = app.window.as_ref().expect("设置窗口已打开");
             window.set_provider_index(index);
             if let Err(error) = show_provider_draft(window, &app.config, index) {
-                app.status(error.to_string());
+                app.set_settings_error(error.to_string());
             } else {
                 start_keychain_check(app, index);
             }
@@ -339,16 +339,18 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
     window.on_store_credentials(|index, key, secret| {
         use_app(|app| {
             let result = app.write_credentials(index, Some((key.to_string(), secret.to_string())));
-            if let Err(error) = result {
-                app.status(error.to_string());
+            match result {
+                Ok(_) => app.clear_settings_error(),
+                Err(error) => app.set_settings_error(error.to_string()),
             }
         })
     });
     window.on_delete_credentials(|index| {
         use_app(|app| {
             let result = app.write_credentials(index, None);
-            if let Err(error) = result {
-                app.status(error.to_string());
+            match result {
+                Ok(_) => app.clear_settings_error(),
+                Err(error) => app.set_settings_error(error.to_string()),
             }
         })
     });
@@ -364,11 +366,11 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
                         app.target = None;
                         app.set_busy(true);
                     }
-                    Err(error) => app.status(error.to_string()),
+                    Err(error) => app.set_settings_error(error.to_string()),
                 }
             }
             #[cfg(not(target_os = "linux"))]
-            app.status("Manage paste access in your system privacy settings.");
+            app.set_settings_error("Manage paste access in your system privacy settings.");
         })
     });
     window.on_set_autostart(|enabled| {
@@ -387,21 +389,21 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
     window.on_data_action(|action, path| {
         use_app(|app| {
             if let Err(error) = app.data_action(action, path.as_str()) {
-                app.status(error.to_string());
+                app.set_settings_error(error.to_string());
             }
         })
     });
     window.on_clear_clipboard_history(|| {
         use_app(|app| {
             if let Err(error) = app.clear_clipboard_history() {
-                app.status(error.to_string());
+                app.set_settings_error(error.to_string());
             }
         })
     });
     window.on_choose_path(|kind, path| {
         use_app(|app| {
             if let Err(error) = file_dialog::start(app, kind, path.as_str()) {
-                app.status(error.to_string());
+                app.set_settings_error(error.to_string());
             }
         })
     });
@@ -834,8 +836,36 @@ pub(super) fn sync_overview(app: &App) {
 }
 
 impl App {
+    pub(super) fn set_settings_error(&mut self, message: impl Into<slint::SharedString>) {
+        let text: slint::SharedString = message.into();
+        let localized: slint::SharedString = if text.is_empty() {
+            Default::default()
+        } else {
+            tr(text.as_str()).into()
+        };
+        self.action_status = localized.clone();
+        if let Some(window) = &self.window {
+            if window.get_show_settings() {
+                window.set_settings_error(localized);
+            } else {
+                window.set_action_status(localized);
+            }
+        }
+    }
+
+    pub(super) fn clear_settings_error(&mut self) {
+        self.action_status = Default::default();
+        if let Some(window) = &self.window {
+            window.set_settings_error(Default::default());
+            window.set_action_status(Default::default());
+        }
+    }
+
     fn settings_result(&mut self, result: Result<String>) {
-        self.status(result.unwrap_or_else(|error| error.to_string()));
+        match result {
+            Ok(_) => self.clear_settings_error(),
+            Err(error) => self.set_settings_error(error.to_string()),
+        }
     }
 
     fn apply_general(&mut self, value: GeneralSettings) -> Result<String> {
@@ -1249,7 +1279,7 @@ impl App {
 
     fn start_install_tesseract(&mut self) {
         if self.busy {
-            self.status(tr("Wait for the current operation"));
+            self.set_settings_error(tr("Wait for the current operation"));
             return;
         }
         if let Some(window) = &self.window {
@@ -1436,11 +1466,11 @@ impl App {
             Message::TesseractInstallFinished(owner, outcome) => {
                 self.set_busy(false);
                 match outcome {
-                    Ok(msg) => {
-                        self.status(msg);
+                    Ok(_) => {
+                        self.clear_settings_error();
                         ocr_status::refresh(self, owner);
                     }
-                    Err(err) => self.status(err),
+                    Err(err) => self.set_settings_error(err),
                 }
             }
             Message::FileChosen(kind, window, result) => {
@@ -1449,12 +1479,20 @@ impl App {
             Message::Data(result) => {
                 self.join_archive_export();
                 self.set_busy(false);
+                let ok = result.is_ok();
+                if let Err(ref error) = result {
+                    if let Some(window) = &self.window {
+                        window.set_data_status(tr(&error.to_string()).into());
+                    }
+                }
                 self.settings_result(result);
-                self.reload();
-                let _ = self.data_action(0, "");
+                if ok {
+                    self.reload();
+                    let _ = self.data_action(0, "");
+                }
             }
             Message::Stats(result) => {
-                let summary = match &result {
+                let error = match &result {
                     Ok(fields) => {
                         if let Some(window) = &self.window {
                             let mut view = window.get_update_view();
@@ -1466,12 +1504,12 @@ impl App {
                             view.overview.stats_db_size = fields.db_size.clone().into();
                             window.set_update_view(view);
                         }
-                        Ok(fields.summary.clone())
+                        None
                     }
-                    Err(error) => Err(error.to_string()),
+                    Err(error) => Some(error.to_string()),
                 };
                 if let Some(window) = &self.window {
-                    window.set_data_status(summary.unwrap_or_else(|e| e).into());
+                    window.set_data_status(error.unwrap_or_default().into());
                 }
             }
             Message::Credentials(idx, result) => {

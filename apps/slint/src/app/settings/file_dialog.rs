@@ -141,7 +141,7 @@ pub(super) fn completed(
         Err(error) => Err(error),
     };
     if let Err(error) = result {
-        app.status(format!("{error:#}"));
+        app.set_settings_error(format!("{error:#}"));
     }
 }
 

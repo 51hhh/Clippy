@@ -2512,3 +2512,15 @@ msgstr "主题与开关更改会立即生效。"
 
 msgid "Translation Service"
 msgstr "翻译服务"
+
+msgid "Shortcuts, themes, history, and startup preferences."
+msgstr "快捷键、外观主题、历史上限与启动偏好。"
+
+msgid "Capture service, save path, and optical character recognition."
+msgstr "截图服务授权、文件保存目录与图像文字识别。"
+
+msgid "Translation providers, target languages, and API credentials."
+msgstr "翻译服务商配置、目标语言及系统密钥串凭据。"
+
+msgid "App info, platform capabilities, backups, and diagnostics."
+msgstr "版本信息、平台能力状态、本地备份与截图诊断。"

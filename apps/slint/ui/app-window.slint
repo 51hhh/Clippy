@@ -1,7 +1,7 @@
 import { ClipRow, HistoryPane } from "history.slint";
 import { ClipPreview, HistoryPreviewPane } from "history-preview.slint";
 import { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, SettingsPane, ShortcutField, TranslationSettings, UpdateView } from "settings.slint";
-import { ClippyTheme, LanguageNames, StatusBanner, WindowFrameBorder, WindowHeader } from "components.slint";
+import { ClippyTheme, LanguageNames, WindowFrameBorder, WindowHeader } from "components.slint";
 export { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, TranslationSettings, UpdateView, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
 export { CodecOpItem, CodecWindow } from "codec.slint";
 export { EditorWindow } from "editor.slint";
@@ -85,6 +85,7 @@ export component AppWindow inherits Window {
     in property <bool> autostart-available;
     in property <bool> tmux-available;
     in property <string> data-status;
+    in-out property <string> settings-error;
     in property <[ClipRow]> clips;
     in-out property <string> selected-id;
     in-out property <int> selected-index: -1;
@@ -103,7 +104,7 @@ export component AppWindow inherits Window {
     in property <ClipPreview> preview;
     in-out property <int> history-focus-request;
     private property <int> preview-focus-request;
-    out property <length> panel-width: root.show-settings ? 720px : (root.preview-open ? 780px : 380px);
+    out property <length> panel-width: root.show-settings ? 780px : (root.preview-open ? 780px : 380px);
     out property <bool> selected-sensitive: root.selected-index >= 0
         && root.selected-index < root.clips.length && root.clips[root.selected-index].sensitive;
     callback reload-history();
@@ -154,9 +155,9 @@ export component AppWindow inherits Window {
 
     title: root.show-settings ? @tr("Clippy Settings") : root.product-name;
     preferred-width: root.panel-width;
-    preferred-height: root.show-settings ? 560px : 500px;
-    min-width: root.show-settings ? 480px : root.preview-open ? 540px : 340px;
-    min-height: 400px;
+    preferred-height: root.show-settings ? 620px : 500px;
+    min-width: root.show-settings ? 560px : root.preview-open ? 540px : 340px;
+    min-height: root.show-settings ? 460px : 400px;
     no-frame: true;
     resize-border-width: root.show-settings ? 6px : 0px;
     always-on-top: !root.show-settings;
@@ -174,12 +175,6 @@ export component AppWindow inherits Window {
             minimize => { root.minimized = true; }
             maximize => { root.maximized = !root.maximized; }
             dismiss => { root.close-panel(); }
-        }
-        if root.shortcut-status != "": Text {
-            text: root.shortcut-status;
-            color: ClippyTheme.danger;
-            wrap: word-wrap;
-            font-size: 12px;
         }
         if !root.show-settings: FocusScope {
             vertical-stretch: 1;
@@ -293,6 +288,8 @@ export component AppWindow inherits Window {
             autostart-available: root.autostart-available;
             tmux-available: root.tmux-available;
             data-status: root.data-status;
+            shortcut-status: root.shortcut-status;
+            save-error <=> root.settings-error;
             paste-setting(value) => { root.set-auto-paste(value); }
             authorize-paste => { root.authorize-paste(); }
             forget-paste => { root.forget-paste(); }
@@ -313,12 +310,6 @@ export component AppWindow inherits Window {
             download-update => { root.download-update(); }
             cancel-update-download => { root.cancel-update-download(); }
             install-update => { root.install-update(); }
-        }
-
-        if root.show-settings && root.action-status != "": StatusBanner {
-            message: root.action-status;
-            dismissible: true;
-            dismiss => { root.dismiss-action-status(); }
         }
     }
     WindowFrameBorder {

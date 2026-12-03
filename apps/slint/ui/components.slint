@@ -78,7 +78,7 @@ export component SurfaceButton inherits Rectangle {
         overflow: elide;
         text: root.caption;
         font-size: 13px;
-        font-weight: root.selected ? 600 : 400;
+        font-weight: root.selected || root.primary ? 600 : 400;
         color: !root.enabled ? ClippyTheme.muted.with-alpha(0.55)
                : root.primary ? (ClippyTheme.dark ? #101018 : #ffffff)
                : root.danger && touch.has-hover ? #ffffff
@@ -115,12 +115,12 @@ export component SurfaceToggle inherits SurfaceButton {
     in-out property <bool> checked;
     callback toggled();
 
-    width: 44px;
+    width: 40px;
     height: 22px;
     caption: "";
     pill: true;
     opacity: root.enabled ? 1 : 0.55;
-    background: root.checked ? ClippyTheme.highlight : root.hovered ? ClippyTheme.hover : ClippyTheme.surface;
+    background: root.checked ? ClippyTheme.highlight : root.hovered ? ClippyTheme.control-border : ClippyTheme.border;
     border-width: 1px;
     border-color: root.focused ? ClippyTheme.accent : root.checked ? ClippyTheme.highlight : ClippyTheme.control-border;
     accessible-role: switch;
@@ -137,7 +137,7 @@ export component SurfaceToggle inherits SurfaceButton {
         width: 16px;
         height: self.width;
         border-radius: self.width / 2;
-        background: root.checked ? (ClippyTheme.dark ? #101018 : #ffffff) : ClippyTheme.subtle;
+        background: root.checked ? (ClippyTheme.dark ? #101018 : #ffffff) : (ClippyTheme.dark ? #d8dce6 : #ffffff);
     }
 }
 
@@ -277,12 +277,13 @@ export component StatusBadge inherits Rectangle {
     border-radius: 11px;
     background: root.ink.with-alpha(0.12);
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: 9px;
+        padding-right: 9px;
         Text {
             text: root.label;
             color: root.ink;
             font-size: 11px;
+            font-weight: 600;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -381,22 +382,23 @@ export component StatTile inherits SurfaceCard {
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
-    min-height: 62px;
-    border-radius: 10px;
-    background: ClippyTheme.elevated;
+    min-height: 60px;
+    border-radius: 8px;
+    border-color: ClippyTheme.border.with-alpha(0.75);
+    background: ClippyTheme.settings-canvas;
 
     VerticalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-top: 9px;
+        padding-bottom: 9px;
         spacing: 4px;
         alignment: center;
 
         Text {
             text: root.value == "" ? "—" : root.value;
             color: ClippyTheme.accent;
-            font-size: 19px;
+            font-size: 18px;
             font-weight: 700;
             horizontal-alignment: center;
             overflow: elide;
@@ -652,27 +654,17 @@ export component SectionCard inherits Rectangle {
     in property <length> content-spacing: 8px;
 
     clip: true;
-    border-radius: 12px;
+    border-radius: 9px;
     border-width: 1px;
     border-color: root.tinted && root.accent-bar != transparent
-        ? root.accent-bar.with-alpha(ClippyTheme.dark ? 0.34 : 0.28)
+        ? root.accent-bar.with-alpha(ClippyTheme.dark ? 0.32 : 0.22)
         : ClippyTheme.border;
     background: root.tinted && root.accent-bar != transparent
-        ? root.accent-bar.with-alpha(ClippyTheme.dark ? 0.14 : 0.08)
+        ? root.accent-bar.with-alpha(ClippyTheme.dark ? 0.14 : 0.06)
         : ClippyTheme.elevated;
 
-    if root.accent-bar != transparent: Rectangle {
-        x: 0px;
-        y: 0px;
-        width: 3px;
-        height: parent.height;
-        background: root.accent-bar;
-    }
     VerticalLayout {
-        padding-top: root.card-padding;
-        padding-bottom: root.card-padding;
-        padding-right: root.card-padding;
-        padding-left: root.accent-bar != transparent ? root.card-padding + 3px : root.card-padding;
+        padding: root.card-padding;
         spacing: root.content-spacing;
         alignment: start;
         if root.title != "": HorizontalLayout {
@@ -708,13 +700,95 @@ export component SettingRowDivider inherits Rectangle {
     background: ClippyTheme.border;
 }
 
+export component SettingSectionLabel inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> meta;
+
+    padding-left: 0px;
+    padding-right: 0px;
+    spacing: 8px;
+    Text {
+        text: root.title;
+        color: ClippyTheme.muted;
+        font-size: 12px;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+    if root.meta != "": Text {
+        text: root.meta;
+        color: ClippyTheme.subtle;
+        font-size: 12px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component SidebarNavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 8px;
+    background: root.selected ? ClippyTheme.accent-soft
+        : touch.has-hover ? ClippyTheme.hover
+        : transparent;
+    border-width: focus.has-focus && !touch.pressed ? 1px : 0px;
+    border-color: ClippyTheme.highlight;
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 10px;
+        spacing: 9px;
+        ClippyIcon {
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            ink: root.selected ? ClippyTheme.accent : ClippyTheme.muted;
+            drawing: root.icon;
+        }
+        Text {
+            text: root.label;
+            color: root.selected ? ClippyTheme.accent : ClippyTheme.foreground;
+            font-size: 13px;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component SettingGroupCard inherits SurfaceCard {
     in property <string> title;
     in property <string> meta;
     in property <string> subtitle;
-    in property <length> card-padding: 16px;
-    in property <length> content-spacing: 12px;
+    in property <length> card-padding: 15px;
+    in property <length> content-spacing: 11px;
 
+    border-radius: 10px;
     clip: true;
     VerticalLayout {
         padding: root.card-padding;
@@ -754,9 +828,10 @@ export component SettingGroupCard inherits SurfaceCard {
 
 export component ActionFooterBar inherits Rectangle {
     in property <string> hint;
+    in property <bool> danger: false;
 
-    height: 54px;
-    background: ClippyTheme.surface;
+    min-height: 52px;
+    background: ClippyTheme.elevated;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -765,17 +840,31 @@ export component ActionFooterBar inherits Rectangle {
         background: ClippyTheme.border;
     }
     HorizontalLayout {
-        padding-left: 24px;
-        padding-right: 24px;
-        spacing: 10px;
-        Text {
-            text: root.hint;
-            color: ClippyTheme.muted;
-            font-size: 12px;
-            vertical-alignment: center;
+        padding-left: 22px;
+        padding-right: 22px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 12px;
+        if root.hint != "": HorizontalLayout {
             horizontal-stretch: 1;
-            overflow: elide;
+            spacing: 7px;
+            if root.danger: Rectangle {
+                width: 8px;
+                height: 8px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: ClippyTheme.danger;
+            }
+            Text {
+                text: root.hint;
+                color: root.danger ? ClippyTheme.danger : ClippyTheme.muted;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+            }
         }
+        if root.hint == "": Rectangle { horizontal-stretch: 1; }
         @children
     }
 }
@@ -853,6 +942,7 @@ export component ConfirmBar inherits Rectangle {
         }
         SurfaceButton {
             label: root.confirm-label;
+            outlined: true;
             danger: true;
             enabled: root.enabled;
             clicked => { root.confirm(); }
@@ -877,6 +967,7 @@ export component ConfirmBar inherits Rectangle {
             }
             SurfaceButton {
                 label: root.confirm-label;
+                outlined: true;
                 danger: true;
                 enabled: root.enabled;
                 horizontal-stretch: 1;
