@@ -607,13 +607,44 @@ pub(crate) fn windows() -> Result<Vec<ShellWindow>> {
 ///
 /// 扩展未安装、尚未注销升级到 v7（`UnknownMethod`）或当前找不到窗口时安全返回 `Ok(false)`。
 pub fn activate_window(pid: u32, title: &str, above: bool) -> Result<bool> {
+    call_window_bool(title, "ActivateWindow", |token| {
+        (token, pid, title.to_owned(), above)
+    })
+}
+
+/// 在 GNOME Wayland 下请求扩展调整 Clippy 自己的窗口位置与置顶状态。
+///
+/// `position` 为 `None` 时仅更新置顶层级，不移动窗口；找不到窗口或扩展未就绪时返回 `Ok(false)`。
+pub fn place_window(
+    pid: u32,
+    marker: &str,
+    position: Option<(i32, i32)>,
+    above: bool,
+) -> Result<bool> {
+    let (x, y, reposition) = match position {
+        Some((x, y)) => (x, y, true),
+        None => (0, 0, false),
+    };
+    call_window_bool(marker, "PlaceWindow", |token| {
+        (token, pid, marker.to_owned(), x, y, reposition, above)
+    })
+}
+
+fn call_window_bool<A>(
+    title: &str,
+    method: &'static str,
+    build_args: impl FnOnce(String) -> A,
+) -> Result<bool>
+where
+    A: serde::Serialize + zbus::zvariant::DynamicType + Send + 'static,
+{
     if !crate::session::is_gnome() || !crate::session::is_wayland() || title.is_empty() {
         return Ok(false);
     }
     let Some(token) = read_token(&directory()?)? else {
         return Ok(false);
     };
-    let title = title.to_owned();
+    let args = build_args(token);
     block_on(async move {
         let connection = connect(Duration::from_millis(250)).await?;
         match connection
@@ -621,8 +652,8 @@ pub fn activate_window(pid: u32, title: &str, above: bool) -> Result<bool> {
                 Some(SHELL_BUS),
                 HELPER_PATH,
                 Some(HELPER_INTERFACE),
-                "ActivateWindow",
-                &(&token, pid, title.as_str(), above),
+                method,
+                &args,
             )
             .await
         {
@@ -774,6 +805,7 @@ mod tests {
     fn embedded_helper_has_the_expected_protocol_and_private_token() {
         assert!(embedded().shell_versions.contains(&"50".to_owned()));
         assert!(SCRIPT.contains(&format!("const PROTOCOL_VERSION = {VERSION};")));
+        assert!(SCRIPT.contains("<method name=\"PlaceWindow\">"));
         assert!(SCRIPT.contains("<method name=\"ActivateWindow\">"));
         assert!(SCRIPT.contains(HELPER_PATH));
         assert!(SCRIPT.contains(&format!("const TOKEN_FILE_NAME = '{TOKEN_FILE}';")));

@@ -30,6 +30,10 @@ pub fn for_outputs(outputs: &[(DesktopRect, (u32, u32))]) -> Result<Vec<Vec<Wind
         .collect())
 }
 
+fn is_pin_window_title(title: &str) -> bool {
+    title == "Clippy Pin" || title.starts_with("Clippy Pin #")
+}
+
 fn targets_for_output(
     windows: &[DesktopWindow],
     own_pid: u32,
@@ -38,7 +42,7 @@ fn targets_for_output(
 ) -> Vec<WindowTarget> {
     windows
         .iter()
-        .filter(|window| window.pid != own_pid || window.title == "Clippy Pin")
+        .filter(|window| window.pid != own_pid || is_pin_window_title(&window.title))
         .filter_map(|window| {
             Some(WindowTarget {
                 pixels: intersect_pixels(window.geometry, geometry, size)?,
@@ -178,6 +182,7 @@ mod tests {
             window(7, "Clippy Screenshot"),
             window(2, "Top window"),
             window(7, "Clippy Pin"),
+            window(7, "Clippy Pin #42"),
             window(3, "Covered window"),
         ];
         let candidates = targets_for_output(&windows, 7, rect(0, 0, 640, 480), (640, 480));
@@ -186,7 +191,12 @@ mod tests {
                 .iter()
                 .map(|target| target.title.as_str())
                 .collect::<Vec<_>>(),
-            ["Top window", "Clippy Pin", "Covered window"],
+            [
+                "Top window",
+                "Clippy Pin",
+                "Clippy Pin #42",
+                "Covered window"
+            ],
         );
     }
 

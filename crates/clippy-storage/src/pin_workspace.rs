@@ -355,6 +355,47 @@ impl StorageEngine {
         Ok(changed == 1)
     }
 
+    pub fn update_pin_workspace_revision(
+        &self,
+        id: i64,
+        revision_id: i64,
+        content_hash: &str,
+        content_width: f64,
+        content_height: f64,
+    ) -> Result<bool, StorageError> {
+        if !content_width.is_finite()
+            || !content_height.is_finite()
+            || content_width <= 0.0
+            || content_height <= 0.0
+        {
+            return Err(StorageError::PinWorkspaceInvariant(
+                "Pin 工作区显示状态无效".to_string(),
+            ));
+        }
+        if content_hash.is_empty()
+            || content_hash.len() > 128
+            || content_hash.chars().any(char::is_control)
+        {
+            return Err(StorageError::PinWorkspaceInvariant(
+                "Pin 工作区内容哈希无效".to_string(),
+            ));
+        }
+        let changed = self.conn.execute(
+            "UPDATE pin_workspace_items SET revision_id=?1, content_hash=?2, content_width=?3,
+                    content_height=?4, updated_at=?5
+             WHERE id=?6 AND content_type='image'",
+            params![
+                revision_id,
+                content_hash,
+                content_width,
+                content_height,
+                now_secs(),
+                id,
+            ],
+        )?;
+        Ok(changed == 1)
+    }
+
     pub fn load_pin_workspace_items(&self) -> Result<Vec<StoredPinWorkspaceItem>, StorageError> {
         let query = format!("{WORKSPACE_ITEM_SELECT} ORDER BY w.id ASC");
         let mut statement = self.conn.prepare(&query)?;
@@ -1115,5 +1156,60 @@ mod tests {
             .unwrap());
         let item = storage.load_pin_workspace_items().unwrap().remove(0);
         assert_eq!(item.placement, Some(sample_placement()));
+    }
+
+    #[test]
+    fn revision_updates_preserve_group_and_presentation() {
+        let storage = StorageEngine::new_in_memory().unwrap();
+        let group = storage.create_pin_group("Design").unwrap();
+        let rev1 = register_revision(&storage);
+        let rev2 = storage
+            .register_image_revision(ImageRevisionWrite {
+                source_png: b"png-root-2",
+                source_hash: &"4".repeat(64),
+                source_width: 320,
+                source_height: 200,
+                renderer_version: 2,
+                annotations_json: "[{\"type\":\"rect\"}]",
+                adjustments_json: "{}",
+                document_hash: &"5".repeat(64),
+                rendered_hash: &"6".repeat(64),
+                root_clip_id: None,
+            })
+            .unwrap();
+        let id = storage
+            .upsert_pin_workspace_item(PinWorkspaceItemWrite {
+                id: None,
+                group_id: Some(group.id),
+                revision_id: Some(rev1),
+                content_type: ContentType::Image,
+                text_content: None,
+                html_content: None,
+                content_hash: "render-1",
+                content_width: 640.0,
+                content_height: 480.0,
+                scale: 1.85,
+                opacity: 0.65,
+                locked: true,
+                above: true,
+                placement: None,
+            })
+            .unwrap();
+
+        assert!(storage
+            .update_pin_workspace_revision(id, rev2, "render-2", 320.0, 200.0)
+            .unwrap());
+        let item = storage.load_pin_workspace_item(id).unwrap().unwrap();
+        assert_eq!(item.group_id, Some(group.id));
+        assert_eq!(
+            (item.scale, item.opacity, item.locked, item.above),
+            (1.85, 0.65, true, true)
+        );
+        assert_eq!((item.content_width, item.content_height), (320.0, 200.0));
+        assert_eq!(item.content_hash, "render-2");
+        assert!(matches!(
+            item.content,
+            StoredPinWorkspaceContent::Image { revision_id, .. } if revision_id == rev2
+        ));
     }
 }
