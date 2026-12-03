@@ -1,6 +1,8 @@
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 use clippy_core::config::AppConfig;
+#[cfg(target_os = "linux")]
 use clippy_platform::session;
 use serde_json::Value;
 use slint::{ModelRc, SharedString, VecModel};
@@ -152,7 +154,8 @@ fn introspect_portal_interfaces() -> Vec<String> {
     parse_portal_interfaces(&text)
 }
 
-pub(in crate::app) fn parse_portal_interfaces(introspection: &str) -> Vec<String> {
+#[cfg(any(target_os = "linux", test))]
+fn parse_portal_interfaces(introspection: &str) -> Vec<String> {
     let wanted = [
         ("org.freedesktop.portal.Screenshot", "Screenshot"),
         ("org.freedesktop.portal.ScreenCast", "ScreenCast"),
@@ -174,6 +177,7 @@ pub(in crate::app) fn parse_portal_interfaces(introspection: &str) -> Vec<String
     found
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn extract_portal_version(snippet: &str) -> Option<u32> {
     let marker = "readonly u version = ";
     let idx = snippet.find(marker)?;

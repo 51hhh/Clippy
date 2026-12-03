@@ -1,0 +1,175 @@
+use super::signal_activation;
+use crate::private_files::restrict_file;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::unix::{
+    fs::{FileTypeExt, MetadataExt},
+    net::{UnixListener, UnixStream},
+};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+pub(super) struct Lease {
+    _socket: OwnedSocket,
+    stop: mpsc::Sender<()>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Lease {
+    pub(super) fn acquire(id: &str, activation: PathBuf) -> io::Result<Option<Self>> {
+        let id = id.replace(['.', '-'], "_");
+        // 已发布的 Tauri 客户端使用固定短路径，不能从 TMPDIR 派生。
+        Self::bind(PathBuf::from(format!("/tmp/{id}_si.sock")), activation)
+    }
+
+    fn bind(path: PathBuf, activation: PathBuf) -> io::Result<Option<Self>> {
+        let listener = match UnixListener::bind(&path) {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                let previous = SocketPath::inspect(&path)?;
+                match UnixStream::connect(&path) {
+                    Ok(mut existing) => {
+                        // v0.1.x 读取到 EOF 后按两个 NUL 拆分工作目录和参数。
+                        existing.set_write_timeout(Some(Duration::from_millis(500)))?;
+                        let _ = existing.write_all(b"\0\0Clippy");
+                        return Ok(None);
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+                        previous.remove_if_current()?;
+                        UnixListener::bind(&path)?
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        let socket = OwnedSocket(SocketPath::inspect(&path)?);
+        restrict_file(&path)?;
+        listener.set_nonblocking(true)?;
+        let (stop, shutdown) = mpsc::channel();
+        let thread = thread::Builder::new()
+            .name("clippy-legacy-activation".into())
+            .spawn(move || loop {
+                if let Ok((stream, _)) = listener.accept() {
+                    if drain_activation(stream) {
+                        let _ = signal_activation(&activation);
+                    }
+                }
+                if !matches!(
+                    shutdown.recv_timeout(Duration::from_millis(100)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    break;
+                }
+            })?;
+        Ok(Some(Self {
+            _socket: socket,
+            stop,
+            thread: Some(thread),
+        }))
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// 只清理原先检查过的 socket。旧进程退出或其他进程重建路径后应保留新端点。
+struct SocketPath {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+}
+
+impl SocketPath {
+    fn inspect(path: &Path) -> io::Result<Self> {
+        let meta = fs::symlink_metadata(path)?;
+        if !meta.file_type().is_socket() {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                "Legacy activation path is not a socket",
+            ));
+        }
+        Ok(Self {
+            path: path.to_owned(),
+            device: meta.dev(),
+            inode: meta.ino(),
+        })
+    }
+
+    fn remove_if_current(&self) -> io::Result<()> {
+        let meta = fs::symlink_metadata(&self.path)?;
+        if meta.file_type().is_socket() && (meta.dev(), meta.ino()) == (self.device, self.inode) {
+            fs::remove_file(&self.path)?;
+        }
+        Ok(())
+    }
+}
+
+struct OwnedSocket(SocketPath);
+
+impl Drop for OwnedSocket {
+    fn drop(&mut self) {
+        let _ = self.0.remove_if_current();
+    }
+}
+
+fn drain_activation(mut stream: UnixStream) -> bool {
+    if stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .is_err()
+    {
+        return false;
+    }
+    let deadline = Instant::now() + Duration::from_millis(250);
+    let mut buffer = [0; 4096];
+    let mut bytes = 0;
+    // 不解释外部进程的参数，也不让半开的连接拖住退出。
+    while bytes < 1024 * 1024 && Instant::now() < deadline {
+        match stream.read(&mut buffer) {
+            Ok(0) => return bytes > 0,
+            Ok(read) => bytes += read,
+            Err(_) => break,
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn published_tauri_socket_forwards_activation_in_both_startup_orders() {
+        let folder = tempfile::tempdir_in("/tmp").unwrap();
+        let path = folder.path().join("clippy_si.sock");
+        let marker = folder.path().join("open-panel");
+        let legacy = UnixListener::bind(&path).unwrap();
+        assert!(Lease::bind(path.clone(), marker.clone()).unwrap().is_none());
+        let (mut stream, _) = legacy.accept().unwrap();
+        let mut data = Vec::new();
+        stream.read_to_end(&mut data).unwrap();
+        assert_eq!(data, b"\0\0Clippy");
+        drop(legacy); // 模拟旧进程异常退出留下的 socket。
+
+        let slint = Lease::bind(path.clone(), marker.clone()).unwrap().unwrap();
+        UnixStream::connect(&path)
+            .unwrap()
+            .write_all(b"/tmp\0\0old")
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !marker.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(marker.exists());
+        drop(slint);
+        assert!(!path.exists());
+    }
+}

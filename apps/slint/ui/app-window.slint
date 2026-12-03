@@ -1,4 +1,4 @@
-import { ClipRow, HistoryPane } from "history.slint";
+import { ClipRow, HistoryPane, HistoryScrollRequest } from "history.slint";
 import { ClipPreview, HistoryPreviewPane } from "history-preview.slint";
 import { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, SettingsPane, ShortcutField, TranslationSettings, UpdateView } from "settings.slint";
 import { ClippyTheme, LanguageNames, WindowFrameBorder, WindowHeader } from "components.slint";
@@ -89,6 +89,8 @@ export component AppWindow inherits Window {
     in property <[ClipRow]> clips;
     in-out property <string> selected-id;
     in-out property <int> selected-index: -1;
+    in-out property <float> history-scroll-position;
+    in property <HistoryScrollRequest> history-scroll-request;
     in property <int> all-count;
     in property <int> favorite-count;
     in property <int> total-count;
@@ -226,6 +228,8 @@ export component AppWindow inherits Window {
                     favorites-only <=> root.favorites-only;
                     selected-id <=> root.selected-id;
                     selected-index <=> root.selected-index;
+                    scroll-position <=> root.history-scroll-position;
+                    scroll-request: root.history-scroll-request;
                     preview-open: root.preview-open;
                     can-load-more: root.can-load-more;
                     focus-request: root.history-focus-request;

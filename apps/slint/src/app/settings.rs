@@ -1319,6 +1319,7 @@ impl App {
         let identity = self.identity;
         let paths = self.paths.clone();
         let config = self.config.clone();
+        #[cfg(target_os = "linux")]
         let gnome_helper = window.get_gnome_helper();
         let ocr_status = window.get_ocr_status();
         let build_label = window.get_build_label().to_string();
@@ -1329,6 +1330,7 @@ impl App {
                     identity,
                     &paths,
                     &config,
+                    #[cfg(target_os = "linux")]
                     &gnome_helper,
                     &ocr_status,
                     &build_label,

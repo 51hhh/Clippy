@@ -29,7 +29,22 @@
   `SLINT-UI-MIGRATION-01` 继续下沉到 UI 无关 crate，不能把 legacy 的 Tauri/WebView 调用复制进
   Slint 正式路径。
 
-下面的领域与调用链描述当前完整的 legacy v0.1.x 实现；Slint 接入进度以迁移规格和功能矩阵为准。
+## Slint 原生平台接口
+
+`apps/slint` 持有面板、录屏会话和退出顺序。`clippy-platform` 按目标系统编译原生适配器，Linux 在运行时选择 X11 或 Wayland。`clippy-storage` 统一执行 SQLite 迁移、分页和升级快照清理。安装包、签名与更新入口由发布工作流维护。
+
+| 平台 | 单实例与数据目录 | 截屏、长截图与录屏 | 快捷键与托盘 |
+|---|---|---|---|
+| Windows | 兼容 Tauri 的会话 mutex 和激活窗口，共用数据目录文件锁，更新助手安装期间也持锁 | xcap 冻结帧，持续采集使用 WGC 及冻结时的显示器 ID | 原生全局快捷键；Win32 隐藏顶层窗口接收 `TaskbarCreated`，Slint 在事件循环恢复托盘 |
+| Ubuntu X11 | 会话 D-Bus 兼容旧版激活接口，共用数据目录文件锁 | X11 RandR 定位输出，X11 采集像素 | 原生全局快捷键；通过 StatusNotifierWatcher 恢复托盘 |
+| Ubuntu Wayland | 同一会话 D-Bus 与数据目录文件锁 | GNOME Shell 或 XDG Portal/PipeWire，沿用用户授权的输出 | GNOME 扩展或 GlobalShortcuts Portal；通过 StatusNotifierWatcher 恢复托盘 |
+| macOS | 兼容 Tauri 的 Unix socket，共用数据目录文件锁 | CoreGraphics 冻结帧，ScreenCaptureKit 按 `CGDirectDisplayID` 打开持续采集，并兼容旧系统的截图接口 | 原生全局快捷键与系统菜单栏 |
+
+正式宿主先协调平台单实例，再持数据目录锁加载配置和 SQLite。当前仓库中的 Tauri 入口也持同一文件锁。已经安装的旧二进制通过原有平台协议协调，QA 使用自己的身份和数据目录。Windows 和 macOS 的显示器名称继续用于界面与诊断，重新打开持续采集时核对冻结帧的原生 ID 和几何。详细的验收范围见 [SLINT-PLATFORM-COMPAT-01](superpowers/specs/2026-12-03-native-platform-compatibility.md)。
+
+剪贴板与粘贴通过公共接口交给系统实现。Windows 监听 Win32 剪贴板变化并核对前台窗口，Ubuntu Wayland 复用 Portal 授权，macOS 使用 NSPasteboard 的变更计数和系统辅助功能权限。文件权限在 Windows 使用 DACL，在 Unix 使用所有者权限位。更新统一验证签名，再按 Windows MSI/NSIS、Ubuntu deb/AppImage、macOS 应用包执行安装交接。参见 [clipboard](../crates/clippy-platform/src/clipboard.rs)、[paste](../crates/clippy-platform/src/paste.rs)、[private_files](../crates/clippy-platform/src/private_files.rs) 和 [clippy-update](../crates/clippy-update/src/lib.rs)。
+
+下面的领域与调用链描述 legacy v0.1.x 实现。Slint 的功能接入见迁移规格和功能矩阵。
 
 ## legacy v0.1.x 技术边界
 

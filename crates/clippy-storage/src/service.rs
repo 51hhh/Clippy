@@ -36,6 +36,22 @@ impl ClipListRequest {
             limit,
         })
     }
+
+    /// 刷新已经展示的前缀，可以跨越普通请求的单页上限。
+    pub fn refresh_prefix(
+        generation: u64,
+        query: Option<String>,
+        favorites_only: bool,
+        loaded: i64,
+    ) -> Self {
+        Self {
+            generation,
+            query,
+            favorites_only,
+            offset: 0,
+            limit: loaded.max(1),
+        }
+    }
 }
 
 type ListCallback = Box<dyn FnOnce(u64, Result<Vec<ClipItem>, StorageError>) + Send + 'static>;
@@ -229,6 +245,66 @@ mod tests {
             ClipListRequest::new(1, None, false, 0, 201),
             Err(StorageDispatchError::InvalidPage { .. })
         ));
+    }
+
+    #[test]
+    fn refreshing_keeps_the_loaded_search_and_favorites_prefix_beyond_two_hundred() {
+        let runtime = StorageRuntime::in_memory().unwrap();
+        let (ready, inserted) = mpsc::sync_channel(1);
+        runtime
+            .client()
+            .execute(
+                |storage| {
+                    for index in 0..270 {
+                        let text = format!("history fixture {index}");
+                        let clip = storage.insert_clip(
+                            &ContentType::Text,
+                            Some(&text),
+                            None,
+                            None,
+                            &text,
+                            20,
+                            false,
+                        )?;
+                        storage.toggle_favorite(clip.id)?;
+                    }
+                    storage.insert_clip(
+                        &ContentType::Text,
+                        Some("recent fixture"),
+                        None,
+                        None,
+                        "recent",
+                        14,
+                        false,
+                    )?;
+                    Ok(())
+                },
+                move |result| ready.send(result).unwrap(),
+            )
+            .unwrap();
+        inserted.recv().unwrap().unwrap();
+
+        let (ready, refreshed) = mpsc::sync_channel(1);
+        runtime
+            .client()
+            .list_clips_page(
+                ClipListRequest::refresh_prefix(3, Some("fixture".into()), true, 250),
+                move |generation, result| {
+                    ready.send((generation, result)).unwrap();
+                },
+            )
+            .unwrap();
+        let (generation, page) = refreshed.recv().unwrap();
+        let page = page.unwrap();
+        assert_eq!(generation, 3);
+        assert_eq!(page.items.len(), 250);
+        assert_eq!(page.counts.all, 271);
+        assert_eq!(page.counts.favorites, 270);
+        assert!(page.has_more);
+        assert_eq!(
+            page.items[220].text_content.as_deref(),
+            Some("history fixture 49")
+        );
     }
 
     #[test]

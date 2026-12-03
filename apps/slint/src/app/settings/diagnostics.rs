@@ -2,11 +2,15 @@ use std::fmt::Write as _;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use clippy_core::{config::AppConfig, image_output::DEFAULT_FILENAME_TEMPLATE};
-use clippy_platform::{capture::freeze, identity::DeploymentIdentity, paths::AppPaths, session};
+#[cfg(target_os = "linux")]
+use clippy_platform::session;
+use clippy_platform::{capture::freeze, identity::DeploymentIdentity, paths::AppPaths};
 
+#[cfg(target_os = "linux")]
+use crate::GnomeHelperView;
 use crate::{
     locale::{message, tr},
-    GnomeHelperView, OcrStatus,
+    OcrStatus,
 };
 
 /// 截图多屏几何与缩放诊断 Issue 模板链接。
@@ -24,7 +28,7 @@ pub(in crate::app) fn collect_report(
     identity: &DeploymentIdentity,
     paths: &AppPaths,
     config: &AppConfig,
-    gnome_helper: &GnomeHelperView,
+    #[cfg(target_os = "linux")] gnome_helper: &GnomeHelperView,
     ocr_status: &OcrStatus,
     build_label: &str,
 ) -> DiagnosticsReport {

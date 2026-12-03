@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### Slint 平台兼容与升级
+
+- 正式版在打开数据库前协调旧版单实例端点，两套宿主共用数据目录锁，Windows 更新助手在安装时也持锁。Windows 托盘在任务栏重建时恢复。Windows 和 macOS 的长截图、录屏沿用选区对应的原生显示器 ID。
+- 历史刷新保留已加载分页、视口和选中条目。首次升级及已存在的升级快照清理非收藏敏感内容，并保留普通历史、收藏和原设置。
+- 跨平台 SQLite 迁移测试按宿主检查私有权限。GNOME 和 Portal 诊断、快捷键及 OCR 安装入口按目标平台编译。修正旧宿主编译时引用的录音设备排序辅助方法。
+- Windows 共享 Rust 门禁和 WGC 测试已通过。Ubuntu 22.04 WSL 的平台、存储和 Slint 检查以及 macOS ARM64 的平台与录音交叉检查已通过。正式签名升级和安装包回放、Windows Explorer 重启、macOS 双屏与 Ubuntu 桌面仍需验收。（需求与验证记录 [SLINT-PLATFORM-COMPAT-01](docs/superpowers/specs/2026-12-03-native-platform-compatibility.md)）
+
 ### Linux 平台与存储优化
 
 - 移除工作区全部 `zbus::blocking` 调用并修补 `zbus 5.19.0` 线程泄漏，增加 Linux 系统托盘自愈重连与 SQLite `freelist` 空间自动回收：

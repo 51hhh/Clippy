@@ -80,6 +80,71 @@ pub fn backup_database(source: &Path, destination: &Path) -> Result<(), StorageE
     Ok(())
 }
 
+/// 此操作只接受升级快照。保留收藏和旧库格式，并清除临时敏感项及 SQLite 中的残留。
+pub fn sanitize_upgrade_backup(path: &Path) -> Result<(), StorageError> {
+    let engine = StorageEngine {
+        conn: Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?,
+    };
+    let conn = &engine.conn;
+    conn.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;")?;
+    let tx = conn.unchecked_transaction()?;
+    let has_sensitive_flag: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('clips') WHERE name = 'is_sensitive')",
+        [],
+        |row| row.get(0),
+    )?;
+    let has_table = |name: &str| {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
+            [name],
+            |row| row.get::<_, bool>(0),
+        )
+    };
+    let has_image_revisions = has_sensitive_flag && has_table("clip_image_revisions")?;
+    if has_image_revisions {
+        tx.execute_batch(
+            "CREATE TEMP TABLE upgrade_removed_revisions AS
+                 SELECT revision_id AS id FROM clip_image_revisions JOIN clips ON clip_id = clips.id
+                 WHERE is_sensitive = 1 AND is_favorite = 0
+                 UNION SELECT image_revisions.id FROM image_revisions JOIN clips ON image_asset_id = asset_id
+                 WHERE is_sensitive = 1 AND is_favorite = 0;
+             CREATE TEMP TABLE upgrade_removed_assets AS
+                 SELECT image_asset_id AS id FROM clips
+                 WHERE image_asset_id IS NOT NULL AND is_sensitive = 1 AND is_favorite = 0
+                 UNION SELECT asset_id FROM image_revisions WHERE id IN (SELECT id FROM upgrade_removed_revisions);",
+        )?;
+    }
+    if has_sensitive_flag {
+        tx.execute(
+            "DELETE FROM clips WHERE is_sensitive = 1 AND is_favorite = 0",
+            [],
+        )?;
+    }
+    if has_table("translation_history")? {
+        engine.purge_orphan_translations()?;
+    }
+    if has_image_revisions {
+        tx.execute_batch(
+            "DELETE FROM image_revisions WHERE id IN (SELECT id FROM upgrade_removed_revisions) AND NOT EXISTS (
+                 SELECT 1 FROM clip_image_revisions WHERE revision_id = image_revisions.id
+             );
+             DELETE FROM image_assets WHERE id IN (SELECT id FROM upgrade_removed_assets) AND NOT EXISTS (
+                 SELECT 1 FROM clips WHERE image_asset_id = image_assets.id
+             ) AND NOT EXISTS (
+                 SELECT 1 FROM image_revisions WHERE asset_id = image_assets.id
+             );",
+        )?;
+    }
+    if has_table("clips_fts")? {
+        tx.execute("INSERT INTO clips_fts(clips_fts) VALUES ('rebuild')", [])?;
+    }
+    tx.commit()?;
+    // 普通 DELETE 即便启用 secure_delete，也无法清掉早先留在空闲页的字节。
+    conn.execute_batch("VACUUM;")?;
+    clippy_platform::private_files::restrict_file(path)?;
+    Ok(())
+}
+
 /// 面向受限本地识别的图片读取结果。超限 BLOB 在 SQL `CASE` 分支中保持 NULL，
 /// 不会被 rusqlite 物化为 `Vec<u8>`。
 #[derive(Debug, PartialEq, Eq)]

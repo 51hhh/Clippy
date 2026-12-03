@@ -1328,8 +1328,18 @@ fn sqlite_pragma_i64(conn: &Connection, sql: &str) -> i64 {
 #[test]
 fn legacy_none_auto_vacuum_database_migrates_and_reclaims_freelist_on_open() {
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
+    let assert_private = |path: &std::path::Path| {
+        #[cfg(unix)]
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        #[cfg(target_os = "windows")]
+        assert!(clippy_platform::private_files::is_private(path), "{path:?}");
+    };
     let directory = tempfile::tempdir().unwrap();
     let db_path = directory.path().join("legacy-freelist.db");
     let kept_text_id;
@@ -1416,17 +1426,11 @@ fn legacy_none_auto_vacuum_database_migrates_and_reclaims_freelist_on_open() {
         compacted_size < size_with_freelist / 4,
         "一次性迁移应大幅收缩数据库文件：{compacted_size} vs {size_with_freelist}"
     );
-    assert_eq!(
-        fs::metadata(&db_path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    assert_private(&db_path);
     for suffix in ["-wal", "-shm"] {
         let sidecar = db_path.with_file_name(format!("legacy-freelist.db{suffix}"));
         if sidecar.exists() {
-            assert_eq!(
-                fs::metadata(sidecar).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
+            assert_private(&sidecar);
         }
     }
 

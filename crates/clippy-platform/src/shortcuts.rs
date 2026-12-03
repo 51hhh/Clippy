@@ -13,6 +13,7 @@ pub enum Action {
     Capture,
 }
 
+#[cfg(target_os = "linux")]
 impl Action {
     pub(crate) const fn label(self) -> &'static str {
         match self {

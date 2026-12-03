@@ -73,6 +73,8 @@ impl From<RgbaImage> for FrozenPixels {
 
 pub struct FrozenOutput {
     pub name: String,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub display_id: u32,
     pub geometry: DesktopRect,
     pub pixels: FrozenPixels,
 }
@@ -143,6 +145,8 @@ impl CaptureSource {
 
 pub struct Region {
     pub output: String,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub display_id: u32,
     pub geometry: DesktopRect,
     pub source_size: (u32, u32),
     pub bounds: [f32; 4],
@@ -312,11 +316,15 @@ fn with_region_reader<T>(
     consume: impl FnOnce(&mut Reader<'_>) -> Result<T>,
 ) -> Result<T> {
     let Region {
+        #[cfg(target_os = "linux")]
         output,
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        display_id,
         geometry,
         source_size,
         bounds: [left, top, right, bottom],
         source: _source,
+        ..
     } = region;
     #[cfg(target_os = "linux")]
     if let Some(handoff) = _source.portal {
@@ -376,7 +384,7 @@ fn with_region_reader<T>(
     }
     #[cfg(target_os = "windows")]
     {
-        let monitor = resolve_native_monitor(&output, geometry)?;
+        let monitor = resolve_native_monitor(display_id, geometry)?;
         let pixels = pixel_rect(source_size.0, source_size.1, [left, top, right, bottom])?;
         let clock = clock::NativeClock::performance_counter()?;
         let mut source = monitor.wgc_region_reader(source_size, pixels)?;
@@ -392,11 +400,11 @@ fn with_region_reader<T>(
     #[cfg(target_os = "macos")]
     {
         _cancellation.check_recording_start()?;
-        let monitor = resolve_native_monitor(&output, geometry)?;
+        let monitor = resolve_native_monitor(display_id, geometry)?;
         let bounds = [left, top, right, bottom];
         if macos::stream_supported() {
             let mut source = macos::ScreenStream::open(
-                monitor.id()?,
+                display_id,
                 source_size,
                 bounds,
                 _source.excluded_control,
@@ -422,18 +430,26 @@ fn with_region_reader<T>(
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) fn resolve_native_monitor(output: &str, geometry: DesktopRect) -> Result<xcap::Monitor> {
-    let mut name_found = false;
-    for monitor in xcap::Monitor::all()? {
-        if monitor.name().is_ok_and(|name| name == output) {
-            name_found = true;
-            if (monitor.x()?, monitor.y()?) == (geometry.x, geometry.y) {
-                return Ok(monitor);
-            }
-        }
-    }
-    ensure!(name_found, "Capture output is unavailable");
-    anyhow::bail!("Capture output changed position")
+pub(crate) fn resolve_native_monitor(id: u32, geometry: DesktopRect) -> Result<xcap::Monitor> {
+    // macOS 的显示名称来自型号，同型号屏幕也会共用此名称。
+    let monitor = select_native_display(xcap::Monitor::all()?, id, |monitor| monitor.id().ok())?;
+    ensure!(
+        (monitor.x()?, monitor.y()?) == (geometry.x, geometry.y),
+        "Capture output changed position"
+    );
+    Ok(monitor)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn select_native_display<T>(
+    displays: impl IntoIterator<Item = T>,
+    id: u32,
+    display_id: impl Fn(&T) -> Option<u32>,
+) -> Result<T> {
+    displays
+        .into_iter()
+        .find(|display| display_id(display) == Some(id))
+        .ok_or_else(|| anyhow::anyhow!("Capture output is unavailable"))
 }
 
 #[cfg(target_os = "linux")]
@@ -580,6 +596,7 @@ fn native_freeze() -> Result<Vec<FrozenOutput>> {
             let (width, height) = image.dimensions();
             Ok(FrozenOutput {
                 name: monitor.name()?,
+                display_id: monitor.id()?,
                 geometry: DesktopRect {
                     x: monitor.x()?,
                     y: monitor.y()?,
@@ -594,6 +611,18 @@ fn native_freeze() -> Result<Vec<FrozenOutput>> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn native_resume_selects_the_original_id_with_two_displays_of_the_same_model() {
+        let displays = [(11, "Display #42"), (12, "Display #42")];
+        assert_eq!(
+            super::select_native_display(displays, 12, |display| Some(display.0)).unwrap(),
+            (12, "Display #42")
+        );
+        assert!(
+            super::select_native_display([displays[0]], 12, |display| Some(display.0)).is_err()
+        );
+    }
     use super::*;
     use image::Rgba;
 

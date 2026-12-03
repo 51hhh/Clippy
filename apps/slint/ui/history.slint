@@ -49,6 +49,11 @@ component HistoryFilter inherits SurfaceButton {
     }
 }
 
+export struct HistoryScrollRequest {
+    position: float,
+    revision: int,
+}
+
 export component HistoryPane inherits Rectangle {
     in property <[ClipRow]> clips;
     in property <string> status;
@@ -65,6 +70,8 @@ export component HistoryPane inherits Rectangle {
     in-out property <string> query;
     in-out property <string> selected-id;
     in-out property <int> selected-index: -1;
+    in-out property <float> scroll-position;
+    in property <HistoryScrollRequest> scroll-request;
     in-out property <bool> favorites-only;
     callback refresh();
     callback load-more();
@@ -82,6 +89,16 @@ export component HistoryPane inherits Rectangle {
     private property <length> row-height: 77px;
     private property <int> first-visible: max(0, floor(-list.content-y / root.row-height));
     private property <int> end-visible: max(root.first-visible, ceil((list.height - list.content-y) / root.row-height));
+
+    private property <float> viewport-position: max(0, -list.content-y / root.row-height);
+    changed viewport-position => {
+        root.scroll-position = root.viewport-position;
+    }
+
+    changed scroll-request => {
+        list.content-y = -clamp(root.scroll-request.position * root.row-height, 0px,
+            max(0px, root.clips.length * root.row-height - list.height));
+    }
 
     changed first-visible => { root.viewport-changed(root.first-visible, root.end-visible); }
     changed end-visible => {

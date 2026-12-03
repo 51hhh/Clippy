@@ -39,10 +39,7 @@ pub(super) fn handle_windows_update(
     };
     let result = (|| {
         handoff.wait_for_app()?;
-        let instance = Instance::acquire(
-            &paths.data_dir,
-            identity.current_platform().single_instance_key,
-        )?;
+        let instance = Instance::acquire_for(&paths.data_dir, identity)?;
         if matches!(instance, Instance::Forwarded) {
             return Err(InstallError::Running);
         }

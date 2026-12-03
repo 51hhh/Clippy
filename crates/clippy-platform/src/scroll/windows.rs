@@ -46,7 +46,7 @@ pub(super) struct Target {
 
 impl Target {
     pub(super) fn open(region: &Region) -> Result<Option<Self>> {
-        let monitor = resolve_native_monitor(&region.output, region.geometry)?;
+        let monitor = resolve_native_monitor(region.display_id, region.geometry)?;
         ensure!(
             (monitor.width()?, monitor.height()?) == region.source_size,
             "Capture output changed size"

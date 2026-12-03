@@ -127,6 +127,8 @@ struct View {
 struct OverlayFrame {
     pixels: SharedPixelBuffer<Rgba8Pixel>,
     name: String,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    display_id: u32,
     geometry: DesktopRect,
 }
 
@@ -146,6 +148,8 @@ impl From<FrozenOutput> for OverlayFrame {
         Self {
             pixels: SharedPixelBuffer::clone_from_slice(&pixels.rgba, pixels.width, pixels.height),
             name: output.name,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            display_id: output.display_id,
             geometry: output.geometry,
         }
     }
@@ -1106,6 +1110,8 @@ pub(super) fn output(
     };
     let region = Region {
         output: selected.frame.name.clone(),
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        display_id: selected.frame.display_id,
         geometry: selected.frame.geometry,
         source_size: (
             selected.frame.pixels.width(),
@@ -1447,6 +1453,8 @@ mod tests {
         let original = Arc::downgrade(&source.rgba);
         let frame = OverlayFrame::from(FrozenOutput {
             name: String::from("test"),
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            display_id: 11,
             geometry: DesktopRect {
                 x: 0,
                 y: 0,
@@ -1455,6 +1463,8 @@ mod tests {
             },
             pixels: source,
         });
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        assert_eq!(frame.display_id, 11);
         assert!(original.upgrade().is_none());
         let display = slint::Image::from_rgba8(frame.pixels.clone())
             .to_rgba8()

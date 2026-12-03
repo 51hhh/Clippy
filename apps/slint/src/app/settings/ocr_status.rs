@@ -5,8 +5,9 @@ use clippy_vision::{
     OcrHealthStatus,
 };
 use slint::Weak;
+#[cfg(target_os = "linux")]
+use std::process::Command;
 use std::{
-    process::Command,
     sync::Arc,
     thread::{self, JoinHandle},
 };

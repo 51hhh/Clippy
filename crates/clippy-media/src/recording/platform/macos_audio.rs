@@ -19,7 +19,7 @@ use std::{
 };
 
 pub struct MacAudioPlan {
-    output: String,
+    display_id: u32,
     geometry: DesktopRect,
     input: AudioInput,
 }
@@ -27,7 +27,7 @@ pub struct MacAudioPlan {
 impl MacAudioPlan {
     pub fn for_region(region: &Region, input: AudioInput) -> Self {
         Self {
-            output: region.output.clone(),
+            display_id: region.display_id,
             geometry: region.geometry,
             input,
         }
@@ -38,8 +38,8 @@ impl MacAudioPlan {
     }
 
     pub fn connect(self, clock: RecordingSessionClock) -> io::Result<MacAudioSource> {
-        let stream =
-            AudioStream::open(&self.output, self.geometry, self.input).map_err(io::Error::other)?;
+        let stream = AudioStream::open(self.display_id, self.geometry, self.input)
+            .map_err(io::Error::other)?;
         Ok(MacAudioSource {
             stream,
             clock,

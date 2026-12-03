@@ -154,9 +154,8 @@ impl RecordingAudioDeviceCatalog {
         let catalog_id = refresh.catalog_id();
         let mut normalized = normalize_devices(devices);
         normalized.sort_by(|left, right| {
-            left.kind
-                .sort_key()
-                .cmp(&right.kind.sort_key())
+            audio_kind_index(left.kind)
+                .cmp(&audio_kind_index(right.kind))
                 .then_with(|| right.is_default.cmp(&left.is_default))
                 .then_with(|| left.label.cmp(&right.label))
                 .then_with(|| left.native_id.cmp(&right.native_id))
@@ -279,12 +278,10 @@ impl RecordingAudioDeviceCatalog {
     }
 }
 
-impl RecordingAudioDeviceKind {
-    const fn sort_key(self) -> u8 {
-        match self {
-            Self::SystemAudio => 0,
-            Self::Microphone => 1,
-        }
+const fn audio_kind_index(kind: RecordingAudioDeviceKind) -> usize {
+    match kind {
+        RecordingAudioDeviceKind::SystemAudio => 0,
+        RecordingAudioDeviceKind::Microphone => 1,
     }
 }
 
@@ -300,7 +297,7 @@ fn normalize_devices(devices: Vec<NativeRecordingAudioDevice>) -> Vec<NativeReco
             {
                 return None;
             }
-            let count = &mut counts[usize::from(device.kind.sort_key())];
+            let count = &mut counts[audio_kind_index(device.kind)];
             if *count >= MAX_DEVICES_PER_KIND {
                 return None;
             }

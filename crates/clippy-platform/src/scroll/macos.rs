@@ -35,7 +35,7 @@ impl Target {
             CGPreflightPostEventAccess(),
             "Enable Accessibility for Clippy, then start a new scrolling capture"
         );
-        let display = resolve_native_monitor(&region.output, region.geometry)?;
+        let display = resolve_native_monitor(region.display_id, region.geometry)?;
         let display = CGDisplayBounds(display.id()?);
         let (x, y) = coordinates::logical(
             [display.origin.x, display.origin.y],

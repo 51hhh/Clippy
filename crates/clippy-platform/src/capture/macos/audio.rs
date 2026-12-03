@@ -150,7 +150,7 @@ pub struct AudioStream {
 }
 
 impl AudioStream {
-    pub fn open(output: &str, geometry: DesktopRect, input: AudioInput) -> Result<Self> {
+    pub fn open(display_id: u32, geometry: DesktopRect, input: AudioInput) -> Result<Self> {
         autoreleasepool(|_| {
             let microphone = match &input {
                 AudioInput::System => {
@@ -162,9 +162,9 @@ impl AudioStream {
                 }
                 AudioInput::Microphone(id) => Some(microphone::resolve(id.as_deref())?),
             };
-            let monitor = resolve_native_monitor(output, geometry)?;
+            resolve_native_monitor(display_id, geometry)?;
             let (filter, configuration) =
-                display_configuration(monitor.id()?, None, Instant::now() + FIRST_FRAME_TIMEOUT)?;
+                display_configuration(display_id, None, Instant::now() + FIRST_FRAME_TIMEOUT)?;
             let device_id = microphone
                 .as_ref()
                 .map(|device| unsafe { device.uniqueID() });

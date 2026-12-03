@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 use clippy_platform::shortcuts;
@@ -170,6 +171,7 @@ pub(in crate::app) fn match_system_conflict(
     String::new()
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn parse_gsettings_accel_list(raw: &str) -> Vec<String> {
     let mut results = Vec::new();
     let mut rest = raw.trim();
@@ -187,6 +189,7 @@ fn parse_gsettings_accel_list(raw: &str) -> Vec<String> {
     results
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn gtk_accel_to_portable(accel: &str) -> Option<String> {
     let mut rest = accel.trim();
     let mut mods = Vec::new();

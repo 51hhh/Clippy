@@ -301,7 +301,7 @@ async fn watch_loop(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read};
     use std::process::{Child, Command, Stdio};
@@ -320,7 +320,7 @@ mod tests {
         ],
     };
 
-    struct DaemonGuard(Child);
+    pub(crate) struct DaemonGuard(Child);
     impl Drop for DaemonGuard {
         fn drop(&mut self) {
             let _ = self.0.kill();
@@ -328,7 +328,7 @@ mod tests {
         }
     }
 
-    fn spawn_isolated_bus(tag: &str) -> (tempfile::TempDir, DaemonGuard, String) {
+    pub(crate) fn spawn_isolated_bus(tag: &str) -> (tempfile::TempDir, DaemonGuard, String) {
         let dir = tempfile::tempdir().unwrap();
         let conf_path = dir.path().join("dbus.conf");
         let unique = std::time::SystemTime::now()
