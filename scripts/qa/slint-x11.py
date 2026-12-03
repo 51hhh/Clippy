@@ -566,7 +566,7 @@ def run(binary, root):
 
         tray.activate("Settings")
         _, (x, y, width, height) = wait_for(lambda: titled_window(SETTINGS_TITLE), "settings window never appeared")
-        assert (width, height) == (720, 560), (width, height)
+        assert (width, height) == (780, 620), (width, height)
         desktop.click(x + width - 28, y + 26)
         wait_for(lambda: not titled_window(SETTINGS_TITLE), "settings titlebar close did not close the window")
         print("PASS settings window has its own size and native titlebar close", flush=True)
@@ -1728,8 +1728,8 @@ def run(binary, root):
             return json.loads((data_dir / "config.json").read_text())[key]
 
         def click_settings_save(bx, by, bwidth, bheight):
-            # 底部 ActionFooterBar 固定吸底；若下方显示 21px 状态栏会上移，扫描主按钮蓝底中心。
-            scan_x = bx + bwidth - 100
+            # 底部 ActionFooterBar 固定吸底；若显示多行错误提示会微增高度，扫描主按钮蓝底中心。
+            scan_x = bx + bwidth - 101
             scan_top = by + bheight - 85
             strip = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), scan_x, scan_top, 1, 75)
             if strip is not None:
@@ -1743,38 +1743,38 @@ def run(binary, root):
                 if ys:
                     desktop.click(scan_x, scan_top + (ys[0] + ys[-1]) // 2)
                     return
-            desktop.click(scan_x, by + bheight - 28)
+            desktop.click(scan_x, by + bheight - 27)
 
         tray.activate("Settings")
         settings_id, (x, y, width, height) = wait_for(
             lambda: titled_window(SETTINGS_TITLE), "shortcut settings did not open",
         )
         desktop.focus(settings_id)
-        desktop.click(x + width - 157, y + 228)
+        desktop.click(x + width - 147, y + 209)
         time.sleep(0.1)
         save_qa_window("shortcut-recording.png", (x, y, width, height))
         desktop.keys("Control_L", "Alt_L", "Shift_L", "j")
         time.sleep(0.15)
         assert not titled_window(TITLE), "the active hotkey interrupted recording"
         desktop.keys("Escape")
-        desktop.click(x + width - 157, y + 228)
+        desktop.click(x + width - 147, y + 209)
         desktop.keys("Control_L", "F8")
         time.sleep(0.08)
         save_qa_window("shortcut-recorded.png", (x, y, width, height))
-        desktop.click(x + width - 157, y + 228)
+        desktop.click(x + width - 147, y + 209)
         desktop.keys("Escape")
         click_settings_save(x, y, width, height)
         wait_for(lambda: configured("global_shortcut") == "Ctrl+F8", "clipboard shortcut was not saved after cancel")
 
-        desktop.click(x + 279, y + 86)
-        desktop.click(x + width - 157, y + 405)
+        desktop.click(x + 87, y + 124)
+        desktop.click(x + width - 147, y + 358)
         desktop.keys("Control_L", "F8")
         click_settings_save(x, y, width, height)
         time.sleep(0.2)
         assert configured("capture_shortcut") == "Ctrl+Alt+Shift+K", "duplicate shortcut was accepted"
-        desktop.click(x + 126, y + 86)
-        desktop.click(x + 279, y + 86)
-        desktop.click(x + width - 157, y + 405)
+        desktop.click(x + 87, y + 84)
+        desktop.click(x + 87, y + 124)
+        desktop.click(x + width - 147, y + 358)
         desktop.keys("Control_L", "Shift_L", "F9")
         click_settings_save(x, y, width, height)
         wait_for(lambda: configured("capture_shortcut") == "Ctrl+Shift+F9", "recorded screenshot shortcut was not saved")
@@ -1802,7 +1802,7 @@ def run(binary, root):
             return window, bounds
 
         def fill_shortcut(row, shortcut):
-            desktop.click(x + 160, y + row)
+            desktop.click(x + 402, y + row)
             desktop.keys("Control_L", "a")
             for char in shortcut:
                 if char == "+":
@@ -1817,14 +1817,14 @@ def run(binary, root):
 
         def footer():
             return Gdk.pixbuf_get_from_window(
-                Gdk.get_default_root_window(), x, y + height - 25, width, 25,
+                Gdk.get_default_root_window(), x + 176, y + height - 56, width - 380, 52,
             ).get_pixels()
 
         config_path = data_dir / "config.json"
         saved = config_path.read_bytes()
         settings_id, (x, y, width, height) = open_shortcut_settings()
-        fill_shortcut(228, "Ctrl+F10")
-        fill_shortcut(336, "Ctrl+F11")
+        fill_shortcut(209, "Ctrl+F10")
+        fill_shortcut(313, "Ctrl+F11")
         before = footer()
         with desktop.occupy_control_key("F11"):
             save_shortcut_settings()
@@ -1838,7 +1838,7 @@ def run(binary, root):
         print("PASS another X11 client's grab rejects the batch and releases the first new registration", flush=True)
 
         settings_id, (x, y, width, height) = open_shortcut_settings()
-        fill_shortcut(228, "Ctrl+F10")
+        fill_shortcut(209, "Ctrl+F10")
         before = footer()
         temporary_config = config_path.with_suffix(".tmp")
         temporary_config.mkdir()
@@ -1854,7 +1854,7 @@ def run(binary, root):
         finally:
             temporary_config.rmdir()
         settings_id, (x, y, width, height) = open_shortcut_settings()
-        fill_shortcut(228, "Ctrl+F10")
+        fill_shortcut(209, "Ctrl+F10")
         save_qa_window("native-shortcut-retry-draft.png", (x, y, width, height))
         save_shortcut_settings()
         wait_for(lambda: configured("global_shortcut") == "Ctrl+F10", "retry did not save the shortcut")
@@ -1865,8 +1865,8 @@ def run(binary, root):
         print("PASS failed config write restored the old shortcut and a subsequent save applied the new one", flush=True)
 
         settings_id, (x, y, width, height) = open_shortcut_settings()
-        fill_shortcut(228, "Ctrl+2")
-        fill_shortcut(336, "Ctrl+F10")
+        fill_shortcut(209, "Ctrl+2")
+        fill_shortcut(313, "Ctrl+F10")
         save_shortcut_settings()
         wait_for(lambda: (configured("global_shortcut"), configured("pin_shortcut")) == ("Ctrl+2", "Ctrl+F10"),
                  "two active shortcuts could not be swapped")
@@ -1945,22 +1945,24 @@ def run(binary, root):
         before = cleanup_state()
         assert before[1] and before[2] == before[3] == [(favorite,), (ordinary,)]
         settings_id, (x, y, width, height) = open_shortcut_settings()
-        desktop.click(x + width - 130, y + 86)
+        desktop.click(x + 87, y + 204)
         desktop.scroll_down(x + width - 110, y + height - 120)
         desktop.scroll_down(x + width - 110, y + height - 120)
-        # 上一项设置保存留下 21 像素的状态栏，滚动到末尾时操作区也会上移；扫描右对齐危险按钮定位 Y 中心。
-        clear_btn_x = x + width - 116
-        scan_strip = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), clear_btn_x, y + height - 160, 1, 80)
-        action_y = y + height - 127
-        if scan_strip is not None:
-            sp, ss, sc = scan_strip.get_pixels(), scan_strip.get_rowstride(), scan_strip.get_n_channels()
-            reds = [row for row in range(80) if sp[row * ss] - max(sp[row * ss + 1], sp[row * ss + 2]) > 35]
-            if reds:
-                action_y = y + height - 160 + (reds[0] + reds[-1]) // 2
+        # 扫描右对齐危险按钮 / ConfirmBar 确认按钮定位 Y 中心（避免 ScrollView 内容高度变化导致偏移）。
+        clear_btn_x = x + width - 117
+
+        def find_action_y():
+            strip = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), clear_btn_x, y + height - 165, 1, 100)
+            if strip is not None:
+                sp, ss = strip.get_pixels(), strip.get_rowstride()
+                reds = [row for row in range(100) if sp[row * ss] - max(sp[row * ss + 1], sp[row * ss + 2]) > 35]
+                if reds:
+                    return y + height - 165 + (reds[0] + reds[-1]) // 2
+            return y + height - 112
 
         def confirmation_open():
-            # 检测 ConfirmBar 左侧危险提示文字与边框的红色通道，避开未打开时的普通标题文本。
-            region = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x + 48, action_y - 10, 180, 20)
+            # 检测右栏 ConfirmBar 左侧危险提示文字与边框的红色通道，避开未打开时的普通标题文本。
+            region = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x + 218, y + height - 165, 180, 100)
             if region is None:
                 return False
             pixels = region.get_pixels()
@@ -1969,29 +1971,29 @@ def run(binary, root):
             return any(
                 pixels[row * stride + col * channels]
                 - max(pixels[row * stride + col * channels + 1], pixels[row * stride + col * channels + 2]) > 45
-                for row in range(20)
+                for row in range(100)
                 for col in range(0, 180, 2)
             )
 
         assert not confirmation_open()
-        desktop.click(clear_btn_x, action_y)
+        desktop.click(clear_btn_x, find_action_y())
         wait_for(confirmation_open, "history cleanup did not ask for confirmation")
         assert cleanup_state() == before, "opening a confirmation removed history"
         save_qa_window("clear-history-confirm.png", (x, y, width, height))
-        desktop.click(x + width - 219, action_y)
+        desktop.click(x + width - 218, find_action_y())
         wait_for(lambda: not confirmation_open(), "cancel did not dismiss the history confirmation")
         assert cleanup_state() == before, "cancel mutated history"
-        desktop.click(clear_btn_x, action_y)
+        desktop.click(clear_btn_x, find_action_y())
         wait_for(confirmation_open, "history confirmation did not reopen")
-        desktop.click(x + 126, y + 86)
-        desktop.click(x + width - 130, y + 86)
+        desktop.click(x + 87, y + 84)
+        desktop.click(x + 87, y + 204)
         desktop.scroll_down(x + width - 110, y + height - 120)
         desktop.scroll_down(x + width - 110, y + height - 120)
         wait_for(lambda: not confirmation_open(), "changing settings pages retained the confirmation")
         assert cleanup_state() == before, "changing pages mutated history"
-        desktop.click(clear_btn_x, action_y)
+        desktop.click(clear_btn_x, find_action_y())
         wait_for(confirmation_open, "history confirmation did not reopen after changing pages")
-        desktop.click(clear_btn_x, action_y)
+        desktop.click(clear_btn_x, find_action_y())
         expected = ([clip for clip in before[0] if clip[1]], before[1], [(favorite,)], [(favorite,)])
         wait_for(lambda: cleanup_state() == expected, "history cleanup did not preserve favorites, pins, FTS and translations")
         assert get_clipboard("UTF8_STRING").decode() == ordinary, "history cleanup replaced the system clipboard"
