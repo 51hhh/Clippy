@@ -30,6 +30,7 @@ exclude = [
     "apps/legacy-tauri/native/vendor/xcap",
     "apps/slint/vendor/softbuffer",
     "apps/slint/vendor/i-slint-renderer-skia",
+    "apps/slint/vendor/zbus",
 ]
 resolver = "2"
 
@@ -51,6 +52,8 @@ webm-sys = { path = "apps/legacy-tauri/native/vendor/webm-sys" }
 softbuffer = { path = "apps/slint/vendor/softbuffer" }
 # Skia 软件表面支持 Premul 透明通道、分数缩放 damage 钳位与跨 DPI 全帧刷新；补丁范围见 apps/slint/vendor/i-slint-renderer-skia/PATCHES.md。
 i-slint-renderer-skia = { path = "apps/slint/vendor/i-slint-renderer-skia" }
+# 修复 async-io 内部驱动误触发 Tokio 全局池，并将 utils::block_on 约束为单 worker 线程；补丁范围见 apps/slint/vendor/zbus/PATCHES.md。
+zbus = { path = "apps/slint/vendor/zbus" }
 
 # 基准需要优化后的代码，但不需要 release 那套为发布体积服务的 lto = "fat" +
 # 单 codegen-unit（会让每次 cargo bench 的编译时间高到没人愿意跑）。
