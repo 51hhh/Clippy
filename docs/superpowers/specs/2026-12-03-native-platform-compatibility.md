@@ -31,7 +31,8 @@ v0.1.21 使用 Tauri 单实例插件 2.4.1。Windows 与 Linux 的原生端点�
 ## 验证记录
 
 - Windows 原生通过共享 Rust 格式、全目标编译、严格 Clippy 和测试。WGC 通过 15 条，另通过同型号显示器选择、任务栏通知模拟和旧版 mutex 双向激活夹具。Slint 的 FemtoVG 与 QA 功能组合通过严格 Clippy 和 59 条测试，既有 Tesseract 测试忽略 1 条。旧宿主通过全目标 `cargo check`，测试辅助函数 `tempdir` 仍有一条既有的未使用警告。
-- Windows Slint 默认配置通过全目标编译与严格 Clippy。正式包启用的 `recording-playback-native` 功能组合通过全目标严格 Clippy。
+- Windows Slint 默认配置通过全目标编译与严格 Clippy。默认与 `qa-build` 两组各通过 61 条测试，各忽略同一条既有 Tesseract 测试。正式包启用的 `recording-playback-native` 功能组合通过全目标严格 Clippy。
+- `ci-windows.ps1` 原始结果为 9 步通过、2 步失败。补齐离线缓存后，同一 WGC 命令通过 15 条。独立音视频步骤停在 libvpx 源码构建，系统 curl 访问同一归档地址时复现 Schannel 凭据错误。复用 Slint 默认功能组合执行 `cargo test --locked -p clippy-slint -p clippy-media --lib -- --test-threads=1`，音视频共享库通过 433 条，Slint 通过 61 条并忽略同一条 Tesseract 测试。
 - Ubuntu 22.04 WSL 的 `clippy-platform` 和 `clippy-storage` 通过全目标严格 Clippy 和测试，包含隔离 D-Bus 中的旧端点互斥与双向激活。Slint 的 FemtoVG 与 QA 功能组合也通过全目标严格 Clippy。
 - `aarch64-apple-darwin` 的 `clippy-platform` 和 `clippy-media` 启用原生录音功能后通过全目标交叉 Clippy。
 - 发布合同检查通过 11 条。确认发布任务使用的更新地址和公钥与 v0.1.21 相同。完整签名安装包升级与干净系统回放属于发布验收。
