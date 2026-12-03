@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 贴图内联编辑旧版对齐与全量复查修复
+
+- 对齐 Slint v0.2 贴图内联编辑（`PinnedWindow` / `EditableCanvas`）与旧版多工具编辑能力，并修复近期贴图重构复查问题（需求 `SLINT-UI-PARITY-01`、`SLINT-MIGRATION-CLOSURE-01`）：
+  - 画布工具栏与实时草稿预览（[editor.rs](crates/clippy-capture/src/editor.rs)、[editor.rs](apps/slint/src/app/editor.rs)、[canvas-tools.slint](apps/slint/ui/canvas-tools.slint)、[pins.slint](apps/slint/ui/pins.slint)、[viewer.slint](apps/slint/ui/viewer.slint)、[editor.slint](apps/slint/ui/editor.slint)）：移除 `ComboBox` 并统一接入分组直出 17 项 `CanvasToolStrip` 与悬停/当前工具读数，色板对齐旧版 6 色（`#ff3b30`、`#ffcc00`、`#34c759`、`#0a84ff`、`#ffffff`、`#111111`），默认工具与线宽对齐 `Pen` / `4`；`Editor::annotate` 强制 `Line`/`Arrow`/`Measure`、`Rectangle`/`Ellipse`/效果框与文本空白/长度校验（文本按落点定位）并新落笔自动选中（便于 `Delete`/`Backspace` 立即删除）；补全 `draft-kind` 1..11 全工具实时预览（半透明马克笔、测距端线与 `N px` 徽章、文字落点、对象虚线框、高亮、放大镜、聚光灯及模糊/马赛克框）；编辑期间工具/色板/线宽切换不再被后台渲染 `busy` 吞掉，文本工具切换到即自动聚焦输入框，`Esc` 先失焦文本框再依次收起调节与退出编辑。
+  - 并发安全、导出一致性与贴图右键菜单修复（[pins.rs](apps/slint/src/app/pins.rs)、[workspace.rs](apps/slint/src/app/pins/workspace.rs)、[settings.rs](apps/slint/src/app/settings.rs)、[pins.slint](apps/slint/ui/pins.slint)、[clippy-slint.po](apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po)、[ui/README.md](apps/slint/ui/README.md)）：将 `revision_generations` 收敛至 `Pins` 实例并在快速关闭未落盘时由 `clippy-pin-close-flush` 持久化最后修订；`PinRevisionEncoded` 后同步失效工作区缩略图缓存；`Copy`/`Save`/`SaveEditable`/`Scan`/`Recognize`/`Sample` 增加 `view_is_busy` 防陈旧导出校验与动作按钮禁用；补齐 `PinnedWindow` 右键上下文菜单（含 `0` 重置缩放、`E` 进入编辑、独立可编辑保存与 `Recognize text`，滚轮与 `Esc` 优先收起菜单）、短时浮动 Toast、复制完成对钩反馈及设置切换存储模式实时同步 `editable_save_available`；补充 `font-weight: 500` 为零、`zh-CN` 3 条新增译文及单测 `annotate_ignores_tiny_clicks_and_trims_text_at_release_point`、`canvas_session_clamps_selects_new_annotations_and_builds_tool_drafts`、`pins_track_revision_generations_across_close`。
+  - 同步更新 X11 QA 回归（[slint-x11.py](scripts/qa/slint-x11.py)、[slint-viewer-revisions-x11.py](scripts/qa/slint-viewer-revisions-x11.py)）：覆盖矩形落笔即选中删除/撤销、Object 拖动/删除/多步撤销、Eraser 单点擦除/撤销、Text 含描边光晕校验与撤销、Pick 取色、Mosaic 修订持久化与聚光灯暗化/撤销、`0` 重置缩放与右键菜单，及 `Image viewer` 新工具栏点击坐标；Linux x86_64 已通过未修改 `./scripts/ci-local.sh`（`11 通过, 0 失败, 0 跳过`，含 `clippy-capture` 76/78 通过、2 跳过；`clippy-platform` 79/79；`clippy-storage` 59/59；`clippy-slint` 63/64 通过、1 跳过）与 `winit-femtovg` / `winit-skia-software`（`linux-release,qa-build`）双后端全 9 组 X11 QA 回归；Windows/macOS 原生构建与运行时、物理多屏、远端同 SHA 三平台 CI 及需注销重登加载的 GNOME Shell v7 扩展均保留为未在本机验证边界。
+
 ### 贴图缩放、置顶、透明背景与内联编辑修复
 
 - 修复 Slint v0.2 贴图窗口（`PinnedWindow`）交互、透明度与编辑器窗口行为，全面对齐旧版体验：
