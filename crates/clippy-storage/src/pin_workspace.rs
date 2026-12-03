@@ -285,10 +285,14 @@ impl StorageEngine {
     }
 
     pub fn delete_pin_workspace_item(&self, id: i64) -> Result<bool, StorageError> {
-        Ok(self
+        let deleted = self
             .conn
             .execute("DELETE FROM pin_workspace_items WHERE id = ?1", [id])?
-            == 1)
+            == 1;
+        if deleted {
+            self.reclaim_freelist(Some(super::INCREMENTAL_VACUUM_BATCH_PAGES), false);
+        }
+        Ok(deleted)
     }
 
     pub fn set_pin_workspace_group(

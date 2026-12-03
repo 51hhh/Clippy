@@ -1320,3 +1320,190 @@ fn get_clips_page_reports_exact_counts_has_more_and_deep_offsets() {
     assert_eq!(short_query.counts.all, 125);
     assert_eq!(short_query.counts.favorites, 2);
 }
+
+fn sqlite_pragma_i64(conn: &Connection, sql: &str) -> i64 {
+    conn.query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
+#[test]
+fn legacy_none_auto_vacuum_database_migrates_and_reclaims_freelist_on_open() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("legacy-freelist.db");
+    let kept_text_id;
+    let kept_image_id;
+    let size_with_freelist;
+    let freelist_before_reopen;
+
+    {
+        let engine = StorageEngine::new(&db_path).unwrap();
+        // 模拟旧版 auto_vacuum = NONE 的真实用户库。
+        engine
+            .conn
+            .execute_batch("PRAGMA auto_vacuum = NONE; VACUUM;")
+            .unwrap();
+        assert_eq!(sqlite_pragma_i64(&engine.conn, "PRAGMA auto_vacuum;"), 0);
+
+        let fav_text = insert_text(
+            &engine,
+            "retained favorite searchable token",
+            "legacy-fav-text",
+        );
+        engine.toggle_favorite(fav_text.id).unwrap();
+        kept_text_id = fav_text.id;
+
+        let large_kept_blob: Vec<u8> = (0..16 * 1024).map(|i| (i % 251) as u8).collect();
+        let fav_image = engine
+            .insert_clip(
+                &ContentType::Image,
+                None,
+                None,
+                Some(&large_kept_blob),
+                "legacy-fav-img",
+                large_kept_blob.len() as i64,
+                false,
+            )
+            .unwrap();
+        engine.toggle_favorite(fav_image.id).unwrap();
+        kept_image_id = fav_image.id;
+
+        // 先批量写入约 2 MiB 非收藏图片，再集中删除，留下数百页未释放 freelist。
+        let disposable_blob: Vec<u8> = (0..256 * 1024).map(|i| ((i * 7) % 251) as u8).collect();
+        let mut drop_ids = Vec::with_capacity(8);
+        for i in 0..8 {
+            let clip = engine
+                .insert_clip(
+                    &ContentType::Image,
+                    None,
+                    None,
+                    Some(&disposable_blob),
+                    &format!("legacy-drop-{i}"),
+                    disposable_blob.len() as i64,
+                    false,
+                )
+                .unwrap();
+            drop_ids.push(clip.id);
+        }
+        for id in drop_ids {
+            engine.delete_clip(id).unwrap();
+        }
+        engine
+            .conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        freelist_before_reopen = sqlite_pragma_i64(&engine.conn, "PRAGMA freelist_count;");
+        assert!(
+            freelist_before_reopen > 300,
+            "迁移前应包含大量空闲页，实际={freelist_before_reopen}"
+        );
+        size_with_freelist = fs::metadata(&db_path).unwrap().len();
+        assert!(size_with_freelist > 1_500_000);
+    }
+
+    let reopened = StorageEngine::new(&db_path).unwrap();
+    assert_eq!(
+        sqlite_pragma_i64(&reopened.conn, "PRAGMA auto_vacuum;"),
+        SQLITE_AUTO_VACUUM_INCREMENTAL
+    );
+    assert_eq!(
+        sqlite_pragma_i64(&reopened.conn, "PRAGMA freelist_count;"),
+        0
+    );
+    let compacted_size = fs::metadata(&db_path).unwrap().len();
+    assert!(
+        compacted_size < size_with_freelist / 4,
+        "一次性迁移应大幅收缩数据库文件：{compacted_size} vs {size_with_freelist}"
+    );
+    assert_eq!(
+        fs::metadata(&db_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = db_path.with_file_name(format!("legacy-freelist.db{suffix}"));
+        if sidecar.exists() {
+            assert_eq!(
+                fs::metadata(sidecar).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    // 验证数据与 FTS 索引完整保留。
+    let hits = reopened
+        .get_clips(Some("searchable"), false, 0, 10)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, kept_text_id);
+    assert!(reopened
+        .get_clip_by_id(kept_image_id)
+        .unwrap()
+        .image_data
+        .is_some());
+}
+
+#[test]
+fn incremental_vacuum_reclaims_freelist_on_cleanup_and_clear_history() {
+    use std::fs;
+
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("incremental-reclaim.db");
+    let engine = StorageEngine::new(&db_path).unwrap();
+    assert_eq!(
+        sqlite_pragma_i64(&engine.conn, "PRAGMA auto_vacuum;"),
+        SQLITE_AUTO_VACUUM_INCREMENTAL
+    );
+
+    let fav = insert_text(&engine, "preserve incremental favorite", "inc-fav");
+    engine.toggle_favorite(fav.id).unwrap();
+
+    let payload: Vec<u8> = (0..128 * 1024).map(|i| ((i * 13) % 251) as u8).collect();
+    for i in 0..8 {
+        engine
+            .insert_clip(
+                &ContentType::Image,
+                None,
+                None,
+                Some(&payload),
+                &format!("inc-blob-{i}"),
+                payload.len() as i64,
+                false,
+            )
+            .unwrap();
+    }
+    engine
+        .conn
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    let peak_size = fs::metadata(&db_path).unwrap().len();
+    assert!(peak_size > 1_000_000);
+
+    // 删除一半非收藏大条目（触发增量回收）。
+    let removed = engine.cleanup_old_entries(4).unwrap();
+    assert_eq!(removed.len(), 4);
+    assert_eq!(
+        sqlite_pragma_i64(&engine.conn, "PRAGMA freelist_count;"),
+        0,
+        "cleanup_old_entries 后应自动增量回收 freelist"
+    );
+    let after_cleanup_size = fs::metadata(&db_path).unwrap().len();
+    assert!(after_cleanup_size < peak_size);
+
+    // 清空剩余非收藏历史（触发完整增量回收与 WAL 截断）。
+    engine.clear_history().unwrap();
+    assert_eq!(sqlite_pragma_i64(&engine.conn, "PRAGMA freelist_count;"), 0);
+    let after_clear_size = fs::metadata(&db_path).unwrap().len();
+    assert!(
+        after_clear_size < peak_size / 5,
+        "clear_history 后主库应回落至紧凑大小：{after_clear_size} vs {peak_size}"
+    );
+    let wal_path = db_path.with_file_name("incremental-reclaim.db-wal");
+    if wal_path.exists() {
+        assert_eq!(fs::metadata(wal_path).unwrap().len(), 0);
+    }
+
+    let hits = engine.get_clips(Some("preserve"), true, 0, 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, fav.id);
+}

@@ -150,6 +150,11 @@ fn build_fts_prefix_query(query: &str) -> Option<String> {
     }
 }
 
+const SQLITE_AUTO_VACUUM_INCREMENTAL: i64 = 2;
+const STARTUP_RECLAIM_FREELIST_THRESHOLD: i64 = 256;
+pub(crate) const INCREMENTAL_VACUUM_BATCH_PAGES: u32 = 256;
+pub(crate) const FULL_RECLAIM_DELETE_BATCH: usize = 32;
+
 impl StorageEngine {
     /// 打开文件数据库并初始化表结构
     pub fn new(db_path: &Path) -> Result<Self, StorageError> {
@@ -157,6 +162,9 @@ impl StorageEngine {
         let conn = Connection::open(db_path)?;
         let engine = Self { conn };
         engine.init_tables()?;
+        if let Err(error) = engine.ensure_incremental_auto_vacuum() {
+            eprintln!("Clippy storage: 跳过本次数据库空间回收迁移: {error}");
+        }
         engine.restrict_sidecar_permissions(db_path)?;
         Ok(engine)
     }
@@ -171,10 +179,11 @@ impl StorageEngine {
 
     /// 创建表、FTS5 虚拟表和索引
     fn init_tables(&self) -> Result<(), StorageError> {
-        // 降低 SQLite 内存占用：128 页 × 4KB = 512KB cache
-        // WAL 模式减少写阻塞，提升读写并发
+        // 新建数据库在建表前启用增量 auto_vacuum，避免后续删除条目形成只增不缩的 freelist。
+        // 降低 SQLite 内存占用：128 页 × 4KB = 512KB cache；WAL 模式提升读写并发。
         self.conn.execute_batch(
             "
+            PRAGMA auto_vacuum = INCREMENTAL;
             PRAGMA journal_mode = WAL;
             PRAGMA foreign_keys = ON;
             PRAGMA cache_size = 128;
@@ -409,6 +418,67 @@ impl StorageEngine {
     /// 在重操作后尽量释放 SQLite 页缓存、排序缓冲与空闲堆内存。
     fn shrink_memory(&self) {
         let _ = self.conn.execute_batch("PRAGMA shrink_memory;");
+    }
+
+    /// 兼容旧版 `auto_vacuum = NONE` 文件库：首次启动执行一次 `VACUUM` 开启增量回收，
+    /// 若已启用增量模式且空闲页累计较大，则在启动时主动整理并截断 WAL。
+    fn ensure_incremental_auto_vacuum(&self) -> Result<bool, StorageError> {
+        let mode: i64 = self
+            .conn
+            .query_row("PRAGMA auto_vacuum;", [], |row| row.get(0))?;
+        if mode != SQLITE_AUTO_VACUUM_INCREMENTAL {
+            self.conn.execute_batch(
+                "
+                PRAGMA auto_vacuum = INCREMENTAL;
+                VACUUM;
+                PRAGMA wal_checkpoint(TRUNCATE);
+                ",
+            )?;
+            self.shrink_memory();
+            return Ok(true);
+        }
+        let freelist_count: i64 = self
+            .conn
+            .query_row("PRAGMA freelist_count;", [], |row| row.get(0))?;
+        if freelist_count >= STARTUP_RECLAIM_FREELIST_THRESHOLD {
+            self.reclaim_freelist(None, true);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// 回收 SQLite freelist 空闲页并在需要时截断 WAL，最后释放页缓存。
+    pub(crate) fn reclaim_freelist(&self, max_pages: Option<u32>, truncate_wal: bool) {
+        let auto_vacuum: i64 = self
+            .conn
+            .query_row("PRAGMA auto_vacuum;", [], |row| row.get(0))
+            .unwrap_or(0);
+        let mut reclaimed = false;
+        if auto_vacuum == SQLITE_AUTO_VACUUM_INCREMENTAL {
+            let freelist_count: i64 = self
+                .conn
+                .query_row("PRAGMA freelist_count;", [], |row| row.get(0))
+                .unwrap_or(0);
+            if freelist_count > 0 {
+                // `PRAGMA incremental_vacuum` 每释放一页返回一行，必须遍历完整结果集而非单步 execute_batch。
+                let vacuum_result = match max_pages {
+                    Some(pages) if pages > 0 => {
+                        self.conn
+                            .pragma(None, "incremental_vacuum", pages, |_| Ok(()))
+                    }
+                    _ => self
+                        .conn
+                        .pragma_query(None, "incremental_vacuum", |_| Ok(())),
+                };
+                reclaimed = vacuum_result.is_ok();
+            }
+        }
+        if truncate_wal {
+            let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        } else if reclaimed {
+            let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+        }
+        self.shrink_memory();
     }
 
     fn search_like(
@@ -956,6 +1026,7 @@ impl StorageEngine {
             params![id],
         )?;
         tx.commit()?;
+        self.reclaim_freelist(Some(INCREMENTAL_VACUUM_BATCH_PAGES), false);
         Ok(())
     }
 
@@ -983,7 +1054,7 @@ impl StorageEngine {
             .execute("INSERT INTO clips_fts(clips_fts) VALUES ('rebuild')", [])?;
         self.purge_orphan_translations()?;
         tx.commit()?;
-        self.shrink_memory();
+        self.reclaim_freelist(None, true);
         Ok(())
     }
 }

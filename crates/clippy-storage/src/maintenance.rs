@@ -8,27 +8,33 @@ impl StorageEngine {
         if max_history == 0 {
             return Ok(Vec::new());
         }
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT id FROM clips
-             WHERE is_favorite = 0
-             ORDER BY use_order ASC, id ASC
-             LIMIT MAX(0, (SELECT COUNT(*) FROM clips WHERE is_favorite = 0) - ?1)",
-        )?;
-        let ids = stmt
-            .query_map(params![max_history as i64], |row| row.get(0))?
-            .collect::<SqlResult<Vec<i64>>>()?;
+        let ids = {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT id FROM clips
+                 WHERE is_favorite = 0
+                 ORDER BY use_order ASC, id ASC
+                 LIMIT MAX(0, (SELECT COUNT(*) FROM clips WHERE is_favorite = 0) - ?1)",
+            )?;
+            let ids = stmt
+                .query_map(params![max_history as i64], |row| row.get(0))?
+                .collect::<SqlResult<Vec<i64>>>()?;
+            ids
+        };
         self.delete_entries(ids)
     }
 
     /// 清理创建超过 ttl_secs 秒的非收藏敏感条目。
     pub fn purge_expired_sensitive(&self, ttl_secs: i64) -> Result<Vec<i64>, StorageError> {
         let cutoff = now_secs() - ttl_secs;
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT id FROM clips WHERE is_sensitive = 1 AND is_favorite = 0 AND created_at < ?1",
-        )?;
-        let ids = stmt
-            .query_map(params![cutoff], |row| row.get(0))?
-            .collect::<SqlResult<Vec<i64>>>()?;
+        let ids = {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT id FROM clips WHERE is_sensitive = 1 AND is_favorite = 0 AND created_at < ?1",
+            )?;
+            let ids = stmt
+                .query_map(params![cutoff], |row| row.get(0))?
+                .collect::<SqlResult<Vec<i64>>>()?;
+            ids
+        };
         self.delete_entries(ids)
     }
 
@@ -67,7 +73,11 @@ impl StorageEngine {
         // 被清理条目的译文不该留在库里。
         self.purge_orphan_translations()?;
         tx.commit()?;
-        self.shrink_memory();
+        if ids.len() >= super::FULL_RECLAIM_DELETE_BATCH {
+            self.reclaim_freelist(None, true);
+        } else {
+            self.reclaim_freelist(Some(super::INCREMENTAL_VACUUM_BATCH_PAGES), false);
+        }
         Ok(ids)
     }
 }
