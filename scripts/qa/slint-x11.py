@@ -223,13 +223,24 @@ class Tray:
             return GLib.Variant("b", True)
         return GLib.Variant("i", 0)
 
-    def activate(self, label):
+    def menu_items(self):
         service, path = self.address
         (menu_path,) = self.call(service, path, "org.freedesktop.DBus.Properties", "Get",
                                  GLib.Variant("(ss)", (ITEM, "Menu")))
         _, (_, _, children) = self.call(service, menu_path, MENU, "GetLayout",
-                                       GLib.Variant("(iias)", (0, 1, ["label"])))
-        item, = [number for number, props, _ in children if props.get("label") == label]
+                                       GLib.Variant("(iias)", (0, -1, ["label", "enabled"])))
+        pending = list(children)
+        items = []
+        while pending:
+            number, props, subchildren = pending.pop(0)
+            items.append((number, props))
+            pending = list(subchildren) + pending
+        return menu_path, items
+
+    def activate(self, label):
+        service, _ = self.address
+        menu_path, items = self.menu_items()
+        item, = [number for number, props in items if props.get("label") == label and props.get("enabled", True)]
         self.call(service, menu_path, MENU, "Event",
                   GLib.Variant("(isvu)", (item, "clicked", GLib.Variant("i", 0), 0)))
 

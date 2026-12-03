@@ -95,12 +95,8 @@ class Page:
         return True
 
 def tray_contains(tray, title):
-    service, path = tray.address
-    (menu_path,) = tray.call(service, path, "org.freedesktop.DBus.Properties", "Get",
-                             GLib.Variant("(ss)", (qa["ITEM"], "Menu")))
-    _, (_, _, children) = tray.call(service, menu_path, qa["MENU"], "GetLayout",
-                                   GLib.Variant("(iias)", (0, 1, ["label"])))
-    return any(props.get("label") == title for _, props, _ in children)
+    _, items = tray.menu_items()
+    return any(props.get("label") == title and props.get("enabled", True) for _, props in items)
 
 
 def open_longshot(tray, desktop, page):
