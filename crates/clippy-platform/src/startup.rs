@@ -15,6 +15,15 @@ pub fn enabled(identity: &DeploymentIdentity) -> Result<bool> {
     Ok(entry(identity)?.is_enabled()?)
 }
 
+#[cfg(target_os = "linux")]
+fn escape_desktop_exec(path: &str) -> String {
+    path.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "\\$")
+        .replace('`', "\\`")
+        .replace('%', "%%")
+}
+
 pub fn set_enabled(identity: &DeploymentIdentity, enabled: bool) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
@@ -31,13 +40,7 @@ pub fn set_enabled(identity: &DeploymentIdentity, enabled: bool) -> Result<()> {
             if executable.chars().any(char::is_control) {
                 anyhow::bail!("Executable path contains a control character");
             }
-            let escaped = executable
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('$', "\\$")
-                .replace('`', "\\`")
-                .replace('%', "%%")
-                .replace('\\', "\\\\");
+            let escaped = escape_desktop_exec(executable);
             let content = format!(
                 "[Desktop Entry]\nType=Application\nName={}\nExec=\"{escaped}\"\nTerminal=false\n",
                 name(identity),
@@ -47,7 +50,10 @@ pub fn set_enabled(identity: &DeploymentIdentity, enabled: bool) -> Result<()> {
             write_private(&temp, content.as_bytes())?;
             replace_private_file(&temp, &destination)?;
         } else if destination.try_exists()? {
-            std::fs::remove_file(destination)?;
+            std::fs::remove_file(&destination)?;
+        }
+        if identity.channel == DistributionChannel::Production {
+            cleanup_legacy_slint_autostart(&destination);
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -60,6 +66,25 @@ pub fn set_enabled(identity: &DeploymentIdentity, enabled: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn cleanup_legacy_slint_autostart(current_entry: &std::path::Path) {
+    let Some(dir) = current_entry.parent() else {
+        return;
+    };
+    let legacy = dir.join("clippy-app.desktop");
+    if legacy == current_entry {
+        return;
+    }
+    if let Ok(content) = std::fs::read_to_string(&legacy) {
+        if content
+            .lines()
+            .any(|line| line.trim_start().starts_with("Exec=") && line.contains("clippy-slint"))
+        {
+            let _ = std::fs::remove_file(legacy);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -81,4 +106,17 @@ fn entry(identity: &DeploymentIdentity) -> Result<auto_launch::AutoLaunch> {
     #[cfg(target_os = "macos")]
     builder.set_use_launch_agent(true);
     Ok(builder.build()?)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::escape_desktop_exec;
+
+    #[test]
+    fn desktop_exec_escapes_without_double_backslash_regression() {
+        assert_eq!(
+            escape_desktop_exec(r#"/opt/clip\py "$`100% app"#),
+            r#"/opt/clip\\py \"\$`100%% app"#.replace('`', "\\`")
+        );
+    }
 }

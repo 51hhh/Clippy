@@ -98,6 +98,11 @@ impl Clipboard {
         matches!(&self.handle, Backend::Portal(handle) if handle.generation().is_none())
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn is_portal(&self) -> bool {
+        matches!(&self.handle, Backend::Portal(_))
+    }
+
     /// 返回 false 时由调用方按原间隔轮询。
     pub fn wait_for_activity(&mut self, wake: &ClipboardWake, timeout: Duration) -> bool {
         #[cfg(any(target_os = "linux", target_os = "windows"))]

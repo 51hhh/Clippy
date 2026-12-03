@@ -1,11 +1,57 @@
+use crate::capabilities::{PastePermissionModel, PlatformProfile};
 use anyhow::{bail, Result};
 use std::path::Path;
+use std::sync::{
+    atomic::{AtomicU8, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(target_os = "linux")]
 pub(crate) use portal::ClipboardClient;
+
+/// 自动粘贴 / Wayland 输入与剪贴板授权状态。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum PermissionState {
+    #[default]
+    NotRequired = 0,
+    Unauthorized = 1,
+    TokenSaved = 2,
+    Active = 3,
+    ActiveWithClipboard = 4,
+}
+
+impl PermissionState {
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Active | Self::ActiveWithClipboard)
+    }
+
+    pub fn has_saved_token(self) -> bool {
+        matches!(self, Self::TokenSaved)
+    }
+
+    pub fn can_forget(self) -> bool {
+        matches!(
+            self,
+            Self::TokenSaved | Self::Active | Self::ActiveWithClipboard
+        )
+    }
+
+    pub fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Unauthorized,
+            2 => Self::TokenSaved,
+            3 => Self::Active,
+            4 => Self::ActiveWithClipboard,
+            _ => Self::NotRequired,
+        }
+    }
+}
+
+pub type PermissionListener = Arc<dyn Fn(PermissionState) + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Target(Focus);
@@ -66,17 +112,51 @@ pub struct Paste {
     portal: Option<portal::Worker>,
     #[cfg(target_os = "linux")]
     token_path: std::path::PathBuf,
+    state: Arc<AtomicU8>,
+    on_state_change: Option<PermissionListener>,
 }
 
 impl Paste {
     pub fn new(data_directory: &Path) -> Self {
+        Self::build(data_directory, None)
+    }
+
+    pub fn with_state_listener(data_directory: &Path, listener: PermissionListener) -> Self {
+        Self::build(data_directory, Some(listener))
+    }
+
+    fn build(data_directory: &Path, on_state_change: Option<PermissionListener>) -> Self {
+        #[cfg(target_os = "linux")]
+        let token_path = data_directory.join("remote-desktop-restore-token");
+        #[cfg(not(target_os = "linux"))]
         let _ = data_directory;
+
+        let initial = match PlatformProfile::current().paste_permission {
+            PastePermissionModel::NotRequired => PermissionState::NotRequired,
+            PastePermissionModel::MacAccessibility => PermissionState::Unauthorized,
+            PastePermissionModel::WaylandPortal => {
+                #[cfg(target_os = "linux")]
+                if portal::has_saved_token(&token_path) {
+                    PermissionState::TokenSaved
+                } else {
+                    PermissionState::Unauthorized
+                }
+                #[cfg(not(target_os = "linux"))]
+                PermissionState::Unauthorized
+            }
+        };
         Self {
             #[cfg(target_os = "linux")]
             portal: None,
             #[cfg(target_os = "linux")]
-            token_path: data_directory.join("remote-desktop-restore-token"),
+            token_path,
+            state: Arc::new(AtomicU8::new(initial as u8)),
+            on_state_change,
         }
+    }
+
+    pub fn permission_state(&self) -> PermissionState {
+        PermissionState::from_u8(self.state.load(Ordering::Acquire))
     }
 
     pub fn authorize(&mut self, complete: Completion) {
@@ -91,10 +171,18 @@ impl Paste {
                 open_prompt_to_get_permissions: true,
                 ..Default::default()
             };
-            complete(enigo::Enigo::new(&settings).map(|_| ()).map_err(Into::into));
+            let result = enigo::Enigo::new(&settings).map(|_| ()).map_err(Into::into);
+            if result.is_ok() {
+                self.publish_state(PermissionState::Active);
+            }
+            complete(result);
+            return;
         }
         #[cfg(not(target_os = "macos"))]
-        complete(Ok(()));
+        {
+            self.publish_state(PermissionState::NotRequired);
+            complete(Ok(()));
+        }
     }
 
     pub fn inject(&mut self, target: Target, complete: Completion) {
@@ -123,6 +211,7 @@ impl Paste {
         #[cfg(target_os = "linux")]
         {
             self.portal.take();
+            self.refresh_idle_state();
         }
     }
 
@@ -134,13 +223,45 @@ impl Paste {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
+        self.refresh_idle_state();
         Ok(())
+    }
+
+    fn publish_state(&self, next: PermissionState) {
+        let previous = self.state.swap(next as u8, Ordering::AcqRel);
+        if previous != next as u8 {
+            if let Some(listener) = &self.on_state_change {
+                listener(next);
+            }
+        }
+    }
+
+    fn refresh_idle_state(&self) {
+        let next = match PlatformProfile::current().paste_permission {
+            PastePermissionModel::NotRequired => PermissionState::NotRequired,
+            PastePermissionModel::MacAccessibility => PermissionState::Unauthorized,
+            PastePermissionModel::WaylandPortal => {
+                #[cfg(target_os = "linux")]
+                if portal::has_saved_token(&self.token_path) {
+                    PermissionState::TokenSaved
+                } else {
+                    PermissionState::Unauthorized
+                }
+                #[cfg(not(target_os = "linux"))]
+                PermissionState::Unauthorized
+            }
+        };
+        self.publish_state(next);
     }
 
     #[cfg(target_os = "linux")]
     fn dispatch_portal(&mut self, operation: portal::Operation, complete: Completion) {
         if self.portal.is_none() {
-            match portal::Worker::start(self.token_path.clone()) {
+            match portal::Worker::start(
+                self.token_path.clone(),
+                self.state.clone(),
+                self.on_state_change.clone(),
+            ) {
                 Ok(worker) => self.portal = Some(worker),
                 Err(error) => {
                     complete(Err(error.into()));
@@ -152,6 +273,27 @@ impl Paste {
             .as_ref()
             .expect("Portal worker established")
             .dispatch(operation, complete);
+    }
+}
+
+/// 查询当前平台的无状态默认/持久化权限状态（用于 UI 启动与静态快照）。
+pub fn initial_permission_state(data_directory: &Path) -> PermissionState {
+    match PlatformProfile::current().paste_permission {
+        PastePermissionModel::NotRequired => PermissionState::NotRequired,
+        PastePermissionModel::MacAccessibility => PermissionState::Unauthorized,
+        PastePermissionModel::WaylandPortal => {
+            #[cfg(target_os = "linux")]
+            if portal::has_saved_token(&data_directory.join("remote-desktop-restore-token")) {
+                PermissionState::TokenSaved
+            } else {
+                PermissionState::Unauthorized
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = data_directory;
+                PermissionState::Unauthorized
+            }
+        }
     }
 }
 

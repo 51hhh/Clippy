@@ -134,27 +134,34 @@ pub(super) async fn run(
     let namespace = identity.shortcut_namespace.replace('.', "-");
     let requested = |binding: (Action, HotKey)| Requested::new(binding, &service, &namespace);
     let mut targets = Vec::new();
+    let mut startup_errors = Vec::new();
     for &binding in bindings {
         match requested(binding) {
             Ok(target) => targets.push(target),
-            Err(error) => report(Status::Message(format!(
-                "{} shortcut: {error}",
-                method(binding.0).1
-            ))),
+            Err(error) => {
+                let message = format!("{} shortcut: {error}", method(binding.0).1);
+                eprintln!("Clippy GNOME shortcuts: {message}");
+                startup_errors.push(message);
+            }
         }
     }
     let mut has_capture = sync_startup_with(
         &targets,
         |batch| replace(batch, false, || Ok(())),
         |target, error| {
-            report(Status::Message(format!(
-                "{} shortcut: {error}",
-                target.label
-            )))
+            let message = format!("{} shortcut: {error}", target.label);
+            eprintln!("Clippy GNOME shortcuts: {message}");
+            startup_errors.push(message);
         },
     );
     if has_capture {
-        claim_current(&bus, &service, report).await;
+        if let Some(message) = claim_current(&bus, &service).await {
+            eprintln!("Clippy GNOME shortcuts: {message}");
+            startup_errors.push(message);
+        }
+    }
+    if !startup_errors.is_empty() {
+        report(Status::Message(startup_errors.join("; ")));
     }
     loop {
         let command = tokio::select! {
@@ -186,7 +193,10 @@ pub(super) async fn run(
                 (update.completed)(result);
             }
             Command::ShellHelperReady if has_capture => {
-                claim_current(&bus, &service, report).await;
+                if let Some(message) = claim_current(&bus, &service).await {
+                    eprintln!("Clippy GNOME shortcuts: {message}");
+                    report(Status::Message(message));
+                }
             }
             Command::ShellHelperReady => {}
         }
@@ -199,7 +209,7 @@ pub(super) async fn run(
     Ok(())
 }
 
-async fn claim_current(bus: &Connection, service: &str, report: &Report) {
+async fn claim_current(bus: &Connection, service: &str) -> Option<String> {
     let result = async {
         if let Some(helper) = CaptureShortcuts::detect(bus, service).await? {
             helper.claim().await?;
@@ -207,9 +217,9 @@ async fn claim_current(bus: &Connection, service: &str, report: &Report) {
         Ok::<(), anyhow::Error>(())
     }
     .await;
-    if let Err(error) = result {
-        report(Status::Message(format!("Screenshot shortcut: {error}")));
-    }
+    result
+        .err()
+        .map(|error| format!("Screenshot shortcut: {error}"))
 }
 
 async fn save_bindings(
@@ -659,14 +669,12 @@ fn stage_slot(
     chord: Option<(u8, String)>,
 ) -> Result<()> {
     let schema = slot_schema(&slot.path);
+    let expected_name = format!("'Clippy {}'", target.label);
+    let current_name = gsettings(&["get", &schema, "name"])?;
+    if current_name != expected_name {
+        Change::stage(changes, &schema, "name", current_name, expected_name);
+    }
     if slot.command != target.command {
-        Change::stage(
-            changes,
-            &schema,
-            "name",
-            gsettings(&["get", &schema, "name"])?,
-            format!("'Clippy {}'", target.label),
-        );
         Change::stage(
             changes,
             &schema,
@@ -685,6 +693,98 @@ fn stage_slot(
         );
     }
     Ok(())
+}
+
+pub(super) fn probe_system_conflicts() -> Vec<(String, String)> {
+    let keys = [
+        (
+            "org.gnome.shell.keybindings",
+            "show-screenshot-ui",
+            "GNOME Screenshot",
+        ),
+        (
+            "org.gnome.shell.keybindings",
+            "screenshot",
+            "GNOME Screenshot",
+        ),
+        (
+            "org.gnome.shell.keybindings",
+            "toggle-overview",
+            "GNOME Overview",
+        ),
+        (
+            "org.gnome.desktop.wm.keybindings",
+            "switch-applications",
+            "GNOME App Switcher",
+        ),
+    ];
+    let mut bindings = Vec::new();
+    for (schema, key, label) in keys {
+        let Ok(raw) = gsettings(&["get", schema, key]) else {
+            continue;
+        };
+        for accel in parse_gsettings_accel_list(&raw) {
+            if let Some(normalized) = gtk_accel_to_portable(&accel) {
+                if super::can_parse(&normalized) {
+                    bindings.push((normalized, label.to_string()));
+                }
+            }
+        }
+    }
+    bindings
+}
+
+fn parse_gsettings_accel_list(raw: &str) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut rest = raw.trim();
+    while let Some(start) = rest.find('\'') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('\'') else {
+            break;
+        };
+        let item = after[..end].trim();
+        if !item.is_empty() && item != "disabled" {
+            results.push(item.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+    results
+}
+
+fn gtk_accel_to_portable(accel: &str) -> Option<String> {
+    let mut rest = accel.trim();
+    let mut mods = Vec::new();
+    while let Some(open) = rest.find('<') {
+        let Some(close) = rest[open + 1..].find('>') else {
+            break;
+        };
+        let tag = &rest[open + 1..open + 1 + close];
+        match tag.to_ascii_lowercase().as_str() {
+            "control" | "ctrl" | "primary" => mods.push("Ctrl"),
+            "alt" | "mod1" => mods.push("Alt"),
+            "shift" => mods.push("Shift"),
+            "super" | "mod4" | "meta" => mods.push("Super"),
+            _ => {}
+        }
+        rest = &rest[open + 1 + close + 1..];
+    }
+    let key = rest.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let mapped_key = match key.to_ascii_lowercase().as_str() {
+        "print" | "sys_req" => "PrintScreen".to_string(),
+        "tab" | "iso_left_tab" => "Tab".to_string(),
+        "return" => "Enter".to_string(),
+        "space" => "Space".to_string(),
+        _ if key.len() == 1 => key.to_ascii_uppercase(),
+        _ => key.to_string(),
+    };
+    if mods.is_empty() {
+        return Some(mapped_key);
+    }
+    mods.push(&mapped_key);
+    Some(mods.join("+"))
 }
 
 fn check_system_shortcuts(targets: &[Requested], triggers: &[Option<(u8, String)>]) -> Result<()> {
@@ -1138,5 +1238,66 @@ mod tests {
         assert_eq!(received, vec!["open", "pin", "pin", "capture"]);
         let _ = stop_tx.send(());
         endpoint_thread.join().unwrap();
+    }
+
+    #[test]
+    fn reclaims_toggle_and_pin_alongside_qa_and_capture_slots() {
+        let paths = vec![
+            format!("{PREFIX}com-clippy-qa-slint-shortcuts-toggle/"),
+            format!("{PREFIX}com-clippy-qa-slint-shortcuts-pincurrent/"),
+            format!("{PREFIX}com-clippy-qa-slint-shortcuts-capture/"),
+            format!("{PREFIX}com-clippy-app-shortcuts-capture/"),
+        ];
+        let slots = vec![
+            Slot {
+                path: paths[0].clone(),
+                command: "'dbus-send --session --type=method_call --dest=com.clippy.qa.slint.Shortcuts /com/clippy/app com.clippy.app.Toggle'".into(),
+                binding: "'<Control><Alt><Shift>j'".into(),
+            },
+            Slot {
+                path: paths[1].clone(),
+                command: "''".into(),
+                binding: "''".into(),
+            },
+            Slot {
+                path: paths[2].clone(),
+                command: "'dbus-send --session --type=method_call --dest=com.clippy.qa.slint.Shortcuts /com/clippy/app com.clippy.app.Capture'".into(),
+                binding: "'<Control><Alt><Shift>k'".into(),
+            },
+            Slot {
+                path: paths[3].clone(),
+                command: "'dbus-send --session --type=method_call --dest=com.clippy.app.Shortcuts /com/clippy/app com.clippy.app.Capture'".into(),
+                binding: "'<Control>1'".into(),
+            },
+        ];
+        let targets = vec![
+            requested_for(Action::Open, "Alt+V"),
+            requested_for(Action::Pin, "Ctrl+2"),
+            requested_for(Action::Capture, "Ctrl+1"),
+        ];
+        let plan = plan_replace(&paths, &slots, &targets).unwrap();
+        assert!(plan.duplicates.is_empty());
+        assert_eq!(
+            plan.next_paths,
+            vec![
+                paths[0].clone(),
+                paths[1].clone(),
+                paths[2].clone(),
+                paths[3].clone(),
+                format!("{PREFIX}com-clippy-app-shortcuts-toggle/"),
+                format!("{PREFIX}com-clippy-app-shortcuts-pincurrent/"),
+            ]
+        );
+    }
+
+    #[test]
+    fn gsettings_accelerators_normalize_to_portable_chords() {
+        let raw = "['<Control><Shift>Print', '<Super>s']";
+        let list = parse_gsettings_accel_list(raw);
+        assert_eq!(
+            gtk_accel_to_portable(&list[0]).as_deref(),
+            Some("Ctrl+Shift+PrintScreen")
+        );
+        assert_eq!(gtk_accel_to_portable(&list[1]).as_deref(), Some("Super+S"));
     }
 }

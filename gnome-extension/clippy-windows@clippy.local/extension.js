@@ -103,6 +103,13 @@ const IFACE = `
       <arg type="b" direction="in" name="above"/>
       <arg type="b" direction="out" name="placed"/>
     </method>
+    <method name="ActivateWindow">
+      <arg type="s" direction="in" name="token"/>
+      <arg type="u" direction="in" name="pid"/>
+      <arg type="s" direction="in" name="title"/>
+      <arg type="b" direction="in" name="above"/>
+      <arg type="b" direction="out" name="activated"/>
+    </method>
   </interface>
 </node>`;
 
@@ -112,7 +119,7 @@ const OBJECT_PATH = '/org/gnome/Shell/Extensions/ClippyWindows';
 /// gnome-shell 只在登录时加载扩展（ReloadExtension 实测已废弃，直接报
 /// "is deprecated and does not work"），所以升级后磁盘上是新版、跑着的是旧版，
 /// 这个版本号就是区分两者的唯一依据。
-const PROTOCOL_VERSION = 5;
+const PROTOCOL_VERSION = 7;
 
 /// 截图落地目录名，挂在 XDG_RUNTIME_DIR 下（tmpfs、0700、注销即清）。
 /// 必须与 Rust 侧 shell_extension.rs 的 SCREENSHOT_DIR_NAME 一致。
@@ -616,19 +623,22 @@ export default class ClippyWindowsExtension extends Extension {
      *
      * 坐标是逻辑像素、指的是 frame rect（不含 CSD 阴影），与 GetWindows 同一坐标系。
      */
+    _findOwnWindow(pid, title) {
+        if (typeof title !== 'string' || title.length === 0)
+            return null;
+        return global.get_window_actors()
+            .map(actor => actor.meta_window)
+            .find(candidate => candidate.get_pid() === pid &&
+                (candidate.get_title() ?? '') === title) ?? null;
+    }
+
     PlaceWindow(token, pid, marker, x, y, reposition, above) {
         if (!this._tokenMatches(token)) {
             throw Gio.DBusError.new_for_dbus_error(
                 'org.freedesktop.DBus.Error.AccessDenied',
                 'Clippy window placement requires a matching token');
         }
-        if (typeof marker !== 'string' || marker.length === 0)
-            return false;
-
-        const window = global.get_window_actors()
-            .map(actor => actor.meta_window)
-            .find(candidate => candidate.get_pid() === pid &&
-                (candidate.get_title() ?? '') === marker);
+        const window = this._findOwnWindow(pid, marker);
         if (!window)
             return false;
 
@@ -640,6 +650,30 @@ export default class ClippyWindowsExtension extends Extension {
         // user_op = false：这不是用户拖窗口，不该打断 Mutter 的贴边/平铺状态记忆。
         if (reposition)
             window.move_frame(false, x, y);
+        return true;
+    }
+
+    /**
+     * 在 GNOME Wayland 下把 Clippy 自己的窗口激活到前台，绕过客户端无法自行聚焦的限制。
+     */
+    ActivateWindow(token, pid, title, above) {
+        if (!this._tokenMatches(token)) {
+            throw Gio.DBusError.new_for_dbus_error(
+                'org.freedesktop.DBus.Error.AccessDenied',
+                'Clippy window activation requires a matching token');
+        }
+        const window = this._findOwnWindow(pid, title);
+        if (!window)
+            return false;
+
+        if (above)
+            window.make_above();
+        else
+            window.unmake_above();
+        if (typeof Main.activateWindow === 'function')
+            Main.activateWindow(window);
+        else
+            window.activate(global.get_current_time());
         return true;
     }
 

@@ -1,6 +1,7 @@
 use anyhow::Result;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub enum Mode {
     Directory,
@@ -19,10 +20,25 @@ pub struct Request {
     pub directory: Option<PathBuf>,
 }
 
+/// 以统一的异步接口打开各平台原生文件或目录选择器。
 #[cfg(target_os = "linux")]
-pub fn select(
+pub async fn select<W>(request: Request, parent: Arc<W>) -> Result<Option<PathBuf>>
+where
+    W: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static,
+{
+    let (send, receive) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("clippy-file-dialog".into())
+        .spawn(move || {
+            let _ = send.send(select_blocking(request, parent.as_ref()));
+        })?;
+    receive.await?
+}
+
+#[cfg(target_os = "linux")]
+fn select_blocking(
     request: Request,
-    parent: impl HasWindowHandle + HasDisplayHandle,
+    parent: &(impl HasWindowHandle + HasDisplayHandle),
 ) -> Result<Option<PathBuf>> {
     use anyhow::{ensure, Context};
     use ashpd::{
@@ -48,7 +64,6 @@ pub fn select(
             Some(&parent.display_handle()?.as_raw()),
         )
         .await;
-        drop(parent);
         let result = match request.mode {
             Mode::Save { suggested_name } => {
                 SelectedFiles::save_file()
@@ -91,13 +106,14 @@ pub fn select(
     })
 }
 
+/// 以统一的异步接口打开各平台原生文件或目录选择器。
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-pub async fn select(
-    request: Request,
-    parent: &(impl HasWindowHandle + HasDisplayHandle),
-) -> Result<Option<PathBuf>> {
+pub async fn select<W>(request: Request, parent: Arc<W>) -> Result<Option<PathBuf>>
+where
+    W: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static,
+{
     let mut picker = rfd::AsyncFileDialog::new()
-        .set_parent(parent)
+        .set_parent(parent.as_ref())
         .set_title(request.title);
     if let Some(directory) = request.directory {
         picker = picker.set_directory(directory);

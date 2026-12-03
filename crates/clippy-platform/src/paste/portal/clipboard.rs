@@ -18,10 +18,7 @@ use std::{
     time::Duration,
 };
 use tokio::{net::unix::pipe, sync::mpsc::Sender, time::timeout};
-use zbus::{
-    proxy::SignalStream,
-    zvariant::{serialized::Context as DbusContext, to_bytes, OwnedObjectPath, LE},
-};
+use zbus::{proxy::SignalStream, zvariant::OwnedObjectPath};
 
 const READ_TIME: Duration = Duration::from_secs(2);
 const SIGNAL_TIME: Duration = Duration::from_secs(1);
@@ -145,20 +142,9 @@ impl Binding {
         generation: Arc<AtomicU64>,
     ) -> Result<Self> {
         let proxy = Clipboard::with_connection(connection.clone()).await?;
-        let path: OwnedObjectPath = to_bytes(DbusContext::new_dbus(LE, 0), session)?
-            .deserialize()?
-            .0;
+        let (path, closed) = super::subscribe_session_closed(&connection, session).await?;
         // 在 Start 前订阅，保留系统报告的初始所有者。
         let events = proxy.receive_all_signals().await?;
-        let closed = zbus::Proxy::new_owned(
-            connection,
-            "org.freedesktop.portal.Desktop",
-            path.clone(),
-            "org.freedesktop.portal.Session",
-        )
-        .await?
-        .receive_signal("Closed")
-        .await?;
         proxy.request(session, Default::default()).await?;
         Ok(Self {
             proxy,

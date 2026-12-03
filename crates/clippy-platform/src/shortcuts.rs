@@ -1,4 +1,6 @@
 use crate::identity::PlatformIdentity;
+#[cfg(target_os = "linux")]
+use anyhow::Context;
 use anyhow::{bail, Result};
 use global_hotkey::{hotkey::HotKey, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use std::sync::{Arc, Mutex};
@@ -67,6 +69,12 @@ pub struct PortalBindings {
     pub capture: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RebindOutcome {
+    Applied,
+    Pending,
+}
+
 pub struct Shortcuts {
     native: Option<NativeShortcuts>,
     #[cfg(target_os = "linux")]
@@ -74,6 +82,17 @@ pub struct Shortcuts {
 }
 
 pub struct Bindings([(Action, HotKey); 3]);
+
+pub fn probe_system_conflicts() -> Vec<(String, String)> {
+    #[cfg(target_os = "linux")]
+    if matches!(
+        crate::capabilities::PlatformProfile::current().shortcuts,
+        crate::capabilities::ShortcutBackend::GnomeCustomKeybindings
+    ) {
+        return gnome::probe_system_conflicts();
+    }
+    Vec::new()
+}
 
 struct NativeShortcuts {
     manager: GlobalHotKeyManager,
@@ -193,6 +212,35 @@ impl Shortcuts {
         })
     }
 
+    pub fn rebind(
+        &mut self,
+        bindings: Bindings,
+        persist: impl FnOnce() -> Result<()> + Send + 'static,
+        completed: impl FnOnce(Result<()>) + Send + 'static,
+    ) -> Result<RebindOutcome> {
+        use crate::capabilities::{PlatformProfile, ShortcutBackend};
+        match PlatformProfile::current().shortcuts {
+            ShortcutBackend::GnomeCustomKeybindings => {
+                #[cfg(target_os = "linux")]
+                {
+                    self.rebind_gnome(bindings, persist, completed)?;
+                    Ok(RebindOutcome::Pending)
+                }
+                #[cfg(not(target_os = "linux"))]
+                unreachable!()
+            }
+            ShortcutBackend::NativeHotKey => {
+                let _ = completed;
+                self.rebind_native(bindings, persist)?;
+                Ok(RebindOutcome::Applied)
+            }
+            ShortcutBackend::WaylandGlobalShortcutsPortal => {
+                let _ = (bindings, persist, completed);
+                bail!("Global shortcuts are managed by the desktop portal")
+            }
+        }
+    }
+
     pub fn rebind_native(
         &mut self,
         next: Bindings,
@@ -213,7 +261,7 @@ impl Shortcuts {
     ) -> Result<()> {
         self.wayland
             .as_ref()
-            .expect("调用方使用 GNOME Wayland 快捷键后端")
+            .context("GNOME global shortcuts are unavailable")?
             .update_gnome(gnome::Update {
                 bindings,
                 persist: Box::new(persist),
@@ -228,7 +276,7 @@ impl Shortcuts {
     ) -> Result<()> {
         self.wayland
             .as_ref()
-            .expect("调用方使用 Wayland 快捷键 Portal")
+            .context("The desktop shortcut service is unavailable")?
             .configure_portal(Box::new(completed))
     }
 }

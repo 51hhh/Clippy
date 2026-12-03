@@ -12,7 +12,8 @@ use std::{
 use zbus::{connection::Builder, zvariant::OwnedValue, Connection, Proxy};
 
 const UUID: &str = "clippy-windows@clippy.local";
-const VERSION: u32 = 5;
+const VERSION: u32 = 7;
+const LEGACY_SHORTCUT_PROTOCOL_VERSION: u32 = 6;
 const METADATA: &str =
     include_str!("../../../gnome-extension/clippy-windows@clippy.local/metadata.json");
 const SCRIPT: &str =
@@ -20,6 +21,7 @@ const SCRIPT: &str =
 const METADATA_FILE: &str = "metadata.json";
 const SCRIPT_FILE: &str = "extension.js";
 const TOKEN_FILE: &str = "token";
+const LEGACY_CAPTURE_SHORTCUT_FILE: &str = "capture-shortcut";
 const SHELL_BUS: &str = "org.gnome.Shell";
 const SHELL_PATH: &str = "/org/gnome/Shell";
 const EXTENSIONS_INTERFACE: &str = "org.gnome.Shell.Extensions";
@@ -56,6 +58,7 @@ pub enum State {
 pub struct Status {
     pub state: State,
     pub version: Option<u32>,
+    pub running_version: Option<u32>,
     pub removable: bool,
 }
 
@@ -129,6 +132,12 @@ async fn manage_async(action: Action) -> Result<Status> {
         "This GNOME Shell version is outside the bundled helper's supported range"
     );
     let registered = current.registration.is_some();
+    if matches!(action, Action::Install | Action::Remove)
+        && current.running == Some(LEGACY_SHORTCUT_PROTOCOL_VERSION)
+    {
+        // 从遗留 v6 升级或清理时，先通知内存中的旧扩展释放截图快捷键 grab，再写盘切换。
+        let _ = shell.release_legacy_v6_capture_shortcut().await;
+    }
     match action {
         Action::Install => {
             install_files(&shell.directory, current.bundle)?;
@@ -278,6 +287,7 @@ impl Shell {
             } else {
                 installed_version(&snapshot)
             },
+            running_version: snapshot.running,
             removable: !protected
                 && snapshot.compatible
                 && matches!(snapshot.bundle, Bundle::Local { .. }),
@@ -286,6 +296,37 @@ impl Shell {
 
     async fn running_version(&self) -> Result<Option<u32>> {
         helper_version(&self.bus, "GetVersion").await
+    }
+
+    async fn release_legacy_v6_capture_shortcut(&self) -> Result<()> {
+        let Some(token) = read_token(&self.directory)? else {
+            return Ok(());
+        };
+        match self
+            .bus
+            .call_method(
+                Some(SHELL_BUS),
+                HELPER_PATH,
+                Some(HELPER_INTERFACE),
+                "SetCaptureShortcut",
+                &(token.as_str(), ""),
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(zbus::Error::MethodError(name, _, _))
+                if matches!(
+                    name.as_str(),
+                    "org.freedesktop.DBus.Error.UnknownMethod"
+                        | "org.freedesktop.DBus.Error.UnknownObject"
+                        | "org.freedesktop.DBus.Error.ServiceUnknown"
+                        | "org.freedesktop.DBus.Error.NameHasNoOwner"
+                ) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     async fn set_enabled(&self, enabled: bool, registered: bool) -> Result<()> {
@@ -428,7 +469,16 @@ fn write_bundle(path: &Path) -> Result<()> {
     // 最后提交清单，避免 GNOME 在安装过程中读到新版本和旧脚本。
     write_asset(path, SCRIPT_FILE, SCRIPT.as_bytes())?;
     write_asset(path, METADATA_FILE, METADATA.as_bytes())?;
+    remove_optional_file(&path.join(LEGACY_CAPTURE_SHORTCUT_FILE))?;
     Ok(())
+}
+
+fn remove_optional_file(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn write_asset(directory: &Path, name: &str, bytes: &[u8]) -> Result<()> {
@@ -443,12 +493,13 @@ fn write_asset(directory: &Path, name: &str, bytes: &[u8]) -> Result<()> {
 }
 
 fn remove_files(path: &Path) -> Result<()> {
-    for name in [SCRIPT_FILE, TOKEN_FILE, METADATA_FILE] {
-        match fs::remove_file(path.join(name)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+    for name in [
+        SCRIPT_FILE,
+        TOKEN_FILE,
+        METADATA_FILE,
+        LEGACY_CAPTURE_SHORTCUT_FILE,
+    ] {
+        remove_optional_file(&path.join(name))?;
     }
     if fs::read_dir(path)?.next().is_none() {
         fs::remove_dir(path)?;
@@ -549,6 +600,46 @@ pub(crate) fn windows() -> Result<Vec<ShellWindow>> {
     block_on(async move {
         let connection = connect(Duration::from_millis(300)).await?;
         window_reply(&connection, &token).await
+    })
+}
+
+/// 在 GNOME Wayland 下请求扩展激活 Clippy 自己的窗口，绕过客户端聚焦限制。
+///
+/// 扩展未安装、尚未注销升级到 v7（`UnknownMethod`）或当前找不到窗口时安全返回 `Ok(false)`。
+pub fn activate_window(pid: u32, title: &str, above: bool) -> Result<bool> {
+    if !crate::session::is_gnome() || !crate::session::is_wayland() || title.is_empty() {
+        return Ok(false);
+    }
+    let Some(token) = read_token(&directory()?)? else {
+        return Ok(false);
+    };
+    let title = title.to_owned();
+    block_on(async move {
+        let connection = connect(Duration::from_millis(250)).await?;
+        match connection
+            .call_method(
+                Some(SHELL_BUS),
+                HELPER_PATH,
+                Some(HELPER_INTERFACE),
+                "ActivateWindow",
+                &(&token, pid, title.as_str(), above),
+            )
+            .await
+        {
+            Ok(reply) => Ok(reply.body().deserialize()?),
+            Err(zbus::Error::MethodError(name, _, _))
+                if matches!(
+                    name.as_str(),
+                    "org.freedesktop.DBus.Error.UnknownMethod"
+                        | "org.freedesktop.DBus.Error.UnknownObject"
+                        | "org.freedesktop.DBus.Error.ServiceUnknown"
+                        | "org.freedesktop.DBus.Error.NameHasNoOwner"
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error.into()),
+        }
     })
 }
 
@@ -683,6 +774,7 @@ mod tests {
     fn embedded_helper_has_the_expected_protocol_and_private_token() {
         assert!(embedded().shell_versions.contains(&"50".to_owned()));
         assert!(SCRIPT.contains(&format!("const PROTOCOL_VERSION = {VERSION};")));
+        assert!(SCRIPT.contains("<method name=\"ActivateWindow\">"));
         assert!(SCRIPT.contains(HELPER_PATH));
         assert!(SCRIPT.contains(&format!("const TOKEN_FILE_NAME = '{TOKEN_FILE}';")));
 
@@ -717,10 +809,12 @@ mod tests {
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
+        fs::write(path.join(LEGACY_CAPTURE_SHORTCUT_FILE), b"<Control>1").unwrap();
         fs::write(path.join("local-notes.txt"), b"personal notes").unwrap();
 
         install_files(&path, bundle_at(&path).unwrap()).unwrap();
         assert!(fs::read(path.join(TOKEN_FILE)).unwrap() == old_token);
+        assert!(!path.join(LEGACY_CAPTURE_SHORTCUT_FILE).exists());
         remove_files(&path).unwrap();
         assert!(!path.join(TOKEN_FILE).exists());
         assert_eq!(

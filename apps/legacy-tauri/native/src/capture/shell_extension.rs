@@ -40,7 +40,7 @@ const MIN_TOKEN_LENGTH: usize = 16;
 
 /// 内嵌扩展声明的协议版本，也是能解析的上限。跑着的扩展报出更大的值说明磁盘上的扩展
 /// 比当前二进制新（用户装了新版又跑了旧版），此时宁可退化也不要错解析。
-const EMBEDDED_PROTOCOL_VERSION: u32 = 5;
+const EMBEDDED_PROTOCOL_VERSION: u32 = 7;
 
 /// `Screenshot` 方法从这个协议版本起存在。低于它的扩展只能提供窗口几何：
 /// gnome-shell 只在登录时加载扩展（ReloadExtension 实测已废弃，直接报
@@ -59,7 +59,9 @@ const RAW_CAPTURE_PROTOCOL_VERSION: u32 = 5;
 const SHORTCUT_CAPTURE_PROTOCOL_VERSION: u32 = 6;
 
 fn newer_extension_may_own_capture_shortcut_from(running: Option<u32>) -> bool {
-    running.is_some_and(|version| version > SHORTCUT_CAPTURE_PROTOCOL_VERSION)
+    running.is_some_and(|version| {
+        version > EMBEDDED_PROTOCOL_VERSION.max(SHORTCUT_CAPTURE_PROTOCOL_VERSION)
+    })
 }
 
 /// 未知的新协议可能仍在 Mutter 内持有截图键。v5 不能安全调用它，也不能再启用第二套绑定。
@@ -587,7 +589,9 @@ pub fn status() -> ShellExtensionStatus {
 pub fn install() -> Result<InstallOutcome, String> {
     let directory = extension_dir()?;
     if newer_extension_may_own_capture_shortcut() {
-        return Err("正在运行的 GNOME Shell 扩展比已知的 v6 更新，拒绝用 v5 覆盖".to_string());
+        return Err(format!(
+            "正在运行的 GNOME Shell 扩展比已知的 v{EMBEDDED_PROTOCOL_VERSION} 更新，拒绝覆盖"
+        ));
     }
     if release_v6_capture_shortcut()? {
         log::info!("已释放当前会话中的 v6 Shell 截图快捷键，恢复 v5 快速路径");
@@ -1009,7 +1013,7 @@ mod tests {
             SHORTCUT_CAPTURE_PROTOCOL_VERSION
         )));
         assert!(newer_extension_may_own_capture_shortcut_from(Some(
-            SHORTCUT_CAPTURE_PROTOCOL_VERSION + 1
+            EMBEDDED_PROTOCOL_VERSION + 1
         )));
     }
 
@@ -1026,14 +1030,19 @@ mod tests {
         assert!(EXTENSION_JS.contains(WINDOWS_OBJECT_PATH));
         // 截图落地目录名两侧各写一份，漂移会让 Rust 拒收扩展给出的路径。
         assert!(EXTENSION_JS.contains(&format!("SCREENSHOT_DIR_NAME = '{SCREENSHOT_DIR_NAME}'")));
-        // 六个 v5 方法都必须在内嵌的接口 XML 里声明，否则 wrapJSObject 根本不导出它们。
+        // v7 方法都必须在内嵌的接口 XML 里声明，否则 wrapJSObject 根本不导出它们。
         for method in [
             "GetVersion",
+            "GetCaptureApiVersion",
+            "ClaimCaptureShortcut",
+            "ReleaseCaptureShortcut",
+            "FinishCapture",
             "GetWindows",
             "Screenshot",
             "ScreenshotArea",
             "CaptureArea",
             "PlaceWindow",
+            "ActivateWindow",
         ] {
             assert!(
                 EXTENSION_JS.contains(&format!("<method name=\"{method}\">")),
