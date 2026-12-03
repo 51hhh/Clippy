@@ -152,7 +152,7 @@ pub(super) fn connect_window_frame<T: ComponentHandle + 'static>(
     });
 }
 
-fn connect_window_events<T: ComponentHandle + 'static>(
+pub(super) fn connect_window_events<T: ComponentHandle + 'static>(
     window: &T,
     contains: impl Fn(&T, f32, f32) -> bool + 'static,
     mut intercept: impl FnMut(&T, &WindowEvent) -> EventResult + 'static,
@@ -1008,6 +1008,7 @@ impl App {
             locale::apply(&next.language);
             self.launcher.refresh_language();
             self.recordings.refresh_language();
+            self.pins.refresh_language();
             #[cfg(target_os = "linux")]
             if let Some(window) = &self.window {
                 show_portal_shortcuts(window, &self.portal_shortcuts);

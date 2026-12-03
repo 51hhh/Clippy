@@ -20,10 +20,10 @@ use std::{
     thread,
 };
 
-const COLORS: [&str; 6] = [
+pub(super) const COLORS: [&str; 6] = [
     "#ff3b30", "#ff9500", "#34c759", "#0a84ff", "#ffffff", "#171717",
 ];
-const RGB_COLORS: [[u8; 3]; 6] = [
+pub(super) const RGB_COLORS: [[u8; 3]; 6] = [
     [0xff, 0x3b, 0x30],
     [0xff, 0x95, 0x00],
     [0x34, 0xc7, 0x59],
@@ -31,13 +31,20 @@ const RGB_COLORS: [[u8; 3]; 6] = [
     [0xff, 0xff, 0xff],
     [0x17, 0x17, 0x17],
 ];
-const OBJECT_TOOL: usize = Tool::ALL.len();
-const ERASER_TOOL: usize = Tool::ALL.len() + 1;
-const CROP_TOOL: usize = Tool::ALL.len() + 2;
-const PICK_TOOL: usize = Tool::ALL.len() + 3;
+pub(super) const OBJECT_TOOL: usize = Tool::ALL.len();
+pub(super) const ERASER_TOOL: usize = Tool::ALL.len() + 1;
+pub(super) const CROP_TOOL: usize = Tool::ALL.len() + 2;
+pub(super) const PICK_TOOL: usize = Tool::ALL.len() + 3;
 pub(super) const MAX_STROKE_POINTS: usize = 4_096;
 
-fn tool_labels() -> ModelRc<slint::SharedString> {
+pub(super) fn text_tool_index() -> usize {
+    Tool::ALL
+        .iter()
+        .position(|tool| *tool == Tool::Text)
+        .expect("文字工具可用")
+}
+
+pub(super) fn tool_labels() -> ModelRc<slint::SharedString> {
     ModelRc::new(VecModel::from(
         Tool::ALL
             .into_iter()
@@ -45,6 +52,395 @@ fn tool_labels() -> ModelRc<slint::SharedString> {
             .chain(["Object", "Eraser", "Crop", "Pick color"].map(|label| tr(label).into()))
             .collect::<Vec<_>>(),
     ))
+}
+
+pub(super) struct DraftPreview {
+    pub(super) active: bool,
+    pub(super) kind: i32,
+    pub(super) bounds: CanvasBox,
+    pub(super) path: String,
+    pub(super) color: Color,
+}
+
+impl Default for DraftPreview {
+    fn default() -> Self {
+        Self {
+            active: false,
+            kind: 0,
+            bounds: CanvasBox::default(),
+            path: String::new(),
+            color: Color::from_rgb_u8(RGB_COLORS[0][0], RGB_COLORS[0][1], RGB_COLORS[0][2]),
+        }
+    }
+}
+
+pub(super) enum StartOutcome {
+    Unchanged,
+    SelectionChanged,
+    Draft,
+    Rendered,
+}
+
+pub(super) enum FinishOutcome {
+    Unchanged,
+    SelectionChanged,
+    Rendered,
+    Sample([f32; 2]),
+    Error(String),
+}
+
+/// 查看器与贴图内联编辑共用的标注交互状态，统一对象命中、擦除、裁剪与草图预览。
+pub(super) struct CanvasSession {
+    pub(super) document: Editor,
+    pub(super) stroke: Vec<[f32; 2]>,
+    pub(super) drag: Option<ObjectDrag>,
+    pub(super) selected_index: Option<usize>,
+}
+
+impl CanvasSession {
+    pub(super) fn new(document: Editor) -> Self {
+        Self {
+            document,
+            stroke: Vec::new(),
+            drag: None,
+            selected_index: None,
+        }
+    }
+
+    pub(super) fn clear_selection(&mut self) {
+        self.drag = None;
+        self.selected_index = None;
+    }
+
+    pub(super) fn cancel_gesture(&mut self) {
+        self.stroke.clear();
+        self.drag = None;
+    }
+
+    pub(super) fn selected_box(&self) -> CanvasBox {
+        self.selected_index
+            .and_then(|idx| self.document.object_bounds(idx))
+            .map(to_canvas_box)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn tool_changed(&mut self, tool: usize) -> bool {
+        if tool != OBJECT_TOOL && (self.drag.is_some() || self.selected_index.is_some()) {
+            self.clear_selection();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn draft_preview(
+        &self,
+        tool: usize,
+        color_idx: usize,
+        stroke_width: f32,
+    ) -> DraftPreview {
+        let color_idx = color_idx.min(RGB_COLORS.len() - 1);
+        let [r, g, b] = RGB_COLORS[color_idx];
+        let color = Color::from_rgb_u8(r, g, b);
+
+        if let Some(drag) = self.drag {
+            if let Some(&current) = self.stroke.last() {
+                let offset = drag.offset([f64::from(current[0]), f64::from(current[1])]);
+                return DraftPreview {
+                    active: true,
+                    kind: 1,
+                    bounds: to_canvas_box(drag.bounds.translated(offset)),
+                    path: String::new(),
+                    color,
+                };
+            }
+            return DraftPreview {
+                color,
+                ..DraftPreview::default()
+            };
+        }
+
+        let Some(&first) = self.stroke.first() else {
+            return DraftPreview {
+                color,
+                ..DraftPreview::default()
+            };
+        };
+        let last = *self.stroke.last().unwrap_or(&first);
+        let (width, height) = self.document.source_dimensions();
+        let w = f64::from(width.max(1));
+        let h = f64::from(height.max(1));
+
+        if tool == CROP_TOOL {
+            return DraftPreview {
+                active: true,
+                kind: 5,
+                bounds: CanvasBox {
+                    active: true,
+                    left: first[0],
+                    top: first[1],
+                    right: last[0],
+                    bottom: last[1],
+                },
+                path: String::new(),
+                color,
+            };
+        }
+
+        let Some(&editor_tool) = Tool::ALL.get(tool) else {
+            return DraftPreview {
+                color,
+                ..DraftPreview::default()
+            };
+        };
+
+        match editor_tool {
+            Tool::Pen | Tool::Marker => {
+                let mut path = String::new();
+                for (index, pt) in self.stroke.iter().enumerate() {
+                    let cmd = if index == 0 { 'M' } else { 'L' };
+                    let _ = write!(
+                        path,
+                        "{cmd}{:.1} {:.1} ",
+                        f64::from(pt[0]) * w,
+                        f64::from(pt[1]) * h
+                    );
+                }
+                DraftPreview {
+                    active: true,
+                    kind: 3,
+                    bounds: CanvasBox::default(),
+                    path,
+                    color,
+                }
+            }
+            Tool::Line | Tool::Measure => DraftPreview {
+                active: true,
+                kind: 3,
+                bounds: CanvasBox::default(),
+                path: format!(
+                    "M{:.1} {:.1} L{:.1} {:.1}",
+                    f64::from(first[0]) * w,
+                    f64::from(first[1]) * h,
+                    f64::from(last[0]) * w,
+                    f64::from(last[1]) * h
+                ),
+                color,
+            },
+            Tool::Arrow => {
+                let p0 = [f64::from(first[0]) * w, f64::from(first[1]) * h];
+                let p1 = [f64::from(last[0]) * w, f64::from(last[1]) * h];
+                let wings = arrow_wings(p0, p1, f64::from(stroke_width));
+                DraftPreview {
+                    active: true,
+                    kind: 3,
+                    bounds: CanvasBox::default(),
+                    path: format!(
+                        "M{:.1} {:.1} L{:.1} {:.1} M{:.1} {:.1} L{:.1} {:.1} M{:.1} {:.1} L{:.1} {:.1}",
+                        p0[0], p0[1], p1[0], p1[1], p1[0], p1[1], wings[0][0], wings[0][1],
+                        p1[0], p1[1], wings[1][0], wings[1][1]
+                    ),
+                    color,
+                }
+            }
+            Tool::Ellipse => DraftPreview {
+                active: true,
+                kind: 2,
+                bounds: CanvasBox {
+                    active: true,
+                    left: first[0],
+                    top: first[1],
+                    right: last[0],
+                    bottom: last[1],
+                },
+                path: String::new(),
+                color,
+            },
+            Tool::Rectangle => DraftPreview {
+                active: true,
+                kind: 1,
+                bounds: CanvasBox {
+                    active: true,
+                    left: first[0],
+                    top: first[1],
+                    right: last[0],
+                    bottom: last[1],
+                },
+                path: String::new(),
+                color,
+            },
+            Tool::Highlight | Tool::Blur | Tool::Mosaic | Tool::Spotlight | Tool::Magnifier => {
+                DraftPreview {
+                    active: true,
+                    kind: 7,
+                    bounds: CanvasBox {
+                        active: true,
+                        left: first[0],
+                        top: first[1],
+                        right: last[0],
+                        bottom: last[1],
+                    },
+                    path: String::new(),
+                    color,
+                }
+            }
+            Tool::Text => DraftPreview {
+                color,
+                ..DraftPreview::default()
+            },
+        }
+    }
+
+    pub(super) fn start_stroke(
+        &mut self,
+        x: f32,
+        y: f32,
+        px: f32,
+        py: f32,
+        tool: usize,
+    ) -> StartOutcome {
+        self.stroke.clear();
+        self.drag = None;
+        if tool == OBJECT_TOOL {
+            if let Some(hit) = self
+                .document
+                .hit_object([f64::from(x), f64::from(y)], [f64::from(px), f64::from(py)])
+            {
+                self.selected_index = Some(hit.index);
+                self.drag = Some(hit);
+                self.stroke.push([x, y]);
+            } else {
+                self.clear_selection();
+            }
+            return StartOutcome::SelectionChanged;
+        }
+        let had_selection = self.selected_index.take().is_some();
+        if tool == ERASER_TOOL {
+            if self
+                .document
+                .erase_at([f64::from(x), f64::from(y)], [f64::from(px), f64::from(py)])
+            {
+                return StartOutcome::Rendered;
+            }
+            return if had_selection {
+                StartOutcome::SelectionChanged
+            } else {
+                StartOutcome::Unchanged
+            };
+        }
+        self.stroke.push([x, y]);
+        StartOutcome::Draft
+    }
+
+    pub(super) fn move_stroke(&mut self, x: f32, y: f32, tool: usize) -> bool {
+        if self.drag.is_some() {
+            if self.stroke.len() <= 1 {
+                self.stroke.push([x, y]);
+            } else {
+                self.stroke[1] = [x, y];
+            }
+            return true;
+        }
+        if self.stroke.is_empty() {
+            return false;
+        }
+        if matches!(Tool::ALL.get(tool), Some(Tool::Pen | Tool::Marker)) {
+            if self.stroke.len() < MAX_STROKE_POINTS {
+                self.stroke.push([x, y]);
+            }
+        } else if self.stroke.len() == 1 {
+            self.stroke.push([x, y]);
+        } else {
+            self.stroke[1] = [x, y];
+        }
+        true
+    }
+
+    pub(super) fn finish_stroke(
+        &mut self,
+        x: f32,
+        y: f32,
+        tool: usize,
+        color_idx: usize,
+        size: f32,
+        text: &str,
+    ) -> FinishOutcome {
+        if let Some(drag) = self.drag.take() {
+            self.stroke.clear();
+            return if self
+                .document
+                .move_object(drag, [f64::from(x), f64::from(y)])
+            {
+                self.selected_index = Some(drag.index);
+                FinishOutcome::Rendered
+            } else {
+                FinishOutcome::SelectionChanged
+            };
+        }
+        if self.stroke.is_empty() {
+            return FinishOutcome::Unchanged;
+        }
+        let mut points = std::mem::take(&mut self.stroke);
+        points.push([x, y]);
+        if tool == PICK_TOOL {
+            return FinishOutcome::Sample([x, y]);
+        }
+        if tool == CROP_TOOL {
+            let [x0, y0] = points[0];
+            return match self.document.crop([x0, y0, x, y]) {
+                Ok(true) => FinishOutcome::Rendered,
+                Ok(false) => FinishOutcome::Unchanged,
+                Err(error) => FinishOutcome::Error(error),
+            };
+        }
+        if tool == OBJECT_TOOL || tool == ERASER_TOOL {
+            return FinishOutcome::Unchanged;
+        }
+        let Some(&editor_tool) = Tool::ALL.get(tool) else {
+            return FinishOutcome::Unchanged;
+        };
+        let Some(&color) = COLORS.get(color_idx) else {
+            return FinishOutcome::Unchanged;
+        };
+        match self
+            .document
+            .annotate(editor_tool, &points, color, size, text)
+        {
+            Ok(true) => FinishOutcome::Rendered,
+            Ok(false) => FinishOutcome::Unchanged,
+            Err(error) => FinishOutcome::Error(error),
+        }
+    }
+
+    pub(super) fn undo(&mut self) -> bool {
+        self.clear_selection();
+        self.document.undo()
+    }
+
+    pub(super) fn redo(&mut self) -> bool {
+        self.clear_selection();
+        self.document.redo()
+    }
+
+    pub(super) fn delete_selected(&mut self) -> bool {
+        let Some(index) = self.selected_index.take() else {
+            return false;
+        };
+        self.clear_selection();
+        self.document.remove_object(index)
+    }
+
+    pub(super) fn set_adjustments(&mut self, adjustments: Adjustments) -> bool {
+        self.document.set_adjustments(adjustments)
+    }
+}
+
+pub(super) fn sample_hex_color(image: &RgbaImage, [x, y]: [f32; 2]) -> String {
+    let (width, height) = image.dimensions();
+    let px = ((x.clamp(0.0, 1.0) * width as f32) as u32).min(width.saturating_sub(1));
+    let py = ((y.clamp(0.0, 1.0) * height as f32) as u32).min(height.saturating_sub(1));
+    let pixel = image.get_pixel(px, py);
+    format!("#{:02X}{:02X}{:02X}", pixel[0], pixel[1], pixel[2])
 }
 
 pub(super) enum Action {
@@ -64,11 +460,8 @@ pub(super) enum Action {
 pub(super) struct View {
     id: u64,
     window: EditorWindow,
-    document: Editor,
+    canvas: CanvasSession,
     current: Arc<RgbaImage>,
-    stroke: Vec<[f32; 2]>,
-    drag: Option<ObjectDrag>,
-    selected_index: Option<usize>,
     busy: bool,
 }
 
@@ -82,31 +475,26 @@ impl View {
     }
 
     fn sync_document_state(&self) {
-        let (width, height) = self.document.source_dimensions();
-        let adj = self.document.adjustments();
+        let (width, height) = self.canvas.document.source_dimensions();
+        let adj = self.canvas.document.adjustments();
         self.window.set_source_width(width.max(1) as f32);
         self.window.set_source_height(height.max(1) as f32);
-        self.window
-            .set_aspect(width.max(1) as f32 / height.max(1) as f32);
         self.window.set_grayscale_value(adj.grayscale);
         self.window.set_brightness_value(adj.brightness);
         self.window.set_contrast_value(adj.contrast);
         self.window.set_saturation_value(adj.saturation);
         self.window.set_corner_value(adj.corner_radius);
-        self.window.set_can_undo(self.document.can_undo());
-        self.window.set_can_redo(self.document.has_redo());
-        let selected_box = self
-            .selected_index
-            .and_then(|idx| self.document.object_bounds(idx))
-            .map(to_canvas_box)
-            .unwrap_or_default();
-        self.window.set_selected_object(selected_box);
+        self.window.set_can_undo(self.canvas.document.can_undo());
+        self.window.set_can_redo(self.canvas.document.has_redo());
+        self.window.set_selected_object(self.canvas.selected_box());
     }
 
-    fn clear_selection(&mut self) {
-        self.drag = None;
-        self.selected_index = None;
-        self.window.set_selected_object(CanvasBox::default());
+    fn apply_draft(&self, preview: DraftPreview) {
+        self.window.set_draft_color(preview.color);
+        self.window.set_draft_box(preview.bounds);
+        self.window.set_draft_path(preview.path.into());
+        self.window.set_draft_kind(preview.kind);
+        self.window.set_draft_active(preview.active);
     }
 
     fn clear_draft(&self) {
@@ -115,135 +503,12 @@ impl View {
     }
 
     fn update_draft(&self, tool: usize) {
-        let color_idx =
-            (self.window.get_selected_color().max(0) as usize).min(RGB_COLORS.len() - 1);
-        let [r, g, b] = RGB_COLORS[color_idx];
-        self.window.set_draft_color(Color::from_rgb_u8(r, g, b));
-
-        if let Some(drag) = self.drag {
-            if let Some(&current) = self.stroke.last() {
-                let offset = drag.offset([f64::from(current[0]), f64::from(current[1])]);
-                self.window
-                    .set_draft_box(to_canvas_box(drag.bounds.translated(offset)));
-                self.window.set_draft_kind(1);
-                self.window.set_draft_active(true);
-            }
-            return;
-        }
-
-        let Some(&first) = self.stroke.first() else {
-            self.clear_draft();
-            return;
-        };
-        let last = *self.stroke.last().unwrap_or(&first);
-        let (width, height) = self.document.source_dimensions();
-        let w = f64::from(width.max(1));
-        let h = f64::from(height.max(1));
-
-        if tool == CROP_TOOL {
-            self.window.set_draft_box(CanvasBox {
-                active: true,
-                left: first[0],
-                top: first[1],
-                right: last[0],
-                bottom: last[1],
-            });
-            self.window.set_draft_kind(5);
-            self.window.set_draft_active(true);
-            return;
-        }
-
-        let Some(&editor_tool) = Tool::ALL.get(tool) else {
-            self.clear_draft();
-            return;
-        };
-
-        match editor_tool {
-            Tool::Pen | Tool::Marker => {
-                let mut path = String::new();
-                for (index, pt) in self.stroke.iter().enumerate() {
-                    let cmd = if index == 0 { 'M' } else { 'L' };
-                    let _ = write!(
-                        path,
-                        "{cmd}{:.1} {:.1} ",
-                        f64::from(pt[0]) * w,
-                        f64::from(pt[1]) * h
-                    );
-                }
-                self.window.set_draft_path(path.into());
-                self.window.set_draft_kind(3);
-                self.window.set_draft_active(true);
-            }
-            Tool::Line | Tool::Measure => {
-                let path = format!(
-                    "M{:.1} {:.1} L{:.1} {:.1}",
-                    f64::from(first[0]) * w,
-                    f64::from(first[1]) * h,
-                    f64::from(last[0]) * w,
-                    f64::from(last[1]) * h
-                );
-                self.window.set_draft_path(path.into());
-                self.window.set_draft_kind(3);
-                self.window.set_draft_active(true);
-            }
-            Tool::Arrow => {
-                let p0 = [f64::from(first[0]) * w, f64::from(first[1]) * h];
-                let p1 = [f64::from(last[0]) * w, f64::from(last[1]) * h];
-                let wings = arrow_wings(p0, p1, f64::from(self.window.get_stroke_value()));
-                let path = format!(
-                    "M{:.1} {:.1} L{:.1} {:.1} M{:.1} {:.1} L{:.1} {:.1} M{:.1} {:.1} L{:.1} {:.1}",
-                    p0[0],
-                    p0[1],
-                    p1[0],
-                    p1[1],
-                    p1[0],
-                    p1[1],
-                    wings[0][0],
-                    wings[0][1],
-                    p1[0],
-                    p1[1],
-                    wings[1][0],
-                    wings[1][1]
-                );
-                self.window.set_draft_path(path.into());
-                self.window.set_draft_kind(3);
-                self.window.set_draft_active(true);
-            }
-            Tool::Ellipse => {
-                self.window.set_draft_box(CanvasBox {
-                    active: true,
-                    left: first[0],
-                    top: first[1],
-                    right: last[0],
-                    bottom: last[1],
-                });
-                self.window.set_draft_kind(2);
-                self.window.set_draft_active(true);
-            }
-            Tool::Rectangle => {
-                self.window.set_draft_box(CanvasBox {
-                    active: true,
-                    left: first[0],
-                    top: first[1],
-                    right: last[0],
-                    bottom: last[1],
-                });
-                self.window.set_draft_kind(1);
-                self.window.set_draft_active(true);
-            }
-            Tool::Highlight | Tool::Blur | Tool::Mosaic | Tool::Spotlight | Tool::Magnifier => {
-                self.window.set_draft_box(CanvasBox {
-                    active: true,
-                    left: first[0],
-                    top: first[1],
-                    right: last[0],
-                    bottom: last[1],
-                });
-                self.window.set_draft_kind(7);
-                self.window.set_draft_active(true);
-            }
-            Tool::Text => self.clear_draft(),
-        }
+        let preview = self.canvas.draft_preview(
+            tool,
+            self.window.get_selected_color().max(0) as usize,
+            self.window.get_stroke_value(),
+        );
+        self.apply_draft(preview);
     }
 
     fn open(
@@ -251,22 +516,15 @@ impl View {
         image: Arc<RgbaImage>,
         document: Editor,
         theme: i32,
-        browse: bool,
         editable_save_available: bool,
     ) -> Result<Self> {
         let window = EditorWindow::new()?;
-        window.set_browse(browse);
         window.set_editable_save_available(editable_save_available);
         let appearance = window.global::<ClippyTheme>();
         appearance.set_index(theme);
         settings::connect_window_frame(&window, appearance);
         window.set_tools(tool_labels());
-        window.set_text_tool_index(
-            Tool::ALL
-                .iter()
-                .position(|tool| *tool == Tool::Text)
-                .expect("文字工具可用") as i32,
-        );
+        window.set_text_tool_index(text_tool_index() as i32);
         window.set_object_tool_index(OBJECT_TOOL as i32);
         window.set_eraser_tool_index(ERASER_TOOL as i32);
         window.set_crop_tool_index(CROP_TOOL as i32);
@@ -275,11 +533,8 @@ impl View {
         let view = Self {
             id,
             window,
-            document,
+            canvas: CanvasSession::new(document),
             current: image,
-            stroke: Vec::new(),
-            drag: None,
-            selected_index: None,
             busy: false,
         };
         view.sync_document_state();
@@ -287,128 +542,67 @@ impl View {
         let window = &view.window;
         window.on_tool_changed(|tool| {
             edit_sync(|editor| {
-                if tool as usize != OBJECT_TOOL {
-                    editor.clear_selection();
+                if editor.canvas.tool_changed(tool as usize) {
+                    editor.window.set_selected_object(CanvasBox::default());
                 }
             })
         });
         window.on_start_stroke(|x, y, px, py, tool| {
             edit_sync(|editor| {
                 let tool = tool as usize;
-                editor.stroke.clear();
-                editor.drag = None;
                 editor.clear_draft();
-                if tool == OBJECT_TOOL {
-                    let hit = editor
-                        .document
-                        .hit_object([f64::from(x), f64::from(y)], [f64::from(px), f64::from(py)]);
-                    if let Some(hit) = hit {
-                        editor.selected_index = Some(hit.index);
-                        editor.drag = Some(hit);
-                        editor.window.set_selected_object(to_canvas_box(hit.bounds));
-                        editor.stroke.push([x, y]);
-                    } else {
-                        editor.clear_selection();
+                match editor.canvas.start_stroke(x, y, px, py, tool) {
+                    StartOutcome::Unchanged => {}
+                    StartOutcome::SelectionChanged => {
+                        editor
+                            .window
+                            .set_selected_object(editor.canvas.selected_box());
                     }
-                    return;
-                }
-                editor.clear_selection();
-                if tool == ERASER_TOOL {
-                    if editor
-                        .document
-                        .erase_at([f64::from(x), f64::from(y)], [f64::from(px), f64::from(py)])
-                    {
+                    StartOutcome::Draft => {
+                        editor.window.set_selected_object(CanvasBox::default());
+                        editor.update_draft(tool);
+                    }
+                    StartOutcome::Rendered => {
+                        editor.window.set_selected_object(CanvasBox::default());
                         editor.render();
                     }
-                    return;
                 }
-                editor.stroke.push([x, y]);
-                editor.update_draft(tool);
             })
         });
         window.on_move_stroke(|x, y, tool| {
             edit_sync(|editor| {
                 let tool = tool as usize;
-                if editor.drag.is_some() {
-                    if editor.stroke.len() <= 1 {
-                        editor.stroke.push([x, y]);
-                    } else {
-                        editor.stroke[1] = [x, y];
-                    }
+                if editor.canvas.move_stroke(x, y, tool) {
                     editor.update_draft(tool);
-                    return;
                 }
-                if editor.stroke.is_empty() {
-                    return;
-                }
-                if matches!(Tool::ALL.get(tool), Some(Tool::Pen | Tool::Marker)) {
-                    if editor.stroke.len() < MAX_STROKE_POINTS {
-                        editor.stroke.push([x, y]);
-                    }
-                } else if editor.stroke.len() == 1 {
-                    editor.stroke.push([x, y]);
-                } else {
-                    editor.stroke[1] = [x, y];
-                }
-                editor.update_draft(tool);
             })
         });
         window.on_finish_stroke(|x, y, tool, color, size, text| {
             edit_sync(|editor| {
                 editor.clear_draft();
-                let tool = tool as usize;
-                if let Some(drag) = editor.drag.take() {
-                    editor.stroke.clear();
-                    if editor
-                        .document
-                        .move_object(drag, [f64::from(x), f64::from(y)])
-                    {
-                        editor.selected_index = Some(drag.index);
-                        editor.render();
+                match editor.canvas.finish_stroke(
+                    x,
+                    y,
+                    tool as usize,
+                    color.max(0) as usize,
+                    size,
+                    text.as_str(),
+                ) {
+                    FinishOutcome::Unchanged => {}
+                    FinishOutcome::SelectionChanged => {
+                        editor
+                            .window
+                            .set_selected_object(editor.canvas.selected_box());
                     }
-                    return;
-                }
-                if editor.stroke.is_empty() {
-                    return;
-                }
-                let mut points = std::mem::take(&mut editor.stroke);
-                points.push([x, y]);
-                if tool == PICK_TOOL {
-                    action(Action::Sample([x, y]));
-                    return;
-                }
-                if tool == CROP_TOOL {
-                    let [x0, y0] = points[0];
-                    match editor.document.crop([x0, y0, x, y]) {
-                        Ok(true) => editor.render(),
-                        Ok(false) => {}
-                        Err(error) => editor.set_status(error),
-                    }
-                    return;
-                }
-                if tool == OBJECT_TOOL || tool == ERASER_TOOL {
-                    return;
-                }
-                let Some(&editor_tool) = Tool::ALL.get(tool) else {
-                    return;
-                };
-                let Some(&color) = COLORS.get(color as usize) else {
-                    return;
-                };
-                match editor
-                    .document
-                    .annotate(editor_tool, &points, color, size, text.as_str())
-                {
-                    Ok(true) => editor.render(),
-                    Ok(false) => {}
-                    Err(error) => editor.set_status(error),
+                    FinishOutcome::Rendered => editor.render(),
+                    FinishOutcome::Sample(point) => action(Action::Sample(point)),
+                    FinishOutcome::Error(error) => editor.set_status(error),
                 }
             })
         });
         window.on_cancel_gesture(|| {
             edit_sync(|editor| {
-                editor.stroke.clear();
-                editor.drag = None;
+                editor.canvas.cancel_gesture();
                 editor.clear_draft();
             })
         });
@@ -457,7 +651,7 @@ impl View {
 
     fn render(&mut self) {
         self.sync_document_state();
-        let project = self.document.snapshot();
+        let project = self.canvas.document.snapshot();
         let id = self.id;
         self.set_busy(true);
         self.window.set_output_ready(false);
@@ -496,7 +690,7 @@ impl Drop for View {
     }
 }
 
-fn to_canvas_box(bounds: Bounds) -> CanvasBox {
+pub(super) fn to_canvas_box(bounds: Bounds) -> CanvasBox {
     CanvasBox {
         active: true,
         left: bounds.left as f32,
@@ -590,21 +784,9 @@ impl App {
         }
     }
 
-    pub(super) fn open_editor(&mut self, image: RgbaImage) -> Result<()> {
+    pub(super) fn open_viewer(&mut self, image: RgbaImage) -> Result<()> {
         let image = Arc::new(image);
-        self.show_editor(image.clone(), Editor::new(image), false)
-    }
-
-    pub(super) fn open_editor_project(
-        &mut self,
-        image: Arc<RgbaImage>,
-        project: ImageProject,
-    ) -> Result<()> {
-        self.show_editor(
-            image,
-            Editor::from_project(project).map_err(anyhow::Error::msg)?,
-            false,
-        )
+        self.show_viewer(image.clone(), Editor::new(image))
     }
 
     pub(super) fn open_viewer_project(
@@ -612,28 +794,23 @@ impl App {
         image: Arc<RgbaImage>,
         project: ImageProject,
     ) -> Result<()> {
+        self.show_viewer(
+            image,
+            Editor::from_project(project).map_err(anyhow::Error::msg)?,
+        )
+    }
+
+    fn show_viewer(&mut self, image: Arc<RgbaImage>, document: Editor) -> Result<()> {
         anyhow::ensure!(
             self.editor.is_none(),
             "Close the current image before opening another one"
         );
-        self.show_editor(
-            image,
-            Editor::from_project(project).map_err(anyhow::Error::msg)?,
-            true,
-        )
-    }
-
-    fn show_editor(&mut self, image: Arc<RgbaImage>, document: Editor, browse: bool) -> Result<()> {
-        if let Some(view) = self.editor.as_ref() {
-            return view.show();
-        }
         self.editor_id += 1;
         self.editor = Some(View::open(
             self.editor_id,
             image,
             document,
             settings::theme_index(&self.config.theme),
-            browse,
             self.config.storage_mode != "memory",
         )?);
         Ok(())
@@ -703,27 +880,28 @@ impl App {
                 self.schedule_idle_reclaim();
             }
             Action::Undo => {
-                editor.clear_selection();
-                if editor.document.undo() {
+                if editor.canvas.undo() {
                     editor.render();
+                } else {
+                    editor.sync_document_state();
                 }
             }
             Action::Redo => {
-                editor.clear_selection();
-                if editor.document.redo() {
+                if editor.canvas.redo() {
                     editor.render();
+                } else {
+                    editor.sync_document_state();
                 }
             }
             Action::DeleteSelected => {
-                if let Some(index) = editor.selected_index.take() {
-                    editor.clear_selection();
-                    if editor.document.remove_object(index) {
-                        editor.render();
-                    }
+                if editor.canvas.delete_selected() {
+                    editor.render();
+                } else {
+                    editor.sync_document_state();
                 }
             }
             Action::Adjust(adjustments) => {
-                if editor.document.set_adjustments(adjustments) {
+                if editor.canvas.set_adjustments(adjustments) {
                     editor.render();
                 }
             }
@@ -761,7 +939,7 @@ impl App {
                 let image = editor.current.clone();
                 let revision = matches!(action, Action::SaveEditable).then(|| {
                     (
-                        editor.document.snapshot(),
+                        editor.canvas.document.snapshot(),
                         self.storage.client(),
                         self.clipboard.origin(editor.window.window()),
                     )
@@ -788,7 +966,7 @@ impl App {
             }
             Action::Pin => {
                 if editor.window.get_output_ready() {
-                    let snapshot = editor.document.snapshot();
+                    let snapshot = editor.canvas.document.snapshot();
                     let image = editor.current.clone();
                     let result = self.pins.create(
                         super::pins::PinRequest::Editor(editor.id),
@@ -811,16 +989,11 @@ impl App {
                     }
                 }
             }
-            Action::Sample([x, y]) => {
+            Action::Sample(point) => {
                 if !editor.window.get_output_ready() {
                     return;
                 }
-                let (width, height) = editor.current.dimensions();
-                let pixel = editor.current.get_pixel(
-                    ((x * width as f32) as u32).min(width - 1),
-                    ((y * height as f32) as u32).min(height - 1),
-                );
-                let color = format!("#{:02X}{:02X}{:02X}", pixel[0], pixel[1], pixel[2]);
+                let color = sample_hex_color(&editor.current, point);
                 let id = editor.id;
                 let result = self.clipboard.submit_from(
                     clipboard::Request::WriteText {

@@ -394,7 +394,7 @@ impl App {
             Message::Finish(id, result) if id == view.id => {
                 self.longshot.take();
                 self.set_busy(false);
-                if let Err(error) = result.and_then(|image| self.open_editor(image)) {
+                if let Err(error) = result.and_then(|image| self.open_viewer(image)) {
                     self.capture_error(error);
                 }
                 self.schedule_idle_reclaim();

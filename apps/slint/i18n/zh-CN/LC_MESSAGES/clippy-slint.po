@@ -2621,3 +2621,12 @@ msgstr "Windows"
 
 msgid "macOS"
 msgstr "macOS"
+
+msgid "Done editing"
+msgstr "完成编辑"
+
+msgid "Finish editing"
+msgstr "退出编辑"
+
+msgid "Opening pinned editor…"
+msgstr "正在打开贴图编辑…"

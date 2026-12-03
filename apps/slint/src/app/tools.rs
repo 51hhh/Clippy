@@ -1,6 +1,7 @@
-use super::{clipboard, post, preview_document, settings, vision, App, Event};
+use super::{clipboard, pins, post, preview_document, settings, vision, App, Event};
 use crate::{locale::tr, ClippyTheme, CodecFieldRow, ToolsWindow, TranslationRow};
 use anyhow::{ensure, Context, Result};
+use clippy_capture::editor::Editor;
 use clippy_core::{
     clipboard::{is_sensitive_text, MAX_CLIPBOARD_TEXT_BYTES},
     codec::{smart_suggest, CodecField, CodecOp},
@@ -298,7 +299,14 @@ impl App {
                 // 系统界面留给桌面回收。操作窗口关闭后，旧请求的结果随代次丢弃。
                 if id == self.tools.serial {
                     if let Some(image) = result? {
-                        self.open_editor(image)?;
+                        let image = Arc::new(image);
+                        self.pins.create_with_editing(
+                            pins::PinRequest::SystemScreenshot,
+                            Editor::new(image.clone()).snapshot(),
+                            image,
+                            self.storage.client(),
+                            true,
+                        )?;
                         self.tools.close();
                     } else {
                         self.tools.note("System screenshot cancelled");

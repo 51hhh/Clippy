@@ -897,14 +897,20 @@ impl App {
                     self.capture_error(error);
                 }
             }
-            Event::EditorOpen(result) => {
-                self.set_busy(false);
-                if let Err(error) =
-                    result.and_then(|(image, project)| self.open_editor_project(image, project))
-                {
-                    self.capture_error(error);
+            Event::EditorOpen(result) => match result {
+                Ok((image, project)) => {
+                    if let Err(error) = self.pins.create_with_editing(
+                        pins::PinRequest::CaptureEdit,
+                        project,
+                        image,
+                        self.storage.client(),
+                        true,
+                    ) {
+                        self.capture_error(error);
+                    }
                 }
-            }
+                Err(error) => self.capture_error(error),
+            },
             Event::EditorAction(action) => self.edit(action),
             Event::EditorRendered(id, result) => self.editor_rendered(id, result),
             Event::EditorOutput(id, result) => self.editor_output(id, result),

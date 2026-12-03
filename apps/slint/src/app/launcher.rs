@@ -372,8 +372,15 @@ impl App {
                 let image = result?;
                 match action {
                     EditImage => {
-                        self.open_editor(image)?;
-                        self.close_launcher_and_panel();
+                        let image = Arc::new(image);
+                        self.launcher.status("Opening pinned editor…", true);
+                        self.pins.create_with_editing(
+                            pins::PinRequest::Launcher(generation),
+                            Editor::new(image.clone()).snapshot(),
+                            image,
+                            self.storage.client(),
+                            true,
+                        )?;
                     }
                     Recognize | Scan => {
                         let mode = if action == Recognize {

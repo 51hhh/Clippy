@@ -1,11 +1,11 @@
-use super::{capture, clipboard, editor, image_project, post, settings, App, Event};
+use super::{capture, clipboard, editor, image_project, post, settings, use_app, App, Event};
 use crate::{
     locale::{message, tr},
-    ClippyTheme, PinnedWindow,
+    CanvasBox, ClippyTheme, PinnedWindow,
 };
 use anyhow::{anyhow, Context, Result};
 use clippy_capture::{
-    editor::{Editor, ImageProject},
+    editor::{Adjustments, Editor, ImageProject},
     project,
 };
 use clippy_core::{clipboard::strip_html_tags, image_output::SaveTarget, models::ContentType};
@@ -16,16 +16,31 @@ use clippy_storage::{
 };
 use image::RgbaImage;
 use slint::winit_030::{
-    winit::{dpi::PhysicalPosition, window::WindowLevel},
-    WinitWindowAccessor,
+    winit::{
+        dpi::PhysicalPosition,
+        event::{MouseScrollDelta, TouchPhase, WindowEvent},
+        keyboard::ModifiersState,
+        window::WindowLevel,
+    },
+    EventResult, WinitWindowAccessor,
 };
 use slint::{CloseRequestResponse, ComponentHandle, LogicalSize};
+#[cfg(target_os = "linux")]
+use std::sync::Mutex;
 use std::{collections::HashMap, ops::Range, sync::Arc, thread};
 
 mod workspace;
 use workspace::Workspace;
 
 type Library = (Vec<PinWorkspaceGroup>, Vec<StoredPinWorkspaceSummary>);
+
+const MIN_ZOOM: f64 = 0.25;
+const MAX_ZOOM: f64 = 4.0;
+const WHEEL_ZOOM_STEP: f64 = 0.05;
+const MIN_OPACITY: f64 = 0.15;
+const MAX_OPACITY: f64 = 1.0;
+const WHEEL_OPACITY_STEP: f64 = 0.05;
+const PIXEL_SCROLL_STEP: f64 = 24.0;
 
 pub(super) enum Message {
     Workspace,
@@ -51,6 +66,8 @@ pub(super) enum Message {
     HistoryReady(ImageDestination, Result<(Arc<RgbaImage>, ImageProject)>),
     View(i64, Action),
     Status(i64, Result<String>),
+    EditRendered(i64, u64, Result<RgbaImage>),
+    RevisionEncoded(i64, u64, (f64, f64), Result<image_project::EncodedRevision>),
 }
 
 #[derive(Clone, Copy)]
@@ -59,6 +76,9 @@ pub(super) enum PinRequest {
     Launcher(u64),
     Longshot(u64),
     Capture,
+    CaptureEdit,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    SystemScreenshot,
     History,
 }
 
@@ -74,12 +94,20 @@ pub(super) enum PinInput {
 }
 
 pub(super) enum Action {
-    Edit,
+    ToggleEdit,
+    ToggleAdjustments,
+    DeleteSelected,
+    Adjust(Adjustments),
+    Undo,
+    Redo,
+    Sample([f32; 2]),
     Scan,
     Copy,
     Save,
     Update,
+    StepOpacity(i32),
     Resize(f32),
+    StepZoom(i32),
     Close,
 }
 
@@ -91,17 +119,94 @@ enum Content {
     Text(String),
 }
 
+struct InlineEditor {
+    canvas: editor::CanvasSession,
+    busy: bool,
+    render_generation: u64,
+    revision_generation: u64,
+}
+
+impl InlineEditor {
+    fn from_project(project: &ImageProject) -> Result<Self> {
+        let document = Editor::from_project(project.clone()).map_err(anyhow::Error::msg)?;
+        Ok(Self {
+            canvas: editor::CanvasSession::new(document),
+            busy: false,
+            render_generation: 0,
+            revision_generation: 0,
+        })
+    }
+
+    fn sync(&self, window: &PinnedWindow) {
+        let (width, height) = self.canvas.document.source_dimensions();
+        let adj = self.canvas.document.adjustments();
+        window.set_source_width(width.max(1) as f32);
+        window.set_source_height(height.max(1) as f32);
+        window.set_grayscale_value(adj.grayscale);
+        window.set_brightness_value(adj.brightness);
+        window.set_contrast_value(adj.contrast);
+        window.set_saturation_value(adj.saturation);
+        window.set_corner_value(adj.corner_radius);
+        window.set_can_undo(self.canvas.document.can_undo());
+        window.set_can_redo(self.canvas.document.has_redo());
+        window.set_selected_object(self.canvas.selected_box());
+    }
+
+    fn clear_draft(window: &PinnedWindow) {
+        window.set_draft_active(false);
+        window.set_draft_path(Default::default());
+    }
+
+    fn apply_draft(&self, window: &PinnedWindow, tool: usize) {
+        let preview = self.canvas.draft_preview(
+            tool,
+            window.get_selected_color().max(0) as usize,
+            window.get_stroke_value(),
+        );
+        window.set_draft_color(preview.color);
+        window.set_draft_box(preview.bounds);
+        window.set_draft_path(preview.path.into());
+        window.set_draft_kind(preview.kind);
+        window.set_draft_active(preview.active);
+    }
+
+    fn start_render(&mut self, id: i64, window: &PinnedWindow) {
+        self.render_generation += 1;
+        let generation = self.render_generation;
+        self.busy = true;
+        window.set_busy(true);
+        self.sync(window);
+        window.set_status(tr("Rendering…").into());
+        let project = self.canvas.document.snapshot();
+        if let Err(error) = thread::Builder::new()
+            .name("clippy-pin-render".into())
+            .spawn(move || {
+                let result = project.render().map_err(anyhow::Error::msg);
+                drop(project);
+                crate::memory::reclaim_unused();
+                send(Message::EditRendered(id, generation, result));
+            })
+        {
+            self.busy = false;
+            window.set_busy(false);
+            window.set_status(message("Could not render image: {0}", &[&error]).into());
+        }
+    }
+}
+
 pub(super) struct Prepared {
     id: i64,
     content: Content,
     presentation: PinWorkspacePresentation,
     viewport: (f64, f64),
+    start_editing: bool,
 }
 
 struct View {
     window: PinnedWindow,
     content: Content,
     viewport: (f64, f64),
+    editor: Option<InlineEditor>,
 }
 
 impl Drop for View {
@@ -117,6 +222,8 @@ pub(super) struct Pins {
     views: HashMap<i64, View>,
     writing: bool,
     thumbnail_pending: bool,
+    #[cfg(target_os = "linux")]
+    placement_generations: Arc<Mutex<HashMap<i64, u64>>>,
 }
 
 fn send(message: Message) {
@@ -125,6 +232,139 @@ fn send(message: Message) {
 
 fn parse_id(id: &slint::SharedString) -> i64 {
     id.parse().expect("工作区模型持有数据库 ID")
+}
+
+fn pin_window_title(id: i64) -> String {
+    format!("Clippy Pin #{id}")
+}
+
+fn normalize_zoom(scale: f64) -> f64 {
+    if !scale.is_finite() {
+        return 1.0;
+    }
+    ((scale.clamp(MIN_ZOOM, MAX_ZOOM)) * 100.0).round() / 100.0
+}
+
+fn normalize_opacity(opacity: f64) -> f64 {
+    if !opacity.is_finite() {
+        return MAX_OPACITY;
+    }
+    ((opacity.clamp(MIN_OPACITY, MAX_OPACITY)) * 100.0).round() / 100.0
+}
+
+fn wheel_steps(delta: MouseScrollDelta, scale_factor: f64, pixel_accum_y: &mut f64) -> i32 {
+    match delta {
+        MouseScrollDelta::LineDelta(_, y) => {
+            *pixel_accum_y = 0.0;
+            if y == 0.0 {
+                0
+            } else {
+                let rounded = y.round() as i32;
+                if rounded == 0 {
+                    y.signum() as i32
+                } else {
+                    rounded
+                }
+            }
+        }
+        MouseScrollDelta::PixelDelta(position) => {
+            *pixel_accum_y += position.y / scale_factor.max(1.0);
+            let steps = (*pixel_accum_y / PIXEL_SCROLL_STEP).trunc() as i32;
+            if steps != 0 {
+                *pixel_accum_y -= f64::from(steps) * PIXEL_SCROLL_STEP;
+            }
+            steps
+        }
+    }
+}
+
+fn edit_inline_sync(id: i64, edit: impl FnOnce(&mut View, &mut InlineEditor)) {
+    use_app(|app| {
+        let Some(view) = app.pins.views.get_mut(&id) else {
+            return;
+        };
+        if !view.window.get_editing() {
+            return;
+        }
+        if view.editor.is_none() {
+            if let Content::Image { project, .. } = &view.content {
+                match InlineEditor::from_project(project) {
+                    Ok(inline) => {
+                        inline.sync(&view.window);
+                        view.editor = Some(inline);
+                    }
+                    Err(error) => {
+                        view.window.set_status(error.to_string().into());
+                        return;
+                    }
+                }
+            }
+        }
+        let mut editor_opt = view.editor.take();
+        if let Some(inline) = editor_opt.as_mut() {
+            if !inline.busy {
+                edit(view, inline);
+            }
+        }
+        view.editor = editor_opt;
+    });
+}
+
+fn connect_pin_events(id: i64, window: &PinnedWindow) {
+    let mut modifiers = ModifiersState::empty();
+    let mut cursor: Option<PhysicalPosition<f64>> = None;
+    let mut pixel_accum_y = 0.0_f64;
+    settings::connect_window_events(
+        window,
+        PinnedWindow::invoke_drag_contains,
+        move |window, event| {
+            match event {
+                WindowEvent::ModifiersChanged(value) => modifiers = value.state(),
+                WindowEvent::Focused(false) => {
+                    modifiers = ModifiersState::empty();
+                    pixel_accum_y = 0.0;
+                }
+                WindowEvent::CursorMoved { position, .. } => cursor = Some(*position),
+                WindowEvent::CursorLeft { .. } => {
+                    cursor = None;
+                    pixel_accum_y = 0.0;
+                }
+                WindowEvent::MouseWheel { delta, phase, .. } => {
+                    if matches!(phase, TouchPhase::Started) {
+                        pixel_accum_y = 0.0;
+                    }
+                    let scale_factor = f64::from(window.window().scale_factor()).max(0.5);
+                    let allowed = cursor.is_none_or(|position| {
+                        let logical = position.to_logical::<f32>(scale_factor);
+                        window.invoke_wheel_contains(logical.x, logical.y)
+                    });
+                    if !allowed {
+                        return EventResult::Propagate;
+                    }
+                    let steps = wheel_steps(*delta, scale_factor, &mut pixel_accum_y);
+                    if steps == 0 {
+                        return if pixel_accum_y.abs() > f64::EPSILON {
+                            EventResult::PreventDefault
+                        } else {
+                            EventResult::Propagate
+                        };
+                    }
+                    let opacity_modifier = modifiers.control_key()
+                        || (cfg!(target_os = "macos") && modifiers.super_key());
+                    if opacity_modifier {
+                        send(Message::View(id, Action::StepOpacity(steps)));
+                        return EventResult::PreventDefault;
+                    }
+                    if !window.get_locked() {
+                        send(Message::View(id, Action::StepZoom(steps)));
+                        return EventResult::PreventDefault;
+                    }
+                }
+                _ => {}
+            }
+            EventResult::Propagate
+        },
+    );
 }
 
 impl Pins {
@@ -138,6 +378,13 @@ impl Pins {
         }
         for view in self.views.values() {
             view.window.global::<ClippyTheme>().set_index(theme);
+        }
+    }
+
+    pub(super) fn refresh_language(&self) {
+        let labels = editor::tool_labels();
+        for view in self.views.values() {
+            view.window.set_tools(labels.clone());
         }
     }
 
@@ -165,6 +412,17 @@ impl Pins {
         rendered: Arc<RgbaImage>,
         storage: StorageClient,
     ) -> Result<()> {
+        self.create_with_editing(request, project, rendered, storage, false)
+    }
+
+    pub(super) fn create_with_editing(
+        &mut self,
+        request: PinRequest,
+        project: ImageProject,
+        rendered: Arc<RgbaImage>,
+        storage: StorageClient,
+        start_editing: bool,
+    ) -> Result<()> {
         anyhow::ensure!(!self.writing, tr("A pin is being saved").to_owned());
         thread::Builder::new()
             .name("clippy-pin-output".into())
@@ -185,6 +443,7 @@ impl Pins {
                                             content: Content::Image { project, rendered },
                                             presentation: new_presentation(),
                                             viewport,
+                                            start_editing,
                                         })
                                         .map_err(Into::into),
                                 ))
@@ -218,78 +477,307 @@ impl Pins {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn bump_placement_generation(&self, id: i64) -> u64 {
+        let mut map = self
+            .placement_generations
+            .lock()
+            .expect("placement generation lock poisoned");
+        let entry = map.entry(id).or_insert(0);
+        *entry += 1;
+        *entry
+    }
+
+    #[cfg(target_os = "linux")]
+    fn clear_placement_generation(&self, id: i64) {
+        if let Ok(mut map) = self.placement_generations.lock() {
+            map.remove(&id);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn clear_placement_generation(&self, _id: i64) {}
+
+    fn apply_presentation(
+        &self,
+        #[allow(unused_variables)] id: i64,
+        window: &PinnedWindow,
+        #[allow(unused_variables)] position: Option<(i32, i32)>,
+        #[allow(unused_variables)] on_show: bool,
+    ) {
+        let above = window.get_above();
+        let locked = window.get_locked();
+        window.window().with_winit_window(|native| {
+            native.set_window_level(if above {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            });
+            native.set_resizable(!locked);
+        });
+
+        #[cfg(target_os = "linux")]
+        if clippy_platform::session::is_gnome() && clippy_platform::session::is_wayland() {
+            let generation = self.bump_placement_generation(id);
+            let generations = self.placement_generations.clone();
+            let marker = pin_window_title(id);
+            let pid = std::process::id();
+            let is_current = move || {
+                generations
+                    .lock()
+                    .ok()
+                    .is_some_and(|map| map.get(&id).copied() == Some(generation))
+            };
+            let _ = thread::Builder::new()
+                .name("clippy-pin-place".into())
+                .spawn(move || {
+                    let delays: &[u64] = if on_show {
+                        &[0, 30, 60, 100, 160, 260, 420]
+                    } else {
+                        &[0, 40, 120]
+                    };
+                    let mut placed = false;
+                    for &delay_ms in delays {
+                        if delay_ms > 0 {
+                            thread::sleep(std::time::Duration::from_millis(delay_ms));
+                        }
+                        if !is_current() {
+                            return;
+                        }
+                        if matches!(
+                            clippy_platform::gnome_extension::place_window(
+                                pid, &marker, position, above
+                            ),
+                            Ok(true)
+                        ) {
+                            placed = true;
+                            break;
+                        }
+                    }
+                    // 初次映射后 Mutter 可能短暂重置层级，成功后再补确认一次。
+                    if placed && on_show {
+                        thread::sleep(std::time::Duration::from_millis(120));
+                        if is_current() {
+                            let _ = clippy_platform::gnome_extension::place_window(
+                                pid, &marker, position, above,
+                            );
+                        }
+                    }
+                });
+        }
+    }
+
     fn show(&mut self, prepared: Prepared, theme: i32) -> Result<()> {
         let id = prepared.id;
-        if let Some(view) = self.views.get(&id) {
+        if let Some(view) = self.views.get_mut(&id) {
             view.window.global::<ClippyTheme>().set_index(theme);
-            return Ok(view.window.show()?);
+            if prepared.start_editing {
+                if let Content::Image { project, .. } = &view.content {
+                    if view.editor.is_none() {
+                        view.editor = Some(InlineEditor::from_project(project)?);
+                    }
+                    if let Some(inline) = view.editor.as_ref() {
+                        inline.sync(&view.window);
+                    }
+                    view.window.set_editing(true);
+                    resize(
+                        &view.window,
+                        view.viewport,
+                        f64::from(view.window.get_zoom()),
+                    );
+                }
+            }
+            let window = view.window.clone_strong();
+            window.show()?;
+            self.apply_presentation(id, &window, None, false);
+            return Ok(());
         }
+
         let window = PinnedWindow::new()?;
         window.global::<ClippyTheme>().set_index(theme);
+        window.set_window_title(pin_window_title(id).into());
+        window.set_tools(editor::tool_labels());
+        window.set_text_tool_index(editor::text_tool_index() as i32);
+        window.set_object_tool_index(editor::OBJECT_TOOL as i32);
+        window.set_eraser_tool_index(editor::ERASER_TOOL as i32);
+        window.set_crop_tool_index(editor::CROP_TOOL as i32);
+        window.set_pick_tool_index(editor::PICK_TOOL as i32);
+
+        let mut inline_editor = None;
         match &prepared.content {
-            Content::Image { rendered, .. } => {
+            Content::Image { project, rendered } => {
                 window.set_picture(editor::to_slint(rendered));
                 window.set_has_image(true);
                 window.set_image_has_alpha(image_has_alpha(rendered));
+                if prepared.start_editing {
+                    let inline = InlineEditor::from_project(project)?;
+                    inline.sync(&window);
+                    window.set_editing(true);
+                    inline_editor = Some(inline);
+                }
             }
             Content::Text(text) => window.set_body(text.clone().into()),
         }
+
         let state = prepared.presentation;
-        window.set_zoom(state.scale as f32);
-        window.set_opacity_value(state.opacity as f32);
+        let zoom = normalize_zoom(state.scale);
+        let opacity = normalize_opacity(state.opacity);
+        window.set_zoom(zoom as f32);
+        window.set_opacity_value(opacity as f32);
         window.set_locked(state.locked);
         window.set_above(state.above);
-        resize(&window, prepared.viewport, state.scale);
+        resize(&window, prepared.viewport, zoom);
+
         window.on_update_pin(move || send(Message::View(id, Action::Update)));
         window.on_resize_pin(move |scale| send(Message::View(id, Action::Resize(scale))));
-        window.on_edit_pin(move || send(Message::View(id, Action::Edit)));
+        window.on_edit_pin(move || send(Message::View(id, Action::ToggleEdit)));
+        window.on_toggle_adjustments(move || send(Message::View(id, Action::ToggleAdjustments)));
         window.on_scan_pin(move || send(Message::View(id, Action::Scan)));
         window.on_copy_pin(move || send(Message::View(id, Action::Copy)));
         window.on_save_pin(move || send(Message::View(id, Action::Save)));
         window.on_workspace(|| send(Message::Workspace));
         window.on_close_pin(move || send(Message::View(id, Action::Close)));
-        settings::connect_titlebar(&window, PinnedWindow::invoke_drag_contains);
+        window.on_tool_changed(move |tool| {
+            edit_inline_sync(id, |view, inline| {
+                if inline.canvas.tool_changed(tool as usize) {
+                    view.window.set_selected_object(CanvasBox::default());
+                }
+            });
+        });
+        window.on_start_stroke(move |x, y, px, py, tool| {
+            edit_inline_sync(id, |view, inline| {
+                let tool = tool as usize;
+                InlineEditor::clear_draft(&view.window);
+                match inline.canvas.start_stroke(x, y, px, py, tool) {
+                    editor::StartOutcome::Unchanged => {}
+                    editor::StartOutcome::SelectionChanged => {
+                        view.window
+                            .set_selected_object(inline.canvas.selected_box());
+                    }
+                    editor::StartOutcome::Draft => {
+                        view.window.set_selected_object(CanvasBox::default());
+                        inline.apply_draft(&view.window, tool);
+                    }
+                    editor::StartOutcome::Rendered => {
+                        view.window.set_selected_object(CanvasBox::default());
+                        inline.start_render(id, &view.window);
+                    }
+                }
+            });
+        });
+        window.on_move_stroke(move |x, y, tool| {
+            edit_inline_sync(id, |view, inline| {
+                let tool = tool as usize;
+                if inline.canvas.move_stroke(x, y, tool) {
+                    inline.apply_draft(&view.window, tool);
+                }
+            });
+        });
+        window.on_finish_stroke(move |x, y, tool, color, size, text| {
+            edit_inline_sync(id, |view, inline| {
+                InlineEditor::clear_draft(&view.window);
+                match inline.canvas.finish_stroke(
+                    x,
+                    y,
+                    tool as usize,
+                    color.max(0) as usize,
+                    size,
+                    text.as_str(),
+                ) {
+                    editor::FinishOutcome::Unchanged => {}
+                    editor::FinishOutcome::SelectionChanged => {
+                        view.window
+                            .set_selected_object(inline.canvas.selected_box());
+                    }
+                    editor::FinishOutcome::Rendered => inline.start_render(id, &view.window),
+                    editor::FinishOutcome::Sample(point) => {
+                        send(Message::View(id, Action::Sample(point)))
+                    }
+                    editor::FinishOutcome::Error(error) => {
+                        view.window.set_status(error.into());
+                    }
+                }
+            });
+        });
+        window.on_cancel_gesture(move || {
+            edit_inline_sync(id, |view, inline| {
+                inline.canvas.cancel_gesture();
+                InlineEditor::clear_draft(&view.window);
+            });
+        });
+        window.on_delete_selected(move || send(Message::View(id, Action::DeleteSelected)));
+        window.on_undo(move || send(Message::View(id, Action::Undo)));
+        window.on_redo(move || send(Message::View(id, Action::Redo)));
+        window.on_adjustments(
+            move |grayscale, brightness, contrast, saturation, corner_radius| {
+                send(Message::View(
+                    id,
+                    Action::Adjust(Adjustments {
+                        grayscale,
+                        brightness,
+                        contrast,
+                        saturation,
+                        corner_radius,
+                    }),
+                ))
+            },
+        );
+
+        connect_pin_events(id, &window);
         window.window().on_close_requested(move || {
             send(Message::View(id, Action::Close));
             CloseRequestResponse::KeepWindowShown
         });
+
         window.show()?;
-        let win_logical = pin_window_size(
+        let layout = pin_layout(
             prepared.viewport,
-            state.scale,
+            zoom,
             window.get_has_image(),
+            window.get_editing(),
+            window.get_show_adjustments(),
             current_monitor_logical_size(&window),
         );
-        window.window().with_winit_window(|native| {
-            if let Some(saved) = state.placement.as_ref() {
-                let monitors: Vec<MonitorGeometry> = native
-                    .available_monitors()
-                    .map(|item| {
-                        let pos = item.position();
-                        let size = item.size();
-                        MonitorGeometry {
-                            name: item.name(),
-                            pos: (pos.x, pos.y),
-                            size: (size.width, size.height),
-                            scale_factor: item.scale_factor(),
-                        }
-                    })
-                    .collect();
-                let primary = native.primary_monitor().and_then(|item| item.name());
-                if let Some((x, y)) =
-                    restore_physical_position(saved, &monitors, primary.as_deref(), win_logical)
-                {
-                    native.set_outer_position(PhysicalPosition::new(x, y));
+        if !clippy_platform::session::is_wayland() {
+            window.window().with_winit_window(|native| {
+                if let Some(saved) = state.placement.as_ref() {
+                    let monitors: Vec<MonitorGeometry> = native
+                        .available_monitors()
+                        .map(|item| {
+                            let pos = item.position();
+                            let size = item.size();
+                            MonitorGeometry {
+                                name: item.name(),
+                                pos: (pos.x, pos.y),
+                                size: (size.width, size.height),
+                                scale_factor: item.scale_factor(),
+                            }
+                        })
+                        .collect();
+                    let primary = native.primary_monitor().and_then(|item| item.name());
+                    if let Some((x, y)) = restore_physical_position(
+                        saved,
+                        &monitors,
+                        primary.as_deref(),
+                        (layout.width, layout.height),
+                    ) {
+                        native.set_outer_position(PhysicalPosition::new(x, y));
+                    }
                 }
-            }
-        });
-        apply_presentation(&window);
+            });
+        }
+        let wayland_pos = state
+            .placement
+            .as_ref()
+            .map(|saved| (saved.x.round() as i32, saved.y.round() as i32));
+        self.apply_presentation(id, &window, wayland_pos, true);
         self.views.insert(
             id,
             View {
                 window,
                 content: prepared.content,
                 viewport: prepared.viewport,
+                editor: inline_editor,
             },
         );
         Ok(())
@@ -342,6 +830,7 @@ fn store_clip_pin(db: &StorageEngine, id: i64) -> Result<PinInput, StorageError>
         content: Content::Text(text),
         presentation,
         viewport,
+        start_editing: false,
     })))
 }
 
@@ -402,6 +891,7 @@ fn prepare(item: StoredPinWorkspaceItem) -> Result<Prepared> {
             above: item.above,
             placement: item.placement,
         },
+        start_editing: false,
     })
 }
 
@@ -413,41 +903,113 @@ struct MonitorGeometry {
     scale_factor: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PinLayout {
+    width: f64,
+    height: f64,
+    content_scale: f32,
+    desired_width: f32,
+}
+
 fn image_has_alpha(image: &RgbaImage) -> bool {
     image.pixels().any(|pixel| pixel[3] < u8::MAX)
 }
 
-fn pin_window_size(
+fn pin_layout(
     viewport: (f64, f64),
     scale: f64,
     has_image: bool,
+    editing: bool,
+    show_adjustments: bool,
     monitor_logical_size: Option<(f64, f64)>,
-) -> (f64, f64) {
+) -> PinLayout {
+    let scale = normalize_zoom(scale);
     let base = (760.0 / viewport.0.max(1.0))
         .min(520.0 / viewport.1.max(1.0))
         .min(1.0);
-    let (chrome_w, chrome_h, min_height) = if has_image {
-        (76.0, 30.0, 383.0)
+    if !has_image {
+        let min_w = 330.0;
+        let min_h = 293.0;
+        let max_w = monitor_logical_size
+            .map(|(w, _)| (w - 16.0).max(min_w))
+            .unwrap_or(2560.0);
+        let max_h = monitor_logical_size
+            .map(|(_, h)| (h - 16.0).max(min_h))
+            .unwrap_or(1440.0);
+        let width = (viewport.0 * base * scale + 72.0)
+            .clamp(min_w, max_w)
+            .round();
+        let height = (viewport.1 * base * scale + 26.0)
+            .clamp(min_h, max_h)
+            .round();
+        return PinLayout {
+            width,
+            height,
+            content_scale: 1.0,
+            desired_width: 0.0,
+        };
+    }
+
+    let edit_h = if editing {
+        88.0 + if show_adjustments { 140.0 } else { 0.0 }
     } else {
-        (72.0, 26.0, 293.0)
+        0.0
     };
-    let max_width = monitor_logical_size
-        .map(|(w, _)| (w - 16.0).max(330.0))
-        .unwrap_or(1600.0)
-        .min(1600.0);
-    let max_height = monitor_logical_size
-        .map(|(_, h)| (h - 16.0).max(min_height))
-        .unwrap_or(1200.0)
-        .min(1200.0);
-    let width = (viewport.0 * base * scale + chrome_w).clamp(330.0, max_width);
-    let height = (viewport.1 * base * scale + chrome_h).clamp(min_height, max_height);
-    (width, height)
+    let chrome_w = 76.0;
+    let chrome_h = 30.0 + edit_h;
+    let min_w = if editing { 560.0 } else { 330.0 };
+    let min_h = if editing && show_adjustments {
+        460.0
+    } else {
+        383.0
+    };
+    let max_w = monitor_logical_size
+        .map(|(w, _)| (w - 16.0).max(min_w))
+        .unwrap_or(2560.0);
+    let max_h = monitor_logical_size
+        .map(|(_, h)| (h - 16.0).max(min_h))
+        .unwrap_or(1440.0);
+
+    let target_img_w = (viewport.0 * base * scale).max(1.0);
+    let target_img_h = (viewport.1 * base * scale).max(1.0);
+    let avail_img_w = (max_w - chrome_w).max(120.0);
+    let avail_img_h = (max_h - chrome_h).max(120.0);
+    let fit_ratio = (avail_img_w / target_img_w)
+        .min(avail_img_h / target_img_h)
+        .min(1.0);
+    let frame_img_w = (target_img_w * fit_ratio).max(1.0);
+    let frame_img_h = (target_img_h * fit_ratio).max(1.0);
+    let width = (frame_img_w + chrome_w).clamp(min_w, max_w).round();
+    let height = (frame_img_h + chrome_h).clamp(min_h, max_h).round();
+    let content_scale = (1.0 / fit_ratio).max(1.0) as f32;
+    let desired_width = if (target_img_w + chrome_w) < min_w || (target_img_h + chrome_h) < min_h {
+        frame_img_w as f32
+    } else {
+        0.0
+    };
+    PinLayout {
+        width,
+        height,
+        content_scale,
+        desired_width,
+    }
 }
 
 fn current_monitor_logical_size(window: &PinnedWindow) -> Option<(f64, f64)> {
     window
         .window()
         .with_winit_window(|native| {
+            #[cfg(target_os = "linux")]
+            if clippy_platform::session::is_wayland() {
+                // Wayland 下 wl_output 只暴露整数倍缩放，真实逻辑屏宽需用 Fractional Scale 计算。
+                let monitor = native.current_monitor()?;
+                let factor = f64::from(window.window().scale_factor()).max(0.5);
+                let size = monitor.size();
+                return Some((
+                    f64::from(size.width) / factor,
+                    f64::from(size.height) / factor,
+                ));
+            }
             native
                 .current_monitor()
                 .or_else(|| native.primary_monitor())
@@ -519,26 +1081,19 @@ fn restore_physical_position(
 }
 
 fn resize(window: &PinnedWindow, viewport: (f64, f64), scale: f64) {
-    let (width, height) = pin_window_size(
+    let layout = pin_layout(
         viewport,
         scale,
         window.get_has_image(),
+        window.get_editing(),
+        window.get_show_adjustments(),
         current_monitor_logical_size(window),
     );
+    window.set_content_scale(layout.content_scale);
+    window.set_desired_width(layout.desired_width);
     window
         .window()
-        .set_size(LogicalSize::new(width as f32, height as f32));
-}
-
-fn apply_presentation(window: &PinnedWindow) {
-    window.window().with_winit_window(|native| {
-        native.set_window_level(if window.get_above() {
-            WindowLevel::AlwaysOnTop
-        } else {
-            WindowLevel::Normal
-        });
-        native.set_resizable(!window.get_locked());
-    });
+        .set_size(LogicalSize::new(layout.width as f32, layout.height as f32));
 }
 
 fn presentation(window: &PinnedWindow) -> PinWorkspacePresentation {
@@ -546,7 +1101,11 @@ fn presentation(window: &PinnedWindow) -> PinWorkspacePresentation {
         .window()
         .with_winit_window(|native| {
             let monitor = native.current_monitor()?;
-            let scale = monitor.scale_factor();
+            let scale = if cfg!(target_os = "linux") && clippy_platform::session::is_wayland() {
+                f64::from(window.window().scale_factor()).max(0.5)
+            } else {
+                monitor.scale_factor().max(0.5)
+            };
             let position = native.outer_position().ok()?.to_logical::<f64>(scale);
             let origin = monitor.position().to_logical::<f64>(scale);
             let size = monitor.size().to_logical::<f64>(scale);
@@ -563,8 +1122,8 @@ fn presentation(window: &PinnedWindow) -> PinWorkspacePresentation {
         })
         .flatten();
     PinWorkspacePresentation {
-        scale: f64::from(window.get_zoom()),
-        opacity: f64::from(window.get_opacity_value()).clamp(0.15, 1.0),
+        scale: normalize_zoom(f64::from(window.get_zoom())),
+        opacity: normalize_opacity(f64::from(window.get_opacity_value())),
         above: window.get_above(),
         locked: window.get_locked(),
         placement,
@@ -650,6 +1209,7 @@ impl App {
                 |result| send(Message::Updated(result)),
             )?,
             Message::Remove(id) => {
+                self.pins.clear_placement_generation(id);
                 self.storage.client().execute(
                     move |db| db.delete_pin_workspace_item(id).map(|_| ()),
                     |result| send(Message::Updated(result)),
@@ -662,7 +1222,10 @@ impl App {
             }
             Message::Open(id) => {
                 if let Some(view) = self.pins.views.get(&id) {
-                    return Ok(view.window.show()?);
+                    let window = view.window.clone_strong();
+                    window.show()?;
+                    self.pins.apply_presentation(id, &window, None, false);
+                    return Ok(());
                 }
                 self.storage.client().execute(
                     move |db| db.load_pin_workspace_item(id),
@@ -698,11 +1261,11 @@ impl App {
                     PinRequest::Launcher(generation) => {
                         self.launcher_pin_created(generation, result)
                     }
-                    PinRequest::Capture => match result {
+                    PinRequest::Capture | PinRequest::CaptureEdit => match result {
                         Ok(()) => self.complete("Pinned image added to workspace"),
                         Err(error) => self.capture_error(error),
                     },
-                    PinRequest::History => result?,
+                    PinRequest::SystemScreenshot | PinRequest::History => result?,
                 }
                 self.refresh_pins();
             }
@@ -809,6 +1372,120 @@ impl App {
                         .set_status(result.unwrap_or_else(|error| error.to_string()).into());
                 }
             }
+            Message::EditRendered(id, generation, result) => {
+                self.pin_edit_rendered(id, generation, result)?;
+            }
+            Message::RevisionEncoded(id, generation, viewport, result) => {
+                self.pin_revision_encoded(id, generation, viewport, result)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn pin_edit_rendered(
+        &mut self,
+        id: i64,
+        generation: u64,
+        result: Result<RgbaImage>,
+    ) -> Result<()> {
+        let Some(view) = self.pins.views.get_mut(&id) else {
+            drop(result);
+            crate::memory::reclaim_unused();
+            self.schedule_idle_reclaim();
+            return Ok(());
+        };
+        let Some(inline) = view.editor.as_mut() else {
+            return Ok(());
+        };
+        if inline.render_generation != generation {
+            return Ok(());
+        }
+        inline.busy = false;
+        view.window.set_busy(false);
+        match result {
+            Ok(image) => {
+                let image = Arc::new(image);
+                let new_viewport = (f64::from(image.width()), f64::from(image.height()));
+                let size_changed = (new_viewport.0 - view.viewport.0).abs() > 0.5
+                    || (new_viewport.1 - view.viewport.1).abs() > 0.5;
+                view.window.set_picture(editor::to_slint(&image));
+                view.window.set_image_has_alpha(image_has_alpha(&image));
+                view.window.set_status(Default::default());
+                inline.revision_generation += 1;
+                let rev_gen = inline.revision_generation;
+                let project = inline.canvas.document.snapshot();
+                inline.sync(&view.window);
+                view.content = Content::Image {
+                    project: project.clone(),
+                    rendered: image.clone(),
+                };
+                view.viewport = new_viewport;
+                if size_changed {
+                    resize(
+                        &view.window,
+                        view.viewport,
+                        f64::from(view.window.get_zoom()),
+                    );
+                    let window = view.window.clone_strong();
+                    self.pins.apply_presentation(id, &window, None, false);
+                }
+                if let Err(error) = thread::Builder::new()
+                    .name("clippy-pin-revision".into())
+                    .spawn(move || {
+                        let encoded = image_project::EncodedRevision::encode(&project, &image)
+                            .map(|(encoded, _)| encoded);
+                        send(Message::RevisionEncoded(id, rev_gen, new_viewport, encoded));
+                    })
+                {
+                    if let Some(view) = self.pins.views.get(&id) {
+                        view.window.set_status(error.to_string().into());
+                    }
+                }
+            }
+            Err(error) => {
+                inline.sync(&view.window);
+                view.window
+                    .set_status(message("Could not render image: {0}", &[&error]).into());
+            }
+        }
+        Ok(())
+    }
+
+    fn pin_revision_encoded(
+        &mut self,
+        id: i64,
+        generation: u64,
+        viewport: (f64, f64),
+        result: Result<image_project::EncodedRevision>,
+    ) -> Result<()> {
+        let Some(view) = self.pins.views.get(&id) else {
+            return Ok(());
+        };
+        if !view
+            .editor
+            .as_ref()
+            .is_some_and(|inline| inline.revision_generation == generation)
+        {
+            return Ok(());
+        }
+        match result {
+            Ok(encoded) => {
+                self.storage.client().execute(
+                    move |db| {
+                        let revision_id = encoded.register(db)?;
+                        db.update_pin_workspace_revision(
+                            id,
+                            revision_id,
+                            &encoded.rendered_hash,
+                            viewport.0,
+                            viewport.1,
+                        )?;
+                        Ok(())
+                    },
+                    |result| send(Message::Updated(result)),
+                )?;
+            }
+            Err(error) => view.window.set_status(error.to_string().into()),
         }
         Ok(())
     }
@@ -823,18 +1500,92 @@ impl App {
     }
 
     fn pin_action(&mut self, id: i64, action: Action) -> Result<()> {
-        let Some(view) = self.pins.views.get(&id) else {
+        let Some(view) = self.pins.views.get_mut(&id) else {
             return Ok(());
         };
         match action {
-            Action::Edit => {
-                if let Content::Image { rendered, project } = &view.content {
-                    self.open_editor_project(rendered.clone(), project.clone())?;
+            Action::ToggleEdit => {
+                if let Content::Image { project, .. } = &view.content {
+                    let next_editing = !view.window.get_editing();
+                    if next_editing {
+                        if view.editor.is_none() {
+                            view.editor = Some(InlineEditor::from_project(project)?);
+                        }
+                        if let Some(inline) = view.editor.as_ref() {
+                            inline.sync(&view.window);
+                        }
+                        view.window.set_editing(true);
+                    } else {
+                        if let Some(inline) = view.editor.as_mut() {
+                            if inline.busy {
+                                return Ok(());
+                            }
+                            inline.canvas.cancel_gesture();
+                            inline.canvas.clear_selection();
+                        }
+                        InlineEditor::clear_draft(&view.window);
+                        view.window.set_selected_object(CanvasBox::default());
+                        view.window.set_show_adjustments(false);
+                        view.window.set_editing(false);
+                    }
+                    resize(
+                        &view.window,
+                        view.viewport,
+                        f64::from(view.window.get_zoom()),
+                    );
+                    let window = view.window.clone_strong();
+                    self.pins.apply_presentation(id, &window, None, false);
+                }
+            }
+            Action::ToggleAdjustments => {
+                resize(
+                    &view.window,
+                    view.viewport,
+                    f64::from(view.window.get_zoom()),
+                );
+                let window = view.window.clone_strong();
+                self.pins.apply_presentation(id, &window, None, false);
+            }
+            Action::Undo | Action::Redo | Action::DeleteSelected | Action::Adjust(_) => {
+                if let Some(inline) = view.editor.as_mut().filter(|inline| !inline.busy) {
+                    let changed = match action {
+                        Action::Undo => inline.canvas.undo(),
+                        Action::Redo => inline.canvas.redo(),
+                        Action::DeleteSelected => inline.canvas.delete_selected(),
+                        Action::Adjust(adjustments) => inline.canvas.set_adjustments(adjustments),
+                        _ => unreachable!(),
+                    };
+                    if changed {
+                        inline.start_render(id, &view.window);
+                    } else {
+                        inline.sync(&view.window);
+                    }
+                }
+            }
+            Action::Sample(point) => {
+                if let Content::Image { rendered, .. } = &view.content {
+                    let color = editor::sample_hex_color(rendered, point);
+                    self.clipboard.submit_from(
+                        clipboard::Request::WriteText {
+                            text: color.clone(),
+                            finish: Box::new(move |result| {
+                                send(Message::Status(
+                                    id,
+                                    result.map(|()| message("Copied {0}", &[&color])),
+                                ))
+                            }),
+                        },
+                        view.window.window(),
+                    )?;
                 }
             }
             Action::Scan => {
-                if let Content::Image { rendered, .. } = &view.content {
-                    self.analyze_image(rendered.clone(), super::vision::Mode::Scan)?;
+                let image = match &view.content {
+                    Content::Image { rendered, .. } => Some(rendered.clone()),
+                    Content::Text(_) => None,
+                };
+                if let Some(rendered) = image {
+                    self.analyze_image(rendered, super::vision::Mode::Scan)?;
                 }
             }
             Action::Copy => {
@@ -873,17 +1624,50 @@ impl App {
                         })?;
                 }
             }
-            Action::Resize(scale) => {
-                view.window.set_zoom(scale);
-                resize(&view.window, view.viewport, f64::from(scale));
-                self.save_pin_state(id, presentation(&view.window))?;
+            Action::StepOpacity(steps) => {
+                let next = normalize_opacity(
+                    f64::from(view.window.get_opacity_value())
+                        + f64::from(steps) * WHEEL_OPACITY_STEP,
+                );
+                if (next - f64::from(view.window.get_opacity_value())).abs() < 1e-4 {
+                    return Ok(());
+                }
+                view.window.set_opacity_value(next as f32);
+                let state = presentation(&view.window);
+                self.save_pin_state(id, state)?;
+            }
+            Action::Resize(_) | Action::StepZoom(_) => {
+                if view.window.get_locked() {
+                    return Ok(());
+                }
+                let raw = match action {
+                    Action::Resize(scale) => f64::from(scale),
+                    Action::StepZoom(steps) => {
+                        f64::from(view.window.get_zoom()) + f64::from(steps) * WHEEL_ZOOM_STEP
+                    }
+                    _ => unreachable!(),
+                };
+                let next = normalize_zoom(raw);
+                if (next - f64::from(view.window.get_zoom())).abs() < 1e-4 {
+                    return Ok(());
+                }
+                view.window.set_zoom(next as f32);
+                resize(&view.window, view.viewport, next);
+                let window = view.window.clone_strong();
+                let state = presentation(&window);
+                self.pins.apply_presentation(id, &window, None, false);
+                self.save_pin_state(id, state)?;
             }
             Action::Update => {
-                apply_presentation(&view.window);
-                self.save_pin_state(id, presentation(&view.window))?;
+                let window = view.window.clone_strong();
+                let state = presentation(&window);
+                self.pins.apply_presentation(id, &window, None, false);
+                self.save_pin_state(id, state)?;
             }
             Action::Close => {
-                self.save_pin_state(id, presentation(&view.window))?;
+                let state = presentation(&view.window);
+                self.pins.clear_placement_generation(id);
+                self.save_pin_state(id, state)?;
                 self.pins.views.remove(&id);
                 self.refresh_pins();
                 self.schedule_idle_reclaim();
@@ -917,16 +1701,124 @@ mod tests {
     }
 
     #[test]
-    fn pin_window_size_accounts_for_shadow_gutter_and_monitor_bounds() {
-        let (img_w, img_h) = pin_window_size((320.0, 200.0), 1.0, true, Some((1920.0, 1200.0)));
-        assert_eq!((img_w, img_h), (396.0, 383.0));
+    fn zoom_and_opacity_normalization_clamp_and_remove_float_drift() {
+        assert_eq!(normalize_zoom(1.50000011920929), 1.5);
+        assert_eq!(normalize_zoom(4.5), 4.0);
+        assert_eq!(normalize_zoom(0.1), 0.25);
+        assert_eq!(normalize_zoom(f64::NAN), 1.0);
 
-        let (text_w, text_h) = pin_window_size((200.0, 100.0), 1.0, false, Some((1920.0, 1200.0)));
-        assert_eq!((text_w, text_h), (330.0, 293.0));
+        assert_eq!(normalize_opacity(0.65000004), 0.65);
+        assert_eq!(normalize_opacity(0.05), 0.15);
+        assert_eq!(normalize_opacity(1.2), 1.0);
+        assert_eq!(normalize_opacity(f64::NAN), 1.0);
+    }
 
-        let (capped_w, capped_h) =
-            pin_window_size((1920.0, 1080.0), 3.0, true, Some((1280.0, 800.0)));
-        assert_eq!((capped_w, capped_h), (1264.0, 784.0));
+    #[test]
+    fn wheel_steps_handle_line_and_hidpi_pixel_deltas() {
+        let mut accum = 0.0;
+        assert_eq!(
+            wheel_steps(MouseScrollDelta::LineDelta(0.0, 1.0), 1.0, &mut accum),
+            1
+        );
+        assert_eq!(
+            wheel_steps(MouseScrollDelta::LineDelta(0.0, -0.4), 1.0, &mut accum),
+            -1
+        );
+
+        assert_eq!(
+            wheel_steps(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 24.0)),
+                2.0,
+                &mut accum
+            ),
+            0
+        );
+        assert_eq!(
+            wheel_steps(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 24.0)),
+                2.0,
+                &mut accum
+            ),
+            1
+        );
+        assert_eq!(accum, 0.0);
+    }
+
+    #[test]
+    fn pin_layout_scales_past_150_percent_and_accounts_for_editing_and_monitor_bounds() {
+        let normal = pin_layout(
+            (320.0, 200.0),
+            1.0,
+            true,
+            false,
+            false,
+            Some((1920.0, 1200.0)),
+        );
+        assert_eq!((normal.width, normal.height), (396.0, 383.0));
+        assert_eq!(normal.content_scale, 1.0);
+
+        let zoomed_200 = pin_layout(
+            (320.0, 200.0),
+            2.0,
+            true,
+            false,
+            false,
+            Some((1920.0, 1200.0)),
+        );
+        assert_eq!((zoomed_200.width, zoomed_200.height), (716.0, 430.0));
+        assert_eq!(zoomed_200.content_scale, 1.0);
+
+        let shrunk = pin_layout(
+            (320.0, 200.0),
+            0.25,
+            true,
+            false,
+            false,
+            Some((1920.0, 1200.0)),
+        );
+        assert_eq!((shrunk.width, shrunk.height), (330.0, 383.0));
+        assert_eq!(shrunk.desired_width, 80.0);
+
+        let text = pin_layout(
+            (200.0, 100.0),
+            1.0,
+            false,
+            false,
+            false,
+            Some((1920.0, 1200.0)),
+        );
+        assert_eq!((text.width, text.height), (330.0, 293.0));
+
+        // 超过显示器尺寸时窗口按比例限幅，同时提高 content_scale 确保 400% 持续清晰放大。
+        let large_400 = pin_layout(
+            (1920.0, 1080.0),
+            4.0,
+            true,
+            false,
+            false,
+            Some((1920.0, 1200.0)),
+        );
+        assert!(large_400.width <= 1904.0 && large_400.height <= 1184.0);
+        assert!(large_400.content_scale > 1.5);
+
+        let editing = pin_layout(
+            (320.0, 200.0),
+            1.0,
+            true,
+            true,
+            false,
+            Some((1920.0, 1200.0)),
+        );
+        assert_eq!(editing.width, 560.0);
+        let adjusting = pin_layout(
+            (320.0, 200.0),
+            1.0,
+            true,
+            true,
+            true,
+            Some((1920.0, 1200.0)),
+        );
+        assert_eq!(adjusting.height, 460.0);
     }
 
     #[test]

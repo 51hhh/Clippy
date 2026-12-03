@@ -1,7 +1,16 @@
-import { Slider } from "std-widgets.slint";
+import { ComboBox, LineEdit, Slider } from "std-widgets.slint";
 import { ClippyTheme, IconToolButton } from "components.slint";
+import {
+    CanvasAdjustmentsPanel,
+    CanvasBox,
+    CanvasColorPalette,
+    CanvasIcons,
+    CanvasModeStrip,
+    EditableCanvas,
+} from "canvas-tools.slint";
 
 export component PinnedWindow inherits Window {
+    in property <string> window-title: "Clippy Pin";
     in property <image> picture;
     in property <string> body;
     in property <bool> has-image;
@@ -10,6 +19,35 @@ export component PinnedWindow inherits Window {
     in-out property <float> opacity-value: 1;
     in-out property <bool> locked;
     in-out property <bool> above;
+    in property <float> content-scale: 1;
+    in property <length> desired-width: 0px;
+    in-out property <bool> editing;
+    in-out property <bool> show-adjustments;
+    in property <bool> busy;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <float> source-width: 1;
+    in property <float> source-height: 1;
+    in property <[string]> tools;
+    in property <int> text-tool-index: 8;
+    in property <int> object-tool-index: 13;
+    in property <int> eraser-tool-index: 14;
+    in property <int> crop-tool-index: 15;
+    in property <int> pick-tool-index: 16;
+    in-out property <int> selected-tool: 2;
+    in-out property <int> selected-color: 0;
+    in-out property <float> stroke-value: 3;
+    in-out property <bool> grayscale-value;
+    in-out property <float> brightness-value;
+    in-out property <float> contrast-value;
+    in-out property <float> saturation-value;
+    in-out property <float> corner-value;
+    in property <CanvasBox> selected-object;
+    in property <bool> draft-active;
+    in property <int> draft-kind;
+    in property <CanvasBox> draft-box;
+    in property <string> draft-path;
+    in property <color> draft-color: #ff3b30;
     in property <string> status;
     callback update-pin();
     callback resize-pin(float);
@@ -19,25 +57,51 @@ export component PinnedWindow inherits Window {
     callback copy-pin();
     callback save-pin();
     callback workspace();
+    callback toggle-adjustments();
+    callback tool-changed(int);
+    callback start-stroke(float, float, float, float, int);
+    callback move-stroke(float, float, int);
+    callback finish-stroke(float, float, int, int, float, string);
+    callback cancel-gesture();
+    callback delete-selected();
+    callback adjustments(bool, float, float, float, float);
+    callback undo();
+    callback redo();
 
     private property <bool> opacity-open;
+    private property <string> annotation-text;
+    private property <bool> text-entry-focused;
 
-    // 原生截图的窗口速选用此标题识别本应用的贴图窗。
-    title: "Clippy Pin";
+    // 原生截图的窗口速选和 GNOME 置顶定位用标题区分并识别本应用的贴图窗。
+    title: root.window-title;
+    always-on-top: root.above;
     no-frame: true;
     resize-border-width: ClippyTheme.window-resize-border;
     preferred-width: 500px;
     preferred-height: 440px;
-    min-width: 330px;
-    min-height: root.has-image ? 383px : 293px;
+    min-width: root.editing ? 560px : 330px;
+    min-height: root.has-image
+        ? (root.editing && root.show-adjustments ? 460px : 383px)
+        : 293px;
     background: transparent;
     forward-focus: keys;
     init => { ClippyTheme.sync-native-palette(); keys.focus(); }
+    changed show-adjustments => { root.toggle-adjustments(); }
 
     public pure function drag-contains(x: length, y: length) -> bool {
-        return x >= root.resize-border-width && x < root.width - 56px
+        return !root.editing
+            && x >= root.resize-border-width && x < root.width - 56px
             && y >= root.resize-border-width && y < root.height - root.resize-border-width
             && (!root.opacity-open || x < opacity-panel.x || y < opacity-panel.y
+                || y >= opacity-panel.y + opacity-panel.height);
+    }
+
+    public pure function wheel-contains(x: length, y: length) -> bool {
+        return x >= 0px && x < root.width - 56px
+            && y >= 12px && y < 12px + canvas-host.height
+            && (!root.opacity-open || x < opacity-panel.x
+                || x >= opacity-panel.x + opacity-panel.width
+                || y < opacity-panel.y
                 || y >= opacity-panel.y + opacity-panel.height);
     }
 
@@ -48,6 +112,12 @@ export component PinnedWindow inherits Window {
                 if root.opacity-open {
                     root.opacity-open = false;
                     keys.focus();
+                } else if root.editing && root.show-adjustments {
+                    root.show-adjustments = false;
+                    keys.focus();
+                } else if root.editing {
+                    root.edit-pin();
+                    keys.focus();
                 } else {
                     root.close-pin();
                 }
@@ -56,6 +126,27 @@ export component PinnedWindow inherits Window {
             reject
         }
         key-pressed(event) => {
+            let typing = root.editing && root.selected-tool == root.text-tool-index && root.text-entry-focused;
+            if typing {
+                return reject;
+            }
+            if root.editing && !root.busy {
+                if (event.text == Key.Delete || event.text == Key.Backspace) && root.selected-object.active {
+                    root.delete-selected();
+                    return accept;
+                }
+                if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt {
+                    let z = event.text == "z" || event.text == "Z";
+                    if z && !event.modifiers.shift {
+                        root.undo();
+                        return accept;
+                    }
+                    if (z && event.modifiers.shift) || event.text == "y" || event.text == "Y" {
+                        root.redo();
+                        return accept;
+                    }
+                }
+            }
             if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt && !event.modifiers.shift {
                 if event.text == "c" || event.text == "C" {
                     root.copy-pin();
@@ -90,6 +181,8 @@ export component PinnedWindow inherits Window {
         }
 
     HorizontalLayout {
+        x: 0px; y: 0px;
+        width: parent.width; height: parent.height;
         padding-left: 12px;
         padding-right: 12px;
         padding-top: 12px;
@@ -98,23 +191,26 @@ export component PinnedWindow inherits Window {
         VerticalLayout {
             spacing: 4px;
             horizontal-stretch: 1;
-            Rectangle {
+            canvas-host := Rectangle {
                 vertical-stretch: 1;
                 background: transparent;
                 if root.has-image && root.picture.width > 0: Rectangle {
                     property <float> aspect: root.picture.width / root.picture.height;
                     private property <length> max-img-w: max(1px, parent.width - 4px);
                     private property <length> max-img-h: max(1px, parent.height - 4px);
-                    private property <length> img-w: min(self.max-img-w, self.max-img-h * self.aspect);
+                    private property <length> fit-w: min(self.max-img-w, self.max-img-h * self.aspect);
+                    private property <length> img-w: root.desired-width > 0px ? min(self.fit-w, root.desired-width) : self.fit-w;
                     private property <length> img-h: self.img-w / self.aspect;
                     x: 0px; y: 0px;
                     width: self.img-w + 4px;
                     height: self.img-h + 4px;
                     border-radius: 6px;
                     border-width: 2px;
-                    border-color: ClippyTheme.highlight.with-alpha(0.75);
-                    background: root.image-has-alpha ? transparent : ClippyTheme.surface;
-                    drop-shadow-color: root.image-has-alpha ? transparent : ClippyTheme.floating-shadow-color;
+                    border-color: ClippyTheme.highlight.with-alpha(0.75 * root.opacity-value);
+                    // 透明度调节必须直接透出桌面背景，不能铺实色底框导致低透明度发黑。
+                    background: transparent;
+                    drop-shadow-color: (root.image-has-alpha || root.opacity-value < 0.995)
+                        ? transparent : ClippyTheme.floating-shadow-color;
                     drop-shadow-blur: 10px;
                     drop-shadow-offset-y: 2px;
                     Rectangle {
@@ -122,11 +218,34 @@ export component PinnedWindow inherits Window {
                         width: parent.width - 4px;
                         height: parent.height - 4px;
                         border-radius: 4px;
+                        background: transparent;
                         clip: true;
-                        Image {
+                        EditableCanvas {
                             source: root.picture;
-                            width: parent.width; height: parent.height;
-                            opacity: root.opacity-value; image-fit: fill;
+                            width: parent.width * max(1, root.content-scale);
+                            height: parent.height * max(1, root.content-scale);
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            opacity: root.opacity-value;
+                            editing: root.editing && !root.busy;
+                            selected: root.selected-object;
+                            cursor-kind: root.selected-tool == root.object-tool-index ? 1
+                                : root.selected-tool == root.text-tool-index ? 2 : 0;
+                            source-width: root.source-width;
+                            source-height: root.source-height;
+                            draft-active: root.draft-active;
+                            draft-kind: root.draft-kind;
+                            draft-box: root.draft-box;
+                            draft-path: root.draft-path;
+                            draft-color: root.draft-color;
+                            draft-stroke: root.stroke-value;
+                            begin(x, y, px, py) => { root.start-stroke(x, y, px, py, root.selected-tool); }
+                            update(x, y) => { root.move-stroke(x, y, root.selected-tool); }
+                            finish(x, y) => { root.finish-stroke(x, y, root.selected-tool, root.selected-color, root.stroke-value, root.annotation-text); }
+                            cancel-gesture => { root.cancel-gesture(); }
+                            remove-selected => { root.delete-selected(); }
+                            undo => { root.undo(); }
+                            redo => { root.redo(); }
                         }
                     }
                 }
@@ -135,9 +254,10 @@ export component PinnedWindow inherits Window {
                     height: parent.height;
                     border-radius: 8px;
                     border-width: 1px;
-                    border-color: ClippyTheme.border;
-                    background: ClippyTheme.elevated;
-                    drop-shadow-color: ClippyTheme.floating-shadow-color;
+                    border-color: ClippyTheme.border.with-alpha(root.opacity-value);
+                    background: ClippyTheme.elevated.with-alpha(root.opacity-value);
+                    drop-shadow-color: root.opacity-value < 0.995
+                        ? transparent : ClippyTheme.floating-shadow-color;
                     drop-shadow-blur: 10px;
                     drop-shadow-offset-y: 2px;
                     Rectangle {
@@ -145,6 +265,7 @@ export component PinnedWindow inherits Window {
                         width: parent.width - 2px;
                         height: parent.height - 2px;
                         border-radius: 7px;
+                        background: transparent;
                         clip: true;
                         Text {
                             x: 8px;
@@ -152,6 +273,7 @@ export component PinnedWindow inherits Window {
                             width: parent.width - 16px;
                             height: parent.height - 16px;
                             opacity: root.opacity-value;
+                            font-size: clamp(11px, 14px * root.zoom, 36px);
                             text: root.body;
                             color: ClippyTheme.foreground;
                             wrap: word-wrap;
@@ -159,6 +281,104 @@ export component PinnedWindow inherits Window {
                         }
                     }
                 }
+            }
+            if root.has-image && root.editing: Rectangle {
+                background: ClippyTheme.elevated;
+                border-radius: ClippyTheme.control-radius;
+                border-width: 1px;
+                border-color: ClippyTheme.border;
+                drop-shadow-color: ClippyTheme.floating-shadow-color;
+                drop-shadow-blur: 10px;
+                drop-shadow-offset-y: 2px;
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ComboBox {
+                            width: 112px;
+                            model: root.tools;
+                            current-index <=> root.selected-tool;
+                            enabled: !root.busy;
+                            selected => { root.tool-changed(self.current-index); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            CanvasColorPalette {
+                                selected-index <=> root.selected-color;
+                                enabled: !root.busy;
+                            }
+                        }
+                        Slider {
+                            minimum: 1; maximum: 24;
+                            value <=> root.stroke-value;
+                            horizontal-stretch: 1;
+                            min-width: 48px;
+                            enabled: !root.busy;
+                        }
+                        IconToolButton {
+                            width: 28px; height: 28px;
+                            outlined: true;
+                            label: @tr("Undo");
+                            icon: CanvasIcons.undo;
+                            enabled: root.can-undo && !root.busy;
+                            clicked => { root.undo(); }
+                        }
+                        IconToolButton {
+                            width: 28px; height: 28px;
+                            outlined: true;
+                            label: @tr("Redo");
+                            icon: CanvasIcons.redo;
+                            enabled: root.can-redo && !root.busy;
+                            clicked => { root.redo(); }
+                        }
+                        IconToolButton {
+                            width: 28px; height: 28px;
+                            outlined: true;
+                            label: @tr("Done editing");
+                            icon: "M5 13l4 4L19 7";
+                            enabled: !root.busy;
+                            clicked => { root.edit-pin(); keys.focus(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        CanvasModeStrip {
+                            selected-tool <=> root.selected-tool;
+                            object-index: root.object-tool-index;
+                            eraser-index: root.eraser-tool-index;
+                            crop-index: root.crop-tool-index;
+                            pick-index: root.pick-tool-index;
+                            show-adjustments <=> root.show-adjustments;
+                            can-delete: root.selected-object.active;
+                            enabled: !root.busy;
+                            tool-selected(tool) => { root.tool-changed(tool); }
+                            remove-selected => { root.delete-selected(); }
+                        }
+                        if root.selected-tool != root.text-tool-index: Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                        if root.selected-tool == root.text-tool-index: LineEdit {
+                            text: root.annotation-text;
+                            horizontal-stretch: 1;
+                            min-width: 120px;
+                            enabled: !root.busy;
+                            placeholder-text: @tr("Text to place on the image");
+                            edited(value) => { root.annotation-text = value; }
+                            accepted(value) => { root.annotation-text = value; }
+                            changed has-focus => { root.text-entry-focused = self.has-focus; }
+                        }
+                    }
+                }
+            }
+            if root.has-image && root.editing && root.show-adjustments: CanvasAdjustmentsPanel {
+                grayscale <=> root.grayscale-value;
+                brightness <=> root.brightness-value;
+                contrast <=> root.contrast-value;
+                saturation <=> root.saturation-value;
+                corner-radius <=> root.corner-value;
+                enabled: !root.busy;
+                apply(g, b, c, s, cr) => { root.adjustments(g, b, c, s, cr); }
             }
             if root.status != "": Text {
                 text: root.status; color: ClippyTheme.muted; font-size: 12px; overflow: elide;
@@ -210,7 +430,9 @@ export component PinnedWindow inherits Window {
                         }
                         if root.has-image: IconToolButton {
                             width: 28px; height: 28px;
-                            label: @tr("Edit"); icon: "M4 16v4h4L20 8l-4-4Z M14 6l4 4";
+                            label: root.editing ? @tr("Finish editing") : @tr("Edit");
+                            icon: "M4 16v4h4L20 8l-4-4Z M14 6l4 4";
+                            selected: root.editing;
                             clicked => { root.edit-pin(); }
                         }
                         IconToolButton {
