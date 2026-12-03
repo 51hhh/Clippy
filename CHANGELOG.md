@@ -4,11 +4,12 @@
 
 ### Linux 平台与存储优化
 
-- 移除工作区全部 `zbus::blocking` 调用并增加 Linux 系统托盘自愈重连与 SQLite `freelist` 空间自动回收：
-  - 在 [gnome_extension.rs](crates/clippy-platform/src/gnome_extension.rs)、[shortcuts.rs](crates/clippy-platform/src/shortcuts.rs) 与 [gnome.rs](crates/clippy-platform/src/shortcuts/gnome.rs) 中将 GNOME 快捷键与扩展 D-Bus 通信全部改为基于单线程 `tokio::runtime::Builder::new_current_thread()` 的异步 `zbus`，消除 `zbus::blocking::block_on` 懒初始化默认多核 Tokio 线程池导致的 18 个常驻空闲 `tokio-rt-worker` 线程（同时抽取去重 dconf 事务变更与回滚辅助函数）。
+- 移除工作区全部 `zbus::blocking` 调用并修补 `zbus 5.19.0` 线程泄漏，增加 Linux 系统托盘自愈重连与 SQLite `freelist` 空间自动回收：
+  - 在 [gnome_extension.rs](crates/clippy-platform/src/gnome_extension.rs)、[shortcuts.rs](crates/clippy-platform/src/shortcuts.rs) 与 [gnome.rs](crates/clippy-platform/src/shortcuts/gnome.rs) 中将 GNOME 快捷键与扩展 D-Bus 通信全部改为基于单线程 `tokio::runtime::Builder::new_current_thread()` 的异步 `zbus`（同时抽取去重 dconf 事务变更与回滚辅助函数）。
+  - 内置并修补 `zbus 5.19.0`（[apps/slint/vendor/zbus](apps/slint/vendor/zbus/PATCHES.md)、[Cargo.toml](Cargo.toml)、[Cargo.lock](Cargo.lock)）：将 `start_internal_executor` 中 `#[cfg(feature = "async-io")]` 线程改为直接调用 `async_io::block_on` 而非 `crate::utils::block_on`，并在 `utils::block_on` 上补充 `.worker_threads(1)` 约束，彻底消除同时启用 `async-io`（`i-slint-backend-winit`/`ksni`）与 `tokio`（`ashpd`）时启动即拉起 18 个空闲 `tokio-rt-worker` 线程的问题。
   - 新增 [tray_watcher.rs](crates/clippy-platform/src/tray_watcher.rs) 并在 [lib.rs](crates/clippy-platform/src/lib.rs) 与 [app.rs](apps/slint/src/app.rs) 接入：当桌面启动竞态或 GNOME 锁屏导致启动瞬间 `org.kde.StatusNotifierWatcher` 暂不可用时，监视器在 Watcher 重新上线后触发主线程销毁并重建 `ClippyTray`（恢复 `create_tray` 之后再应用内置译文的初始化顺序），并在确认自有 `StatusNotifierItem` 成功注册后自动退出，稳态不保留常驻线程。
   - 在 [lib.rs](crates/clippy-storage/src/lib.rs)、[maintenance.rs](crates/clippy-storage/src/maintenance.rs) 与 [pin_workspace.rs](crates/clippy-storage/src/pin_workspace.rs) 为新建 SQLite 库启用 `PRAGMA auto_vacuum = INCREMENTAL`，对旧版 `auto_vacuum = NONE` 文件库在打开时安全执行一次 `VACUUM` + WAL 截断迁移，并在删除单条/批量清理/清空历史/删除 Pin 工作区条目后通过 `rusqlite::Connection::pragma`/`pragma_query` 完整遍历 `PRAGMA incremental_vacuum` 归还空闲页、按需执行 WAL checkpoint 与 `PRAGMA shrink_memory`，补充 [tests.rs](crates/clippy-storage/src/tests.rs) 迁移与增量回收单测。
-  - Linux x86_64 已验证 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`clippy-platform`（72/72，含 3 条隔离 `dbus-daemon` 托盘重连单测）、`clippy-storage`（58/58，含 2 条旧库迁移与增量回收单测）、`clippy-slint` 单元测试（60 通过 / 1 pre-existing ignored）、`winit-femtovg` 与 `winit-skia-software` 双后端 9 组隔离 X11 QA，以及 `./scripts/ci-local.sh`；Windows 与 macOS 原生构建、托盘/快捷键行为及远端同 SHA 原生 CI（`Check (ubuntu-22.04)`、`Native Check (windows-latest)`、`Native Check (macos-latest)`）尚未在本机验证。（需求 `SLINT-MIGRATION-CLOSURE-01`）
+  - Linux x86_64 已验证 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`clippy-platform`（72/72，含 3 条隔离 `dbus-daemon` 托盘重连单测）、`clippy-storage`（58/58，含 2 条旧库迁移与增量回收单测）、`clippy-slint` 单元测试（60 通过 / 1 pre-existing ignored）、`winit-femtovg` 与 `winit-skia-software` 双后端 9 组隔离 X11 QA，以及完整 `./scripts/ci-local.sh`；Windows 与 macOS 原生构建、托盘/快捷键行为及远端同 SHA 原生 CI（`Check (ubuntu-22.04)`、`Native Check (windows-latest)`、`Native Check (macos-latest)`）尚未在本机验证。（需求 `SLINT-MIGRATION-CLOSURE-01`）
 
 ### Slint 界面对齐
 
