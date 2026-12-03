@@ -191,6 +191,10 @@ impl Workspace {
         self.thumbnails.insert(id, (index, image));
     }
 
+    pub(super) fn invalidate_thumbnail(&mut self, id: i64) {
+        self.thumbnails.remove(&id.to_string());
+    }
+
     pub(super) fn request_thumbnail(&mut self, storage: StorageClient) -> Result<bool> {
         let rows: Vec<_> = self.visible_rows().collect();
         self.thumbnails.retain(|id, (index, image)| {

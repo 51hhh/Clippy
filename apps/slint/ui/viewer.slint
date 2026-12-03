@@ -1,11 +1,12 @@
-import { ComboBox, LineEdit, Slider } from "std-widgets.slint";
+import { LineEdit, Slider } from "std-widgets.slint";
 import { ClippyTheme, IconToolButton, SurfaceButton } from "components.slint";
 import {
     CanvasAdjustmentsPanel,
     CanvasBox,
     CanvasColorPalette,
+    CanvasDeleteButton,
     CanvasIcons,
-    CanvasModeStrip,
+    CanvasToolStrip,
     EditableCanvas,
 } from "canvas-tools.slint";
 
@@ -20,9 +21,10 @@ export component ViewerPane inherits Rectangle {
     in property <int> eraser-tool-index: 14;
     in property <int> crop-tool-index: 15;
     in property <int> pick-tool-index: 16;
-    in-out property <int> selected-tool: 2;
+    in-out property <int> selected-tool: 0;
     in-out property <int> selected-color: 0;
-    in-out property <float> stroke-value: 3;
+    in-out property <float> stroke-value: 4;
+    in-out property <string> annotation-text;
     in-out property <bool> grayscale-value;
     in-out property <float> brightness-value;
     in-out property <float> contrast-value;
@@ -33,6 +35,7 @@ export component ViewerPane inherits Rectangle {
     in property <int> draft-kind;
     in property <CanvasBox> draft-box;
     in property <string> draft-path;
+    in property <string> draft-label;
     in property <color> draft-color: #ff3b30;
     in property <bool> busy;
     in property <bool> can-undo;
@@ -106,11 +109,12 @@ export component ViewerPane inherits Rectangle {
                 draft-kind: root.draft-kind;
                 draft-box: root.draft-box;
                 draft-path: root.draft-path;
+                draft-label: root.draft-label;
                 draft-color: root.draft-color;
                 draft-stroke: root.stroke-value;
                 begin(x, y, px, py) => { root.start-stroke(x, y, px, py, root.selected-tool); }
                 update(x, y) => { root.move-stroke(x, y, root.selected-tool); }
-                finish(x, y) => { root.finish-stroke(x, y, root.selected-tool, root.selected-color, root.stroke-value, entry.text); }
+                finish(x, y) => { root.finish-stroke(x, y, root.selected-tool, root.selected-color, root.stroke-value, root.annotation-text); }
                 cancel-gesture => { root.cancel-gesture(); }
                 remove-selected => { root.delete-selected(); }
                 undo => { root.undo(); }
@@ -140,7 +144,7 @@ export component ViewerPane inherits Rectangle {
                 }
             }
             bar := Rectangle {
-                width: min(root.drawing ? 510px : 342px, parent.width - 24px);
+                width: min(root.drawing ? 540px : 342px, parent.width - 24px);
                 height: bar-layout.preferred-height;
                 x: clamp((parent.width - self.width) / 2 + root.bar-offset-x, 12px, parent.width - self.width - 12px);
                 y: clamp(parent.height - self.height - 16px + root.bar-offset-y, 12px, parent.height - self.height - 16px);
@@ -190,73 +194,94 @@ export component ViewerPane inherits Rectangle {
                         IconToolButton { width: 30px; height: 29px; label: @tr("Save PNG"); icon: "M3 3h14l4 4v14H3Z M7 3v7h10V3 M7 21v-7h10v7"; enabled: root.output-ready && !root.busy; clicked => { root.save(); } }
                         IconToolButton { width: 30px; height: 29px; label: @tr("Pin image"); icon: "M9 4h6v3l-1 1v4l3 3v2H7v-2l3-3V8L9 7Z M12 17v5"; enabled: root.output-ready && !root.busy; clicked => { root.pin(); } }
                     }
-                    if root.drawing: HorizontalLayout {
-                        height: 48px;
-                        spacing: 5px;
-                        ComboBox {
-                            model: root.tools;
-                            current-index <=> root.selected-tool;
-                            min-width: 112px;
-                            enabled: !root.busy;
-                            selected => { root.tool-changed(self.current-index); }
-                        }
-                        VerticalLayout {
-                            min-width: 270px;
-                            spacing: 1px;
-                            alignment: center;
-                            HorizontalLayout {
-                                spacing: 6px;
-                                VerticalLayout {
-                                    alignment: center;
-                                    CanvasColorPalette {
-                                        selected-index <=> root.selected-color;
-                                        enabled: !root.busy;
-                                    }
-                                }
-                                Slider {
-                                    minimum: 1; maximum: 24;
-                                    value <=> root.stroke-value;
-                                    max-height: 19px;
-                                    horizontal-stretch: 1;
-                                    min-width: 60px;
-                                    enabled: !root.busy;
-                                }
-                            }
-                            HorizontalLayout {
-                                alignment: start;
-                                CanvasModeStrip {
-                                    selected-tool <=> root.selected-tool;
-                                    object-index: root.object-tool-index;
-                                    eraser-index: root.eraser-tool-index;
-                                    crop-index: root.crop-tool-index;
-                                    pick-index: root.pick-tool-index;
-                                    show-adjustments <=> root.show-adjustments;
-                                    can-delete: root.selected-object.active;
-                                    enabled: !root.busy;
-                                    tool-selected(tool) => { root.tool-changed(tool); }
-                                    remove-selected => { root.delete-selected(); }
+                    if root.drawing: VerticalLayout {
+                        spacing: 4px;
+                        viewer-tools := CanvasToolStrip {
+                            tools: root.tools;
+                            selected-tool <=> root.selected-tool;
+                            tool-selected(tool) => {
+                                root.tool-changed(tool);
+                                if tool == root.text-tool-index {
+                                    entry.focus();
                                 }
                             }
                         }
-                        SurfaceButton {
-                            label: @tr("Undo"); caption: "↶";
-                            min-width: 32px; preferred-width: 32px;
-                            outlined: true;
-                            enabled: root.can-undo && !root.busy;
-                            clicked => { root.undo(); }
-                        }
-                        SurfaceButton {
-                            label: @tr("Redo"); caption: "↷";
-                            min-width: 32px; preferred-width: 32px;
-                            outlined: true;
-                            enabled: root.can-redo && !root.busy;
-                            clicked => { root.redo(); }
+                        HorizontalLayout {
+                            spacing: 5px;
+                            Text {
+                                width: 68px;
+                                text: viewer-tools.hovered-label != "" ? viewer-tools.hovered-label : viewer-tools.active-label;
+                                color: ClippyTheme.muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                CanvasColorPalette {
+                                    selected-index <=> root.selected-color;
+                                }
+                            }
+                            Text {
+                                text: @tr("Size");
+                                color: ClippyTheme.muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                            Slider {
+                                minimum: 1; maximum: 24;
+                                value <=> root.stroke-value;
+                                horizontal-stretch: 1;
+                                min-width: 52px;
+                            }
+                            Text {
+                                width: 20px;
+                                text: "" + round(root.stroke-value);
+                                color: ClippyTheme.muted;
+                                font-size: 11px;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                width: 5px; height: 26px;
+                                Rectangle { x: 2px; y: 5px; width: 1px; height: 16px; background: ClippyTheme.border; }
+                            }
+                            IconToolButton {
+                                width: 26px; height: 26px; icon-size: 15px; outlined: true;
+                                label: @tr("Undo");
+                                icon: CanvasIcons.undo;
+                                enabled: root.can-undo && !root.busy;
+                                clicked => { root.undo(); }
+                            }
+                            IconToolButton {
+                                width: 26px; height: 26px; icon-size: 15px; outlined: true;
+                                label: @tr("Redo");
+                                icon: CanvasIcons.redo;
+                                enabled: root.can-redo && !root.busy;
+                                clicked => { root.redo(); }
+                            }
+                            CanvasDeleteButton {
+                                enabled: !root.busy && root.selected-object.active;
+                                clicked => { root.delete-selected(); }
+                            }
+                            IconToolButton {
+                                width: 26px; height: 26px; icon-size: 15px; outlined: true;
+                                label: @tr("Adjustments");
+                                icon: CanvasIcons.adjust;
+                                selected: root.show-adjustments;
+                                enabled: !root.busy;
+                                clicked => { root.show-adjustments = !root.show-adjustments; }
+                            }
                         }
                     }
                     entry := LineEdit {
                         visible: root.drawing && root.selected-tool == root.text-tool-index;
                         height: self.visible ? 26px : 0px;
-                        placeholder-text: @tr("Text to place on the image");
+                        text: root.annotation-text;
+                        enabled: !root.busy;
+                        placeholder-text: @tr("Type text, then click on the image");
+                        edited(value) => { root.annotation-text = value; }
+                        accepted(value) => { root.annotation-text = value; }
                     }
                     if root.drawing && root.show-adjustments: CanvasAdjustmentsPanel {
                         grayscale <=> root.grayscale-value;

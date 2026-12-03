@@ -1019,6 +1019,8 @@ impl App {
         }
         self.clipboard.set_limit(next.max_history);
         clippy_vision::set_manifest_setting(&next.enhanced_ocr_manifest_path);
+        self.pins
+            .set_editable_save_available(next.storage_mode != "memory");
         self.config = next;
         self.sync_open_window_themes(theme_index(&self.config.theme));
         if let Some(owner) = self.window.as_ref().map(ComponentHandle::as_weak) {

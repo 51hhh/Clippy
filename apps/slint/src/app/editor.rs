@@ -21,15 +21,15 @@ use std::{
 };
 
 pub(super) const COLORS: [&str; 6] = [
-    "#ff3b30", "#ff9500", "#34c759", "#0a84ff", "#ffffff", "#171717",
+    "#ff3b30", "#ffcc00", "#34c759", "#0a84ff", "#ffffff", "#111111",
 ];
 pub(super) const RGB_COLORS: [[u8; 3]; 6] = [
     [0xff, 0x3b, 0x30],
-    [0xff, 0x95, 0x00],
+    [0xff, 0xcc, 0x00],
     [0x34, 0xc7, 0x59],
     [0x0a, 0x84, 0xff],
     [0xff, 0xff, 0xff],
-    [0x17, 0x17, 0x17],
+    [0x11, 0x11, 0x11],
 ];
 pub(super) const OBJECT_TOOL: usize = Tool::ALL.len();
 pub(super) const ERASER_TOOL: usize = Tool::ALL.len() + 1;
@@ -59,6 +59,7 @@ pub(super) struct DraftPreview {
     pub(super) kind: i32,
     pub(super) bounds: CanvasBox,
     pub(super) path: String,
+    pub(super) label: String,
     pub(super) color: Color,
 }
 
@@ -69,9 +70,25 @@ impl Default for DraftPreview {
             kind: 0,
             bounds: CanvasBox::default(),
             path: String::new(),
+            label: String::new(),
             color: Color::from_rgb_u8(RGB_COLORS[0][0], RGB_COLORS[0][1], RGB_COLORS[0][2]),
         }
     }
+}
+
+fn clamp_norm(x: f32, y: f32) -> [f32; 2] {
+    [
+        if x.is_finite() {
+            x.clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+        if y.is_finite() {
+            y.clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+    ]
 }
 
 pub(super) enum StartOutcome {
@@ -138,6 +155,7 @@ impl CanvasSession {
         tool: usize,
         color_idx: usize,
         stroke_width: f32,
+        text: &str,
     ) -> DraftPreview {
         let color_idx = color_idx.min(RGB_COLORS.len() - 1);
         let [r, g, b] = RGB_COLORS[color_idx];
@@ -148,9 +166,10 @@ impl CanvasSession {
                 let offset = drag.offset([f64::from(current[0]), f64::from(current[1])]);
                 return DraftPreview {
                     active: true,
-                    kind: 1,
+                    kind: 10,
                     bounds: to_canvas_box(drag.bounds.translated(offset)),
                     path: String::new(),
+                    label: String::new(),
                     color,
                 };
             }
@@ -170,19 +189,21 @@ impl CanvasSession {
         let (width, height) = self.document.source_dimensions();
         let w = f64::from(width.max(1));
         let h = f64::from(height.max(1));
+        let box_bounds = CanvasBox {
+            active: true,
+            left: first[0],
+            top: first[1],
+            right: last[0],
+            bottom: last[1],
+        };
 
         if tool == CROP_TOOL {
             return DraftPreview {
                 active: true,
                 kind: 5,
-                bounds: CanvasBox {
-                    active: true,
-                    left: first[0],
-                    top: first[1],
-                    right: last[0],
-                    bottom: last[1],
-                },
+                bounds: box_bounds,
                 path: String::new(),
+                label: String::new(),
                 color,
             };
         }
@@ -208,13 +229,14 @@ impl CanvasSession {
                 }
                 DraftPreview {
                     active: true,
-                    kind: 3,
+                    kind: if editor_tool == Tool::Marker { 4 } else { 3 },
                     bounds: CanvasBox::default(),
                     path,
+                    label: String::new(),
                     color,
                 }
             }
-            Tool::Line | Tool::Measure => DraftPreview {
+            Tool::Line => DraftPreview {
                 active: true,
                 kind: 3,
                 bounds: CanvasBox::default(),
@@ -225,8 +247,42 @@ impl CanvasSession {
                     f64::from(last[0]) * w,
                     f64::from(last[1]) * h
                 ),
+                label: String::new(),
                 color,
             },
+            Tool::Measure => {
+                let p0 = [f64::from(first[0]) * w, f64::from(first[1]) * h];
+                let p1 = [f64::from(last[0]) * w, f64::from(last[1]) * h];
+                let dx = p1[0] - p0[0];
+                let dy = p1[1] - p0[1];
+                let dist = dx.hypot(dy);
+                let angle = dy.atan2(dx);
+                let tick = (f64::from(stroke_width) * 2.5).max(6.0);
+                let nx = -angle.sin() * tick;
+                let ny = angle.cos() * tick;
+                DraftPreview {
+                    active: true,
+                    kind: 3,
+                    bounds: box_bounds,
+                    path: format!(
+                        "M{:.1} {:.1} L{:.1} {:.1} M{:.1} {:.1} L{:.1} {:.1} M{:.1} {:.1} L{:.1} {:.1}",
+                        p0[0],
+                        p0[1],
+                        p1[0],
+                        p1[1],
+                        p0[0] - nx,
+                        p0[1] - ny,
+                        p0[0] + nx,
+                        p0[1] + ny,
+                        p1[0] - nx,
+                        p1[1] - ny,
+                        p1[0] + nx,
+                        p1[1] + ny
+                    ),
+                    label: format!("{} px", dist.round() as i64),
+                    color,
+                }
+            }
             Tool::Arrow => {
                 let p0 = [f64::from(first[0]) * w, f64::from(first[1]) * h];
                 let p1 = [f64::from(last[0]) * w, f64::from(last[1]) * h];
@@ -240,54 +296,82 @@ impl CanvasSession {
                         p0[0], p0[1], p1[0], p1[1], p1[0], p1[1], wings[0][0], wings[0][1],
                         p1[0], p1[1], wings[1][0], wings[1][1]
                     ),
+                    label: String::new(),
                     color,
                 }
             }
             Tool::Ellipse => DraftPreview {
                 active: true,
                 kind: 2,
-                bounds: CanvasBox {
-                    active: true,
-                    left: first[0],
-                    top: first[1],
-                    right: last[0],
-                    bottom: last[1],
-                },
+                bounds: box_bounds,
                 path: String::new(),
+                label: String::new(),
                 color,
             },
             Tool::Rectangle => DraftPreview {
                 active: true,
                 kind: 1,
-                bounds: CanvasBox {
-                    active: true,
-                    left: first[0],
-                    top: first[1],
-                    right: last[0],
-                    bottom: last[1],
-                },
+                bounds: box_bounds,
                 path: String::new(),
+                label: String::new(),
                 color,
             },
-            Tool::Highlight | Tool::Blur | Tool::Mosaic | Tool::Spotlight | Tool::Magnifier => {
-                DraftPreview {
-                    active: true,
-                    kind: 7,
-                    bounds: CanvasBox {
+            Tool::Highlight => DraftPreview {
+                active: true,
+                kind: 7,
+                bounds: box_bounds,
+                path: String::new(),
+                label: String::new(),
+                color,
+            },
+            Tool::Blur | Tool::Mosaic => DraftPreview {
+                active: true,
+                kind: 11,
+                bounds: box_bounds,
+                path: String::new(),
+                label: String::new(),
+                color,
+            },
+            Tool::Spotlight => DraftPreview {
+                active: true,
+                kind: 9,
+                bounds: box_bounds,
+                path: String::new(),
+                label: String::new(),
+                color,
+            },
+            Tool::Magnifier => DraftPreview {
+                active: true,
+                kind: 8,
+                bounds: box_bounds,
+                path: String::new(),
+                label: String::new(),
+                color,
+            },
+            Tool::Text => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    DraftPreview {
+                        color,
+                        ..DraftPreview::default()
+                    }
+                } else {
+                    DraftPreview {
                         active: true,
-                        left: first[0],
-                        top: first[1],
-                        right: last[0],
-                        bottom: last[1],
-                    },
-                    path: String::new(),
-                    color,
+                        kind: 6,
+                        bounds: CanvasBox {
+                            active: true,
+                            left: last[0],
+                            top: last[1],
+                            right: last[0],
+                            bottom: last[1],
+                        },
+                        path: String::new(),
+                        label: trimmed.to_owned(),
+                        color,
+                    }
                 }
             }
-            Tool::Text => DraftPreview {
-                color,
-                ..DraftPreview::default()
-            },
         }
     }
 
@@ -299,6 +383,7 @@ impl CanvasSession {
         py: f32,
         tool: usize,
     ) -> StartOutcome {
+        let [x, y] = clamp_norm(x, y);
         self.stroke.clear();
         self.drag = None;
         if tool == OBJECT_TOOL {
@@ -333,11 +418,12 @@ impl CanvasSession {
     }
 
     pub(super) fn move_stroke(&mut self, x: f32, y: f32, tool: usize) -> bool {
+        let pt = clamp_norm(x, y);
         if self.drag.is_some() {
             if self.stroke.len() <= 1 {
-                self.stroke.push([x, y]);
+                self.stroke.push(pt);
             } else {
-                self.stroke[1] = [x, y];
+                self.stroke[1] = pt;
             }
             return true;
         }
@@ -345,13 +431,13 @@ impl CanvasSession {
             return false;
         }
         if matches!(Tool::ALL.get(tool), Some(Tool::Pen | Tool::Marker)) {
-            if self.stroke.len() < MAX_STROKE_POINTS {
-                self.stroke.push([x, y]);
+            if self.stroke.len() < MAX_STROKE_POINTS && self.stroke.last() != Some(&pt) {
+                self.stroke.push(pt);
             }
         } else if self.stroke.len() == 1 {
-            self.stroke.push([x, y]);
+            self.stroke.push(pt);
         } else {
-            self.stroke[1] = [x, y];
+            self.stroke[1] = pt;
         }
         true
     }
@@ -365,6 +451,7 @@ impl CanvasSession {
         size: f32,
         text: &str,
     ) -> FinishOutcome {
+        let [x, y] = clamp_norm(x, y);
         if let Some(drag) = self.drag.take() {
             self.stroke.clear();
             return if self
@@ -406,7 +493,11 @@ impl CanvasSession {
             .document
             .annotate(editor_tool, &points, color, size, text)
         {
-            Ok(true) => FinishOutcome::Rendered,
+            Ok(true) => {
+                // 对齐 legacy：刚放下的标注立即处于选中态，可直接 Delete 或切对象拖动。
+                self.selected_index = self.document.annotation_count().checked_sub(1);
+                FinishOutcome::Rendered
+            }
             Ok(false) => FinishOutcome::Unchanged,
             Err(error) => FinishOutcome::Error(error),
         }
@@ -493,6 +584,7 @@ impl View {
         self.window.set_draft_color(preview.color);
         self.window.set_draft_box(preview.bounds);
         self.window.set_draft_path(preview.path.into());
+        self.window.set_draft_label(preview.label.into());
         self.window.set_draft_kind(preview.kind);
         self.window.set_draft_active(preview.active);
     }
@@ -500,6 +592,7 @@ impl View {
     fn clear_draft(&self) {
         self.window.set_draft_active(false);
         self.window.set_draft_path(Default::default());
+        self.window.set_draft_label(Default::default());
     }
 
     fn update_draft(&self, tool: usize) {
@@ -507,6 +600,7 @@ impl View {
             tool,
             self.window.get_selected_color().max(0) as usize,
             self.window.get_stroke_value(),
+            self.window.get_annotation_text().as_str(),
         );
         self.apply_draft(preview);
     }
@@ -541,11 +635,13 @@ impl View {
 
         let window = &view.window;
         window.on_tool_changed(|tool| {
-            edit_sync(|editor| {
-                if editor.canvas.tool_changed(tool as usize) {
-                    editor.window.set_selected_object(CanvasBox::default());
+            use_app(|app| {
+                if let Some(editor) = app.editor.as_mut() {
+                    if editor.canvas.tool_changed(tool as usize) {
+                        editor.window.set_selected_object(CanvasBox::default());
+                    }
                 }
-            })
+            });
         });
         window.on_start_stroke(|x, y, px, py, tool| {
             edit_sync(|editor| {
@@ -721,7 +817,7 @@ fn edit_sync(edit: impl FnOnce(&mut View)) {
     });
 }
 
-fn editable_save_status(path: &Path, clipboard: Result<()>) -> String {
+pub(super) fn editable_save_status(path: &Path, clipboard: Result<()>) -> String {
     match clipboard {
         Ok(()) => message("Saved and copied {0}", &[&path.display()]),
         Err(error) => message(
@@ -1013,5 +1109,62 @@ impl App {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    #[test]
+    fn canvas_session_clamps_selects_new_annotations_and_builds_tool_drafts() {
+        let image = Arc::new(RgbaImage::from_pixel(100, 80, Rgba([24, 48, 72, 255])));
+        let mut session = CanvasSession::new(Editor::new(image));
+
+        assert!(matches!(
+            session.start_stroke(-0.2, 0.25, 0.02, 0.02, 1),
+            StartOutcome::Draft
+        ));
+        assert!(session.move_stroke(1.4, 0.25, 1));
+        let marker = session.draft_preview(1, 1, 4.0, "");
+        assert!(marker.active);
+        assert_eq!(marker.kind, 4);
+        assert_eq!(marker.color, Color::from_rgb_u8(0xff, 0xcc, 0x00));
+        assert!(matches!(
+            session.finish_stroke(1.2, 0.25, 1, 1, 4.0, ""),
+            FinishOutcome::Rendered
+        ));
+        assert_eq!(session.selected_index, Some(0));
+
+        assert!(matches!(
+            session.start_stroke(0.1, 0.5, 0.02, 0.02, 7),
+            StartOutcome::Draft
+        ));
+        assert!(session.move_stroke(0.7, 0.5, 7));
+        let measure = session.draft_preview(7, 0, 4.0, "");
+        assert_eq!(measure.kind, 3);
+        assert_eq!(measure.label, "60 px");
+        assert!(measure.path.matches('M').count() >= 3);
+
+        assert!(matches!(
+            session.start_stroke(0.2, 0.2, 0.02, 0.02, 11),
+            StartOutcome::Draft
+        ));
+        assert!(session.move_stroke(0.5, 0.6, 11));
+        assert_eq!(session.draft_preview(11, 0, 4.0, "").kind, 9);
+        assert_eq!(session.draft_preview(12, 0, 4.0, "").kind, 8);
+        assert_eq!(
+            session
+                .draft_preview(text_tool_index(), 0, 4.0, " Hi ")
+                .kind,
+            6
+        );
+        assert_eq!(
+            session
+                .draft_preview(text_tool_index(), 0, 4.0, " Hi ")
+                .label,
+            "Hi"
+        );
     }
 }

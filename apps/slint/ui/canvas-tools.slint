@@ -4,6 +4,19 @@ import { ClippyTheme, ColorSwatch, IconToolButton, SurfaceButton, SurfaceToggle 
 export struct CanvasBox { active: bool, left: float, top: float, right: float, bottom: float }
 
 export global CanvasIcons {
+    out property <string> pen: "M4 15 15 4l5 5L9 20H4Z M12 7l5 5";
+    out property <string> marker: "M4 14 15 3l5 5-11 11-5 1Z M4 14l5 5 M4 22h16";
+    out property <string> rectangle: "M3 5h18v14H3Z";
+    out property <string> ellipse: "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18";
+    out property <string> highlight: "M4 6h16v12H4Z M7 10h10 M7 14h6";
+    out property <string> line: "M4 18 20 6";
+    out property <string> arrow: "M5 19 19 5 M9 5h10v10";
+    out property <string> measure: "M3 16 16 3l5 5L8 21Z M7 12l2 2 M10 9l2 2 M13 6l2 2";
+    out property <string> text: "M4 6V4h16v2 M12 4v16 M8 20h8";
+    out property <string> blur: "M12 3C8.5 7.5 6 10.5 6 14a6 6 0 0 0 12 0c0-3.5-2.5-6.5-6-11Z M9 15c.5 1.5 1.8 2.5 3.5 2.5";
+    out property <string> mosaic: "M4 4h16v16H4Z M12 4v16 M4 12h16 M5 5l6 6 M13 13l6 6";
+    out property <string> spotlight: "M12 3v3 M5.6 5.6l2.1 2.1 M18.4 5.6l-2.1 2.1 M9 14a4 4 0 1 1 6 0l-1 4h-4Z M10 21h4";
+    out property <string> magnifier: "M10 4a6 6 0 1 0 0 12 6 6 0 1 0 0-12Z M14.5 14.5 20 20 M10 7v6 M7 10h6";
     out property <string> object: "M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6 M9 8l7 5-4 1-2 4Z";
     out property <string> eraser: "M4 12l7-8 9 8-6 8H9Z M8 8l9 8 M14 20h7";
     out property <string> crop: "M6 2v14a2 2 0 0 0 2 2h14 M18 22V8a2 2 0 0 0-2-2H2";
@@ -12,6 +25,7 @@ export global CanvasIcons {
     out property <string> remove: "M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7m4-7v7";
     out property <string> undo: "M9 5l-6 6 6 6 M3 11h12a5 5 0 0 1 5 5v3";
     out property <string> redo: "M15 5l6 6-6 6 M21 11H9a5 5 0 0 0-5 5v3";
+    out property <string> check: "M5 13l4 4L19 7";
 }
 
 export component CanvasOutline inherits Rectangle {
@@ -42,8 +56,9 @@ export component CanvasDeleteButton inherits IconToolButton {
     label: @tr("Delete object");
     danger: true;
     outlined: true;
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
+    icon-size: 15px;
 }
 
 export component CanvasColorPalette inherits HorizontalLayout {
@@ -51,14 +66,14 @@ export component CanvasColorPalette inherits HorizontalLayout {
     in property <bool> enabled: true;
     callback color-picked(int);
 
-    property <[color]> colors: [#ff3b30, #ff9500, #34c759, #0a84ff, #ffffff, #171717];
-    property <[string]> names: [@tr("Red"), @tr("Orange"), @tr("Green"), @tr("Blue"), @tr("White"), @tr("Black")];
+    property <[color]> colors: [#ff3b30, #ffcc00, #34c759, #0a84ff, #ffffff, #111111];
+    property <[string]> names: [@tr("Red"), @tr("Yellow"), @tr("Green"), @tr("Blue"), @tr("White"), @tr("Black")];
 
     spacing: 3px;
     for swatch-color[index] in root.colors: ColorSwatch {
-        width: 22px;
-        height: 22px;
-        border-radius: 11px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
         swatch: swatch-color;
         label: root.names[index];
         selected: root.selected-index == index;
@@ -70,68 +85,133 @@ export component CanvasColorPalette inherits HorizontalLayout {
     }
 }
 
-export component CanvasModeStrip inherits HorizontalLayout {
-    in-out property <int> selected-tool: 2;
-    in property <int> object-index: 13;
-    in property <int> eraser-index: 14;
-    in property <int> crop-index: 15;
-    in property <int> pick-index: 16;
-    in-out property <bool> show-adjustments;
-    in property <bool> can-delete;
-    in property <bool> enabled: true;
-    callback tool-selected(int);
-    callback remove-selected();
+component CanvasToolDivider inherits Rectangle {
+    width: 5px;
+    height: 26px;
+    Rectangle {
+        x: 2px;
+        y: 5px;
+        width: 1px;
+        height: 16px;
+        background: ClippyTheme.border;
+    }
+}
 
-    spacing: 3px;
-    IconToolButton {
-        label: @tr("Object");
-        icon: CanvasIcons.object;
+component CanvasToolGroup inherits HorizontalLayout {
+    in property <[int]> tool-ids;
+    in property <[string]> tools;
+    in property <[string]> icons;
+    in property <int> selected-tool;
+    in property <bool> enabled: true;
+    callback select(int);
+    callback hover-changed(int, bool);
+
+    spacing: 2px;
+    for tool-id in root.tool-ids: IconToolButton {
+        width: 26px;
+        height: 26px;
+        icon-size: 15px;
         outlined: true;
-        selected: root.selected-tool == root.object-index;
+        label: (tool-id >= 0 && tool-id < root.tools.length) ? root.tools[tool-id] : "";
+        icon: (tool-id >= 0 && tool-id < root.icons.length) ? root.icons[tool-id] : "";
+        selected: root.selected-tool == tool-id;
         enabled: root.enabled;
-        width: 28px; height: 28px;
-        clicked => { root.selected-tool = root.object-index; root.tool-selected(root.object-index); }
+        changed hovered => { root.hover-changed(tool-id, self.hovered); }
+        clicked => { root.select(tool-id); }
     }
-    IconToolButton {
-        label: @tr("Eraser");
-        icon: CanvasIcons.eraser;
-        outlined: true;
-        selected: root.selected-tool == root.eraser-index;
+}
+
+/// 分组直出的标注图标栏（对齐旧版 `PinCanvasToolbar` 分组），点击直切工具无需下拉框。
+export component CanvasToolStrip inherits HorizontalLayout {
+    in property <[string]> tools;
+    in-out property <int> selected-tool: 0;
+    in property <bool> enabled: true;
+    out property <string> hovered-label: (root.hovered-tool >= 0 && root.hovered-tool < root.tools.length)
+        ? root.tools[root.hovered-tool] : "";
+    out property <string> active-label: (root.selected-tool >= 0 && root.selected-tool < root.tools.length)
+        ? root.tools[root.selected-tool] : "";
+    callback tool-selected(int);
+
+    private property <int> hovered-tool: -1;
+    private property <[string]> icons: [
+        CanvasIcons.pen,
+        CanvasIcons.marker,
+        CanvasIcons.rectangle,
+        CanvasIcons.ellipse,
+        CanvasIcons.highlight,
+        CanvasIcons.line,
+        CanvasIcons.arrow,
+        CanvasIcons.measure,
+        CanvasIcons.text,
+        CanvasIcons.blur,
+        CanvasIcons.mosaic,
+        CanvasIcons.spotlight,
+        CanvasIcons.magnifier,
+        CanvasIcons.object,
+        CanvasIcons.eraser,
+        CanvasIcons.crop,
+        CanvasIcons.picker,
+    ];
+
+    function on-hover(id: int, entered: bool) {
+        if entered {
+            root.hovered-tool = id;
+        } else if root.hovered-tool == id {
+            root.hovered-tool = -1;
+        }
+    }
+
+    function on-pick(id: int) {
+        root.selected-tool = id;
+        root.tool-selected(id);
+    }
+
+    spacing: 2px;
+    // 选择 / 橡皮
+    CanvasToolGroup {
+        tool-ids: [13, 14];
+        tools: root.tools;
+        icons: root.icons;
+        selected-tool: root.selected-tool;
         enabled: root.enabled;
-        width: 28px; height: 28px;
-        clicked => { root.selected-tool = root.eraser-index; root.tool-selected(root.eraser-index); }
+        hover-changed(id, entered) => { root.on-hover(id, entered); }
+        select(id) => { root.on-pick(id); }
     }
-    IconToolButton {
-        label: @tr("Crop");
-        icon: CanvasIcons.crop;
-        outlined: true;
-        selected: root.selected-tool == root.crop-index;
+    CanvasToolDivider { }
+    // 绘制
+    CanvasToolGroup {
+        tool-ids: [0, 1, 2, 3, 5, 6, 7, 8];
+        tools: root.tools;
+        icons: root.icons;
+        selected-tool: root.selected-tool;
         enabled: root.enabled;
-        width: 28px; height: 28px;
-        clicked => { root.selected-tool = root.crop-index; root.tool-selected(root.crop-index); }
+        hover-changed(id, entered) => { root.on-hover(id, entered); }
+        select(id) => { root.on-pick(id); }
     }
-    IconToolButton {
-        label: @tr("Pick color");
-        icon: CanvasIcons.picker;
-        outlined: true;
-        selected: root.selected-tool == root.pick-index;
+    CanvasToolDivider { }
+    // 效果
+    CanvasToolGroup {
+        tool-ids: [4, 9, 10, 11, 12];
+        tools: root.tools;
+        icons: root.icons;
+        selected-tool: root.selected-tool;
         enabled: root.enabled;
-        width: 28px; height: 28px;
-        clicked => { root.selected-tool = root.pick-index; root.tool-selected(root.pick-index); }
+        hover-changed(id, entered) => { root.on-hover(id, entered); }
+        select(id) => { root.on-pick(id); }
     }
-    CanvasDeleteButton {
-        enabled: root.enabled && root.can-delete;
-        clicked => { root.remove-selected(); }
-    }
-    IconToolButton {
-        label: @tr("Adjustments");
-        icon: CanvasIcons.adjust;
-        outlined: true;
-        selected: root.show-adjustments;
+    CanvasToolDivider { }
+    // 裁剪 / 取色
+    CanvasToolGroup {
+        tool-ids: [15, 16];
+        tools: root.tools;
+        icons: root.icons;
+        selected-tool: root.selected-tool;
         enabled: root.enabled;
-        width: 28px; height: 28px;
-        clicked => { root.show-adjustments = !root.show-adjustments; }
+        hover-changed(id, entered) => { root.on-hover(id, entered); }
+        select(id) => { root.on-pick(id); }
     }
+    // 保留水平弹性填充，防止 VerticalLayout 将 max-width 钳死导致整列工具条缩窄。
+    Rectangle { horizontal-stretch: 1; }
 }
 
 export component EditableCanvas inherits Image {
@@ -144,8 +224,9 @@ export component EditableCanvas inherits Image {
     in property <int> draft-kind: 0;
     in property <CanvasBox> draft-box;
     in property <string> draft-path;
+    in property <string> draft-label;
     in property <color> draft-color: #ff3b30;
-    in property <float> draft-stroke: 3;
+    in property <float> draft-stroke: 4;
     callback begin(float, float, float, float);
     callback update(float, float);
     callback finish(float, float);
@@ -154,58 +235,120 @@ export component EditableCanvas inherits Image {
     callback undo();
     callback redo();
 
+    private property <length> box-left: min(root.draft-box.left, root.draft-box.right) * root.width;
+    private property <length> box-top: min(root.draft-box.top, root.draft-box.bottom) * root.height;
+    private property <length> box-width: abs(root.draft-box.right - root.draft-box.left) * root.width;
+    private property <length> box-height: abs(root.draft-box.bottom - root.draft-box.top) * root.height;
+    private property <length> box-right: root.box-left + root.box-width;
+    private property <length> box-bottom: root.box-top + root.box-height;
+    private property <length> pixel-scale: root.width / max(1, root.source-width);
+
     image-fit: fill;
     CanvasOutline { bounds: root.selected; }
 
-    // 实时预览框：矩形/高亮/像素特效 (1 or 7)
-    if root.draft-active && (root.draft-kind == 1 || root.draft-kind == 7): Rectangle {
-        x: min(root.draft-box.left, root.draft-box.right) * parent.width;
-        y: min(root.draft-box.top, root.draft-box.bottom) * parent.height;
-        width: abs(root.draft-box.right - root.draft-box.left) * parent.width;
-        height: abs(root.draft-box.bottom - root.draft-box.top) * parent.height;
-        border-width: root.draft-kind == 1 ? max(1px, root.draft-stroke * 1px) : 1px;
-        border-color: root.draft-color;
-        background: root.draft-kind == 7 ? root.draft-color.with-alpha(0.24) : transparent;
+    // 实时预览框：矩形 (1) 与高亮 (7) 与模糊/马赛克区域 (11)
+    if root.draft-active && (root.draft-kind == 1 || root.draft-kind == 7 || root.draft-kind == 11): Rectangle {
+        x: root.box-left;
+        y: root.box-top;
+        width: root.box-width;
+        height: root.box-height;
+        border-width: root.draft-kind == 1 ? max(1px, root.draft-stroke * root.pixel-scale)
+            : root.draft-kind == 11 ? 1px : 0px;
+        border-color: root.draft-kind == 11 ? #ffffffcc : root.draft-color;
+        background: root.draft-kind == 7 ? root.draft-color.with-alpha(0.32)
+            : root.draft-kind == 11 ? #ffffff24 : transparent;
     }
 
-    // 实时预览框：椭圆 (2)
-    if root.draft-active && root.draft-kind == 2: Rectangle {
-        x: min(root.draft-box.left, root.draft-box.right) * parent.width;
-        y: min(root.draft-box.top, root.draft-box.bottom) * parent.height;
-        width: max(1px, abs(root.draft-box.right - root.draft-box.left) * parent.width);
-        height: max(1px, abs(root.draft-box.bottom - root.draft-box.top) * parent.height);
+    // 实时预览框：聚光灯 (9)，区域外压暗、区域内留亮
+    if root.draft-active && root.draft-kind == 9: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        Rectangle { x: 0px; y: 0px; width: parent.width; height: root.box-top; background: #00000099; }
+        Rectangle { x: 0px; y: root.box-bottom; width: parent.width; height: max(0px, parent.height - root.box-bottom); background: #00000099; }
+        Rectangle { x: 0px; y: root.box-top; width: root.box-left; height: root.box-height; background: #00000099; }
+        Rectangle { x: root.box-right; y: root.box-top; width: max(0px, parent.width - root.box-right); height: root.box-height; background: #00000099; }
+        Rectangle {
+            x: root.box-left; y: root.box-top; width: root.box-width; height: root.box-height;
+            border-width: 1px; border-color: #ffffffcc; background: transparent;
+        }
+    }
+
+    // 实时预览框：椭圆 (2) 与放大镜 (8)
+    if root.draft-active && (root.draft-kind == 2 || root.draft-kind == 8): Rectangle {
+        x: root.box-left;
+        y: root.box-top;
+        width: max(1px, root.box-width);
+        height: max(1px, root.box-height);
         Path {
             width: parent.width;
             height: parent.height;
             viewbox-width: 100;
             viewbox-height: 100;
             commands: "M 50 0 A 50 50 0 1 1 50 100 A 50 50 0 1 1 50 0 Z";
-            stroke: root.draft-color;
-            stroke-width: max(1px, root.draft-stroke * 1px);
-            fill: transparent;
+            stroke: root.draft-kind == 8 ? #ffffffeb : root.draft-color;
+            stroke-width: root.draft-kind == 8 ? max(1px, 2 * root.pixel-scale) : max(1px, root.draft-stroke * root.pixel-scale);
+            fill: root.draft-kind == 8 ? #ffffff18 : transparent;
         }
     }
 
-    // 实时预览路径：画笔/马克笔/直线/箭头/测量 (3)
-    if root.draft-active && root.draft-kind == 3 && root.draft-path != "": Path {
+    // 实时预览路径：画笔/直线/箭头/测量 (3) 与半透明记号笔 (4)
+    if root.draft-active && (root.draft-kind == 3 || root.draft-kind == 4) && root.draft-path != "": Path {
         width: parent.width;
         height: parent.height;
         viewbox-width: max(1, root.source-width);
         viewbox-height: max(1, root.source-height);
         commands: root.draft-path;
-        stroke: root.draft-color;
-        stroke-width: max(1px, root.draft-stroke * 1px);
-        stroke-line-cap: round;
+        stroke: root.draft-kind == 4 ? root.draft-color.with-alpha(0.32) : root.draft-color;
+        stroke-width: root.draft-kind == 4
+            ? max(2px, root.draft-stroke * 2.6 * root.pixel-scale)
+            : max(1px, root.draft-stroke * root.pixel-scale);
+        stroke-line-cap: root.draft-kind == 4 ? butt : round;
         stroke-line-join: round;
         fill: transparent;
     }
 
+    // 测量工具拖拽中的像素距离徽章
+    if root.draft-active && root.draft-kind == 3 && root.draft-label != "": Rectangle {
+        width: measure-text.preferred-width + 12px;
+        height: 20px;
+        x: clamp((root.draft-box.left + root.draft-box.right) * 0.5 * parent.width - self.width * 0.5, 2px, max(2px, parent.width - self.width - 2px));
+        y: clamp((root.draft-box.top + root.draft-box.bottom) * 0.5 * parent.height - self.height - 6px, 2px, max(2px, parent.height - self.height - 2px));
+        border-radius: 5px;
+        border-width: 1px;
+        border-color: #ffffff30;
+        background: #181a20d9;
+        measure-text := Text {
+            text: root.draft-label;
+            color: #ffffff;
+            font-size: 11px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // 文字工具落点实时预览 (6)
+    if root.draft-active && root.draft-kind == 6 && root.draft-label != "": Text {
+        x: clamp(root.draft-box.right * parent.width, 0px, max(0px, parent.width - 24px));
+        y: clamp(root.draft-box.bottom * parent.height, 0px, max(0px, parent.height - 16px));
+        text: root.draft-label;
+        color: root.draft-color;
+        font-size: max(14.0, root.draft-stroke * 4.0) * root.pixel-scale;
+        font-weight: 600;
+    }
+
+    // 对象工具拖动时的虚线轮廓预览 (10)
+    if root.draft-active && root.draft-kind == 10: CanvasOutline {
+        bounds: root.draft-box;
+    }
+
     // 实时预览框：二次裁剪框 (5)
     if root.draft-active && root.draft-kind == 5: Rectangle {
-        x: min(root.draft-box.left, root.draft-box.right) * parent.width;
-        y: min(root.draft-box.top, root.draft-box.bottom) * parent.height;
-        width: abs(root.draft-box.right - root.draft-box.left) * parent.width;
-        height: abs(root.draft-box.bottom - root.draft-box.top) * parent.height;
+        x: root.box-left;
+        y: root.box-top;
+        width: root.box-width;
+        height: root.box-height;
         border-width: 1px;
         border-color: #ffffff;
         background: #0a84ff28;

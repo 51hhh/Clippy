@@ -2630,3 +2630,12 @@ msgstr "退出编辑"
 
 msgid "Opening pinned editor…"
 msgstr "正在打开贴图编辑…"
+
+msgid "Reset zoom"
+msgstr "重置缩放"
+
+msgid "Type text, then click on the image"
+msgstr "输入文字后点击图片放置"
+
+msgid "Editable saving requires disk storage"
+msgstr "保存可编辑副本需要磁盘存储模式"

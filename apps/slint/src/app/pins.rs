@@ -18,16 +18,16 @@ use image::RgbaImage;
 use slint::winit_030::{
     winit::{
         dpi::PhysicalPosition,
-        event::{MouseScrollDelta, TouchPhase, WindowEvent},
+        event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
         keyboard::ModifiersState,
         window::WindowLevel,
     },
     EventResult, WinitWindowAccessor,
 };
-use slint::{CloseRequestResponse, ComponentHandle, LogicalSize};
+use slint::{CloseRequestResponse, ComponentHandle, LogicalSize, Timer};
 #[cfg(target_os = "linux")]
 use std::sync::Mutex;
-use std::{collections::HashMap, ops::Range, sync::Arc, thread};
+use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc, thread, time::Duration};
 
 mod workspace;
 use workspace::Workspace;
@@ -66,6 +66,10 @@ pub(super) enum Message {
     HistoryReady(ImageDestination, Result<(Arc<RgbaImage>, ImageProject)>),
     View(i64, Action),
     Status(i64, Result<String>),
+    Copied(i64, Result<()>),
+    EditableSaved(i64, Arc<RgbaImage>, Result<PathBuf>, clipboard::Origin),
+    ClearStatus(i64, u64),
+    ClearCopied(i64, u64),
     EditRendered(i64, u64, Result<RgbaImage>),
     RevisionEncoded(i64, u64, (f64, f64), Result<image_project::EncodedRevision>),
 }
@@ -101,9 +105,11 @@ pub(super) enum Action {
     Undo,
     Redo,
     Sample([f32; 2]),
+    Recognize,
     Scan,
     Copy,
     Save,
+    SaveEditable,
     Update,
     StepOpacity(i32),
     Resize(f32),
@@ -123,7 +129,7 @@ struct InlineEditor {
     canvas: editor::CanvasSession,
     busy: bool,
     render_generation: u64,
-    revision_generation: u64,
+    was_text_tool: bool,
 }
 
 impl InlineEditor {
@@ -133,7 +139,7 @@ impl InlineEditor {
             canvas: editor::CanvasSession::new(document),
             busy: false,
             render_generation: 0,
-            revision_generation: 0,
+            was_text_tool: false,
         })
     }
 
@@ -155,6 +161,7 @@ impl InlineEditor {
     fn clear_draft(window: &PinnedWindow) {
         window.set_draft_active(false);
         window.set_draft_path(Default::default());
+        window.set_draft_label(Default::default());
     }
 
     fn apply_draft(&self, window: &PinnedWindow, tool: usize) {
@@ -162,10 +169,12 @@ impl InlineEditor {
             tool,
             window.get_selected_color().max(0) as usize,
             window.get_stroke_value(),
+            window.get_annotation_text().as_str(),
         );
         window.set_draft_color(preview.color);
         window.set_draft_box(preview.bounds);
         window.set_draft_path(preview.path.into());
+        window.set_draft_label(preview.label.into());
         window.set_draft_kind(preview.kind);
         window.set_draft_active(preview.active);
     }
@@ -222,6 +231,10 @@ pub(super) struct Pins {
     views: HashMap<i64, View>,
     writing: bool,
     thumbnail_pending: bool,
+    // 修订代次放在 Pins 上而不是 View.editor，避免用户画完立刻关窗时丢失尚未写回 SQLite 的修订。
+    revision_generations: HashMap<i64, u64>,
+    status_generations: HashMap<i64, u64>,
+    copy_generations: HashMap<i64, u64>,
     #[cfg(target_os = "linux")]
     placement_generations: Arc<Mutex<HashMap<i64, u64>>>,
 }
@@ -329,7 +342,24 @@ fn connect_pin_events(id: i64, window: &PinnedWindow) {
                     cursor = None;
                     pixel_accum_y = 0.0;
                 }
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    button: MouseButton::Right,
+                    ..
+                } => {
+                    let scale_factor = f64::from(window.window().scale_factor()).max(0.5);
+                    if let Some(position) = cursor {
+                        let logical = position.to_logical::<f32>(scale_factor);
+                        if window.invoke_context_menu_contains(logical.x, logical.y) {
+                            window.invoke_open_context_menu(logical.x, logical.y);
+                            return EventResult::PreventDefault;
+                        }
+                    }
+                }
                 WindowEvent::MouseWheel { delta, phase, .. } => {
+                    if window.get_context_menu_open() {
+                        window.invoke_dismiss_context_menu();
+                    }
                     if matches!(phase, TouchPhase::Started) {
                         pixel_accum_y = 0.0;
                     }
@@ -385,6 +415,54 @@ impl Pins {
         let labels = editor::tool_labels();
         for view in self.views.values() {
             view.window.set_tools(labels.clone());
+        }
+    }
+
+    pub(super) fn set_editable_save_available(&self, available: bool) {
+        for view in self.views.values() {
+            view.window.set_editable_save_available(available);
+        }
+    }
+
+    fn next_revision_generation(&mut self, id: i64) -> u64 {
+        let entry = self.revision_generations.entry(id).or_insert(0);
+        *entry += 1;
+        *entry
+    }
+
+    fn is_current_revision(&self, id: i64, generation: u64) -> bool {
+        self.revision_generations.get(&id).copied() == Some(generation)
+    }
+
+    fn bump_status_generation(&mut self, id: i64) -> u64 {
+        let entry = self.status_generations.entry(id).or_insert(0);
+        *entry += 1;
+        *entry
+    }
+
+    fn show_status_toast(&mut self, id: i64, text: String, error: bool) {
+        let generation = self.bump_status_generation(id);
+        let Some(view) = self.views.get(&id) else {
+            return;
+        };
+        view.window.set_status(text.clone().into());
+        if !text.is_empty() {
+            let delay = Duration::from_millis(if error { 4000 } else { 2200 });
+            Timer::single_shot(delay, move || send(Message::ClearStatus(id, generation)));
+        }
+    }
+
+    fn show_copied_feedback(&mut self, id: i64) {
+        let generation = {
+            let entry = self.copy_generations.entry(id).or_insert(0);
+            *entry += 1;
+            *entry
+        };
+        if let Some(view) = self.views.get(&id) {
+            view.window.set_copied_feedback(true);
+            Timer::single_shot(Duration::from_millis(1000), move || {
+                send(Message::ClearCopied(id, generation))
+            });
         }
     }
 
@@ -567,24 +645,30 @@ impl Pins {
         }
     }
 
-    fn show(&mut self, prepared: Prepared, theme: i32) -> Result<()> {
+    fn show(
+        &mut self,
+        prepared: Prepared,
+        theme: i32,
+        editable_save_available: bool,
+    ) -> Result<()> {
         let id = prepared.id;
         if let Some(view) = self.views.get_mut(&id) {
             view.window.global::<ClippyTheme>().set_index(theme);
+            view.window
+                .set_editable_save_available(editable_save_available);
             if prepared.start_editing {
                 if let Content::Image { project, .. } = &view.content {
                     if view.editor.is_none() {
                         view.editor = Some(InlineEditor::from_project(project)?);
                     }
-                    if let Some(inline) = view.editor.as_ref() {
+                    let is_text =
+                        view.window.get_selected_tool() as usize == editor::text_tool_index();
+                    if let Some(inline) = view.editor.as_mut() {
+                        inline.was_text_tool = is_text;
                         inline.sync(&view.window);
                     }
                     view.window.set_editing(true);
-                    resize(
-                        &view.window,
-                        view.viewport,
-                        f64::from(view.window.get_zoom()),
-                    );
+                    resize_for_window(&view.window, view.viewport);
                 }
             }
             let window = view.window.clone_strong();
@@ -596,6 +680,7 @@ impl Pins {
         let window = PinnedWindow::new()?;
         window.global::<ClippyTheme>().set_index(theme);
         window.set_window_title(pin_window_title(id).into());
+        window.set_editable_save_available(editable_save_available);
         window.set_tools(editor::tool_labels());
         window.set_text_tool_index(editor::text_tool_index() as i32);
         window.set_object_tool_index(editor::OBJECT_TOOL as i32);
@@ -610,7 +695,9 @@ impl Pins {
                 window.set_has_image(true);
                 window.set_image_has_alpha(image_has_alpha(rendered));
                 if prepared.start_editing {
-                    let inline = InlineEditor::from_project(project)?;
+                    let mut inline = InlineEditor::from_project(project)?;
+                    inline.was_text_tool =
+                        window.get_selected_tool() as usize == editor::text_tool_index();
                     inline.sync(&window);
                     window.set_editing(true);
                     inline_editor = Some(inline);
@@ -626,21 +713,36 @@ impl Pins {
         window.set_opacity_value(opacity as f32);
         window.set_locked(state.locked);
         window.set_above(state.above);
-        resize(&window, prepared.viewport, zoom);
+        resize_for_window(&window, prepared.viewport);
 
         window.on_update_pin(move || send(Message::View(id, Action::Update)));
         window.on_resize_pin(move |scale| send(Message::View(id, Action::Resize(scale))));
         window.on_edit_pin(move || send(Message::View(id, Action::ToggleEdit)));
         window.on_toggle_adjustments(move || send(Message::View(id, Action::ToggleAdjustments)));
+        window.on_recognize_pin(move || send(Message::View(id, Action::Recognize)));
         window.on_scan_pin(move || send(Message::View(id, Action::Scan)));
         window.on_copy_pin(move || send(Message::View(id, Action::Copy)));
         window.on_save_pin(move || send(Message::View(id, Action::Save)));
+        window.on_save_editable_pin(move || send(Message::View(id, Action::SaveEditable)));
         window.on_workspace(|| send(Message::Workspace));
         window.on_close_pin(move || send(Message::View(id, Action::Close)));
         window.on_tool_changed(move |tool| {
-            edit_inline_sync(id, |view, inline| {
-                if inline.canvas.tool_changed(tool as usize) {
-                    view.window.set_selected_object(CanvasBox::default());
+            use_app(|app| {
+                let Some(view) = app.pins.views.get_mut(&id) else {
+                    return;
+                };
+                if !view.window.get_editing() {
+                    return;
+                }
+                if let Some(inline) = view.editor.as_mut() {
+                    if inline.canvas.tool_changed(tool as usize) {
+                        view.window.set_selected_object(CanvasBox::default());
+                    }
+                    let is_text = tool as usize == editor::text_tool_index();
+                    if inline.was_text_tool != is_text {
+                        inline.was_text_tool = is_text;
+                        resize_for_window(&view.window, view.viewport);
+                    }
                 }
             });
         });
@@ -735,6 +837,8 @@ impl Pins {
             zoom,
             window.get_has_image(),
             window.get_editing(),
+            window.get_editing()
+                && window.get_selected_tool() as usize == editor::text_tool_index(),
             window.get_show_adjustments(),
             current_monitor_logical_size(&window),
         );
@@ -920,6 +1024,7 @@ fn pin_layout(
     scale: f64,
     has_image: bool,
     editing: bool,
+    show_text_bar: bool,
     show_adjustments: bool,
     monitor_logical_size: Option<(f64, f64)>,
 ) -> PinLayout {
@@ -951,15 +1056,15 @@ fn pin_layout(
     }
 
     let edit_h = if editing {
-        88.0 + if show_adjustments { 140.0 } else { 0.0 }
+        76.0 + if show_text_bar { 32.0 } else { 0.0 } + if show_adjustments { 140.0 } else { 0.0 }
     } else {
         0.0
     };
     let chrome_w = 76.0;
     let chrome_h = 30.0 + edit_h;
-    let min_w = if editing { 560.0 } else { 330.0 };
+    let min_w = if editing { 600.0 } else { 330.0 };
     let min_h = if editing && show_adjustments {
-        460.0
+        470.0
     } else {
         383.0
     };
@@ -1081,11 +1186,14 @@ fn restore_physical_position(
 }
 
 fn resize(window: &PinnedWindow, viewport: (f64, f64), scale: f64) {
+    let editing = window.get_editing();
+    let show_text_bar = editing && window.get_selected_tool() as usize == editor::text_tool_index();
     let layout = pin_layout(
         viewport,
         scale,
         window.get_has_image(),
-        window.get_editing(),
+        editing,
+        show_text_bar,
         window.get_show_adjustments(),
         current_monitor_logical_size(window),
     );
@@ -1094,6 +1202,10 @@ fn resize(window: &PinnedWindow, viewport: (f64, f64), scale: f64) {
     window
         .window()
         .set_size(LogicalSize::new(layout.width as f32, layout.height as f32));
+}
+
+fn resize_for_window(window: &PinnedWindow, viewport: (f64, f64)) {
+    resize(window, viewport, f64::from(window.get_zoom()));
 }
 
 fn presentation(window: &PinnedWindow) -> PinWorkspacePresentation {
@@ -1128,6 +1240,10 @@ fn presentation(window: &PinnedWindow) -> PinWorkspacePresentation {
         locked: window.get_locked(),
         placement,
     }
+}
+
+fn view_is_busy(view: &View) -> bool {
+    view.editor.as_ref().is_some_and(|inline| inline.busy)
 }
 
 impl App {
@@ -1210,6 +1326,9 @@ impl App {
             )?,
             Message::Remove(id) => {
                 self.pins.clear_placement_generation(id);
+                self.pins.revision_generations.remove(&id);
+                self.pins.status_generations.remove(&id);
+                self.pins.copy_generations.remove(&id);
                 self.storage.client().execute(
                     move |db| db.delete_pin_workspace_item(id).map(|_| ()),
                     |result| send(Message::Updated(result)),
@@ -1246,7 +1365,8 @@ impl App {
             }
             Message::Created(request, result) => {
                 self.pins.writing = false;
-                let result = result.and_then(|prepared| self.pins.show(prepared, theme));
+                let editable = self.config.storage_mode != "memory";
+                let result = result.and_then(|prepared| self.pins.show(prepared, theme, editable));
                 match request {
                     PinRequest::Editor(id) => self.editor_output(
                         id,
@@ -1270,7 +1390,8 @@ impl App {
                 self.refresh_pins();
             }
             Message::Ready(result) => {
-                self.pins.show(result?, theme)?;
+                let editable = self.config.storage_mode != "memory";
+                self.pins.show(result?, theme, editable)?;
                 self.refresh_pins();
             }
             Message::PinClip(id) => self.storage.client().execute(
@@ -1294,7 +1415,8 @@ impl App {
             },
             Message::ClipReady(id, result) => match result? {
                 PinInput::Text(pin) => {
-                    self.pins.show(*pin, theme)?;
+                    let editable = self.config.storage_mode != "memory";
+                    self.pins.show(*pin, theme, editable)?;
                     self.refresh_pins();
                 }
                 PinInput::Image => self.handle_pins(Message::History(id, ImageDestination::Pin))?,
@@ -1366,10 +1488,56 @@ impl App {
                 }
             }
             Message::View(id, action) => self.pin_action(id, action)?,
-            Message::Status(id, result) => {
-                if let Some(view) = self.pins.views.get(&id) {
-                    view.window
-                        .set_status(result.unwrap_or_else(|error| error.to_string()).into());
+            Message::Status(id, result) => match result {
+                Ok(text) => self.pins.show_status_toast(id, text, false),
+                Err(error) => self.pins.show_status_toast(id, error.to_string(), true),
+            },
+            Message::Copied(id, result) => match result {
+                Ok(()) => {
+                    self.pins.show_copied_feedback(id);
+                    self.pins
+                        .show_status_toast(id, tr("Copied").to_owned(), false);
+                }
+                Err(error) => self.pins.show_status_toast(id, error.to_string(), true),
+            },
+            Message::EditableSaved(id, image, result, origin) => match result {
+                Ok(path) => {
+                    let copied_path = path.clone();
+                    let clipboard_result = self.clipboard.submit_origin(
+                        clipboard::Request::WriteImage {
+                            image,
+                            finish: Box::new(move |result| {
+                                send(Message::Status(
+                                    id,
+                                    Ok(super::editor::editable_save_status(&copied_path, result)),
+                                ))
+                            }),
+                        },
+                        origin,
+                    );
+                    if let Err(error) = clipboard_result {
+                        self.pins.show_status_toast(
+                            id,
+                            super::editor::editable_save_status(&path, Err(error)),
+                            false,
+                        );
+                    }
+                }
+                Err(error) => self.pins.show_status_toast(id, error.to_string(), true),
+            },
+            Message::ClearStatus(id, generation) => {
+                if self.pins.status_generations.get(&id).copied() == Some(generation) {
+                    if let Some(view) = self.pins.views.get(&id).filter(|view| !view_is_busy(view))
+                    {
+                        view.window.set_status(Default::default());
+                    }
+                }
+            }
+            Message::ClearCopied(id, generation) => {
+                if self.pins.copy_generations.get(&id).copied() == Some(generation) {
+                    if let Some(view) = self.pins.views.get(&id) {
+                        view.window.set_copied_feedback(false);
+                    }
                 }
             }
             Message::EditRendered(id, generation, result) => {
@@ -1411,8 +1579,6 @@ impl App {
                 view.window.set_picture(editor::to_slint(&image));
                 view.window.set_image_has_alpha(image_has_alpha(&image));
                 view.window.set_status(Default::default());
-                inline.revision_generation += 1;
-                let rev_gen = inline.revision_generation;
                 let project = inline.canvas.document.snapshot();
                 inline.sync(&view.window);
                 view.content = Content::Image {
@@ -1421,14 +1587,12 @@ impl App {
                 };
                 view.viewport = new_viewport;
                 if size_changed {
-                    resize(
-                        &view.window,
-                        view.viewport,
-                        f64::from(view.window.get_zoom()),
-                    );
+                    resize_for_window(&view.window, view.viewport);
                     let window = view.window.clone_strong();
                     self.pins.apply_presentation(id, &window, None, false);
                 }
+                self.pins.bump_status_generation(id);
+                let rev_gen = self.pins.next_revision_generation(id);
                 if let Err(error) = thread::Builder::new()
                     .name("clippy-pin-revision".into())
                     .spawn(move || {
@@ -1437,15 +1601,16 @@ impl App {
                         send(Message::RevisionEncoded(id, rev_gen, new_viewport, encoded));
                     })
                 {
-                    if let Some(view) = self.pins.views.get(&id) {
-                        view.window.set_status(error.to_string().into());
-                    }
+                    self.pins.show_status_toast(id, error.to_string(), true);
                 }
             }
             Err(error) => {
                 inline.sync(&view.window);
-                view.window
-                    .set_status(message("Could not render image: {0}", &[&error]).into());
+                self.pins.show_status_toast(
+                    id,
+                    message("Could not render image: {0}", &[&error]),
+                    true,
+                );
             }
         }
         Ok(())
@@ -1458,18 +1623,14 @@ impl App {
         viewport: (f64, f64),
         result: Result<image_project::EncodedRevision>,
     ) -> Result<()> {
-        let Some(view) = self.pins.views.get(&id) else {
-            return Ok(());
-        };
-        if !view
-            .editor
-            .as_ref()
-            .is_some_and(|inline| inline.revision_generation == generation)
-        {
+        if !self.pins.is_current_revision(id, generation) {
             return Ok(());
         }
         match result {
             Ok(encoded) => {
+                if let Some(workspace) = self.pins.workspace.as_mut() {
+                    workspace.invalidate_thumbnail(id);
+                }
                 self.storage.client().execute(
                     move |db| {
                         let revision_id = encoded.register(db)?;
@@ -1485,7 +1646,13 @@ impl App {
                     |result| send(Message::Updated(result)),
                 )?;
             }
-            Err(error) => view.window.set_status(error.to_string().into()),
+            Err(error) => {
+                if self.pins.views.contains_key(&id) {
+                    self.pins.show_status_toast(id, error.to_string(), true);
+                } else {
+                    self.pins.report(error);
+                }
+            }
         }
         Ok(())
     }
@@ -1511,7 +1678,10 @@ impl App {
                         if view.editor.is_none() {
                             view.editor = Some(InlineEditor::from_project(project)?);
                         }
-                        if let Some(inline) = view.editor.as_ref() {
+                        let is_text =
+                            view.window.get_selected_tool() as usize == editor::text_tool_index();
+                        if let Some(inline) = view.editor.as_mut() {
+                            inline.was_text_tool = is_text;
                             inline.sync(&view.window);
                         }
                         view.window.set_editing(true);
@@ -1528,21 +1698,13 @@ impl App {
                         view.window.set_show_adjustments(false);
                         view.window.set_editing(false);
                     }
-                    resize(
-                        &view.window,
-                        view.viewport,
-                        f64::from(view.window.get_zoom()),
-                    );
+                    resize_for_window(&view.window, view.viewport);
                     let window = view.window.clone_strong();
                     self.pins.apply_presentation(id, &window, None, false);
                 }
             }
             Action::ToggleAdjustments => {
-                resize(
-                    &view.window,
-                    view.viewport,
-                    f64::from(view.window.get_zoom()),
-                );
+                resize_for_window(&view.window, view.viewport);
                 let window = view.window.clone_strong();
                 self.pins.apply_presentation(id, &window, None, false);
             }
@@ -1563,6 +1725,9 @@ impl App {
                 }
             }
             Action::Sample(point) => {
+                if view_is_busy(view) {
+                    return Ok(());
+                }
                 if let Content::Image { rendered, .. } = &view.content {
                     let color = editor::sample_hex_color(rendered, point);
                     self.clipboard.submit_from(
@@ -1579,22 +1744,28 @@ impl App {
                     )?;
                 }
             }
-            Action::Scan => {
+            Action::Recognize | Action::Scan => {
+                if view_is_busy(view) {
+                    return Ok(());
+                }
                 let image = match &view.content {
                     Content::Image { rendered, .. } => Some(rendered.clone()),
                     Content::Text(_) => None,
                 };
                 if let Some(rendered) = image {
-                    self.analyze_image(rendered, super::vision::Mode::Scan)?;
+                    let mode = if matches!(action, Action::Recognize) {
+                        super::vision::Mode::Recognize
+                    } else {
+                        super::vision::Mode::Scan
+                    };
+                    self.analyze_image(rendered, mode)?;
                 }
             }
             Action::Copy => {
-                let finish = Box::new(move |result: Result<()>| {
-                    send(Message::Status(
-                        id,
-                        result.map(|()| tr("Copied").to_owned()),
-                    ))
-                });
+                if view_is_busy(view) {
+                    return Ok(());
+                }
+                let finish = Box::new(move |result: Result<()>| send(Message::Copied(id, result)));
                 self.clipboard.submit(match &view.content {
                     Content::Image { rendered, .. } => clipboard::Request::WriteImage {
                         image: rendered.clone(),
@@ -1607,6 +1778,9 @@ impl App {
                 })?;
             }
             Action::Save => {
+                if view_is_busy(view) {
+                    return Ok(());
+                }
                 if let Content::Image { rendered, .. } = &view.content {
                     let rendered = rendered.clone();
                     let target = SaveTarget::from_config(
@@ -1623,6 +1797,39 @@ impl App {
                             ));
                         })?;
                 }
+            }
+            Action::SaveEditable => {
+                if view_is_busy(view) {
+                    return Ok(());
+                }
+                let Some((project, image, origin)) = (match &view.content {
+                    Content::Image { project, rendered } => Some((
+                        project.clone(),
+                        rendered.clone(),
+                        self.clipboard.origin(view.window.window()),
+                    )),
+                    Content::Text(_) => None,
+                }) else {
+                    return Ok(());
+                };
+                anyhow::ensure!(
+                    self.config.storage_mode != "memory",
+                    tr("Editable saving requires disk storage").to_owned()
+                );
+                let target = SaveTarget::from_config(
+                    &self.config,
+                    &self.paths.screenshot_default(self.identity),
+                );
+                let storage = self.storage.client();
+                self.pins
+                    .show_status_toast(id, tr("Saving…").to_owned(), false);
+                thread::Builder::new()
+                    .name("clippy-pin-save-editable".into())
+                    .spawn(move || {
+                        let result =
+                            image_project::save_editable(&project, &image, &target, &storage);
+                        send(Message::EditableSaved(id, image, result, origin));
+                    })?;
             }
             Action::StepOpacity(steps) => {
                 let next = normalize_opacity(
@@ -1652,7 +1859,7 @@ impl App {
                     return Ok(());
                 }
                 view.window.set_zoom(next as f32);
-                resize(&view.window, view.viewport, next);
+                resize_for_window(&view.window, view.viewport);
                 let window = view.window.clone_strong();
                 let state = presentation(&window);
                 self.pins.apply_presentation(id, &window, None, false);
@@ -1666,7 +1873,34 @@ impl App {
             }
             Action::Close => {
                 let state = presentation(&view.window);
+                let pending_snapshot = view
+                    .editor
+                    .as_ref()
+                    .filter(|inline| inline.busy)
+                    .map(|inline| inline.canvas.document.snapshot());
                 self.pins.clear_placement_generation(id);
+                self.pins.status_generations.remove(&id);
+                self.pins.copy_generations.remove(&id);
+                if let Some(project) = pending_snapshot {
+                    let rev_gen = self.pins.next_revision_generation(id);
+                    let viewport = (
+                        f64::from(project.source.width().max(1)),
+                        f64::from(project.source.height().max(1)),
+                    );
+                    let _ =
+                        thread::Builder::new()
+                            .name("clippy-pin-close-flush".into())
+                            .spawn(move || {
+                                let result = project.render().map_err(anyhow::Error::msg).and_then(
+                                    |rendered| {
+                                        image_project::EncodedRevision::encode(&project, &rendered)
+                                            .map(|(encoded, _)| encoded)
+                                    },
+                                );
+                                crate::memory::reclaim_unused();
+                                send(Message::RevisionEncoded(id, rev_gen, viewport, result));
+                            });
+                }
                 self.save_pin_state(id, state)?;
                 self.pins.views.remove(&id);
                 self.refresh_pins();
@@ -1752,6 +1986,7 @@ mod tests {
             true,
             false,
             false,
+            false,
             Some((1920.0, 1200.0)),
         );
         assert_eq!((normal.width, normal.height), (396.0, 383.0));
@@ -1761,6 +1996,7 @@ mod tests {
             (320.0, 200.0),
             2.0,
             true,
+            false,
             false,
             false,
             Some((1920.0, 1200.0)),
@@ -1774,6 +2010,7 @@ mod tests {
             true,
             false,
             false,
+            false,
             Some((1920.0, 1200.0)),
         );
         assert_eq!((shrunk.width, shrunk.height), (330.0, 383.0));
@@ -1782,6 +2019,7 @@ mod tests {
         let text = pin_layout(
             (200.0, 100.0),
             1.0,
+            false,
             false,
             false,
             false,
@@ -1796,6 +2034,7 @@ mod tests {
             true,
             false,
             false,
+            false,
             Some((1920.0, 1200.0)),
         );
         assert!(large_400.width <= 1904.0 && large_400.height <= 1184.0);
@@ -1807,18 +2046,52 @@ mod tests {
             true,
             true,
             false,
+            false,
             Some((1920.0, 1200.0)),
         );
-        assert_eq!(editing.width, 560.0);
-        let adjusting = pin_layout(
+        assert_eq!(editing.width, 600.0);
+        let text_editing = pin_layout(
             (320.0, 200.0),
             1.0,
             true,
             true,
             true,
+            false,
             Some((1920.0, 1200.0)),
         );
-        assert_eq!(adjusting.height, 460.0);
+        assert_eq!(text_editing.width, 600.0);
+        let adjusting = pin_layout(
+            (320.0, 200.0),
+            1.0,
+            true,
+            true,
+            false,
+            true,
+            Some((1920.0, 1200.0)),
+        );
+        assert_eq!(adjusting.height, 470.0);
+        let text_and_adjusting = pin_layout(
+            (320.0, 200.0),
+            1.0,
+            true,
+            true,
+            true,
+            true,
+            Some((1920.0, 1200.0)),
+        );
+        assert_eq!(text_and_adjusting.height, 478.0);
+    }
+
+    #[test]
+    fn pins_track_revision_generations_across_close() {
+        let mut pins = Pins::default();
+        assert_eq!(pins.next_revision_generation(7), 1);
+        assert!(pins.is_current_revision(7, 1));
+        assert_eq!(pins.next_revision_generation(7), 2);
+        assert!(!pins.is_current_revision(7, 1));
+        assert!(pins.is_current_revision(7, 2));
+        pins.revision_generations.remove(&7);
+        assert!(!pins.is_current_revision(7, 2));
     }
 
     #[test]

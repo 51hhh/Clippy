@@ -16,7 +16,7 @@
 | `EmptyState` | 列表空状态，也可传入加载中的文案 |
 | `ClippyIcon` / `Keycap` | 线性图标、键盘快捷键提示 |
 | `LanguageNames` | 统一把语言代码（如 `en`、`zh-Hans`、`ja`）映射为本地化语言名 |
-| `CanvasIcons` / `CanvasColorPalette` / `CanvasModeStrip` / `EditableCanvas` / `CanvasAdjustmentsPanel` | [canvas-tools.slint](canvas-tools.slint) 提供的 16 工具图标、8 色快捷调色板、模式条、实时画布预览/选区框与 5 项图像调节面板 |
+| `CanvasIcons` / `CanvasColorPalette` / `CanvasToolStrip` / `EditableCanvas` / `CanvasAdjustmentsPanel` | [canvas-tools.slint](canvas-tools.slint) 提供的 17 工具分组图标条、6 色调色板、实时画布预览/选区框与 5 项图像调节面板 |
 
 ## 页面接入
 

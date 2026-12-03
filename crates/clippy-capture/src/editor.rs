@@ -240,6 +240,10 @@ impl Editor {
         self.source.dimensions()
     }
 
+    pub fn annotation_count(&self) -> usize {
+        self.annotations.len()
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }
@@ -462,8 +466,30 @@ impl Editor {
         };
         let noninitial = points.collect::<Vec<_>>();
         let last = *noninitial.last().unwrap_or(&first);
-        if first == last && !matches!(tool, Tool::Text | Tool::Pen | Tool::Marker) {
-            return Ok(false);
+        // 与 legacy `isValidDraft` 对齐：矩形/效果至少 2×2 px，线段至少 2 px，避免误触点击落入隐形标注或全图压暗。
+        match tool {
+            Tool::Pen | Tool::Marker => {
+                if noninitial.iter().all(|pt| *pt == first) {
+                    return Ok(false);
+                }
+            }
+            Tool::Text => {}
+            Tool::Line | Tool::Arrow | Tool::Measure => {
+                if (last[0] - first[0]).hypot(last[1] - first[1]) < 2.0 {
+                    return Ok(false);
+                }
+            }
+            Tool::Rectangle
+            | Tool::Ellipse
+            | Tool::Highlight
+            | Tool::Blur
+            | Tool::Mosaic
+            | Tool::Spotlight
+            | Tool::Magnifier => {
+                if (last[0] - first[0]).abs() < 2.0 || (last[1] - first[1]).abs() < 2.0 {
+                    return Ok(false);
+                }
+            }
         }
         let id = loop {
             self.next_id += 1;
@@ -500,11 +526,15 @@ impl Editor {
                         annotation["to"] = pt(last);
                     }
                     Tool::Text => {
-                        if text.trim().is_empty() {
+                        let trimmed = text.trim();
+                        if trimmed.is_empty() {
                             return Err("Enter text before placing it on the image".to_string());
                         }
-                        annotation["at"] = pt(first);
-                        annotation["text"] = json!(text);
+                        if trimmed.len() > crate::project::MAX_TEXT_BYTES {
+                            return Err("Text annotation is too long".to_string());
+                        }
+                        annotation["at"] = pt(last);
+                        annotation["text"] = json!(trimmed);
                         annotation["fontFamily"] = json!("system-ui");
                     }
                     _ => annotation["rect"] = rect,
@@ -788,5 +818,53 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn annotate_ignores_tiny_clicks_and_trims_text_at_release_point() {
+        let image = Arc::new(RgbaImage::from_pixel(100, 100, Rgba([20, 40, 60, 255])));
+        let mut editor = Editor::new(image);
+        assert!(!editor
+            .annotate(
+                Tool::Rectangle,
+                &[[0.5, 0.5], [0.51, 0.51]],
+                "#ff3b30",
+                3.0,
+                ""
+            )
+            .unwrap());
+        assert!(!editor
+            .annotate(
+                Tool::Spotlight,
+                &[[0.2, 0.2], [0.21, 0.9]],
+                "#ff3b30",
+                3.0,
+                ""
+            )
+            .unwrap());
+        assert!(!editor
+            .annotate(Tool::Line, &[[0.2, 0.2], [0.21, 0.21]], "#ff3b30", 3.0, "")
+            .unwrap());
+        assert!(!editor
+            .annotate(Tool::Marker, &[[0.3, 0.3], [0.3, 0.3]], "#ffcc00", 4.0, "")
+            .unwrap());
+        assert!(editor
+            .annotate(Tool::Text, &[[0.1, 0.2]], "#ff3b30", 4.0, "   ")
+            .is_err());
+
+        assert!(editor
+            .annotate(
+                Tool::Text,
+                &[[0.1, 0.2], [0.4, 0.5]],
+                "#ffcc00",
+                4.0,
+                "  Pin Note  "
+            )
+            .unwrap());
+        assert_eq!(editor.annotation_count(), 1);
+        let ann = &editor.snapshot().document.annotations[0];
+        assert_eq!(ann["text"], "Pin Note");
+        assert!((ann["at"]["x"].as_f64().unwrap() - 40.0).abs() < 1e-4);
+        assert!((ann["at"]["y"].as_f64().unwrap() - 50.0).abs() < 1e-4);
     }
 }
