@@ -1180,13 +1180,32 @@ def run(binary, root):
         wait_for(plain_clipboard, "pinned editor could not undo the inherited rectangle")
         print("PASS selection undo/redo shortcuts and toolbar, matching clipboard/PNG pixels and editable transfer", flush=True)
 
+        # 分组直出工具栏坐标（对应 CanvasToolStrip 的四组 26px 图标与 5px 分隔线）
+        PIN_TOOL_X = {
+            "object": 31, "eraser": 59,
+            "pen": 94, "marker": 122, "rectangle": 150, "ellipse": 178,
+            "line": 206, "arrow": 234, "measure": 262, "text": 290,
+            "highlight": 325, "blur": 353, "mosaic": 381, "spotlight": 409, "magnifier": 437,
+            "crop": 472, "pick": 500,
+        }
+
+        def pin_tool_xy(name, text_row=False):
+            return x + PIN_TOOL_X[name], y + height - (95 if text_row else 64)
+
         desktop.focus(pin_id)
+        save_qa_window("pin-inline-editor.png", (x, y, width, height))
+        # 默认工具已对齐 legacy 为 Pen，先直点矩形图标绘制并验证刚落笔即选中可直接 Delete / 撤销
+        desktop.click(*pin_tool_xy("rectangle"))
         desktop.drag(x + 34, y + 34, x + 104, y + 88)
         wait_for(pin_shows_rectangle, "pinned editor did not draw the new red rectangle")
+        desktop.keys("Delete")
+        wait_for(lambda: not pin_shows_rectangle(), "Delete did not immediately remove the newly drawn rectangle")
+        desktop.keys("Control_L", "z")
+        wait_for(pin_shows_rectangle, "undo did not restore the newly drawn rectangle")
 
-        # 验证贴图内联编辑的 Object 拖动/Delete/撤销、Eraser 单点擦除、Crop 裁剪/撤销
+        # 验证贴图内联编辑的 Object 拖动/Delete/撤销、Eraser 单点擦除、Text 放置、Pick 取色、Mosaic、Crop 裁剪/撤销
         desktop.focus(pin_id)
-        desktop.click(x + 33, y + height - 35)
+        desktop.click(*pin_tool_xy("object"))
         desktop.drag(x + 68, y + 34, x + 68, y + 58)
         wait_for(
             lambda: not pin_shows_rectangle() and pin_shows_moved_rectangle(),
@@ -1199,13 +1218,77 @@ def run(binary, root):
         desktop.keys("Control_L", "z")
         wait_for(pin_shows_rectangle, "second undo did not restore the moved rectangle back to its original position")
 
-        desktop.click(x + 64, y + height - 35)
+        desktop.click(*pin_tool_xy("eraser"))
         desktop.click(x + 68, y + 34)
         wait_for(lambda: not pin_shows_rectangle(), "eraser click did not remove the rectangle on pin")
         desktop.keys("Control_L", "z")
         wait_for(pin_shows_rectangle, "undo did not restore the erased rectangle on pin")
 
-        desktop.click(x + 95, y + height - 35)
+        def pin_center_text_state():
+            region = Gdk.pixbuf_get_from_window(screen, x + 46, y + 52, 42, 22)
+            if not region:
+                return False, False
+            pixels = region.get_pixels()
+            has_red = b"\xff\x3b\x30" in pixels
+            stride = region.get_rowstride()
+            channels = region.get_n_channels()
+            has_halo = any(
+                pixels[off] < 28 and pixels[off + 1] < 56 and pixels[off + 2] < 85
+                for row in range(region.get_height())
+                for col in range(region.get_width())
+                for off in (row * stride + col * channels,)
+            )
+            return has_red, has_halo
+
+        desktop.click(*pin_tool_xy("text"))
+        time.sleep(0.08)
+        desktop.keys("Shift_L", "h")
+        desktop.keys("Shift_L", "i")
+        time.sleep(0.06)
+        desktop.click(x + 50, y + 54)
+        wait_for(lambda: all(pin_center_text_state()), "text tool did not place trimmed caption on pin")
+        desktop.keys("Control_L", "z")
+        wait_for(lambda: not any(pin_center_text_state()), "undo did not remove placed text on pin")
+
+        set_clipboard("UTF8_STRING", OTHER.encode())
+        desktop.click(*pin_tool_xy("pick", text_row=True))
+        desktop.click(x + 22, y + 22)
+        wait_for(
+            lambda: get_clipboard("UTF8_STRING").decode().upper() == "#224466",
+            "pick color tool did not copy sampled hex color on pin",
+        )
+
+        def pin_annotation_types():
+            with sqlite3.connect(data_dir / "clips.db") as connection:
+                row = connection.execute(
+                    "SELECT r.annotations_json FROM image_revisions r "
+                    "JOIN pin_workspace_items p ON p.revision_id = r.id",
+                ).fetchone()
+                return [item["type"] for item in json.loads(row[0])] if row and row[0] else []
+
+        desktop.click(*pin_tool_xy("mosaic"))
+        desktop.drag(x + 42, y + 24, x + 92, y + 48)
+        wait_for(
+            lambda: pin_annotation_types() == ["rect", "mosaic"],
+            "mosaic annotation did not commit and persist on pin",
+        )
+        desktop.keys("Control_L", "z")
+        wait_for(
+            lambda: pin_annotation_types() == ["rect"],
+            "undo did not revert mosaic annotation on pin",
+        )
+
+        def backdrop_darkened():
+            sample = Gdk.pixbuf_get_from_window(screen, x + 22, y + 22, 1, 1)
+            return sample and tuple(sample.get_pixels()[:3]) < (25, 50, 75)
+
+        desktop.click(*pin_tool_xy("spotlight"))
+        desktop.drag(x + 80, y + 50, x + 115, y + 85)
+        wait_for(backdrop_darkened, "spotlight did not dim pixels outside the spotlight box")
+        desktop.keys("Control_L", "z")
+        wait_for(lambda: not backdrop_darkened(), "undo did not restore pixels after spotlight on pin")
+
+        desktop.click(*pin_tool_xy("crop"))
         desktop.drag(x + 24, y + 24, x + 124, y + 84)
         wait_for(lambda: not pin_shows_rectangle(), "crop did not rerender the cropped pin canvas")
         set_clipboard("UTF8_STRING", OTHER.encode())
@@ -1234,9 +1317,9 @@ def run(binary, root):
 
         wait_for(stored_pin_rect, "pin inline edit did not persist the rectangle revision")
         assert not titled_window(EDITOR_TITLE), "standalone editor opened unexpectedly"
-        print("PASS pin inline editor and identical copy/save pixels", flush=True)
+        print("PASS pin inline grouped toolbar, tools, auto-select delete, text/pick/mosaic/crop and identical copy/save", flush=True)
 
-        # 退出内联编辑并验证滚轮缩放、超过 150% 放大、锁尺寸、Ctrl+滚轮调节透明度与真透明背景
+        # 退出内联编辑并验证滚轮缩放、超过 150% 放大、0 重置缩放、右键菜单、锁尺寸、Ctrl+滚轮调节透明度与真透明背景
         desktop.click(x + width - 31, y + 173)
         pin_id, (pin_x, pin_y, pin_width, pin_height) = wait_for(
             lambda: (found := titled_window(PIN_TITLE)) and found[1][2] < 400 and found,
@@ -1255,6 +1338,23 @@ def run(binary, root):
             lambda: (found := titled_window(PIN_TITLE)) and found[1][2] >= 350 and found,
             "zoomed pin window did not expand past 150%",
         )
+
+        desktop.keys("0")
+        wait_for(lambda: abs(pin_presentation()[0] - 1.0) < 0.02, "0 shortcut did not reset pin zoom to 100%")
+        desktop.wheel(pin_x + 70, pin_y + 60, count=20, button=4)
+        wait_for(lambda: pin_presentation()[0] >= 1.95, "mouse wheel did not re-zoom pin after reset")
+        pin_id, (pin_x, pin_y, pin_width, pin_height) = wait_for(
+            lambda: (found := titled_window(PIN_TITLE)) and found[1][2] >= 350 and found,
+            "re-zoomed pin window did not expand",
+        )
+
+        # 右键菜单弹出与 Esc 仅收起菜单而不关闭贴图
+        desktop.click(pin_x + 70, pin_y + 60, button=3)
+        time.sleep(0.12)
+        save_qa_window("pin-context-menu.png", (pin_x, pin_y, pin_width, pin_height))
+        desktop.keys("Escape")
+        time.sleep(0.1)
+        assert titled_window(PIN_TITLE) is not None, "Escape closed the pin instead of dismissing context menu"
 
         desktop.click(pin_x + pin_width - 31, pin_y + 143)
         locked = wait_for(lambda: pin_presentation()[2] == 1 and pin_presentation(),
@@ -1279,7 +1379,7 @@ def run(binary, root):
         save_qa_window("pin-toolbar.png", (pin_x, pin_y, pin_width, pin_height))
         desktop.click(pin_x + pin_width - 31, pin_y + 353)
         wait_for(lambda: not titled_window(PIN_TITLE), "pin did not hide")
-        print("PASS pin wheel zoom >150%, Ctrl+wheel true alpha transparency, size lock and copy", flush=True)
+        print("PASS pin wheel zoom >150%, 0 reset, context menu, Ctrl+wheel true alpha transparency, size lock and copy", flush=True)
         tray.activate("Pinned Workspace")
         workspace_id, (work_x, work_y, work_width, work_height) = wait_for(
             lambda: titled_window(WORKSPACE_TITLE), "workspace did not open",
