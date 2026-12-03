@@ -136,7 +136,7 @@ component FieldLabel inherits Text {
 }
 
 component SettingInput inherits LineEdit {
-    height: 34px;
+    height: 36px;
     font-size: 13px;
 }
 
@@ -202,11 +202,14 @@ component AlternateLanguages inherits VerticalLayout {
         spacing: 8px;
         for column in root.columns: Rectangle {
             private property <int> index: row * root.columns + column;
+            min-width: 0px;
+            preferred-width: 0px;
             horizontal-stretch: 1;
-            min-height: 30px;
+            height: 32px;
             if index < root.options.length: SurfaceButton {
                 width: 100%;
-                height: 30px;
+                height: 32px;
+                horizontal-padding: 8px;
                 pill: true;
                 outlined: true;
                 selected: root.options[index].priority > 0;
@@ -229,13 +232,13 @@ component PastePermissionActions inherits HorizontalLayout {
     alignment: start;
     spacing: 8px;
     FormButton {
-        height: 32px;
+        height: 34px;
         label: root.wayland-session ? @tr("Authorize Wayland access") : @tr("Authorize paste");
         enabled: (root.wayland-session || root.auto-paste) && !root.busy;
         clicked => { root.authorize(); }
     }
     FormButton {
-        height: 32px;
+        height: 34px;
         label: root.wayland-session ? @tr("Forget Wayland permission") : @tr("Forget paste permission");
         enabled: !root.busy;
         clicked => { root.forget(); }
@@ -339,7 +342,7 @@ component DesktopShortcuts inherits VerticalLayout {
     if root.view.configurable: HorizontalLayout {
         alignment: start;
         FormButton {
-            height: 32px;
+            height: 34px;
             primary: true;
             label: @tr("Configure Desktop Shortcuts");
             clicked => { root.configure(); }
@@ -362,8 +365,8 @@ component ShortcutInput inherits VerticalLayout {
         spacing: 8px;
         Rectangle {
             horizontal-stretch: 1;
-            height: 34px;
-            border-radius: 7px;
+            height: 36px;
+            border-radius: 8px;
             border-width: root.recording ? 2px : 0px;
             border-color: ClippyTheme.accent;
             SettingInput {
@@ -376,15 +379,15 @@ component ShortcutInput inherits VerticalLayout {
             }
         }
         FormButton {
-            height: 34px;
-            min-width: 70px;
+            height: 36px;
+            min-width: 78px;
             primary: root.recording;
             label: root.recording ? @tr("Cancel") : @tr("Record");
             clicked => { root.record(); }
         }
         FormButton {
-            height: 34px;
-            min-width: 64px;
+            height: 36px;
+            min-width: 70px;
             label: @tr("Reset");
             clicked => { root.value = root.reset-value; }
         }
@@ -407,105 +410,136 @@ component ThemeCard inherits Rectangle {
     callback clicked();
 
     private property <string> theme-title: root.theme == 1 ? @tr("Dark") : root.theme == 2 ? @tr("Nord") : root.theme == 3 ? @tr("Solarized Light") : root.theme == 4 ? @tr("Rose") : root.theme == 5 ? @tr("Midnight") : @tr("Light");
-    private property <color> bg: root.theme == 1 ? #16181d : root.theme == 2 ? #2e3440 : root.theme == 3 ? #fdf6e3 : root.theme == 4 ? #fff5f7 : root.theme == 5 ? #0d1117 : #f7f7f9;
-    private property <color> surface-preview: root.theme == 1 ? #20232a : root.theme == 2 ? #3b4252 : root.theme == 3 ? #eee8d5 : root.theme == 4 ? #ffeded : root.theme == 5 ? #1c1b3a : #ffffff;
+    private property <color> bg: root.theme == 1 ? #16181d : root.theme == 2 ? #2e3440 : root.theme == 3 ? #fdf6e3 : root.theme == 4 ? #fff7f7 : root.theme == 5 ? #14132b : #fbfbfd;
+    private property <color> active-bg: root.theme == 1 ? #2c3550 : root.theme == 2 ? #4c566a : root.theme == 3 ? #e0d8b0 : root.theme == 4 ? #ffd3d8 : root.theme == 5 ? #312f63 : #e3ecfb;
+    private property <color> preview-border: root.theme == 1 ? #2a2e37 : root.theme == 2 ? #434c5e : root.theme == 3 ? #ddd5b6 : root.theme == 4 ? #f4d3d6 : root.theme == 5 ? #2c2a58 : #e5e7ec;
     private property <color> ink: root.theme == 1 ? #ecedf1 : root.theme == 2 ? #eceff4 : root.theme == 3 ? #2a3a3f : root.theme == 4 ? #2a1a1f : root.theme == 5 ? #f1ecff : #1c1d22;
-    private property <color> accent-preview: root.theme == 1 ? #8aa4ff : root.theme == 2 ? #88c0d0 : root.theme == 3 ? #1f74b1 : root.theme == 4 ? #b62558 : root.theme == 5 ? #c084fc : #4453e0;
+    private property <color> muted-ink: root.theme == 1 ? #b3b7c2 : root.theme == 2 ? #d8dee9 : root.theme == 3 ? #586e75 : root.theme == 4 ? #6b4e54 : root.theme == 5 ? #b6b2d6 : #4f535d;
+    private property <color> accent-preview: root.theme == 1 ? #8aa4ff : root.theme == 2 ? #88c0d0 : root.theme == 3 ? #268bd2 : root.theme == 4 ? #d6336c : root.theme == 5 ? #c084fc : #5b6cff;
 
-    height: 92px;
+    min-width: 0px;
+    preferred-width: 0px;
+    height: 128px;
     horizontal-stretch: 1;
-    border-radius: 9px;
-    border-width: root.selected ? 2px : 1px;
+    border-radius: 11px;
+    border-width: root.selected ? 2px : 1.5px;
     border-color: root.selected || root.focused ? ClippyTheme.highlight
         : root.hovered ? ClippyTheme.accent
         : ClippyTheme.border;
     background: root.selected ? ClippyTheme.accent-soft
         : root.hovered ? ClippyTheme.hover
-        : ClippyTheme.settings-canvas;
+        : ClippyTheme.surface;
     accessible-role: button;
     accessible-label: root.theme-title;
     accessible-action-default => { root.clicked(); }
 
     VerticalLayout {
-        padding: 7px;
-        spacing: 6px;
+        padding: 8px;
+        spacing: 8px;
         Rectangle {
-            height: 54px;
-            border-radius: 6px;
+            height: 86px;
+            border-radius: 8px;
             border-width: 1px;
-            border-color: root.ink.with-alpha(0.14);
+            border-color: root.preview-border;
             background: root.bg;
             clip: true;
             VerticalLayout {
-                padding: 6px;
-                spacing: 4px;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 5px;
                 Rectangle {
-                    height: 4px;
-                    width: 46%;
-                    border-radius: 2px;
+                    height: 5px;
+                    width: 50%;
+                    border-radius: 2.5px;
                     background: root.accent-preview;
                 }
                 Rectangle {
-                    height: 15px;
-                    border-radius: 4px;
-                    background: root.accent-preview.with-alpha(0.18);
+                    height: 16px;
+                    background: transparent;
                     HorizontalLayout {
-                        padding-left: 5px;
-                        padding-right: 5px;
-                        spacing: 5px;
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 6px;
                         Rectangle {
-                            width: 6px;
-                            height: 6px;
+                            width: 7px;
+                            height: 7px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 2px;
+                            background: root.muted-ink;
+                            opacity: 0.65;
+                        }
+                        Rectangle {
+                            height: 5px;
+                            y: (parent.height - self.height) / 2;
+                            horizontal-stretch: 1;
+                            border-radius: 2.5px;
+                            background: root.muted-ink;
+                            opacity: 0.5;
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 18px;
+                    border-radius: 4px;
+                    background: root.active-bg;
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 6px;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
                             y: (parent.height - self.height) / 2;
                             border-radius: 2px;
                             background: root.accent-preview;
                         }
                         Rectangle {
-                            height: 4px;
+                            height: 5px;
                             y: (parent.height - self.height) / 2;
                             horizontal-stretch: 1;
-                            border-radius: 2px;
+                            border-radius: 2.5px;
                             background: root.ink;
-                            opacity: 0.8;
+                            opacity: 0.85;
                         }
                     }
                 }
                 Rectangle {
-                    height: 13px;
-                    border-radius: 4px;
-                    background: root.surface-preview;
+                    height: 16px;
+                    background: transparent;
                     HorizontalLayout {
-                        padding-left: 5px;
-                        padding-right: 5px;
-                        spacing: 5px;
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 6px;
                         Rectangle {
-                            width: 6px;
-                            height: 6px;
+                            width: 7px;
+                            height: 7px;
                             y: (parent.height - self.height) / 2;
                             border-radius: 2px;
-                            background: root.ink;
-                            opacity: 0.35;
+                            background: root.muted-ink;
+                            opacity: 0.65;
                         }
                         Rectangle {
-                            height: 4px;
+                            height: 5px;
                             y: (parent.height - self.height) / 2;
                             width: 60%;
-                            border-radius: 2px;
-                            background: root.ink;
-                            opacity: 0.4;
+                            border-radius: 2.5px;
+                            background: root.muted-ink;
+                            opacity: 0.5;
                         }
                     }
                 }
             }
         }
         HorizontalLayout {
-            spacing: 5px;
+            spacing: 6px;
             padding-left: 2px;
             padding-right: 2px;
             Text {
                 text: root.theme-title;
                 color: root.selected ? ClippyTheme.accent : ClippyTheme.foreground;
-                font-size: 12px;
+                font-size: 13px;
                 font-weight: root.selected ? 700 : 600;
                 horizontal-alignment: left;
                 vertical-alignment: center;
@@ -513,12 +547,12 @@ component ThemeCard inherits Rectangle {
                 overflow: elide;
             }
             Rectangle {
-                width: 8px;
-                height: 8px;
+                width: 9px;
+                height: 9px;
                 y: (parent.height - self.height) / 2;
-                border-radius: 4px;
-                background: root.selected ? root.accent-preview : root.surface-preview;
-                border-width: root.selected ? 0px : 1px;
+                border-radius: 4.5px;
+                background: root.selected ? root.accent-preview : root.active-bg;
+                border-width: root.selected ? 0px : 1.5px;
                 border-color: root.accent-preview;
             }
         }
@@ -902,15 +936,18 @@ export component SettingsPane inherits Rectangle {
                             }
                             SettingGroupCard {
                                 VerticalLayout {
-                                    spacing: 10px;
+                                    spacing: 12px;
                                     for row in Math.ceil(6 / root.theme-columns): HorizontalLayout {
-                                        spacing: 10px;
+                                        spacing: 12px;
                                         for col in root.theme-columns: Rectangle {
                                             private property <int> idx: row * root.theme-columns + col;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
                                             horizontal-stretch: 1;
-                                            height: 92px;
+                                            height: 128px;
                                             if idx < 6: ThemeCard {
                                                 width: 100%;
+                                                height: 100%;
                                                 theme: idx;
                                                 selected: root.selected-theme-draft == idx;
                                                 clicked => {
@@ -932,6 +969,7 @@ export component SettingsPane inherits Rectangle {
                                     VerticalLayout {
                                         alignment: start;
                                         spacing: 6px;
+                                        min-width: 0px;
                                         preferred-width: 0px;
                                         horizontal-stretch: 1;
                                         FieldLabel { text: @tr("History Limit"); }
@@ -949,11 +987,12 @@ export component SettingsPane inherits Rectangle {
                                     VerticalLayout {
                                         alignment: start;
                                         spacing: 6px;
+                                        min-width: 0px;
                                         preferred-width: 0px;
                                         horizontal-stretch: 1;
                                         FieldLabel { text: @tr("Interface language"); }
                                         ComboBox {
-                                            height: 34px;
+                                            height: 36px;
                                             model: [@tr("Follow system"), "English", "简体中文"];
                                             current-index <=> root.selected-language-draft;
                                         }
@@ -1039,8 +1078,8 @@ export component SettingsPane inherits Rectangle {
                                     FormButton {
                                         y: (parent.height - self.height) / 2;
                                         label: @tr("Diagnostics");
-                                        height: 30px;
-                                        min-width: 92px;
+                                        height: 34px;
+                                        min-width: 96px;
                                         clicked => {
                                             root.select-page(3);
                                             root.data-action(4, "");
@@ -1069,20 +1108,20 @@ export component SettingsPane inherits Rectangle {
                                         spacing: 8px;
                                         if root.gnome-helper.action-label != "": FormButton {
                                             label: root.gnome-helper.action-label;
-                                            height: 30px;
+                                            height: 34px;
                                             primary: true;
                                             enabled: !root.gnome-helper-busy;
                                             clicked => { root.gnome-helper-action(root.gnome-helper.action); }
                                         }
                                         FormButton {
                                             label: @tr("Refresh");
-                                            height: 30px;
+                                            height: 34px;
                                             enabled: !root.gnome-helper-busy;
                                             clicked => { root.gnome-helper-action(GnomeHelperAction.refresh); }
                                         }
                                         if root.gnome-helper.removable: FormButton {
                                             label: @tr("Remove");
-                                            height: 30px;
+                                            height: 34px;
                                             danger: true;
                                             enabled: !root.gnome-helper-busy;
                                             clicked => { root.gnome-helper-action(GnomeHelperAction.remove); }
@@ -1124,14 +1163,14 @@ export component SettingsPane inherits Rectangle {
                                     FieldLabel { text: @tr("Screenshot directory"); }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        height: 34px;
+                                        height: 36px;
                                         SettingInput {
                                             horizontal-stretch: 1;
                                             text <=> root.save-directory-draft;
                                         }
                                         FormButton {
-                                            height: 34px;
-                                            min-width: 82px;
+                                            height: 36px;
+                                            min-width: 86px;
                                             label: @tr("Browse…");
                                             enabled: !root.file-dialog-pending;
                                             clicked => { root.choose-path(FileChoice.screenshot-directory, root.save-directory-draft); }
@@ -1176,8 +1215,8 @@ export component SettingsPane inherits Rectangle {
                                         horizontal-stretch: 1;
                                     }
                                     ComboBox {
-                                        width: 220px;
-                                        height: 34px;
+                                        width: 230px;
+                                        height: 36px;
                                         model: [@tr("Show in preview panel"), @tr("Copy directly to clipboard")];
                                         current-index <=> root.ocr-result-mode-draft;
                                     }
@@ -1204,13 +1243,13 @@ export component SettingsPane inherits Rectangle {
                                         }
                                         Rectangle { horizontal-stretch: 1; }
                                         FormButton {
-                                            height: 30px;
+                                            height: 34px;
                                             label: @tr("Recheck OCR");
                                             enabled: root.ocr-enabled-draft && !root.ocr-status.checking;
                                             clicked => { root.data-action(8, (root.ocr-enabled-draft ? "1|" : "0|") + root.ocr-manifest-draft); }
                                         }
                                         if root.ocr-status.can-install-tesseract: FormButton {
-                                            height: 30px;
+                                            height: 34px;
                                             primary: true;
                                             label: @tr("Install Tesseract");
                                             enabled: root.ocr-enabled-draft && !root.busy && !root.ocr-status.checking;
@@ -1255,22 +1294,22 @@ export component SettingsPane inherits Rectangle {
                                     FieldLabel { text: @tr("Enhanced OCR manifest"); }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        height: 34px;
+                                        height: 36px;
                                         SettingInput {
                                             horizontal-stretch: 1;
                                             text <=> root.ocr-manifest-draft;
                                             placeholder-text: @tr("Optional path to model manifest");
                                         }
                                         FormButton {
-                                            height: 34px;
-                                            min-width: 80px;
+                                            height: 36px;
+                                            min-width: 86px;
                                             label: @tr("Browse…");
                                             enabled: !root.file-dialog-pending;
                                             clicked => { root.choose-path(FileChoice.ocr-manifest, root.ocr-manifest-draft); }
                                         }
                                         FormButton {
-                                            height: 34px;
-                                            min-width: 68px;
+                                            height: 36px;
+                                            min-width: 72px;
                                             label: @tr("Clear");
                                             enabled: root.ocr-manifest-draft != "" && !root.save-pending;
                                             clicked => {
@@ -1303,8 +1342,8 @@ export component SettingsPane inherits Rectangle {
                                         vertical-alignment: center;
                                     }
                                     ComboBox {
-                                        width: 220px;
-                                        height: 34px;
+                                        width: 236px;
+                                        height: 36px;
                                         model: [@tr("LibreTranslate-compatible"), @tr("OpenAI-compatible"), "DeepL", "Google", "Bing", @tr("Youdao")];
                                         current-index: root.active-provider-draft;
                                         selected => {
@@ -1395,6 +1434,8 @@ export component SettingsPane inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: 12px;
                                     VerticalLayout {
+                                        min-width: 0px;
+                                        preferred-width: 0px;
                                         horizontal-stretch: 1;
                                         spacing: 6px;
                                         FieldLabel { text: @tr("Source Language"); }
@@ -1404,6 +1445,8 @@ export component SettingsPane inherits Rectangle {
                                         }
                                     }
                                     VerticalLayout {
+                                        min-width: 0px;
+                                        preferred-width: 0px;
                                         horizontal-stretch: 1;
                                         spacing: 6px;
                                         FieldLabel { text: @tr("Target Language"); }
@@ -1464,7 +1507,7 @@ export component SettingsPane inherits Rectangle {
                                     alignment: start;
                                     spacing: 8px;
                                     FormButton {
-                                        height: 32px;
+                                        height: 34px;
                                         primary: true;
                                         label: @tr("Store credentials");
                                         enabled: !root.save-pending && !root.key-draft.is-empty && (root.active-provider-draft != 5 || !root.youdao-secret.is-empty);
@@ -1473,7 +1516,7 @@ export component SettingsPane inherits Rectangle {
                                         }
                                     }
                                     FormButton {
-                                        height: 32px;
+                                        height: 34px;
                                         label: @tr("Delete stored credentials");
                                         danger: true;
                                         enabled: !root.save-pending && root.translation.has-credentials;
@@ -1505,7 +1548,7 @@ export component SettingsPane inherits Rectangle {
                                     }
                                     FormButton {
                                         y: (parent.height - self.height) / 2;
-                                        height: 32px;
+                                        height: 34px;
                                         label: @tr("Clear translation history");
                                         enabled: !root.busy && !root.save-pending;
                                         clicked => { root.data-action(9, ""); }
@@ -1578,30 +1621,30 @@ export component SettingsPane inherits Rectangle {
                                             alignment: start;
                                             spacing: 8px;
                                             FormButton {
-                                                height: 30px;
+                                                height: 34px;
                                                 label: @tr("Check for updates");
                                                 enabled: !root.update-view.checking && !root.update-view.operation-pending;
                                                 clicked => { root.check-for-updates(); }
                                             }
                                             if root.update-view.can-download: FormButton {
-                                                height: 30px;
+                                                height: 34px;
                                                 primary: true;
                                                 label: @tr("Download update");
                                                 clicked => { root.download-update(); }
                                             }
                                             if root.update-view.can-cancel: FormButton {
-                                                height: 30px;
+                                                height: 34px;
                                                 label: @tr("Cancel download");
                                                 clicked => { root.cancel-update-download(); }
                                             }
                                             if root.update-view.can-install: FormButton {
-                                                height: 30px;
+                                                height: 34px;
                                                 primary: true;
                                                 label: root.update-view.restart-only ? @tr("Restart Clippy") : @tr("Install and restart");
                                                 clicked => { root.install-update(); }
                                             }
                                             if root.update-view.available != "" && !root.update-view.can-download && !root.update-view.can-install && root.update-view.release-url != "": FormButton {
-                                                height: 30px;
+                                                height: 34px;
                                                 primary: true;
                                                 label: @tr("Download manually");
                                                 clicked => { root.data-action(13, root.update-view.release-url); }
@@ -1635,19 +1678,19 @@ export component SettingsPane inherits Rectangle {
                                     alignment: start;
                                     spacing: 8px;
                                     FormButton {
-                                        height: 32px;
+                                        height: 34px;
                                         label: @tr("Run Diagnostics");
                                         enabled: !root.update-view.overview.diagnostics-busy;
                                         clicked => { root.data-action(4, ""); }
                                     }
                                     FormButton {
-                                        height: 32px;
+                                        height: 34px;
                                         label: @tr("Copy Report");
                                         enabled: root.update-view.overview.diagnostics-report != "";
                                         clicked => { root.data-action(12, "copy"); }
                                     }
                                     FormButton {
-                                        height: 32px;
+                                        height: 34px;
                                         label: @tr("Report Issue");
                                         clicked => { root.data-action(12, "issue"); }
                                     }
@@ -1684,6 +1727,7 @@ export component SettingsPane inherits Rectangle {
                                             horizontal-stretch: 1;
                                             if idx < root.update-view.overview.capability-items.length: CapabilityLine {
                                                 width: 100%;
+                                                height: 100%;
                                                 label: root.update-view.overview.capability-items[idx].label;
                                                 value: root.update-view.overview.capability-items[idx].value;
                                                 detail: root.update-view.overview.capability-items[idx].detail;
@@ -1738,7 +1782,7 @@ export component SettingsPane inherits Rectangle {
                                         SettingHint { text: @tr("Backup scope"); vertical-alignment: center; }
                                         ComboBox {
                                             horizontal-stretch: 1;
-                                            height: 34px;
+                                            height: 36px;
                                             model: [@tr("Full backup"), @tr("Favorites only"), @tr("Pinned workspace")];
                                             current-index <=> root.export-scope-draft;
                                             selected => {
@@ -1746,6 +1790,7 @@ export component SettingsPane inherits Rectangle {
                                             }
                                         }
                                         HorizontalLayout {
+                                            horizontal-stretch: 0;
                                             spacing: 6px;
                                             SurfaceToggle {
                                                 y: (parent.height - self.height) / 2;
@@ -1766,7 +1811,7 @@ export component SettingsPane inherits Rectangle {
                                         alignment: start;
                                         spacing: 8px;
                                         FormButton {
-                                            height: 32px;
+                                            height: 34px;
                                             primary: true;
                                             label: @tr("Export archive");
                                             enabled: !root.busy && !root.file-dialog-pending;
@@ -1780,7 +1825,7 @@ export component SettingsPane inherits Rectangle {
                                             }
                                         }
                                         FormButton {
-                                            height: 32px;
+                                            height: 34px;
                                             label: @tr("Import archive");
                                             enabled: !root.busy && !root.file-dialog-pending;
                                             clicked => {
@@ -1792,7 +1837,7 @@ export component SettingsPane inherits Rectangle {
                                             }
                                         }
                                         if root.tmux-available: FormButton {
-                                            height: 32px;
+                                            height: 34px;
                                             label: @tr("Capture active tmux pane");
                                             enabled: !root.busy;
                                             clicked => { root.data-action(3, ""); }
@@ -1812,7 +1857,7 @@ export component SettingsPane inherits Rectangle {
                                     }
                                     FormButton {
                                         y: (parent.height - self.height) / 2;
-                                        height: 32px;
+                                        height: 34px;
                                         danger: true;
                                         label: @tr("Clear clipboard history");
                                         enabled: !root.busy && !root.file-dialog-pending;
@@ -1836,9 +1881,9 @@ export component SettingsPane inherits Rectangle {
                                 HorizontalLayout {
                                     alignment: start;
                                     spacing: 8px;
-                                    height: 32px;
+                                    height: 34px;
                                     FormButton {
-                                        height: 32px;
+                                        height: 34px;
                                         label: @tr("Diagnostics");
                                         enabled: !root.update-view.overview.diagnostics-busy;
                                         clicked => {
@@ -1847,13 +1892,13 @@ export component SettingsPane inherits Rectangle {
                                         }
                                     }
                                     FormButton {
-                                        height: 32px;
+                                        height: 34px;
                                         label: @tr("Copy Report");
                                         enabled: root.update-view.overview.diagnostics-report != "";
                                         clicked => { root.data-action(12, "copy"); }
                                     }
                                     FormButton {
-                                        height: 32px;
+                                        height: 34px;
                                         label: @tr("Report Issue");
                                         clicked => { root.data-action(12, "issue"); }
                                     }
@@ -1868,8 +1913,9 @@ export component SettingsPane inherits Rectangle {
                     danger: root.save-error != "";
                     if root.page == 0: FormButton {
                         y: (parent.height - self.height) / 2;
-                        height: 34px;
-                        min-width: 152px;
+                        height: 36px;
+                        min-width: 164px;
+                        horizontal-padding: 20px;
                         primary: true;
                         label: @tr("Save general settings");
                         enabled: !root.save-pending;
@@ -1880,8 +1926,9 @@ export component SettingsPane inherits Rectangle {
                     }
                     if root.page == 1: FormButton {
                         y: (parent.height - self.height) / 2;
-                        height: 34px;
-                        min-width: 164px;
+                        height: 36px;
+                        min-width: 168px;
+                        horizontal-padding: 20px;
                         primary: true;
                         label: @tr("Save screenshot settings");
                         enabled: !root.save-pending;
@@ -1892,8 +1939,9 @@ export component SettingsPane inherits Rectangle {
                     }
                     if root.page == 2: FormButton {
                         y: (parent.height - self.height) / 2;
-                        height: 34px;
-                        min-width: 156px;
+                        height: 36px;
+                        min-width: 164px;
+                        horizontal-padding: 20px;
                         primary: true;
                         label: @tr("Save provider settings");
                         enabled: !root.save-pending;

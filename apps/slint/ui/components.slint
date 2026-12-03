@@ -46,13 +46,14 @@ export component SurfaceButton inherits Rectangle {
     in property <bool> outlined;
     in property <bool> danger;
     in property <bool> pill;
+    in property <length> horizontal-padding: 8px;
     out property <bool> hovered: touch.has-hover;
     out property <bool> pressed: touch.pressed;
     out property <bool> focused: focus.has-focus;
     callback clicked();
 
     min-width: 28px;
-    preferred-width: text.preferred-width + 16px;
+    preferred-width: text.preferred-width + root.horizontal-padding * 2;
     preferred-height: 30px;
     border-radius: root.pill ? 200px : ClippyTheme.control-radius;
     border-width: root.focused ? 1.5px : (root.outlined || (root.pill && root.selected) || (root.primary && !root.enabled)) ? 1px : 0px;
@@ -105,9 +106,11 @@ export component SurfaceButton inherits Rectangle {
 }
 
 export component FormButton inherits SurfaceButton {
-    min-width: 72px;
-    min-height: 32px;
+    horizontal-padding: 14px;
+    min-width: 76px;
+    min-height: 34px;
     preferred-height: 34px;
+    border-radius: 8px;
     outlined: !root.primary;
 }
 
@@ -382,23 +385,23 @@ export component StatTile inherits SurfaceCard {
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
-    min-height: 60px;
-    border-radius: 8px;
+    min-height: 62px;
+    border-radius: 9px;
     border-color: ClippyTheme.border.with-alpha(0.75);
     background: ClippyTheme.settings-canvas;
 
     VerticalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        padding-top: 9px;
-        padding-bottom: 9px;
+        padding-top: 10px;
+        padding-bottom: 10px;
         spacing: 4px;
         alignment: center;
 
         Text {
             text: root.value == "" ? "—" : root.value;
             color: ClippyTheme.accent;
-            font-size: 18px;
+            font-size: 19px;
             font-weight: 700;
             horizontal-alignment: center;
             overflow: elide;
@@ -830,7 +833,7 @@ export component ActionFooterBar inherits Rectangle {
     in property <string> hint;
     in property <bool> danger: false;
 
-    min-height: 52px;
+    min-height: 56px;
     background: ClippyTheme.elevated;
     Rectangle {
         x: 0px;
@@ -842,8 +845,8 @@ export component ActionFooterBar inherits Rectangle {
     HorizontalLayout {
         padding-left: 22px;
         padding-right: 22px;
-        padding-top: 8px;
-        padding-bottom: 8px;
+        padding-top: 10px;
+        padding-bottom: 10px;
         spacing: 12px;
         if root.hint != "": HorizontalLayout {
             horizontal-stretch: 1;
@@ -924,9 +927,9 @@ export component ConfirmBar inherits Rectangle {
 
     TouchArea { }
     if !root.stacked: HorizontalLayout {
-        padding: 6px;
-        padding-left: 8px;
-        spacing: 6px;
+        padding: 7px;
+        padding-left: 10px;
+        spacing: 8px;
         Text {
             text: root.prompt;
             color: ClippyTheme.danger;
@@ -938,12 +941,16 @@ export component ConfirmBar inherits Rectangle {
         SurfaceButton {
             label: root.cancel-label;
             outlined: true;
+            min-height: 28px;
+            horizontal-padding: 12px;
             clicked => { root.cancel(); }
         }
         SurfaceButton {
             label: root.confirm-label;
             outlined: true;
             danger: true;
+            min-height: 28px;
+            horizontal-padding: 12px;
             enabled: root.enabled;
             clicked => { root.confirm(); }
         }
@@ -962,6 +969,7 @@ export component ConfirmBar inherits Rectangle {
             SurfaceButton {
                 label: root.cancel-label;
                 outlined: true;
+                min-height: 28px;
                 horizontal-stretch: 1;
                 clicked => { root.cancel(); }
             }
@@ -969,6 +977,7 @@ export component ConfirmBar inherits Rectangle {
                 label: root.confirm-label;
                 outlined: true;
                 danger: true;
+                min-height: 28px;
                 enabled: root.enabled;
                 horizontal-stretch: 1;
                 clicked => { root.confirm(); }
