@@ -86,6 +86,45 @@ impl Drop for ActivationTokenGuard {
     }
 }
 
+fn create_tray(product_name: &str) -> Result<ClippyTray> {
+    let tray = ClippyTray::new()?;
+    tray.set_product_name(product_name.into());
+    tray.on_open_panel(|| handle(Event::Open(false)));
+    tray.on_open_png(|| handle(Event::ChoosePng));
+    tray.on_screenshot(|| handle(Event::CaptureStart));
+    tray.on_delayed_screenshot(|| {
+        use_app(|app| {
+            app.status("Screenshot in 3 seconds");
+            app.delayed_capture
+                .start(TimerMode::SingleShot, Duration::from_secs(3), || {
+                    post(Event::CaptureStart);
+                });
+        });
+    });
+    tray.on_save_screens(|| use_app(App::save_screens));
+    tray.on_open_settings(|| handle(Event::Open(true)));
+    tray.on_open_actions(|| handle(Event::Launcher(launcher::Message::OpenFromTray)));
+    tray.on_open_workspace(|| handle(Event::Pins(pins::Message::Workspace)));
+    tray.on_recordings(|| handle(Event::Recordings(recording::Message::Show)));
+    tray.on_recording_pause(|| {
+        handle(Event::Recordings(recording::Message::Control(
+            recording::Control::PauseResume,
+        )))
+    });
+    tray.on_recording_stop(|| {
+        handle(Event::Recordings(recording::Message::Control(
+            recording::Control::Stop,
+        )))
+    });
+    tray.on_stop_scrolling(|| {
+        handle(Event::Longshot(longshot::Message::Action(
+            longshot::Action::Stop,
+        )))
+    });
+    tray.on_quit(|| use_app(App::request_quit));
+    Ok(tray)
+}
+
 pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     crate::memory::configure_allocator();
     let paths = AppPaths::resolve(identity)?;
@@ -126,42 +165,9 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     };
     let clipboard =
         clipboard::Worker::start(storage.client(), paths.data_dir.clone(), config.max_history)?;
-    let tray = ClippyTray::new()?;
+    let tray = create_tray(identity.product_name)?;
     crate::locale::apply(&config.language);
-    tray.set_product_name(identity.product_name.into());
-    tray.on_open_panel(|| handle(Event::Open(false)));
-    tray.on_open_png(|| handle(Event::ChoosePng));
-    tray.on_screenshot(|| handle(Event::CaptureStart));
-    tray.on_delayed_screenshot(|| {
-        use_app(|app| {
-            app.status("Screenshot in 3 seconds");
-            app.delayed_capture
-                .start(TimerMode::SingleShot, Duration::from_secs(3), || {
-                    post(Event::CaptureStart);
-                });
-        });
-    });
-    tray.on_save_screens(|| use_app(App::save_screens));
-    tray.on_open_settings(|| handle(Event::Open(true)));
-    tray.on_open_actions(|| handle(Event::Launcher(launcher::Message::OpenFromTray)));
-    tray.on_open_workspace(|| handle(Event::Pins(pins::Message::Workspace)));
-    tray.on_recordings(|| handle(Event::Recordings(recording::Message::Show)));
-    tray.on_recording_pause(|| {
-        handle(Event::Recordings(recording::Message::Control(
-            recording::Control::PauseResume,
-        )))
-    });
-    tray.on_recording_stop(|| {
-        handle(Event::Recordings(recording::Message::Control(
-            recording::Control::Stop,
-        )))
-    });
-    tray.on_stop_scrolling(|| {
-        handle(Event::Longshot(longshot::Message::Action(
-            longshot::Action::Stop,
-        )))
-    });
-    tray.on_quit(|| use_app(App::request_quit));
+    let tray_result = tray.show();
 
     let shortcuts = Shortcuts::start(
         identity.current_platform(),
@@ -187,6 +193,9 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     } else {
         ""
     };
+    #[cfg(target_os = "linux")]
+    let tray_watcher =
+        clippy_platform::tray_watcher::Watcher::start(|| post(Event::ReconnectTray)).ok();
     APP.with(|app| {
         app.replace(Some(App {
             identity,
@@ -232,7 +241,9 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             pins: pins::Pins::default(),
             preview: preview::Preview::default(),
             thumbnails: thumbnails::Thumbnails::default(),
-            tray: tray.clone_strong(),
+            tray,
+            #[cfg(target_os = "linux")]
+            tray_watcher,
             longshot: None,
             capture_task_id: 0,
             vision: vision::Vision::new(identity.channel),
@@ -248,7 +259,6 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             handle(Event::Open(false));
         }
     });
-    let tray_result = tray.show();
     if tray_result.is_err() || std::env::args_os().skip(1).any(|arg| arg == "--open") {
         handle(Event::Open(false));
     }
@@ -264,11 +274,12 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
         .with(|state| state.borrow_mut().take())
         .expect("事件循环的应用状态已初始化");
     app.capture_shutdown.cancel();
+    #[cfg(target_os = "linux")]
+    app.tray_watcher.take();
     app.vision.shutdown();
     app.join_archive_export();
     let prepared_update = app.update.take_restart();
     drop(app);
-    drop(tray);
     // 单实例锁要保留到应用状态清理完，再交给启动的新进程。
     drop(timer);
     result?;
@@ -373,6 +384,8 @@ enum Event {
     Vision(vision::Message),
     RecordingStart(Result<(Region, (u32, u32))>),
     Recordings(recording::Message),
+    #[cfg(target_os = "linux")]
+    ReconnectTray,
 }
 
 fn post(event: Event) {
@@ -440,6 +453,8 @@ struct App {
     preview: preview::Preview,
     thumbnails: thumbnails::Thumbnails,
     tray: ClippyTray,
+    #[cfg(target_os = "linux")]
+    tray_watcher: Option<clippy_platform::tray_watcher::Watcher>,
     longshot: Option<longshot::View>,
     capture_task_id: u64,
     vision: vision::Vision,
@@ -878,6 +893,25 @@ impl App {
             Event::Vision(message) => self.vision_message(message),
             Event::RecordingStart(input) => self.start_recording(input),
             Event::Recordings(message) => self.recording_message(message),
+            #[cfg(target_os = "linux")]
+            Event::ReconnectTray => self.reconnect_tray(),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn reconnect_tray(&mut self) {
+        let scrolling = self.tray.get_scrolling();
+        match create_tray(self.identity.product_name) {
+            Ok(tray) => {
+                tray.set_scrolling(scrolling);
+                self.tray = tray;
+                if let Err(error) = self.tray.show() {
+                    eprintln!("Clippy: Unable to restore system tray icon: {error}");
+                }
+            }
+            Err(error) => {
+                eprintln!("Clippy: Unable to recreate system tray icon: {error}");
+            }
         }
     }
 

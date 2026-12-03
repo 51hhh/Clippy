@@ -15,3 +15,5 @@ pub mod scroll;
 pub mod session;
 pub mod shortcuts;
 pub mod startup;
+#[cfg(target_os = "linux")]
+pub mod tray_watcher;
