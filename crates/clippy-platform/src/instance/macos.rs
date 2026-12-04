@@ -52,13 +52,13 @@ impl Lease {
         let thread = thread::Builder::new()
             .name("clippy-legacy-activation".into())
             .spawn(move || loop {
-                if let Ok((stream, _)) = listener.accept() {
+                while let Ok((stream, _)) = listener.accept() {
                     if drain_activation(stream) {
                         let _ = signal_activation(&activation);
                     }
                 }
                 if !matches!(
-                    shutdown.recv_timeout(Duration::from_millis(100)),
+                    shutdown.recv_timeout(Duration::from_millis(50)),
                     Err(mpsc::RecvTimeoutError::Timeout)
                 ) {
                     break;
@@ -122,14 +122,9 @@ impl Drop for OwnedSocket {
 }
 
 fn drain_activation(mut stream: UnixStream) -> bool {
-    // BSD/macOS 上 accept() 会继承监听 socket 的 O_NONBLOCK，显式恢复阻塞以配合读超时。
-    if stream.set_nonblocking(false).is_err()
-        || stream
-            .set_read_timeout(Some(Duration::from_millis(50)))
-            .is_err()
-    {
-        return false;
-    }
+    // 对端在 accept() 前写完并关闭时，macOS 上设置 socket 选项可能返回 EINVAL，
+    // 但内核接收缓冲仍保留已发送字节；保持非阻塞并忽略配置错误，直接排空可读数据。
+    let _ = stream.set_nonblocking(true);
     let deadline = Instant::now() + Duration::from_millis(500);
     let mut buffer = [0; 4096];
     let mut bytes = 0;
@@ -138,15 +133,19 @@ fn drain_activation(mut stream: UnixStream) -> bool {
         match stream.read(&mut buffer) {
             Ok(0) => return bytes > 0,
             Ok(read) => bytes += read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(5));
+            }
             Err(error)
                 if matches!(
                     error.kind(),
-                    io::ErrorKind::Interrupted
-                        | io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
+                    io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::NotConnected
+                        | io::ErrorKind::BrokenPipe
                 ) =>
             {
-                continue;
+                return bytes > 0;
             }
             Err(_) => break,
         }
