@@ -131,10 +131,10 @@ $backend = Join-Path $repository 'apps/legacy-tauri/native'
 $frontend = Join-Path $repository 'apps/legacy-tauri/frontend'
 
 if ($runCore) {
-    Invoke-Check 'Shared Rust format' $repository { & cargo.exe fmt -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision -- --check }
-    Invoke-Check 'Shared Rust check' $repository { & cargo.exe check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets }
-    Invoke-Check 'Shared Rust clippy' $repository { & cargo.exe clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings }
-    Invoke-Check 'Shared Rust tests' $repository { & cargo.exe test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision }
+    Invoke-Check 'Shared Rust format' $repository { & cargo.exe fmt -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision -- --check }
+    Invoke-Check 'Shared Rust check' $repository { & cargo.exe check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets }
+    Invoke-Check 'Shared Rust clippy' $repository { & cargo.exe clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings }
+    Invoke-Check 'Shared Rust tests' $repository { & cargo.exe test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision }
 }
 
 if ($runSlint -or ($runLegacy -and -not $FrontendOnly)) {
@@ -231,6 +231,10 @@ if ($runSlint) {
     Invoke-Check 'Slint Rust clippy' $repository { & cargo.exe clippy --locked -p clippy-slint --all-targets -- -D warnings }
     Invoke-Check 'Slint Rust tests' $repository { & cargo.exe test --locked -p clippy-slint }
     Invoke-Check 'Slint QA profile tests' $repository { & cargo.exe test --locked -p clippy-slint --features qa-build }
+    Invoke-Check 'OCR worker format' $repository { & cargo.exe fmt --manifest-path apps/ocr-worker/Cargo.toml -- --check }
+    Invoke-Check 'OCR worker clippy' $repository { & cargo.exe clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings }
+    Invoke-Check 'OCR worker tests' $repository { & cargo.exe test --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target }
+    Invoke-Check 'Slint release contract tests' $repository { & node.exe --test scripts/slint-release.test.mjs }
     Invoke-Check 'Shared A/V and WASAPI tests' $repository {
         & cargo.exe test --locked -p clippy-media --features recording-opus-webm,recording-windows-audio,recording-macos-resampling,speech-playback-native -- --test-threads=1
     }

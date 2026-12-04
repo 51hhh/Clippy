@@ -18,6 +18,7 @@ default-members = [
     "crates/clippy-capture",
     "crates/clippy-core",
     "crates/clippy-media",
+    "crates/clippy-ocr-protocol",
     "crates/clippy-platform",
     "crates/clippy-private-files",
     "crates/clippy-storage",

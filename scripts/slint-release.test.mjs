@@ -8,6 +8,7 @@ import { buildQaBuildInfo, parseArguments } from "./qa-build-info.mjs";
 import { formatGitHubOutput, resolveReleaseBackend } from "./resolve-release-backend.mjs";
 import { artifactName, buildUpdaterManifest, SLINT_UPDATER_PLATFORMS, UPDATER_PLATFORMS } from "./generate-updater-manifest.mjs";
 import { decodeInstallerSignature, installVersions, updaterAssetNames, verifyReleaseAssets } from "./slint-release.mjs";
+import { appendWindowsCrtResources } from "./slint-release.mjs";
 
 test("native versions keep alpha, beta, RC and stable in the same upgrade order", () => {
   const tags = ["v0.2.0-alpha.1", "v0.2.0-beta.1", "v0.2.0-rc.1", "v0.2.0", "v0.2.1-alpha.1"];
@@ -189,3 +190,76 @@ test("Linux x64 Slint QA reports Skia Software and the optional renderer compari
   }
   assert.throws(() => buildQaBuildInfo({ ...parseArguments(base), renderer: "skia" }), /Slint QA 包/);
 });
+
+test("Slint About tab retains AboutSlint and packages ship rxing Apache-2.0 license", () => {
+  const settings = readFileSync(new URL("../apps/slint/ui/settings.slint", import.meta.url), "utf8");
+  assert.match(settings, /import \{[^}]*\bAboutSlint\b[^}]*\} from "std-widgets\.slint"/);
+  assert.match(settings, /\bAboutSlint\s*\{/);
+  for (const name of ["Packager.toml", "Packager.qa.toml"]) {
+    const packager = readFileSync(new URL(`../apps/slint/${name}`, import.meta.url), "utf8");
+    assert.match(packager, /rxing-0\.9\.2\.txt"[^}]*target = "licenses\/THIRD-PARTY-LICENSES-rxing-0\.9\.2\.txt"/);
+  }
+});
+
+test("appendWindowsCrtResources injects verified DLLs and rejects unknown or incomplete targets", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "clippy-win-crt-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const configPath = join(directory, "tauri.windows.qa-runtime.conf.json");
+  const baseTemplate = readFileSync(new URL("../apps/slint/Packager.toml", import.meta.url), "utf8");
+  writeFileSync(configPath, JSON.stringify({
+    bundle: {
+      resources: {
+        "C:\\stage\\msvcp140.dll": "msvcp140.dll",
+        "C:\\stage\\vcruntime140.dll": "vcruntime140.dll",
+        "C:\\stage\\vcruntime140_1.dll": "vcruntime140_1.dll",
+        "C:\\stage\\windows-qa-vc-runtime.json": "licenses/windows-qa-vc-runtime.json",
+      },
+    },
+  }));
+  const merged = appendWindowsCrtResources(baseTemplate, configPath);
+  for (const target of ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "licenses/windows-qa-vc-runtime.json"]) {
+    assert.ok(merged.includes(`target = ${JSON.stringify(target)}`), `missing CRT target ${target}`);
+  }
+
+  writeFileSync(configPath, JSON.stringify({
+    bundle: {
+      resources: {
+        "C:\\stage\\msvcp140.dll": "ocr/msvcp140.dll",
+        "C:\\stage\\vcruntime140.dll": "vcruntime140.dll",
+        "C:\\stage\\vcruntime140_1.dll": "vcruntime140_1.dll",
+        "C:\\stage\\windows-qa-vc-runtime.json": "licenses/windows-qa-vc-runtime.json",
+      },
+    },
+  }));
+  assert.throws(() => appendWindowsCrtResources(baseTemplate, configPath), /Unexpected Windows CRT resource/);
+});
+
+test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks and OCR crates", () => {
+  const release = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+  const build = readFileSync(new URL("../.github/workflows/build.yml", import.meta.url), "utf8");
+  const nativeQa = readFileSync(new URL("../.github/workflows/native-qa.yml", import.meta.url), "utf8");
+  const ciLocal = readFileSync(new URL("../scripts/ci-local.sh", import.meta.url), "utf8");
+  const ciWindows = readFileSync(new URL("../scripts/ci-windows.ps1", import.meta.url), "utf8");
+
+  assert.doesNotMatch(release, />\s*slint-dependencies\.txt\b/);
+  assert.match(release, /\n  prepare-slint-intel-ocr:\n[\s\S]*macos-worker-target:\s*'11\.0'/);
+  assert.match(release, /cache-targets:\s*\$\{\{\s*runner\.os != 'Windows'\s*\}\}/);
+  assert.match(release, /libxkbcommon-x11\.so\.0 libXcursor\.so\.1 libXi\.so\.6 libXrender\.so\.1/);
+  assert.match(release, /SLINT_WINDOWS_CRT_CONFIG:/);
+  assert.match(release, /verify-slint-ocr-msi\.ps1[\s\S]*-RuntimeManifest/);
+  assert.match(release, /update-slint-release:[\s\S]*needs:\s*\[check-version,\s*release-preflight,\s*build-slint\]/);
+  assert.match(release, /_x64-setup\.exe\)/);
+  assert.match(release, /_macos-aarch64\.dmg\)/);
+  assert.match(release, /SmartScreen/);
+
+  assert.match(nativeQa, /prepare-qa-windows/);
+  assert.match(nativeQa, /verify-slint-ocr-msi\.ps1[\s\S]*-RuntimeManifest/);
+
+  for (const [label, text] of [["build.yml", build], ["ci-local.sh", ciLocal], ["ci-windows.ps1", ciWindows]]) {
+    assert.match(text, /-p clippy-ocr-protocol\b/, `${label} must check clippy-ocr-protocol`);
+    assert.match(text, /apps\/ocr-worker\/Cargo\.toml/, `${label} must check apps/ocr-worker`);
+  }
+  assert.match(build, /timeout-minutes:\s*45/);
+  assert.match(build, /packaged_paddle_rejects_models_changed_before_lazy_loading/);
+});
+

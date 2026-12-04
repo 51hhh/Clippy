@@ -692,19 +692,28 @@ jobs:
           cargo build --locked --release -p clippy-slint
           --bin clippy-slint-qa --features qa-build,recording-playback-native
 
-      - uses: ./.github/actions/slint-ocr-bundle
+      - id: ocr_bundle
+        uses: ./.github/actions/slint-ocr-bundle
 
       - name: Build Slint Windows QA bundles
         shell: pwsh
+        env:
+          SLINT_WINDOWS_CRT_CONFIG: ${{ steps.ocr_bundle.outputs.windows-crt-config }}
         run: |
           Remove-Item target/packager/slint-qa -Recurse -Force -ErrorAction SilentlyContinue
+          & node.exe scripts/slint-release.mjs prepare-qa-windows "$env:SLINT_WINDOWS_CRT_CONFIG"
+          if ($LASTEXITCODE -ne 0) { throw "prepare-qa-windows exited with $LASTEXITCODE" }
           cargo-packager `
-            --config apps/slint/Packager.qa.toml `
+            --config target/packager/Packager.slint-qa.toml `
             --formats nsis,wix
           if ($LASTEXITCODE -ne 0) { throw "cargo-packager exited with $LASTEXITCODE" }
 
       - name: Verify and prepare Slint Windows QA artifact
         shell: pwsh
+        env:
+          WINDOWS_CRT_MANIFEST: ${{ steps.ocr_bundle.outputs.windows-crt-manifest }}
+          WINDOWS_CRT_CONFIG: ${{ steps.ocr_bundle.outputs.windows-crt-config }}
+          WINDOWS_CRT_MANIFEST_SHA256: ${{ steps.ocr_bundle.outputs.windows-crt-manifest-sha256 }}
         run: |
           $out = 'target/packager/slint-qa'
           $nsis = @(Get-ChildItem $out -File -Filter '*.exe')
@@ -716,7 +725,11 @@ jobs:
             throw 'Slint QA executable is missing'
           }
           ./scripts/verify-slint-ocr-msi.ps1 -Package $msi[0].FullName -Application clippy-slint-qa.exe `
-            -UpgradeCode 7402CEFE-E4D1-5C34-A54F-10D5EB3BBB28
+            -UpgradeCode 7402CEFE-E4D1-5C34-A54F-10D5EB3BBB28 `
+            -RuntimeManifest $env:WINDOWS_CRT_MANIFEST `
+            -RuntimeConfig $env:WINDOWS_CRT_CONFIG `
+            -RuntimeManifestSha256 $env:WINDOWS_CRT_MANIFEST_SHA256 `
+            -ExpectedSource $env:GITHUB_SHA
 
           New-Item -ItemType Directory -Force -Path qa-slint-artifacts | Out-Null
           Copy-Item $nsis[0].FullName qa-slint-artifacts/

@@ -24,6 +24,7 @@ resources = [
   { src = "third-party-licenses/minisign-verify-0.3.0-MIT.txt", target = "licenses/minisign-verify-0.3.0-MIT.txt" },
   { src = "third-party-licenses/cargo-packager-template-MIT.txt", target = "licenses/cargo-packager-template-MIT.txt" },
   { src = "../legacy-tauri/native/assets/fonts/OFL-1.1.txt", target = "licenses/NotoSansCJK-OFL-1.1.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/rxing-0.9.2.txt", target = "licenses/THIRD-PARTY-LICENSES-rxing-0.9.2.txt" },
   { src = "../legacy-tauri/native/third-party-licenses/shiguredo_libvpx-2026.2.0-canary.1.txt", target = "licenses/shiguredo_libvpx-2026.2.0-canary.1.txt" },
   { src = "../legacy-tauri/native/third-party-licenses/webm-2.2.1-MPL-2.0.txt", target = "licenses/webm-2.2.1-MPL-2.0.txt" },
   { src = "../legacy-tauri/native/third-party-licenses/libwebm-2.2.1-BSD-3-Clause.txt", target = "licenses/libwebm-2.2.1-BSD-3-Clause.txt" },

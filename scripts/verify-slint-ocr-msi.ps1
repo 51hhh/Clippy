@@ -2,7 +2,11 @@
 param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$Application,
-    [Parameter(Mandatory)][guid]$UpgradeCode
+    [Parameter(Mandatory)][guid]$UpgradeCode,
+    [string]$RuntimeManifest = '',
+    [string]$RuntimeConfig = '',
+    [string]$RuntimeManifestSha256 = '',
+    [string]$ExpectedSource = ''
 )
 $ErrorActionPreference = 'Stop'
 $packagePath = (Resolve-Path -LiteralPath $Package).Path
@@ -54,6 +58,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'MSI OCR inventory check failed' }
     python -B $verify --bundle $bundle --smoke
     if ($LASTEXITCODE -ne 0) { throw 'MSI OCR smoke test failed' }
+    $runtimeArgs = @($RuntimeManifest, $RuntimeConfig, $RuntimeManifestSha256, $ExpectedSource)
+    if ($runtimeArgs | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) {
+        foreach ($item in $runtimeArgs) {
+            if ([string]::IsNullOrWhiteSpace($item)) {
+                throw 'Windows CRT verification requires RuntimeManifest, RuntimeConfig, RuntimeManifestSha256 and ExpectedSource.'
+            }
+        }
+        $runtimeChecker = Join-Path $PSScriptRoot 'verify-windows-qa-runtime.mjs'
+        & node.exe $runtimeChecker --manifest $RuntimeManifest --config $RuntimeConfig `
+            --manifest-sha256 $RuntimeManifestSha256 --expected-source $ExpectedSource `
+            --executable $applicationFile[0].FullName --payload-root $applicationFile[0].DirectoryName
+        if ($LASTEXITCODE -ne 0) { throw 'MSI app-local CRT PE closure verification failed' }
+    }
 } finally {
     Remove-Item -LiteralPath $payload -Recurse -Force
 }

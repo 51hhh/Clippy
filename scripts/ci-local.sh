@@ -141,6 +141,9 @@ check_prerequisites() {
   if "$RUN_CORE" || "$RUN_LEGACY" || "$RUN_SLINT"; then
     require_cmd cargo "Rust toolchain: https://rustup.rs"
   fi
+  if "$RUN_SLINT"; then
+    require_cmd node "Node.js >= 22.12: https://nodejs.org"
+  fi
   if "$RUN_SLINT" && [[ "$(uname -s)" == "Linux" ]]; then
     require_cmd xvfb-run "sudo apt install -y xvfb xauth"
     require_cmd dbus-run-session "sudo apt install -y dbus"
@@ -194,10 +197,10 @@ echo ""
 check_prerequisites
 
 run_core_segment() {
-  run_step "Shared Rust fmt --check" cargo fmt -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision -- --check
-  run_step "Shared Rust check" cargo check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets
-  run_step "Shared Rust clippy" cargo clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings
-  run_step "Shared Rust test" cargo test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision
+  run_step "Shared Rust fmt --check" cargo fmt -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision -- --check
+  run_step "Shared Rust check" cargo check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets
+  run_step "Shared Rust clippy" cargo clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings
+  run_step "Shared Rust test" cargo test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision
 }
 
 run_slint_segment() {
@@ -206,6 +209,10 @@ run_slint_segment() {
   run_step "Slint cargo clippy" cargo clippy --locked -p clippy-slint --all-targets -- -D warnings
   run_step "Slint cargo test" cargo test --locked -p clippy-slint
   run_step "Slint QA profile test" cargo test --locked -p clippy-slint --features qa-build
+  run_step "OCR worker fmt --check" cargo fmt --manifest-path apps/ocr-worker/Cargo.toml -- --check
+  run_step "OCR worker clippy" cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
+  run_step "OCR worker test" cargo test --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
+  run_step "Slint release contract tests" node --test scripts/slint-release.test.mjs
   run_step "Shared A/V tests" cargo test --locked -p clippy-media --features recording-opus-webm,recording-linux-audio,recording-macos-resampling,speech-playback-native -- --test-threads=1
   if [[ "$(uname -s)" == "Linux" ]]; then
     run_step "Slint X11 桌面回归" bash scripts/test-slint-x11.sh

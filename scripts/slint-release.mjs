@@ -7,9 +7,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { artifactName, selectUpdaterPlatforms, SLINT_UPDATER_PLATFORMS } from "./generate-updater-manifest.mjs";
 import { resolveReleaseBackend, parseReleaseTag } from "./resolve-release-backend.mjs";
+import { CRT_FILES } from "./verify-windows-qa-runtime.mjs";
 
 const repository = new URL("../", import.meta.url);
 const packagerTemplate = "apps/slint/Packager.toml";
+const qaPackagerTemplate = "apps/slint/Packager.qa.toml";
+const defaultWindowsCrtConfig = "target/packager/slint-ocr-crt/tauri.windows.qa-runtime.conf.json";
 const bundle = "target/packager/slint-release";
 const assets = "target/packager/slint-release-assets";
 
@@ -96,6 +99,59 @@ export function checkVersions(tag) {
   return release;
 }
 
+function resolveTemplatePaths(templatePath, template) {
+  return template.replace(/"((?:\.\.?\/|third-party-licenses\/)[^"]+|Info\.macos\.plist)"/g, (_, relative) => {
+    const path = resolve(dirname(absolute(templatePath)), relative).replaceAll("\\", "/");
+    return JSON.stringify(path);
+  });
+}
+
+export function appendWindowsCrtResources(template, crtConfigPath) {
+  const configuration = JSON.parse(readFileSync(crtConfigPath, "utf8"));
+  const resources = configuration?.bundle?.resources;
+  if (!resources || Array.isArray(resources) || typeof resources !== "object") {
+    throw new Error("Windows CRT resource config is missing bundle.resources");
+  }
+  const seenDlls = new Set();
+  let sawManifest = false;
+  const entries = [];
+  for (const [sourcePath, destination] of Object.entries(resources)) {
+    const target = String(destination);
+    const normalizedTarget = target.toLowerCase();
+    if (!sourcePath || typeof sourcePath !== "string") {
+      throw new Error("Windows CRT resource source path is invalid");
+    }
+    if (target === "licenses/windows-qa-vc-runtime.json") {
+      if (sawManifest) throw new Error("Duplicate Windows CRT manifest resource");
+      sawManifest = true;
+    } else if (!target.includes("/") && !target.includes("\\") && CRT_FILES.has(normalizedTarget)) {
+      if (seenDlls.has(normalizedTarget)) {
+        throw new Error(`Duplicate Windows CRT DLL resource: ${target}`);
+      }
+      seenDlls.add(normalizedTarget);
+    } else {
+      throw new Error(`Unexpected Windows CRT resource target: ${target}`);
+    }
+    entries.push(`  { src = ${JSON.stringify(sourcePath.replaceAll("\\", "/"))}, target = ${JSON.stringify(target)} },`);
+  }
+  for (const required of ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]) {
+    if (!seenDlls.has(required)) throw new Error(`Missing core Windows CRT resource: ${required}`);
+  }
+  if (!sawManifest) throw new Error("Missing Windows CRT provenance manifest resource");
+  if (!template.includes("resources = [")) {
+    throw new Error("Packager template is missing resources array");
+  }
+  return template.replace("resources = [", `resources = [\n${entries.join("\n")}`);
+}
+
+function prepareQaWindows(crtConfigPath) {
+  const configPath = crtConfigPath ? resolve(crtConfigPath) : absolute(defaultWindowsCrtConfig);
+  mkdirSync(absolute("target/packager"), { recursive: true });
+  let template = resolveTemplatePaths(qaPackagerTemplate, read(qaPackagerTemplate));
+  template = appendWindowsCrtResources(template, configPath);
+  writeFileSync(absolute("target/packager/Packager.slint-qa.toml"), template);
+}
+
 function prepare(tag, platform, sha, signing) {
   const info = packageInfo(tag, platform, sha, signing);
   const profile = platforms[platform];
@@ -111,12 +167,11 @@ function prepare(tag, platform, sha, signing) {
   let template = read(packagerTemplate);
   const version = profile.platform === "macos" ? versions.macosShort
     : profile.platform === "windows" ? versions.windows : versions.deb;
-  template = template.replace(/^version = ".*"$/m, `version = "${version}"`)
-    .replace(/^identifier = ".*"$/m, `identifier = "${profile.identifier}"`)
-    .replace(/"((?:\.\.?\/|third-party-licenses\/)[^"]+)"/g, (_, relative) => {
-      const path = resolve(dirname(absolute(packagerTemplate)), relative).replaceAll("\\", "/");
-      return JSON.stringify(path);
-    }).replace("resources = [", `resources = [\n  { src = ${JSON.stringify(metadata.replaceAll("\\", "/"))}, target = "BUILD-INFO.json" },`);
+  template = resolveTemplatePaths(
+    packagerTemplate,
+    template.replace(/^version = ".*"$/m, `version = "${version}"`)
+      .replace(/^identifier = ".*"$/m, `identifier = "${profile.identifier}"`),
+  ).replace("resources = [", `resources = [\n  { src = ${JSON.stringify(metadata.replaceAll("\\", "/"))}, target = "BUILD-INFO.json" },`);
   if (profile.platform === "macos") {
     const plist = read("apps/slint/Info.macos.plist").replace("</dict>", `  <key>CFBundleVersion</key>
   <string>${versions.macosBuild}</string>
@@ -124,6 +179,10 @@ function prepare(tag, platform, sha, signing) {
     writeFileSync(absolute("target/packager/slint-release-info.plist"), plist);
   }
   if (profile.platform === "windows") {
+    const crtConfig = process.env.SLINT_WINDOWS_CRT_CONFIG
+      ? resolve(process.env.SLINT_WINDOWS_CRT_CONFIG)
+      : absolute(defaultWindowsCrtConfig);
+    template = appendWindowsCrtResources(template, crtConfig);
     const thumbprint = process.env.WINDOWS_CERTIFICATE_THUMBPRINT;
     if (!/^[A-F0-9]{40}$/.test(thumbprint ?? "")) throw new Error("Windows signing certificate is missing");
     template += `\ncertificate-thumbprint = "${thumbprint}"\ndigest-algorithm = "sha256"\ntimestamp-url = "http://timestamp.digicert.com"\ntsp = true\n`;
@@ -232,9 +291,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [action, tag, ...args] = process.argv.slice(2);
   if (action === "check") checkVersions(tag);
   else if (action === "prepare") prepare(tag, ...args);
+  else if (action === "prepare-qa-windows") prepareQaWindows(tag);
   else if (action === "collect") await collect(tag, ...args);
   else if (action === "updater-names") console.log(updaterAssetNames(args[0], checkVersions(tag).version).join("\n"));
   else if (action === "updater-platforms") console.log(SLINT_UPDATER_PLATFORMS.map((spec) => spec.key).join(","));
   else if (action === "verify-draft") await verifyDraft(tag, ...args);
-  else throw new Error("Use check, prepare, collect, updater-names, updater-platforms or verify-draft");
+  else throw new Error("Use check, prepare, prepare-qa-windows, collect, updater-names, updater-platforms or verify-draft");
 }

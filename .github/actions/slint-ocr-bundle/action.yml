@@ -4,6 +4,16 @@ inputs:
   macos-worker-target:
     description: Ceiling for the worker deployment target in this package
     default: '11.0'
+outputs:
+  windows-crt-config:
+    description: Path to staged Windows CRT packager resource config
+    value: ${{ steps.crt.outputs.runtime_config }}
+  windows-crt-manifest:
+    description: Path to staged Windows CRT provenance manifest
+    value: ${{ steps.crt.outputs.runtime_manifest }}
+  windows-crt-manifest-sha256:
+    description: SHA-256 digest of the Windows CRT provenance manifest
+    value: ${{ steps.crt.outputs.runtime_manifest_sha256 }}
 runs:
   using: composite
   steps:
