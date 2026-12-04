@@ -29,7 +29,7 @@
 
 Clippy lives in your system tray, watches the clipboard in the background, and lets you search and recall anything you've copied — text, HTML, images — with a single hotkey.
 
-Built with **Tauri v2 + Rust**. No Electron. No bloat.
+Clippy v2.0.0 uses **Slint 1.19.0 + Rust** for a native desktop experience (with the legacy v0.1.x **Tauri 2.12.4** maintenance line preserved under `apps/legacy-tauri/`). No Electron.
 
 ## Screenshots
 
@@ -47,7 +47,7 @@ Built with **Tauri v2 + Rust**. No Electron. No bloat.
 ## Features
 
 - **Multi-type clipboard** — Captures text, HTML, and images with SHA-256 deduplication
-- **tmux integration** — Captures tmux copy-mode via `copy-pipe-and-cancel`, inotify-driven instant detection, auto-binding verification
+- **tmux integration** — Captures tmux copy-mode via `copy-pipe-and-cancel`, inotify-driven instant detection, and restores the user's original bindings when disabled
 - **Rich text preview** — Press `Tab` to open the preview panel:
   - Code highlighting — auto-detects 21 languages via highlight.js
   - Markdown rendering — scoring-based detection with GFM support
@@ -80,7 +80,9 @@ sudo dpkg -i clippy_*.deb
 chmod +x Clippy_*.AppImage && ./Clippy_*.AppImage
 ```
 
-**OCR (optional):** Image text recognition requires Tesseract 5. The in-app Install button is Linux-only; other platforms show their manual installation command:
+**OCR in the v2.0.0 Slint packages** uses bundled PP-OCRv6 Small for offline text detection and recognition. The app corrects text-line orientation and checks document orientation when needed. See the [Slint guide](apps/slint/README.md) for optional EdgeGNN paragraph segmentation.
+
+**OCR in v0.1.x and Slint source builds without the bundled models** uses Tesseract 5. On Linux, the app provides an Install button. On other platforms it shows the manual installation command.
 
 ```bash
 # Debian / Ubuntu
@@ -104,19 +106,19 @@ sudo apt install -y \
 cargo install tauri-cli --version "^2"
 
 git clone https://github.com/51hhh/Clippy.git && cd Clippy
-cd src && npm install && cd ..
-cargo tauri build
+cd apps/legacy-tauri/frontend && npm install && cd ../../..
+cargo tauri build --config apps/legacy-tauri/native/tauri.ci.conf.json
 ```
 
-Output: `src-tauri/target/release/bundle/`
+Output: `target/release/bundle/`
 
-> **Tip**: If the pre-built deb doesn't work on your distro (e.g. system library mismatch), building from source ensures full compatibility with your system.
+> **Tip**: The local-build overlay disables updater signing, so no release private key is required. Official release builds use the base config plus `TAURI_SIGNING_PRIVATE_KEY`. If the pre-built deb doesn't work on your distro (e.g. system library mismatch), building from source ensures full compatibility with your system.
 
 ## Tech Stack
 
 | Layer | Technology |
 |-------|-----------|
-| Framework | [Tauri v2](https://v2.tauri.app/) |
+| Framework | Slint 1.19.0 (v2.0.0+); Tauri 2.12.4 (v0.1.x legacy) |
 | Backend | Rust — arboard, rusqlite, sha2, image, ashpd |
 | Frontend | Vanilla HTML / CSS / JS (ES Modules) |
 | Preview | highlight.js · marked · DOMPurify |
@@ -155,22 +157,23 @@ flowchart LR
 ## Project Structure
 
 ```
-src/                          # Frontend
+apps/legacy-tauri/frontend/   # Legacy Tauri frontend (v0.1.x)
 ├── index.html                # Main panel (list + preview)
 ├── settings.html             # Settings window
 ├── js/
 │   ├── api.ts                # Typed Tauri IPC wrapper (sole boundary)
 │   ├── ipc-types.ts          # Rust serde payload contracts
 │   ├── app.js                # Entry + keyboard routing
-│   ├── clipboard-list.js     # List state machine + diff render
+│   ├── clipboard-react-facade.js # Stable facade for the React list
 │   ├── preview-panel.js      # Preview state/detection dispatcher
 │   ├── preview/              # Code, metadata, format, content and crypto renderers
 │   ├── search-bar.js         # Search UI
 │   └── settings.js           # Settings logic
+├── react/main/               # List state, virtualization and row rendering
 ├── styles/                   # CSS
 └── i18n/                     # en, zh-CN
 
-src-tauri/src/                # Rust backend
+apps/legacy-tauri/native/src/                # Rust backend
 ├── lib.rs                    # App init + plugin setup
 ├── commands.rs               # AppState + compatibility re-exports
 ├── commands/                 # Clipboard, settings, tmux, capture, OCR, URL commands
@@ -185,16 +188,22 @@ src-tauri/src/                # Rust backend
 ├── capture/                  # CaptureSession and monitor overlays
 ├── pin/                      # Unified PinManager and window lifecycle
 └── translation/              # Providers, errors, request IDs and keyring secrets
+
+apps/slint/                   # Native Slint application (v2.0.0+)
+├── src/main.rs               # Rust entrypoint
+├── ui/                       # Slint components
+└── slint-project.json        # Language edition and main UI
 ```
 
 ## Development
 
 ```bash
-cargo tauri dev                              # Dev server (hot-reload)
-cd src-tauri && cargo check --all-targets     # Compile check
-cd src-tauri && cargo test                   # Unit tests
-cd src-tauri && cargo clippy --all-targets -- -D warnings  # Lint
-cd src && npx vitest run                     # Frontend tests
+cd apps/legacy-tauri/frontend && npx tauri dev --config ../native/tauri.conf.json
+cargo run -p clippy-slint                    # Native v2.0 Slint app
+cd apps/legacy-tauri/native && cargo check --all-targets     # Compile check
+cd apps/legacy-tauri/native && cargo test                   # Unit tests
+cd apps/legacy-tauri/native && cargo clippy --all-targets -- -D warnings  # Lint
+cd apps/legacy-tauri/frontend && npx vitest run # Frontend tests
 ./scripts/ci-local.sh                        # Full local gate + DOM/Xvfb smoke
 ```
 
@@ -209,6 +218,7 @@ Contributions welcome. Please open an issue first to discuss changes.
 ## Credits
 
 - [Tauri](https://tauri.app/) — Smaller, faster, more secure desktop apps
+- [Slint](https://slint.dev/) — Native UI toolkit powering Clippy v2.0.0+
 - [arboard](https://github.com/1Password/arboard) — Cross-platform clipboard
 - [rusqlite](https://github.com/rusqlite/rusqlite) — SQLite for Rust
 - [ashpd](https://github.com/bilelmoussaoui/ashpd) — XDG Portal bindings

@@ -1,0 +1,356 @@
+import { ComboBox, LineEdit, ListView, Slider } from "std-widgets.slint";
+import { ClippyIcon, ClippyTheme, ConfirmBar, EmptyState, IconToolButton, LibraryHeader, StatusBadge, SurfaceButton, SurfaceCard, WindowFrameBorder } from "components.slint";
+
+export struct RecordingFile { key: string, title: string, detail: string }
+
+export struct RecordingRow {
+    session: string, title: string, detail: string, state: string, complete: bool,
+    can-merge: bool, can-preview: bool, thumbnail: image, files: [RecordingFile],
+}
+
+export component RecordingLibrary inherits Window {
+    in property <[RecordingRow]> recordings;
+    in property <bool> recording;
+    in property <bool> paused;
+    in property <bool> toggle-pending;
+    in property <bool> finishing;
+    in property <bool> loaded;
+    in property <string> status;
+    in property <string> audio-status;
+    in property <[string]> audio-options;
+    in-out property <string> audio-value;
+    in property <string> mixed-audio-label;
+    in property <[string]> mixed-system-options;
+    in-out property <string> mixed-system-value;
+    in property <[string]> mixed-microphone-options;
+    in-out property <string> mixed-microphone-value;
+    in property <bool> playback-visible;
+    in property <bool> playback-ready;
+    in property <bool> playback-paused;
+    in property <image> playback-frame;
+    in property <float> playback-position;
+    in property <float> playback-duration;
+    in property <string> playback-time;
+    in property <string> playback-status;
+    callback preview-recording(string);
+    callback play(string);
+    callback open-folder(string);
+    callback export-recording(string, string);
+    callback remove-recording(string);
+    callback merge-recording(string);
+    callback reload();
+    callback pause();
+    callback stop();
+    callback dismiss();
+    callback back-to-recordings();
+    callback toggle-playback();
+    callback seek-playback(float);
+    private property <string> confirm-delete;
+    private property <string> export-directory;
+    private property <bool> compact: root.width < 540px;
+
+    title: @tr("Clippy Recordings");
+    no-frame: true;
+    resize-border-width: ClippyTheme.window-resize-border;
+    background: ClippyTheme.background;
+    preferred-width: 780px;
+    preferred-height: 620px;
+    min-width: 440px;
+    min-height: 340px;
+    init => { ClippyTheme.sync-native-palette(); }
+
+    public pure function titlebar-contains(x: length, y: length) -> bool {
+        return ClippyTheme.library-titlebar-contains(x, y, root.width, root.resize-border-width);
+    }
+
+    FocusScope {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                if root.playback-visible {
+                    root.back-to-recordings();
+                } else if root.confirm-delete != "" {
+                    root.confirm-delete = "";
+                } else {
+                    root.dismiss();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
+        LibraryHeader {
+            title: @tr("Recordings");
+            subtitle: root.playback-visible ? "" : @tr("Export completed recordings or recover committed segments.");
+            dismiss => { root.dismiss(); }
+        }
+        if root.playback-visible: VerticalLayout {
+            padding: 18px; padding-left: 22px; padding-right: 22px; padding-bottom: 22px;
+            spacing: 10px;
+            HorizontalLayout {
+                height: 34px; spacing: 10px;
+                SurfaceButton {
+                    label: @tr("Back to recordings");
+                    outlined: true;
+                    clicked => { root.back-to-recordings(); }
+                }
+                Text {
+                    text: root.playback-status; color: ClippyTheme.muted;
+                    font-size: 12px; overflow: elide; vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1; background: ClippyTheme.elevated; border-radius: ClippyTheme.media-radius; clip: true;
+                Image {
+                    width: parent.width; height: parent.height;
+                    image-fit: contain; source: root.playback-frame;
+                }
+                if !root.playback-ready || root.playback-frame.width == 0: Text {
+                    width: parent.width - 32px; x: 16px;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    wrap: word-wrap; color: ClippyTheme.muted; font-size: 13px;
+                    text: root.playback-status != "" ? root.playback-status : @tr("Loading video frame…");
+                }
+            }
+            HorizontalLayout {
+                height: 34px; spacing: 12px;
+                SurfaceButton {
+                    width: 76px; enabled: root.playback-ready;
+                    label: root.playback-paused ? @tr("Resume") : @tr("Pause");
+                    outlined: true;
+                    clicked => { root.toggle-playback(); }
+                }
+                Slider {
+                    accessible-label: @tr("Playback position");
+                    maximum: max(1, root.playback-duration); step: 1000;
+                    value: root.playback-position;
+                    horizontal-stretch: 1;
+                    enabled: root.playback-ready && root.playback-duration > 0;
+                    released(value) => { root.seek-playback(value); }
+                }
+                Text {
+                    text: root.playback-time; color: ClippyTheme.muted;
+                    font-size: 12px; vertical-alignment: center;
+                }
+            }
+        }
+        if !root.playback-visible: VerticalLayout {
+            padding: 18px; padding-left: 22px; padding-right: 22px; padding-bottom: 22px;
+            spacing: 10px;
+            if root.recording: HorizontalLayout {
+                spacing: 8px; height: 36px;
+                if root.recording: SurfaceButton {
+                    label: root.paused ? @tr("Resume") : @tr("Pause"); width: 76px;
+                    outlined: true;
+                    enabled: !root.toggle-pending && !root.finishing;
+                    clicked => { root.pause(); }
+                }
+                if root.recording: SurfaceButton {
+                    label: root.finishing ? @tr("Finalizing…") : @tr("Stop"); width: 96px;
+                    danger: true; enabled: !root.finishing;
+                    outlined: true;
+                    clicked => { root.stop(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if root.status != "": Text {
+                text: root.status; color: ClippyTheme.muted;
+                font-size: 12px; wrap: word-wrap;
+            }
+            if root.recordings.length > 0: HorizontalLayout {
+                height: 32px; spacing: 8px;
+                LineEdit { text <=> root.export-directory; placeholder-text: @tr("Optional export destination directory"); }
+                SurfaceButton { label: @tr("Refresh"); outlined: true; clicked => { root.reload(); } }
+            }
+            if root.recordings.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: "M12 4a8 8 0 1 1 0 16 8 8 0 1 1 0-16 M12 8a4 4 0 1 1 0 8 4 4 0 1 1 0-8";
+                title: root.loaded ? @tr("No recordings yet") : @tr("Loading recordings…");
+                description: root.loaded ? @tr("Completed recordings and recoverable segments will appear here.") : "";
+            }
+            if root.recordings.length > 0: ListView {
+                vertical-stretch: 1;
+                for row in root.recordings: Rectangle {
+                    height: card.preferred-height + ClippyTheme.card-gap;
+                    init => { if row.can-preview { root.preview-recording(row.session); } }
+                    card := SurfaceCard {
+                        x: 0px; y: 0px; width: parent.width; height: self.preferred-height;
+                        VerticalLayout {
+                            padding: ClippyTheme.card-padding; spacing: 6px;
+                            HorizontalLayout {
+                                min-height: 90px; spacing: ClippyTheme.card-gap;
+                                Rectangle {
+                                    width: root.compact ? 108px : 160px;
+                                    height: 90px;
+                                    border-radius: ClippyTheme.media-radius; background: ClippyTheme.hover; clip: true;
+                                    if row.thumbnail.width > 0: Image {
+                                        width: parent.width; height: parent.height;
+                                        image-fit: contain; source: row.thumbnail;
+                                    }
+                                    if row.thumbnail.width == 0: ClippyIcon {
+                                        width: 24px; height: 24px; ink: ClippyTheme.subtle;
+                                        drawing: "M7 5v14l12-7Z";
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: 5px; alignment: start; horizontal-stretch: 1;
+                                    HorizontalLayout {
+                                        spacing: 7px; height: 31px;
+                                        Text { text: row.title; font-size: 15px; font-weight: 700; color: ClippyTheme.foreground; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                                        SurfaceButton {
+                                            outlined: true;
+                                            label: @tr("Delete session"); caption: @tr("Delete"); danger: true; enabled: !root.recording;
+                                            clicked => { root.confirm-delete = row.session; }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        StatusBadge { label: row.state; ink: row.complete ? ClippyTheme.success : ClippyTheme.warning; }
+                                    }
+                                    Text { text: row.detail; font-size: 12px; color: ClippyTheme.muted; wrap: word-wrap; }
+                                }
+                            }
+                            if row.can-merge: HorizontalLayout {
+                                height: 43px; spacing: 8px;
+                                Text { text: @tr("Committed segments can be recovered."); color: ClippyTheme.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
+                                SurfaceButton { label: @tr("Recover"); primary: true; enabled: !root.recording; clicked => { root.merge-recording(row.session + ":"); } }
+                            }
+                            for file in row.files: Rectangle {
+                                height: 53px;
+                                Rectangle { y: 0px; height: 1px; background: ClippyTheme.border; }
+                                HorizontalLayout {
+                                    spacing: 7px; padding-top: 5px; padding-bottom: 4px;
+                                    VerticalLayout {
+                                        alignment: center; spacing: 3px; horizontal-stretch: 1;
+                                        Text { text: file.title; font-size: 13px; font-weight: 650; color: ClippyTheme.foreground; overflow: elide; }
+                                        Text { text: file.detail; font-size: 11px; color: ClippyTheme.subtle; overflow: elide; }
+                                    }
+                                    SurfaceButton { label: @tr("Play"); width: 61px; outlined: true; clicked => { root.play(file.key); } }
+                                    SurfaceButton {
+                                        label: @tr("Open folder");
+                                        caption: root.compact ? "" : self.label;
+                                        width: root.compact ? 36px : self.preferred-width;
+                                        outlined: true;
+                                        if root.compact: ClippyIcon {
+                                            drawing: "M3 7h7l2 2h9v10H3Z M3 7V5h7l2 2h7v2";
+                                        }
+                                        clicked => { root.open-folder(file.key); }
+                                    }
+                                    SurfaceButton {
+                                        label: @tr("Export"); width: 70px; primary: true;
+                                        clicked => { root.export-recording(file.key, root.export-directory); }
+                                    }
+                                }
+                            }
+                            if root.confirm-delete == row.session: ConfirmBar {
+                                prompt: @tr("Delete this recording and its saved segments?");
+                                confirm-label: @tr("Delete");
+                                enabled: !root.recording;
+                                cancel => { root.confirm-delete = ""; }
+                                confirm => { root.remove-recording(row.session + ":"); root.confirm-delete = ""; }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.audio-options.length > 1: HorizontalLayout {
+                spacing: 7px; height: 32px;
+                Text {
+                    text: root.audio-status; color: ClippyTheme.subtle; font-size: 11px;
+                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                }
+                if root.recordings.length == 0: SurfaceButton {
+                    label: @tr("Refresh audio devices"); caption: @tr("Refresh");
+                    outlined: true;
+                    clicked => { root.reload(); }
+                }
+                Text { text: @tr("Next recording"); color: ClippyTheme.subtle; font-size: 11px; vertical-alignment: center; }
+                ComboBox {
+                    width: 224px;
+                    model: root.audio-options; current-value <=> root.audio-value;
+                    accessible-label: @tr("Audio for the next recording");
+                }
+            }
+            if !root.mixed-audio-label.is-empty && root.audio-value == root.mixed-audio-label: HorizontalLayout {
+                spacing: 7px; height: 32px;
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: root.mixed-system-options; current-value <=> root.mixed-system-value;
+                    enabled: root.mixed-system-options.length > 1;
+                    accessible-label: @tr("System audio for the next recording");
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: root.mixed-microphone-options; current-value <=> root.mixed-microphone-value;
+                    enabled: root.mixed-microphone-options.length > 1;
+                    accessible-label: @tr("Microphone for the next recording");
+                }
+            }
+        }
+        }
+    }
+    WindowFrameBorder {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+    }
+}
+
+export component RecordingControlWindow inherits Window {
+    in property <bool> started;
+    in property <bool> paused;
+    in property <bool> pending;
+    in property <bool> finishing;
+    in property <string> elapsed: "00:00";
+    callback pause();
+    callback stop();
+
+    title: @tr("Clippy Recording Control");
+    no-frame: true;
+    preferred-width: 280px; preferred-height: 56px;
+    min-width: 280px; min-height: 56px;
+    background: transparent;
+    init => { ClippyTheme.sync-native-palette(); }
+
+    Rectangle {
+        width: parent.width; height: parent.height;
+        border-radius: ClippyTheme.card-radius;
+        border-width: 1px; border-color: ClippyTheme.window-border;
+        background: ClippyTheme.elevated;
+        HorizontalLayout {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
+            padding-left: 14px; padding-right: 10px; spacing: 10px;
+            Rectangle {
+                width: 18px;
+                Rectangle {
+                    width: 17px; height: 17px; border-radius: 9px;
+                    background: root.paused ? ClippyTheme.warning.with-alpha(0.24) : ClippyTheme.danger.with-alpha(0.24);
+                    Rectangle { width: 9px; height: 9px; border-radius: 5px; background: root.paused ? ClippyTheme.warning : ClippyTheme.danger; }
+                }
+            }
+            Text {
+                text: root.finishing ? @tr("Finalizing…") : !root.started ? @tr("Starting…") : root.elapsed;
+                font-size: 14px; font-weight: 650; color: ClippyTheme.foreground;
+                vertical-alignment: center; horizontal-stretch: 1;
+            }
+            IconToolButton {
+                y: (parent.height - self.height) / 2;
+                width: 36px; height: 36px; outlined: true; border-radius: 9px;
+                label: root.paused ? @tr("Resume recording") : @tr("Pause recording");
+                icon: root.paused ? "M8 4v16l12-8Z" : "M8 5v14m8-14v14";
+                enabled: root.started && !root.finishing && !root.pending;
+                clicked => { root.pause(); }
+            }
+            IconToolButton {
+                y: (parent.height - self.height) / 2;
+                width: 36px; height: 36px; outlined: true; border-radius: 9px; danger: true;
+                label: @tr("Stop recording");
+                icon: "M6 6h12v12H6Z";
+                enabled: root.started && !root.finishing;
+                clicked => { root.stop(); }
+            }
+        }
+    }
+}

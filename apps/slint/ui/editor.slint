@@ -1,0 +1,113 @@
+import { CanvasBox } from "canvas-tools.slint";
+import { ClippyWindow } from "window.slint";
+import { ViewerPane } from "viewer.slint";
+
+
+export component EditorWindow inherits ClippyWindow {
+    in property <image> picture;
+    in property <bool> editable-save-available;
+    in property <float> source-width: 1;
+    in property <float> source-height: 1;
+    in property <[string]> tools;
+    in property <int> text-tool-index: 8;
+    in property <int> object-tool-index: 13;
+    in property <int> eraser-tool-index: 14;
+    in property <int> crop-tool-index: 15;
+    in property <int> pick-tool-index: 16;
+    in property <bool> busy;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <bool> output-ready: true;
+    in-out property <int> selected-tool: 0;
+    in-out property <int> selected-color: 0;
+    in-out property <float> stroke-value: 4;
+    in-out property <string> annotation-text;
+    in-out property <bool> grayscale-value;
+    in-out property <float> brightness-value;
+    in-out property <float> contrast-value;
+    in-out property <float> saturation-value;
+    in-out property <float> corner-value;
+    in property <CanvasBox> selected-object;
+    in property <bool> draft-active;
+    in property <int> draft-kind;
+    in property <CanvasBox> draft-box;
+    in property <string> draft-path;
+    in property <string> draft-label;
+    in property <color> draft-color: #ff3b30;
+    in property <string> status;
+    callback tool-changed(int);
+    callback start-stroke(float, float, float, float, int);
+    callback move-stroke(float, float, int);
+    callback finish-stroke(float, float, int, int, float, string);
+    callback cancel-gesture();
+    callback delete-selected();
+    callback adjustments(bool, float, float, float, float);
+    callback undo();
+    callback redo();
+    callback copy();
+    callback save();
+    callback save-editable();
+    callback close-editor();
+    callback pin();
+    callback recognize();
+    callback scan-code();
+
+    title: @tr("Clippy Image Viewer");
+    heading: @tr("Image viewer");
+    heading-subtitle: "" + root.picture.width + " × " + root.picture.height + " · PNG";
+    heading-icon: "M3 4h18v16H3Z M3 16l6-5 4 4 4-2 4 3 M15 8h1";
+    dismiss-window => { root.close-editor(); }
+    preferred-width: 1000px;
+    preferred-height: 720px;
+    min-width: 420px;
+    min-height: 380px;
+
+    ViewerPane {
+        picture: root.picture;
+        source-width: root.source-width;
+        source-height: root.source-height;
+        tools: root.tools;
+        text-tool-index: root.text-tool-index;
+        object-tool-index: root.object-tool-index;
+        eraser-tool-index: root.eraser-tool-index;
+        crop-tool-index: root.crop-tool-index;
+        pick-tool-index: root.pick-tool-index;
+        selected-tool <=> root.selected-tool;
+        selected-color <=> root.selected-color;
+        stroke-value <=> root.stroke-value;
+        annotation-text <=> root.annotation-text;
+        grayscale-value <=> root.grayscale-value;
+        brightness-value <=> root.brightness-value;
+        contrast-value <=> root.contrast-value;
+        saturation-value <=> root.saturation-value;
+        corner-value <=> root.corner-value;
+        selected-object: root.selected-object;
+        draft-active: root.draft-active;
+        draft-kind: root.draft-kind;
+        draft-box: root.draft-box;
+        draft-path: root.draft-path;
+        draft-label: root.draft-label;
+        draft-color: root.draft-color;
+        busy: root.busy;
+        can-undo: root.can-undo;
+        can-redo: root.can-redo;
+        output-ready: root.output-ready;
+        editable-save-available: root.editable-save-available;
+        status: root.status;
+        tool-changed(tool) => { root.tool-changed(tool); }
+        start-stroke(x, y, px, py, tool) => { root.start-stroke(x, y, px, py, tool); }
+        move-stroke(x, y, tool) => { root.move-stroke(x, y, tool); }
+        finish-stroke(x, y, tool, shade, stroke, text) => { root.finish-stroke(x, y, tool, shade, stroke, text); }
+        cancel-gesture => { root.cancel-gesture(); }
+        delete-selected => { root.delete-selected(); }
+        adjustments(g, b, c, s, cr) => { root.adjustments(g, b, c, s, cr); }
+        undo => { root.undo(); }
+        redo => { root.redo(); }
+        copy => { root.copy(); }
+        save => { root.save(); }
+        save-editable => { root.save-editable(); }
+        recognize => { root.recognize(); }
+        scan-code => { root.scan-code(); }
+        pin => { root.pin(); }
+    }
+}

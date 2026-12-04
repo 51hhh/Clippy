@@ -22,32 +22,52 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      version: ${{ steps.get_version.outputs.version }}
+      version: ${{ steps.release_route.outputs.version }}
+      is_prerelease: ${{ steps.release_route.outputs.is_prerelease }}
+      backend: ${{ steps.release_route.outputs.backend }}
+      framework: ${{ steps.release_route.outputs.framework }}
+      framework_version: ${{ steps.release_route.outputs.framework_version }}
+      excluded_framework: ${{ steps.release_route.outputs.excluded_framework }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
-      - name: Install Rust for manifest validation
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
 
-      - name: Get tag version
-        id: get_version
-        run: |
-          TAG_VERSION="${GITHUB_REF#refs/tags/v}"
-          if [[ ! "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Release tag is not a supported semantic version: ${GITHUB_REF_NAME}"
-            exit 1
-          fi
-          echo "version=${TAG_VERSION}" >> "$GITHUB_OUTPUT"
+      - name: Install Rust for manifest validation
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action
+        with:
+          toolchain: 1.98.0
+
+      - name: Resolve release backend
+        id: release_route
+        run: >-
+          node scripts/resolve-release-backend.mjs
+          "$GITHUB_REF_NAME"
+          --github-output "$GITHUB_OUTPUT"
 
       - name: Verify release versions and changelog
+        env:
+          RELEASE_BACKEND: ${{ steps.release_route.outputs.backend }}
+          TAG_VERSION: ${{ steps.release_route.outputs.version }}
         run: |
-          CONF_VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
+          if [ "$RELEASE_BACKEND" != "legacy-tauri" ]; then
+            node scripts/slint-release.mjs check "v$TAG_VERSION"
+            if ! grep -Fqx "## v${TAG_VERSION}" CHANGELOG.md; then
+              echo "::error::CHANGELOG.md is missing the exact heading: ## v${TAG_VERSION}"
+              exit 1
+            fi
+            exit 0
+          fi
+
+          CONF_VERSION=$(jq -r '.version' apps/legacy-tauri/native/tauri.conf.json)
           CARGO_VERSION=$(cargo metadata --no-deps --format-version 1 \
-            --manifest-path src-tauri/Cargo.toml \
+            --manifest-path apps/legacy-tauri/native/Cargo.toml \
             | jq -r '.packages[] | select(.name == "clippy-app") | .version')
-          TAG_VERSION="${GITHUB_REF#refs/tags/v}"
 
           if [ "$CONF_VERSION" != "$TAG_VERSION" ]; then
             echo "::error::Tag version ($TAG_VERSION) does not match tauri.conf.json ($CONF_VERSION)"
@@ -84,10 +104,10 @@ jobs:
       contents: read
       checks: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
 
@@ -129,6 +149,7 @@ jobs:
           fi
 
   build-linux:
+    if: needs.check-version.outputs.backend == 'legacy-tauri'
     name: Build (${{ matrix.label }})
     needs: [check-version, release-preflight]
     runs-on: ${{ matrix.runner }}
@@ -144,7 +165,7 @@ jobs:
           - runner: ubuntu-22.04
             label: ubuntu22
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
         run: |
@@ -157,11 +178,13 @@ jobs:
             libpipewire-0.3-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action
+        with:
+          toolchain: 1.98.0
 
       - name: Verify PipeWire fast-path baseline
         run: |
-          TREE="$(cd src-tauri && cargo tree --target x86_64-unknown-linux-gnu -e normal)"
+          TREE="$(cd apps/legacy-tauri/native && cargo tree --target x86_64-unknown-linux-gnu -e normal)"
           if ! grep -q 'pipewire v' <<<"$TREE"; then
             echo '::error::Default Linux build must include pipewire-rs fast path'
             exit 1
@@ -172,33 +195,33 @@ jobs:
           fi
 
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: v1-rust
           key: release-${{ matrix.label }}
-          workspaces: src-tauri -> target
+          workspaces: . -> target
           cache-all-crates: true
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
 
       - name: Install frontend dependencies
-        run: cd src && npm ci
+        run: cd apps/legacy-tauri/frontend && npm ci
 
       - name: Build Tauri
-        uses: tauri-apps/tauri-action@v1
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          args: --config src-tauri/tauri.linux.conf.json
+          args: --config apps/legacy-tauri/native/tauri.linux.conf.json
 
       - name: Verify release binary links PipeWire
         run: |
-          BINARY="src-tauri/target/release/clippy-app"
+          BINARY="target/release/clippy-app"
           if ! readelf -d "$BINARY" | grep -q 'libpipewire-0.3.so.0'; then
             echo '::error::Linux release binary does not link the PipeWire fast-path runtime'
             exit 1
@@ -211,14 +234,14 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          APPIMAGE_SRC="src-tauri/target/release/bundle/appimage/Clippy_${APP_VERSION}_amd64.AppImage"
+          APPIMAGE_SRC="target/release/bundle/appimage/Clippy_${APP_VERSION}_amd64.AppImage"
           ./scripts/finalize-appimage.sh "$APPIMAGE_SRC"
 
       - name: Normalize Linux artifact names
         run: |
           VER="${{ needs.check-version.outputs.version }}"
           LABEL="${{ matrix.label }}"
-          BUNDLE_DIR="src-tauri/target/release/bundle"
+          BUNDLE_DIR="target/release/bundle"
           mkdir -p dist-artifacts
 
           DEB_SRC="${BUNDLE_DIR}/deb/Clippy_${VER}_amd64.deb"
@@ -240,13 +263,14 @@ jobs:
           [ ! -f "$DEB_SIG" ] || cp "$DEB_SIG" "dist-artifacts/Clippy_${VER}_amd64.deb.sig"
 
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-linux-x64
           path: dist-artifacts/*
           if-no-files-found: error
 
   build-windows:
+    if: needs.check-version.outputs.backend == 'legacy-tauri'
     name: Build (Windows x64)
     needs: [check-version, release-preflight]
     runs-on: windows-latest
@@ -255,28 +279,30 @@ jobs:
       contents: read
       artifact-metadata: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action
+        with:
+          toolchain: 1.98.0
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: v1-rust
           key: release-windows-x64
-          workspaces: src-tauri -> target
+          workspaces: . -> target
           cache-all-crates: true
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: src/package-lock.json
+          cache-dependency-path: apps/legacy-tauri/frontend/package-lock.json
 
       - name: Install frontend dependencies
-        run: cd src && npm ci
+        run: cd apps/legacy-tauri/frontend && npm ci
 
       - name: Prepare Windows code-signing certificate
         shell: pwsh
@@ -286,13 +312,13 @@ jobs:
         run: ./scripts/prepare-windows-signing.ps1
 
       - name: Build Tauri
-        uses: tauri-apps/tauri-action@v1
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          args: --config src-tauri/tauri.windows.conf.json --config src-tauri/tauri.windows.signing.conf.json
+          args: --config apps/legacy-tauri/native/tauri.windows.conf.json --config apps/legacy-tauri/native/tauri.windows.signing.conf.json
 
       - name: Normalize Windows artifact names
         shell: pwsh
@@ -301,13 +327,13 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist-artifacts | Out-Null
 
-          $nsis = Get-ChildItem src-tauri/target -Recurse -File -Filter "*-setup.exe" | Select-Object -First 1
+          $nsis = Get-ChildItem target -Recurse -File -Filter "*-setup.exe" | Select-Object -First 1
           if (-not $nsis) { throw "NSIS installer was not generated" }
           Copy-Item $nsis.FullName "dist-artifacts/Clippy_$env:APP_VERSION`_x64-setup.exe"
           if (-not (Test-Path "$($nsis.FullName).sig")) { throw "NSIS updater signature was not generated" }
           Copy-Item "$($nsis.FullName).sig" "dist-artifacts/Clippy_$env:APP_VERSION`_x64-setup.exe.sig"
 
-          $msi = Get-ChildItem src-tauri/target -Recurse -File -Filter "*.msi" | Select-Object -First 1
+          $msi = Get-ChildItem target -Recurse -File -Filter "*.msi" | Select-Object -First 1
           if (-not $msi) { throw "MSI installer was not generated" }
           Copy-Item $msi.FullName "dist-artifacts/Clippy_$env:APP_VERSION`_x64.msi"
 
@@ -326,7 +352,7 @@ jobs:
           }
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-windows-x64
           path: dist-artifacts/*
@@ -346,6 +372,7 @@ jobs:
           }
 
   build-macos:
+    if: needs.check-version.outputs.backend == 'legacy-tauri'
     name: Build (macOS ${{ matrix.label }})
     needs: [check-version, release-preflight]
     runs-on: macos-latest
@@ -364,33 +391,34 @@ jobs:
             rust_target: x86_64-apple-darwin
             asset_arch: x64
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action
         with:
+          toolchain: 1.98.0
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: v1-rust
           key: release-macos-${{ matrix.asset_arch }}
-          workspaces: src-tauri -> target
+          workspaces: . -> target
           cache-all-crates: true
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: src/package-lock.json
+          cache-dependency-path: apps/legacy-tauri/frontend/package-lock.json
 
       - name: Install frontend dependencies
-        run: cd src && npm ci
+        run: cd apps/legacy-tauri/frontend && npm ci
 
       - name: Build ad-hoc signed Tauri
-        uses: tauri-apps/tauri-action@v1
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -398,8 +426,8 @@ jobs:
         with:
           args: >-
             --target ${{ matrix.rust_target }}
-            --config src-tauri/tauri.macos.conf.json
-            --config src-tauri/tauri.macos.qa.conf.json
+            --config apps/legacy-tauri/native/tauri.macos.conf.json
+            --config apps/legacy-tauri/native/tauri.macos.qa.conf.json
 
       - name: Normalize macOS artifact names
         env:
@@ -408,7 +436,7 @@ jobs:
           RUST_TARGET: ${{ matrix.rust_target }}
         run: |
           mkdir -p dist-artifacts
-          BUNDLE_DIR="src-tauri/target/${RUST_TARGET}/release/bundle"
+          BUNDLE_DIR="target/${RUST_TARGET}/release/bundle"
 
           APP_SRC=$(find "$BUNDLE_DIR/macos" -maxdepth 1 -type d -name '*.app' -print -quit)
           [ -n "$APP_SRC" ] || { echo '::error::macOS app bundle was not generated'; exit 1; }
@@ -440,13 +468,14 @@ jobs:
           cp "${UPDATE_SRC}.sig" "dist-artifacts/Clippy_${APP_VERSION}_${ASSET_ARCH}.app.tar.gz.sig"
 
       - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-macos-${{ matrix.asset_arch }}
           path: dist-artifacts/*
           if-no-files-found: error
 
   update-release:
+    if: needs.check-version.outputs.backend == 'legacy-tauri'
     name: Update Release Notes
     needs: [check-version, release-preflight, build-linux, build-windows, build-macos]
     runs-on: ubuntu-latest
@@ -455,15 +484,15 @@ jobs:
       contents: write
       artifact-metadata: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
 
       - name: Download native release artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: release-*
           path: release-assets
@@ -493,6 +522,9 @@ jobs:
             --repo "${{ github.repository }}" --clobber
 
       - name: Extract changelog and prepare release notes
+        env:
+          UI_FRAMEWORK: ${{ needs.check-version.outputs.framework }}
+          UI_FRAMEWORK_VERSION: ${{ needs.check-version.outputs.framework_version }}
         run: |
           TAG="${{ github.ref_name }}"
           VER="${{ needs.check-version.outputs.version }}"
@@ -507,6 +539,8 @@ jobs:
 
           CHANGELOG=$(cat release_notes.txt)
           cat > release_body.md <<ENDOFBODY
+          UI: ${UI_FRAMEWORK} ${UI_FRAMEWORK_VERSION} (WebView). Slint is not included.
+
           ${CHANGELOG}
 
           ## 下载
@@ -579,8 +613,476 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ github.ref_name }}"
+          LATEST=()
+          if CURRENT=$(gh release view --repo "${{ github.repository }}" --json tagName --jq .tagName 2>/dev/null); then
+            if node --input-type=module -e 'import {resolveReleaseBackend} from "./scripts/resolve-release-backend.mjs"; process.exit(resolveReleaseBackend(process.argv[1]).backend === "slint" ? 0 : 1)' "$CURRENT"; then
+              LATEST=(--latest=false)
+            fi
+          fi
           gh release edit "${TAG}" \
             --repo "${{ github.repository }}" \
             --title "Clippy ${TAG}" \
             --notes-file release_body.md \
-            --draft=false
+            --draft=false "${LATEST[@]}"
+
+  prepare-slint-intel-ocr:
+    if: needs.check-version.outputs.backend == 'slint'
+    name: Prepare Slint OCR (macOS Intel)
+    needs: [check-version, release-preflight]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action
+        with:
+          toolchain: 1.98.0
+
+      - uses: ./.github/actions/slint-ocr-bundle
+        with:
+          macos-worker-target: '11.0'
+
+      - name: Archive the verified Intel OCR bundle
+        run: |
+          out="$PWD/target/packager/slint-ocr-exchange"
+          mkdir -p "$out"
+          COPYFILE_DISABLE=1 tar -czf "$out/ocr-bundle.tar.gz" -C target/packager/slint-ocr .
+          printf '%s\n' "$GITHUB_SHA" > "$out/SOURCE-SHA.txt"
+          (cd "$out" && shasum -a 256 ocr-bundle.tar.gz > SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: slint-release-ocr-macos-x64-${{ github.sha }}
+          path: target/packager/slint-ocr-exchange
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+          compression-level: 0
+
+  build-slint:
+    if: needs.check-version.outputs.backend == 'slint'
+    name: Slint Release Package (${{ matrix.platform }})
+    needs: [check-version, release-preflight, prepare-slint-intel-ocr]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.platform == 'macos-x64' && 120 || 85 }}
+    permissions:
+      contents: read
+      artifact-metadata: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, platform: linux-x64, formats: "deb,appimage" }
+          - { runner: windows-latest, platform: windows-x64, formats: "nsis,wix" }
+          - { runner: macos-15, platform: macos-aarch64, formats: "app,dmg" }
+          - { runner: macos-15-intel, platform: macos-x64, formats: "app,dmg" }
+    env:
+      SLINT_PLATFORM: ${{ matrix.platform }}
+      SLINT_PACKAGE_FORMATS: ${{ matrix.formats }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Jammy dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libclang-dev libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libxcb1-dev libgbm-dev libegl1-mesa-dev libdrm-dev \
+            libpipewire-0.3-dev libpulse-dev patchelf squashfs-tools libxcursor1 libxi6
+
+      - name: Prepare verified Skia Software archive
+        if: runner.os == 'Linux'
+        run: bash scripts/prepare-slint-skia.sh "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Prepare verified AppImage runtime
+        if: runner.os == 'Linux'
+        run: bash scripts/prepare-slint-appimage-runtime.sh "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Prepare libvpx source build on macOS
+        if: runner.os == 'macOS'
+        run: |
+          echo 'MACOSX_DEPLOYMENT_TARGET=11.0' >> "$GITHUB_ENV"
+          if [ "$SLINT_PLATFORM" = macos-x64 ]; then brew install nasm; fi
+
+      - name: Install Windows source-build shell dependencies
+        if: runner.os == 'Windows'
+        id: slint_msys2
+        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: MSYS
+          update: false
+          install: make diffutils perl nasm
+
+      - name: Expose Windows source-build shell tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo '${{ steps.slint_msys2.outputs.msys2-location }}\usr\bin' >> $env:GITHUB_PATH
+
+      - name: Install Windows MSBuild
+        if: runner.os == 'Windows'
+        uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
+        with:
+          msbuild-architecture: x64
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action
+        with:
+          toolchain: 1.98.0
+          components: llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: ${{ runner.os == 'Windows' && 'v2-slint-rust' || 'v1-rust' }}
+          cache-targets: ${{ runner.os != 'Windows' }}
+          key: slint-release-${{ matrix.platform }}
+          workspaces: |
+            . -> target
+            apps/ocr-worker -> target
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: Verify codec pins and installer versions
+        run: |
+          node scripts/verify-recording-codec-supply-chain.mjs
+          node --test scripts/slint-release.test.mjs
+
+      - name: Build without WebView dependencies
+        shell: bash
+        run: |
+          build_args=(--features recording-playback-native)
+          if [ "$RUNNER_OS" = Linux ]; then
+            build_args=(--no-default-features --features linux-release)
+          fi
+          deps_file="$RUNNER_TEMP/slint-dependencies.txt"
+          cargo tree --locked -p clippy-slint "${build_args[@]}" -e normal > "$deps_file"
+          if grep -E '(tauri[^ ]*|webkit2gtk|webview2-com|wry) v[0-9]' "$deps_file"; then
+            echo '::error::The Slint package must exclude WebView and Tauri'
+            exit 1
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            grep -F 'i-slint-renderer-skia v' "$deps_file" >/dev/null
+            if grep -Fq 'i-slint-renderer-femtovg v' "$deps_file"; then
+              echo '::error::The Linux release must build with Skia Software alone'
+              exit 1
+            fi
+          fi
+          cargo build --locked --release -p clippy-slint --bin clippy-slint "${build_args[@]}"
+
+      - name: Install pinned cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+
+      - name: Download verified Intel OCR prerequisites
+        if: matrix.platform == 'macos-x64'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: slint-release-ocr-macos-x64-${{ github.sha }}
+          path: target/packager/slint-ocr-exchange
+
+      - name: Verify and stage the Intel OCR bundle
+        if: matrix.platform == 'macos-x64'
+        run: |
+          source_dir=target/packager/slint-ocr-exchange
+          bundle=target/packager/slint-ocr
+          test "$(cat "$source_dir/SOURCE-SHA.txt")" = "$GITHUB_SHA"
+          (cd "$source_dir" && shasum -a 256 -c SHA256SUMS.txt)
+          mkdir -p "$bundle"
+          tar -xzf "$source_dir/ocr-bundle.tar.gz" -C "$bundle"
+          python3 -B scripts/prepare-slint-ocr.py --bundle "$bundle"
+
+      - id: ocr_bundle
+        uses: ./.github/actions/slint-ocr-bundle
+        if: matrix.platform != 'macos-x64'
+        with:
+          macos-worker-target: '11.0'
+
+      - name: Prepare Windows signing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: ./scripts/prepare-windows-signing.ps1 -OutputPath target/slint-windows-signing.json
+
+      - name: Generate native packages
+        shell: bash
+        env:
+          SLINT_WINDOWS_CRT_CONFIG: ${{ steps.ocr_bundle.outputs.windows-crt-config }}
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              SIGNING=unsigned
+              TMPDIR=$(mktemp -d)
+              export TMPDIR
+              trap 'rm -rf -- "$TMPDIR"' EXIT
+              ;;
+            macOS) SIGNING=ad-hoc ;;
+            Windows) SIGNING="$WINDOWS_SIGNING_MODE" ;;
+          esac
+          echo "SLINT_RELEASE_SIGNING=$SIGNING" >> "$GITHUB_ENV"
+          node scripts/slint-release.mjs prepare "$GITHUB_REF_NAME" "$SLINT_PLATFORM" "$GITHUB_SHA" "$SIGNING"
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash scripts/package-slint-macos.sh target/packager/Packager.slint-release.toml \
+              target/packager/slint-release/Clippy.app
+          else
+            cargo-packager --config target/packager/Packager.slint-release.toml --formats "$SLINT_PACKAGE_FORMATS"
+          fi
+
+      - name: Verify package identity and declared runtime
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            OUT=target/packager/slint-release
+            DEB=$(find "$OUT" -maxdepth 1 -name '*.deb' -print -quit)
+            APPIMAGE=$(find "$OUT" -maxdepth 1 -name '*.AppImage' -print -quit)
+            [ "$(dpkg-deb -f "$DEB" Package)" = clippy ]
+            grep -Eq '(^|, )libfreetype6(,|$)' <<<"$(dpkg-deb -f "$DEB" Depends)"
+            grep -Eq '(^|, )libpulse0(,|$)' <<<"$(dpkg-deb -f "$DEB" Depends)"
+            dpkg-deb -c "$DEB" | grep 'usr/bin/clippy-app$' >/dev/null
+            dpkg-deb -c "$DEB" | grep 'BUILD-INFO.json$' >/dev/null
+            dpkg-deb -c "$DEB" | grep 'LicenseRef-Slint-Royalty-free-2.0.md$' >/dev/null
+            dpkg-deb -c "$DEB" | grep 'THIRD-PARTY-LICENSES-rxing-0\.9\.2\.txt$' >/dev/null
+            VALID_OFFSET=""
+            while IFS=: read -r offset _; do
+              if unsquashfs -o "$offset" -s "$APPIMAGE" >/dev/null 2>&1; then
+                VALID_OFFSET="$offset"
+              fi
+            done < <(LC_ALL=C grep -aob 'hsqs' "$APPIMAGE")
+            [ -n "$VALID_OFFSET" ] || { echo '::error::Slint AppImage has no readable payload'; exit 1; }
+            unsquashfs -o "$VALID_OFFSET" -lls "$APPIMAGE" | grep 'LicenseRef-Slint-Royalty-free-2.0.md$' >/dev/null
+            unsquashfs -o "$VALID_OFFSET" -lls "$APPIMAGE" | grep 'THIRD-PARTY-LICENSES-rxing-0\.9\.2\.txt$' >/dev/null
+            IMAGE_LIBRARIES=$(unsquashfs -o "$VALID_OFFSET" -ls "$APPIMAGE" | sed 's|.*/||')
+            if grep -E '^(libpipewire-|libspa-)[^/]+[.]so([.][^/]*)?$' <<<"$IMAGE_LIBRARIES" >/dev/null; then
+              echo '::error::Slint AppImage must use host PipeWire and SPA libraries'
+              exit 1
+            fi
+            for library in libxkbcommon-x11.so.0 libXcursor.so.1 libXi.so.6 libXrender.so.1; do
+              grep -Fx "$library" <<<"$IMAGE_LIBRARIES" >/dev/null
+            done
+            unsquashfs -o "$VALID_OFFSET" -lls "$APPIMAGE" | grep -E '/usr/lib/libpulse\.so\.0( -> .+)?$' >/dev/null
+            payload=$(mktemp -d)
+            trap 'rm -rf -- "$payload"' EXIT
+            dpkg-deb -x "$DEB" "$payload/deb"
+            applications="$payload/deb/usr/share/applications"
+            cmp apps/legacy-tauri/native/package-assets/com.clippy.app.desktop "$applications/com.clippy.app.desktop"
+            for launcher in Clippy.desktop clippy-app.desktop; do
+              cmp apps/slint/package-assets/desktop/Clippy.desktop "$applications/$launcher"
+            done
+            unsquashfs -o "$VALID_OFFSET" -d "$payload/appimage" "$APPIMAGE" \
+              usr/lib/clippy-app/ocr usr/lib/clippy-app/licenses/Skia.txt \
+              usr/lib/clippy-app/licenses/X11-AppImage-Runtime.txt usr/lib/clippy-app/BUILD-INFO.json
+            cmp apps/slint/third-party-licenses/x11-appimage-runtime-notices.txt \
+              "$payload/appimage/usr/lib/clippy-app/licenses/X11-AppImage-Runtime.txt"
+            for format in deb appimage; do
+              resources="$payload/$format/usr/lib/clippy-app"
+              cmp target/packager/slint-skia/LICENSE-Skia.txt "$resources/licenses/Skia.txt"
+              cmp target/packager/BUILD-INFO.json "$resources/BUILD-INFO.json"
+              OCR="$resources/ocr"
+              python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR"
+              python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR" --smoke
+            done
+            dynamic=$(readelf -d "$payload/deb/usr/bin/clippy-app")
+            grep -F '[libfreetype.so.6]' <<<"$dynamic" >/dev/null
+            grep -F '[libpipewire-0.3.so.0]' <<<"$dynamic" >/dev/null
+            grep -F '[libpulse.so.0]' <<<"$dynamic" >/dev/null
+            if grep -Eqi 'webkit|javascriptcore|libgtk' <<<"$dynamic"; then exit 1; fi
+          else
+            APP=target/packager/slint-release/Clippy.app
+            codesign --verify --deep --strict "$APP"
+            OCR="$APP/Contents/Resources/ocr"
+            codesign --verify --strict "$OCR/clippy-ocr-worker"
+            codesign --verify --strict "$OCR/libonnxruntime.dylib"
+            python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR" --smoke
+            [ "$(plutil -extract CFBundleIdentifier raw -o - "$APP/Contents/Info.plist")" = com.clippy.desktop ]
+            [ "$(plutil -extract LSMinimumSystemVersion raw -o - "$APP/Contents/Info.plist")" = "11.0" ]
+            [ -n "$(plutil -extract NSScreenCaptureUsageDescription raw -o - "$APP/Contents/Info.plist")" ]
+            [ -n "$(plutil -extract NSMicrophoneUsageDescription raw -o - "$APP/Contents/Info.plist")" ]
+            codesign --display --entitlements - --xml "$APP" > "$RUNNER_TEMP/slint-macos-entitlements.plist"
+            [ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$RUNNER_TEMP/slint-macos-entitlements.plist")" = true ]
+            otool -L "$APP/Contents/MacOS/clippy-app" > "$RUNNER_TEMP/slint-macos-libraries.txt"
+            nm -u "$APP/Contents/MacOS/clippy-app" > "$RUNNER_TEMP/slint-macos-imports.txt"
+            if grep -q '_AVCaptureDeviceTypeMicrophone$' "$RUNNER_TEMP/slint-macos-imports.txt"; then
+              echo '::error::The microphone device type must be resolved at runtime'
+              exit 1
+            fi
+            if grep -Fq 'ScreenCaptureKit.framework/' "$RUNNER_TEMP/slint-macos-libraries.txt"; then
+              echo '::error::ScreenCaptureKit must load only when requested on supported macOS versions'
+              exit 1
+            fi
+            otool -l "$APP/Contents/MacOS/clippy-app" | grep -A4 LC_BUILD_VERSION > "$RUNNER_TEMP/slint-macos-target.txt"
+            awk '/minos/ { split($2, parts, "."); if (parts[1]>11 || (parts[1]==11 && parts[2]>0)) exit 1; found=1 } END { if (!found) exit 1 }' "$RUNNER_TEMP/slint-macos-target.txt"
+          fi
+
+      - name: Verify Windows package signatures and OCR payload
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CRT_MANIFEST: ${{ steps.ocr_bundle.outputs.windows-crt-manifest }}
+          WINDOWS_CRT_CONFIG: ${{ steps.ocr_bundle.outputs.windows-crt-config }}
+          WINDOWS_CRT_MANIFEST_SHA256: ${{ steps.ocr_bundle.outputs.windows-crt-manifest-sha256 }}
+        run: |
+          $installers = @(Get-ChildItem target/packager/slint-release -File | Where-Object { $_.Extension -in '.exe', '.msi' })
+          $installers |
+            ForEach-Object {
+              $signature = Get-AuthenticodeSignature $_.FullName
+              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:WINDOWS_CERTIFICATE_THUMBPRINT) {
+                throw "Invalid signature on $($_.Name)"
+              }
+            }
+          $msi = @($installers | Where-Object Extension -eq '.msi')
+          if ($msi.Count -ne 1) { throw 'Expected one Slint MSI package' }
+          ./scripts/verify-slint-ocr-msi.ps1 -Package $msi[0].FullName -Application clippy-app.exe `
+            -UpgradeCode FD731BCF-0B99-5F17-9EEE-900E4DF2CB97 `
+            -RuntimeManifest $env:WINDOWS_CRT_MANIFEST `
+            -RuntimeConfig $env:WINDOWS_CRT_CONFIG `
+            -RuntimeManifestSha256 $env:WINDOWS_CRT_MANIFEST_SHA256 `
+            -ExpectedSource $env:GITHUB_SHA
+
+      - name: Verify the signed macOS updater archive
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          out=target/packager/slint-release
+          unpacked=$(mktemp -d)
+          trap 'rm -rf -- "$unpacked"' EXIT
+          COPYFILE_DISABLE=1 tar -czf "$out/Clippy.app.tar.gz" -C "$out" Clippy.app
+          tar -xzf "$out/Clippy.app.tar.gz" -C "$unpacked"
+          codesign --verify --deep --strict "$unpacked/Clippy.app"
+
+      - name: Bind installers to the tag and SHA
+        shell: bash
+        run: |
+          node scripts/slint-release.mjs collect "$GITHUB_REF_NAME" "$SLINT_PLATFORM" "$GITHUB_SHA" "$SLINT_RELEASE_SIGNING"
+
+      - name: Sign the verified update installers
+        shell: bash
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          payloads=$(node scripts/slint-release.mjs updater-names "$GITHUB_REF_NAME" "$SLINT_PLATFORM")
+          while IFS= read -r payload; do
+            cargo-packager signer sign "target/packager/slint-release-assets/$payload"
+          done <<< "$payloads"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: slint-release-${{ matrix.platform }}
+          path: target/packager/slint-release-assets/*
+          if-no-files-found: error
+
+      - name: Remove Windows signing certificate
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ($env:WINDOWS_CERTIFICATE_THUMBPRINT) {
+            Remove-Item "Cert:\CurrentUser\My\$env:WINDOWS_CERTIFICATE_THUMBPRINT" -Force -ErrorAction SilentlyContinue
+            if ($env:WINDOWS_SIGNING_MODE -eq 'self-signed') {
+              Remove-Item "Cert:\LocalMachine\TrustedPeople\$env:WINDOWS_CERTIFICATE_THUMBPRINT" -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+  update-slint-release:
+    if: needs.check-version.outputs.backend == 'slint'
+    name: Stage Slint Release Draft
+    needs: [check-version, release-preflight, build-slint]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      artifact-metadata: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: slint-release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Install the update signature verifier
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+
+      - name: Verify and prepare the existing update feed
+        env:
+          APP_VERSION: ${{ needs.check-version.outputs.version }}
+          UI_FRAMEWORK: ${{ needs.check-version.outputs.framework }}
+          UI_FRAMEWORK_VERSION: ${{ needs.check-version.outputs.framework_version }}
+        run: |
+          node scripts/slint-release.mjs verify-draft "$GITHUB_REF_NAME" "$GITHUB_SHA" release-assets
+          DL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          BUILDTIME="$(TZ=Asia/Shanghai date)"
+          awk -v heading="## $GITHUB_REF_NAME" '$0==heading {active=1; next} /^## v/ && active {exit} active' CHANGELOG.md > release-changelog.md
+          if [ ! -s release-changelog.md ]; then
+            printf 'Release %s\n' "$GITHUB_REF_NAME" > release-changelog.md
+          fi
+          {
+            printf 'UI: %s %s. Linux uses Skia Software. Windows and macOS use FemtoVG. Tauri: none.\n\n' \
+              "$UI_FRAMEWORK" "$UI_FRAMEWORK_VERSION"
+            cat release-changelog.md
+            cat <<EOF
+
+          ## 下载
+
+          ### Linux（Ubuntu 22.04+ / 同等 glibc 发行版）
+          - DEB 包：[下载](${DL}/Clippy_${APP_VERSION}_linux-x64.deb)
+          - AppImage（支持自动更新）：[下载](${DL}/Clippy_${APP_VERSION}_amd64.AppImage)
+
+          > 安装包内置 PP-OCRv6 Small 离线识别模型与 CPU 运行库，无需额外安装 Tesseract。
+
+          ### Windows 10/11（x64）
+          - NSIS 安装程序（支持自动更新）：[下载](${DL}/Clippy_${APP_VERSION}_x64-setup.exe)
+          - MSI 安装程序：[下载](${DL}/Clippy_${APP_VERSION}_windows-x64.msi)
+          EOF
+            if [ "${{ needs.release-preflight.outputs.windows_signing_mode }}" = "self-signed" ]; then
+              cat <<'EOF'
+
+          > Windows 安装包使用临时自签名证书完成 Authenticode 签名；签名可校验文件完整性，
+          > 但不受公共 CA 信任，Windows SmartScreen 仍可能显示“未知发布者”警告。
+          EOF
+            fi
+            cat <<EOF
+
+          ### macOS 11+（Ad-Hoc 签名）
+          - Apple Silicon：[DMG](${DL}/Clippy_${APP_VERSION}_macos-aarch64.dmg)
+          - Intel：[DMG](${DL}/Clippy_${APP_VERSION}_macos-x64.dmg)
+
+          > macOS 应用使用 ad-hoc 签名，未经过 Apple Developer ID 公证；首次打开时可能需要在
+          > “系统设置 → 隐私与安全性”中手动允许。
+
+          ---
+          Built at ${BUILDTIME}
+          EOF
+          } > release-notes.md
+          node scripts/generate-updater-manifest.mjs \
+            --version "$APP_VERSION" \
+            --platforms "$(node scripts/slint-release.mjs updater-platforms)" \
+            --notes-file release-notes.md \
+            --pub-date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --base-url "$DL" \
+            --signature-dir release-assets \
+            --output release-assets/latest.json
+
+      - name: Attach Slint installers and update feed to a draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLINT_RELEASE_PRERELEASE: ${{ needs.check-version.outputs.is_prerelease }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft > draft-state; then
+            [ "$(cat draft-state)" = true ]
+            gh release edit "$GITHUB_REF_NAME" --notes-file release-notes.md --prerelease="$SLINT_RELEASE_PRERELEASE"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Clippy $GITHUB_REF_NAME" \
+              --notes-file release-notes.md --prerelease="$SLINT_RELEASE_PRERELEASE"
+          fi
+          gh release upload "$GITHUB_REF_NAME" release-assets/* --clobber

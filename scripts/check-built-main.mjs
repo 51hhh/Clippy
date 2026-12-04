@@ -7,14 +7,16 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(resolve(repository, "src/package.json"));
+const require = createRequire(resolve(repository, "apps/legacy-tauri/frontend/package.json"));
 const { JSDOM } = require("jsdom");
-const output = resolve(process.argv[2] || resolve(repository, "dist"));
+const output = process.argv[2]
+  ? resolve(process.argv[2])
+  : resolve(repository, "apps/legacy-tauri/dist");
 const dom = new JSDOM(readFileSync(resolve(output, "index.html"), "utf8"), {
   url: "https://clippy-build.test/", pretendToBeVisual: true,
 });
 const { window } = dom;
-for (const key of ["window", "document", "navigator", "MutationObserver", "HTMLElement", "Element", "Node", "CustomEvent", "Image", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
+for (const key of ["window", "document", "navigator", "MutationObserver", "HTMLElement", "Element", "Node", "CustomEvent", "Image", "DOMParser", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
   Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? window : window[key] });
 }
 window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });

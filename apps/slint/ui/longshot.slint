@@ -1,0 +1,110 @@
+import { ClippyTheme, StatTile, SurfaceButton } from "components.slint";
+import { ClippyWindow } from "window.slint";
+
+export enum LongshotDirection { down, up, left, right }
+
+export component LongshotWindow inherits ClippyWindow {
+    in property <image> preview;
+    in property <bool> busy: true;
+    in property <bool> can-undo;
+    in property <bool> auto-scroll-available;
+    in property <bool> scroll-permission-required;
+    in property <int> frames;
+    in property <int> capture-width;
+    in property <int> capture-height;
+    in property <string> status: @tr("Opening the capture source…");
+    callback append();
+    callback undo();
+    callback finish();
+    callback copy();
+    callback save();
+    callback pin();
+    callback cancel();
+    callback authorize-scroll();
+    callback auto-scroll(LongshotDirection);
+
+    title: @tr("Clippy Scrolling Capture");
+    heading: @tr("Scrolling Capture");
+    preferred-width: 400px;
+    preferred-height: 560px;
+    min-width: 340px;
+    min-height: 420px;
+    dismiss-window => { root.cancel(); }
+    init => { keys.focus(); }
+
+    keys := FocusScope {
+        vertical-stretch: 1;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            Text {
+                text: root.status;
+                color: ClippyTheme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                StatTile { label: @tr("Frames"); value: "" + root.frames; }
+                StatTile { label: @tr("Width"); value: "" + root.capture-width + " px"; }
+                StatTile { label: @tr("Height"); value: "" + root.capture-height + " px"; }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                Rectangle {
+                    width: min(parent.width, 320px);
+                    height: min(parent.height, 280px);
+                    background: ClippyTheme.canvas-backdrop;
+                    border-radius: ClippyTheme.media-radius;
+                    border-width: 1px;
+                    border-color: ClippyTheme.border;
+                    clip: true;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.preview;
+                        image-fit: contain;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                height: 32px;
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Copy"); enabled: !root.busy; clicked => { root.copy(); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Save PNG"); enabled: !root.busy; clicked => { root.save(); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Pin"); enabled: !root.busy; clicked => { root.pin(); } }
+            }
+            if root.scroll-permission-required: SurfaceButton {
+                outlined: true;
+                height: 32px;
+                label: @tr("Authorize scrolling");
+                enabled: !root.busy;
+                clicked => { root.authorize-scroll(); }
+            }
+            if root.auto-scroll-available: HorizontalLayout {
+                spacing: 8px;
+                height: 32px;
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto down"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.down); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto up"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.up); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto left"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.left); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto right"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.right); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                height: 32px;
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Add frame"); enabled: !root.busy; clicked => { root.append(); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Undo"); enabled: !root.busy && root.can-undo; clicked => { root.undo(); } }
+                SurfaceButton { primary: true; horizontal-stretch: 1; label: @tr("Finish"); enabled: !root.busy; clicked => { root.finish(); } }
+                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Cancel"); clicked => { root.cancel(); } }
+            }
+        }
+    }
+}

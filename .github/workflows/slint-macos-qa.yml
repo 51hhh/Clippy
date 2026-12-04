@@ -1,0 +1,153 @@
+name: Package Slint macOS QA
+
+on:
+  workflow_call:
+    inputs:
+      asset_arch:
+        description: macOS package architecture used by the native runner
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  artifact-metadata: write
+
+env:
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: short
+
+jobs:
+  package:
+    name: Package
+    runs-on: ${{ inputs.asset_arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: ${{ inputs.asset_arch == 'x64' && 120 || 85 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Prepare macOS deployment target
+        run: echo 'MACOSX_DEPLOYMENT_TARGET=12.3' >> "$GITHUB_ENV"
+
+      - name: Install macOS Intel source-build dependencies
+        if: inputs.asset_arch == 'x64'
+        run: brew install nasm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action
+        with:
+          toolchain: 1.98.0
+          components: llvm-tools-preview
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: v1-rust
+          key: qa-slint-macos-${{ inputs.asset_arch }}
+          workspaces: . -> target
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: Install pinned cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+
+      - name: Test signed macOS application update and rollback
+        run: cargo test --locked -p clippy-update macos::tests::installed_app_update_and_rollback -- --ignored --nocapture
+
+      - name: Test Slint QA host
+        run: >-
+          cargo test --locked -p clippy-platform -p clippy-media -p clippy-slint
+          --features clippy-slint/qa-build,clippy-slint/recording-playback-native
+
+      - name: Build Slint QA binary
+        run: >-
+          cargo build --locked --release -p clippy-slint
+          --bin clippy-slint-qa --features qa-build,recording-playback-native
+
+      - name: Download verified Intel OCR prerequisites
+        if: inputs.asset_arch == 'x64'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: slint-ocr-stage-macos-x64-${{ github.sha }}
+          path: target/packager/slint-ocr-exchange
+
+      - name: Verify and stage the Intel OCR bundle
+        if: inputs.asset_arch == 'x64'
+        run: |
+          source_dir=target/packager/slint-ocr-exchange
+          bundle=target/packager/slint-ocr
+          test "$(cat "$source_dir/SOURCE-SHA.txt")" = "$GITHUB_SHA"
+          (cd "$source_dir" && shasum -a 256 -c SHA256SUMS.txt)
+          mkdir -p "$bundle"
+          tar -xzf "$source_dir/ocr-bundle.tar.gz" -C "$bundle"
+          python3 -B scripts/prepare-slint-ocr.py --bundle "$bundle"
+
+      - uses: ./.github/actions/slint-ocr-bundle
+        if: inputs.asset_arch == 'aarch64'
+        with:
+          macos-worker-target: '12.3'
+
+      - name: Build Slint macOS QA bundles
+        run: |
+          rm -rf target/packager/slint-qa
+          bash scripts/package-slint-macos.sh apps/slint/Packager.qa.toml \
+            'target/packager/slint-qa/Clippy Slint QA.app'
+
+      - name: Verify and prepare Slint macOS QA artifact
+        env:
+          ASSET_ARCH: ${{ inputs.asset_arch }}
+          EXPECTED_ARCH: ${{ inputs.asset_arch == 'x64' && 'x86_64' || 'arm64' }}
+        run: |
+          OUT=target/packager/slint-qa
+          APP=$(find "$OUT" -maxdepth 1 -type d -name '*.app' -print -quit)
+          DMG=$(find "$OUT" -maxdepth 1 -type f -name '*.dmg' -print -quit)
+          [ -n "$APP" ] || { echo '::error::Slint QA app bundle is missing'; exit 1; }
+          [ -n "$DMG" ] || { echo '::error::Slint QA DMG is missing'; exit 1; }
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign --display --verbose=4 "$APP" 2>&1 | grep -q 'Signature=adhoc'
+
+          INFO_PLIST="$APP/Contents/Info.plist"
+          [ "$(plutil -extract CFBundleIdentifier raw -o - "$INFO_PLIST")" = "com.clippy.qa.slint" ]
+          [ "$(plutil -extract LSMinimumSystemVersion raw -o - "$INFO_PLIST")" = "12.3" ]
+          [ -n "$(plutil -extract NSScreenCaptureUsageDescription raw -o - "$INFO_PLIST")" ]
+          [ -n "$(plutil -extract NSMicrophoneUsageDescription raw -o - "$INFO_PLIST")" ]
+          codesign --display --entitlements - --xml "$APP" > slint-macos-entitlements.plist
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' slint-macos-entitlements.plist)" = true ]
+          EXECUTABLE_NAME=$(plutil -extract CFBundleExecutable raw -o - "$INFO_PLIST")
+          [ "$EXECUTABLE_NAME" = "clippy-slint-qa" ]
+          EXECUTABLE="$APP/Contents/MacOS/$EXECUTABLE_NAME"
+          [ -x "$EXECUTABLE" ]
+          lipo -archs "$EXECUTABLE" | tr ' ' '\n' | grep -qx "$EXPECTED_ARCH"
+          nm -u "$EXECUTABLE" > slint-macos-imports.txt
+          if grep -q '_AVCaptureDeviceTypeMicrophone$' slint-macos-imports.txt; then
+            echo '::error::The microphone device type must be resolved at runtime'
+            exit 1
+          fi
+          OCR="$APP/Contents/Resources/ocr"
+          codesign --verify --strict "$OCR/clippy-ocr-worker"
+          codesign --verify --strict "$OCR/libonnxruntime.dylib"
+          python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR" --smoke
+
+          mkdir -p qa-slint-artifacts
+          cp "$DMG" qa-slint-artifacts/
+          cp "$OCR/OCR-BUNDLE.json" qa-slint-artifacts/
+          node scripts/qa-build-info.mjs \
+            --backend slint \
+            --platform "macos-$ASSET_ARCH" \
+            --signing ad-hoc-qa-only \
+            --sha "$GITHUB_SHA" \
+            --output qa-slint-artifacts/QA-BUILD.txt \
+            --field packager=cargo-packager-0.11.8 \
+            --field minimum_system_version=12.3 \
+            --field recording_playback=coreaudio
+          (cd qa-slint-artifacts && shasum -a 256 ./*.dmg OCR-BUNDLE.json > SHA256SUMS.txt)
+
+      - name: Upload Slint macOS QA artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: qa-slint-macos-${{ inputs.asset_arch }}-${{ github.sha }}
+          path: qa-slint-artifacts
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

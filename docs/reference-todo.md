@@ -43,14 +43,14 @@
       效果类始终先于矢量标注绘制（见 [architecture.md](architecture.md#图片编辑器工具)）
 - [x] 可配置保存目录 + 文件名模板 + 另存为对话框（`image_io::SaveTarget`、`dialogs.rs`，
       来源 flashot saver.rs）
-- [x] 滚动截图 — **决定不做**，理由见下方 P9
+- [x] 竖向手动长截图，固定选区逐帧重采并追加；能力与剩余范围见下方 P9
 - [x] 窗口候选探测与鼠标位置智能命中
 - 来源: flashot capture/, overlay/, annotation/
 
 ## P4: 错误类型化
 - [x] 各领域 thiserror 错误：`StorageError`、`TranslationError`、`PasteError`、
       `PinError`、`CaptureError`，每个都带稳定 `code()`
-- [x] 顶层 `ClippyError`（`src-tauri/src/error.rs`）聚合五个领域，提供
+- [x] 顶层 `ClippyError`（`apps/legacy-tauri/native/src/error.rs`）聚合五个领域，提供
       `domain()`/`code()`/`identifier()`，让日志标识形如 `paste.portal_start_rejected`
 - [x] command 层 .map_err 保持 String 但内部结构化：`From<XxxError> for String`
       集中在各领域 error.rs，`Display` 文案与重构前逐字一致
@@ -73,7 +73,7 @@
 - 来源: translator Cargo.toml
 
 ## P6.5: 后端原生文案本地化
-- [x] `src-tauri/src/i18n.rs`：`NativeText` 静态文案（托盘 Open/Settings/Quit、设置窗口标题、
+- [x] `apps/legacy-tauri/native/src/i18n.rs`：`NativeText` 静态文案（托盘 Open/Settings/Quit、设置窗口标题、
       截图编辑器窗口标题），漏字段在编译期报错
 - [x] 语言解析与前端 `i18n.js::resolveLocale` 同规则；环境变量按参数注入便于测试
 - [x] `config-changed` 用 `MenuItem::set_text` 原地刷新菜单文案，不重建菜单
@@ -86,16 +86,24 @@
 - 来源: flashot scripts/ci-local.sh
 
 ## P8: criterion 性能基线
-- [x] `src-tauri/benches/`：screenshot（PNG 编解码）、clipboard（哈希/敏感判定/HTML 剥离）、
+- [x] `apps/legacy-tauri/native/benches/`：screenshot（PNG 编解码）、clipboard（哈希/敏感判定/HTML 剥离）、
       storage（`get_clips` 的 FTS5 与 LIKE 两条路径）
-- [x] `src-tauri/src/bench_support.rs` 作为基准唯一的内部入口，基准调生产代码而不是复制实现
+- [x] `apps/legacy-tauri/native/src/bench_support.rs` 作为基准唯一的内部入口，基准调生产代码而不是复制实现
 - [x] 不做裁剪基准：裁剪是 memcpy，被同路径的 `encode_png` 掩盖两个数量级；
       flashot 的 `crop_bench.rs` 量的是 bench 文件里自己复制的实现
 - [x] 首次基线数字与已知坑（bench 与 release 共用 `target/release` 的 panic 策略冲突）见
       [bench-baseline.md](bench-baseline.md)
 - 来源: flashot benches/
 
-## P9: 滚动截图（已结论：不做）
-- [x] `scroll_session.rs` + `scroll_stitch.rs` 约 1320 行，Wayland Portal 拿不到高频连续帧；
-      仅限 X11 会让同一入口在两种会话里给出两种能力，与"X11/Wayland 行为一致"的设计冲突
-- 来源: flashot scroll_session.rs, scroll_stitch.rs
+## P9: 长截图（二维手动主链与四平台自动滚动代码已实现）
+- [x] 采用固定选区逐帧重采方案，不依赖 Wayland Portal 高频连续帧；X11/Wayland 复用普通截图后端
+- [x] 竖向向下滚动后的手动追加、重叠估计、尾部预览、复制、保存、Pin、取消和失败重试
+- [x] 对低纹理、低相似、歧义、过大位移、尺寸不一致、帧数与内存预算执行原子失败
+- [x] 上下左右手动追加、反向前接、回访保护与显式撤销
+- [ ] X11/Windows/macOS 自动滚动真机验收，以及 Wayland Portal 自动滚动的 GNOME/KDE/wlroots 验收
+- [ ] Linux X11/Wayland、Windows、macOS 的真实桌面、多显示器、混合 DPI 和动态内容验收
+- 决策变化：此前“不做”只针对高频连续帧方案；固定选区逐帧重采消除了当时的跨会话阻塞，
+  因此二维手动主链已经落地；Windows 会在注入前检查 UIPI，macOS 权限缺失时只显示说明；Wayland
+  仅在 RemoteDesktop 与 ScreenCast Portal 可用并取得本次会话授权后开放四方向控制。剩余真机矩阵见
+  [PixPin 功能差距与后续路线](reviews/2026-09-18-pixpin-feature-gap-roadmap.md)。
+- 来源: flashot scroll_session.rs, scroll_stitch.rs；Clippy `capture/longshot/`

@@ -1,0 +1,67 @@
+name = "clippy-slint-qa"
+product-name = "Clippy Slint QA"
+version = "2.0.0"
+identifier = "com.clippy.qa.slint"
+description = "Clippy v2.0 Slint QA build"
+homepage = "https://github.com/51hhh/Clippy"
+authors = ["zhongweixi2000"]
+license-file = "../../LICENSE"
+out-dir = "../../target/packager/slint-qa"
+binaries-dir = "../../target/release"
+binaries = [{ path = "clippy-slint-qa", main = true }]
+icons = [
+  "../legacy-tauri/native/icons/32x32.png",
+  "../legacy-tauri/native/icons/128x128.png",
+  "../legacy-tauri/native/icons/icon.ico",
+  "../legacy-tauri/native/icons/icon.icns",
+]
+resources = [
+  { src = "../../target/packager/slint-ocr", target = "ocr" },
+  { src = "../../LICENSE", target = "licenses/Clippy-MIT.txt" },
+  { src = "third-party-licenses/LicenseRef-Slint-Royalty-free-2.0.md", target = "licenses/LicenseRef-Slint-Royalty-free-2.0.md" },
+  { src = "third-party-licenses/code-syntax-licenses.md", target = "licenses/code-syntax-licenses.md" },
+  { src = "third-party-licenses/symphonia-0.6.1-NOTICE.txt", target = "licenses/symphonia-0.6.1-NOTICE.txt" },
+  { src = "third-party-licenses/minisign-verify-0.3.0-MIT.txt", target = "licenses/minisign-verify-0.3.0-MIT.txt" },
+  { src = "third-party-licenses/cargo-packager-template-MIT.txt", target = "licenses/cargo-packager-template-MIT.txt" },
+  { src = "../legacy-tauri/native/assets/fonts/OFL-1.1.txt", target = "licenses/NotoSansCJK-OFL-1.1.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/rxing-0.9.2.txt", target = "licenses/THIRD-PARTY-LICENSES-rxing-0.9.2.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/shiguredo_libvpx-2026.2.0-canary.1.txt", target = "licenses/shiguredo_libvpx-2026.2.0-canary.1.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/webm-2.2.1-MPL-2.0.txt", target = "licenses/webm-2.2.1-MPL-2.0.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/libwebm-2.2.1-BSD-3-Clause.txt", target = "licenses/libwebm-2.2.1-BSD-3-Clause.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/libvpx-1.16.0-BSD-3-Clause.txt", target = "licenses/libvpx-1.16.0-BSD-3-Clause.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/yuv-0.8.19-BSD-3-Clause.txt", target = "licenses/yuv-0.8.19-BSD-3-Clause.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/opusic-c-1.6.1-BSD-3-Clause.txt", target = "licenses/opusic-c-1.6.1-BSD-3-Clause.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/opusic-sys-0.7.5-libopus-1.6.1-BSD-3-Clause.txt", target = "licenses/opusic-sys-0.7.5-libopus-1.6.1-BSD-3-Clause.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/recording-opus-webm-NOTICE.md", target = "licenses/recording-opus-webm-NOTICE.md" },
+  { src = "../legacy-tauri/native/third-party-licenses/recording-vp9-prototype-NOTICE.md", target = "licenses/recording-vp9-prototype-NOTICE.md" },
+  { src = "../legacy-tauri/native/third-party-licenses/rubato-5.0.0-LICENSE-MIT.txt", target = "licenses/rubato-5.0.0-LICENSE-MIT.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/rubato-5.0.0-LICENSE-APACHE.txt", target = "licenses/rubato-5.0.0-LICENSE-APACHE.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/audioadapter-family-5.0.0-5.2.0-LICENSE-MIT.txt", target = "licenses/audioadapter-family-5.0.0-5.2.0-LICENSE-MIT.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/audio-codec-algorithms-0.8.1-LICENSE-0BSD.txt", target = "licenses/audio-codec-algorithms-0.8.1-LICENSE-0BSD.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/visibility-0.1.1-LICENSE-MIT.txt", target = "licenses/visibility-0.1.1-LICENSE-MIT.txt" },
+  { src = "../legacy-tauri/native/third-party-licenses/windowfunctions-0.1.1-LICENSE-MIT.txt", target = "licenses/windowfunctions-0.1.1-LICENSE-MIT.txt" },
+]
+
+[deb]
+depends = ["libc6", "libfontconfig1", "libfreetype6", "libgcc-s1", "libstdc++6", "libpipewire-0.3-0 | libpipewire-0.3-0t64", "libgbm1", "libegl1", "libx11-6", "libx11-xcb1", "libxcursor1", "libxi6", "libxkbcommon-x11-0", "libpulse0"]
+
+[deb.files]
+"../../target/packager/slint-skia/LICENSE-Skia.txt" = "/usr/lib/clippy-slint-qa/licenses/Skia.txt"
+
+[appimage]
+# PipeWire 客户端与宿主的配置、模块和 SPA 插件必须匹配。
+excluded-libraries = ["libpipewire-*.so*", "libspa-*.so*"]
+# Winit 动态加载 Xcursor 和 Xi，Xcursor 还需要 Xrender。
+libs = ["libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libxcb-xkb.so.1", "libXcursor.so.1", "libXi.so.6", "libXrender.so.1"]
+
+[appimage.files]
+"../../target/packager/slint-skia/LICENSE-Skia.txt" = "/usr/lib/clippy-slint-qa/licenses/Skia.txt"
+"./third-party-licenses/x11-appimage-runtime-notices.txt" = "/usr/lib/clippy-slint-qa/licenses/X11-AppImage-Runtime.txt"
+
+[macos]
+minimum-system-version = "12.3"
+signing-identity = "-"
+info-plist-path = "Info.macos.plist"
+
+[wix]
+template = "./package-assets/windows/wix-main.wxs"

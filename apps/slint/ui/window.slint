@@ -1,0 +1,32 @@
+import { ClippyTheme, WindowFrameBorder, WindowHeader } from "components.slint";
+
+export component ClippyWindow inherits Window {
+    in property <string> heading;
+    in property <string> heading-subtitle;
+    in property <string> heading-icon;
+    callback dismiss-window();
+
+    no-frame: true;
+    resize-border-width: ClippyTheme.window-resize-border;
+    background: ClippyTheme.background;
+    init => { ClippyTheme.sync-native-palette(); }
+
+    VerticalLayout {
+        WindowHeader {
+            title: root.heading;
+            subtitle: root.heading-subtitle;
+            icon: root.heading-icon;
+            maximized: root.maximized;
+            minimize => { root.minimized = true; }
+            maximize => { root.maximized = !root.maximized; }
+            dismiss => { root.dismiss-window(); }
+        }
+        @children
+    }
+    WindowFrameBorder {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+    }
+}

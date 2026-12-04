@@ -1,0 +1,380 @@
+import { ScrollView } from "std-widgets.slint";
+import { ClippyTheme, EmptyState, IconToolButton, SurfaceButton, SurfaceCard } from "components.slint";
+import { RichBlock, RichDocumentView } from "rich-document.slint";
+
+export struct ClipPreview {
+    clip-id: string,
+    kind: string,
+    badge: string,
+    metadata: string,
+    content: string,
+    plain-body: styled-text,
+    plain-font: string,
+    document: [RichBlock],
+    image: image,
+    recognized: string,
+    ocr-busy: bool,
+    ocr-note: string,
+    translated: string,
+    translated-styled: styled-text,
+    translation-busy: bool,
+    translation-note: string,
+    status: string,
+    protected: bool,
+}
+
+component PreviewLabel inherits Text {
+    font-size: 12px;
+    font-weight: 650;
+    color: ClippyTheme.foreground;
+}
+
+export component HistoryPreviewPane inherits Rectangle {
+    in property <ClipPreview> preview;
+    in property <string> selected-id;
+    in property <bool> selected-sensitive;
+    in property <bool> loading;
+    in property <bool> busy;
+    in property <bool> ocr-enabled;
+    in property <string> target-language;
+    in property <string> destination;
+    in property <int> focus-request;
+    callback dismiss();
+    callback copy-text(string);
+    callback translate(string);
+    callback open-image();
+    callback focus-history();
+
+    private property <bool> ready: root.selected-id != "" && root.preview.clip-id == root.selected-id;
+    private property <bool> sensitive: root.selected-sensitive || (root.ready && root.preview.protected);
+    private property <bool> has-item: root.ready && !root.sensitive && root.preview.kind != "";
+    private property <bool> is-image: root.preview.kind == "Image";
+    private property <bool> show-result: root.preview.translated != "" || root.preview.translation-note != "";
+    private property <string> message: root.sensitive ? @tr("Sensitive content hidden")
+        : !root.ready && (root.loading || root.selected-id != "") ? @tr("Loading preview…")
+        : root.selected-id == "" ? @tr("Select an item to preview") : root.preview.status;
+
+    preferred-width: 400px;
+    min-width: 240px;
+    horizontal-stretch: 1;
+    background: ClippyTheme.background;
+
+    changed focus-request => { preview_keys.focus(); }
+
+    Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: ClippyTheme.border; }
+    preview_keys := FocusScope {
+        x: 1px;
+        y: 0px;
+        width: parent.width - 1px;
+        height: parent.height;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.dismiss();
+                return accept;
+            }
+            if event.text == Key.Tab && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                root.focus-history();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // 顶部元数据栏：对齐旧版 .preview-header（实心强调色徽章 + 元信息 + 关闭）
+            Rectangle {
+                height: 36px;
+                background: ClippyTheme.background;
+                Rectangle { y: parent.height - 1px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    if root.has-item: Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 20px;
+                        preferred-width: badge-text.preferred-width + 12px;
+                        border-radius: 4px;
+                        background: ClippyTheme.highlight;
+                        badge-text := Text {
+                            text: root.is-image ? @tr("IMAGE") : (root.preview.badge == "" || root.preview.badge == "TEXT") ? @tr("TEXT") : root.preview.badge;
+                            color: ClippyTheme.dark ? #101018 : #ffffff;
+                            font-size: 10px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: root.has-item ? root.preview.metadata : @tr("Preview");
+                        color: ClippyTheme.muted;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    IconToolButton {
+                        y: (parent.height - self.height) / 2;
+                        width: 26px;
+                        height: 26px;
+                        label: @tr("Close preview");
+                        icon: "M6 6l12 12M18 6 6 18";
+                        icon-size: 14px;
+                        clicked => { root.dismiss(); }
+                    }
+                }
+            }
+
+            if root.message != "": EmptyState {
+                title: root.message;
+                icon: root.sensitive ? "M5 10h14v11H5Z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3"
+                    : "M4 5h16v14H4Z M4 10h16 M9 10v9";
+                vertical-stretch: 1;
+            }
+
+            if root.has-item && root.message == "" && root.is-image: img-scroll := ScrollView {
+                vertical-stretch: 1;
+                horizontal-scrollbar-policy: always-off;
+                VerticalLayout {
+                    width: img-scroll.visible-width;
+                    padding: 12px;
+                    spacing: 12px;
+                    alignment: start;
+                    PreviewLabel { text: @tr("Image preview"); }
+                    Rectangle {
+                        height: 164px;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: img-touch.has-hover ? ClippyTheme.highlight : ClippyTheme.border;
+                        background: ClippyTheme.canvas-backdrop;
+                        clip: true;
+                        Image {
+                            source: root.preview.image;
+                            width: parent.width;
+                            height: parent.height;
+                            image-fit: contain;
+                            accessible-label: @tr("Clipboard image");
+                            accessible-role: image;
+                        }
+                        img-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { if !root.busy && !root.loading { root.open-image(); } }
+                        }
+                    }
+                    SurfaceCard {
+                        preferred-height: ocr-card.preferred-height;
+                        background: ClippyTheme.surface;
+                        ocr-card := VerticalLayout {
+                            padding: 12px;
+                            spacing: 8px;
+                            Rectangle {
+                                property <bool> compact: root.width < 305px;
+                                height: self.compact ? 52px : 30px;
+                                PreviewLabel {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.compact ? parent.width : parent.width - ocr-actions.width - 6px;
+                                    height: parent.compact ? 18px : parent.height;
+                                    text: @tr("Recognized text");
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                ocr-actions := HorizontalLayout {
+                                    x: parent.width - self.width;
+                                    y: parent.height - self.height;
+                                    width: min(parent.width, self.preferred-width);
+                                    height: 26px;
+                                    spacing: 6px;
+                                    SurfaceButton {
+                                        outlined: true;
+                                        height: 26px;
+                                        label: root.preview.translation-busy ? @tr("Translating…") : @tr("Translate");
+                                        selected: true;
+                                        enabled: root.preview.recognized != "" && !root.loading && !root.preview.translation-busy;
+                                        clicked => { root.translate(root.preview.recognized); }
+                                    }
+                                    SurfaceButton {
+                                        height: 26px;
+                                        label: @tr("Copy text");
+                                        caption: @tr("Copy");
+                                        primary: true;
+                                        enabled: root.preview.recognized != "" && !root.loading;
+                                        clicked => { root.copy-text(root.preview.recognized); }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.preview.ocr_busy ? @tr("Recognizing text locally…")
+                                    : root.preview.recognized != "" ? root.preview.recognized
+                                    : root.preview.ocr-note != "" ? root.preview.ocr-note
+                                    : !root.ocr-enabled ? @tr("OCR is disabled in Settings.") : @tr("No text recognized.");
+                                color: ClippyTheme.foreground;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                            if root.show-result: VerticalLayout {
+                                spacing: 6px;
+                                Rectangle { height: 1px; background: ClippyTheme.border; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: @tr("Translation");
+                                        color: ClippyTheme.accent;
+                                        font-size: 11px;
+                                        font-weight: 650;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    if root.preview.translated != "": IconToolButton {
+                                        width: 26px;
+                                        height: 26px;
+                                        outlined: true;
+                                        label: @tr("Copy translation");
+                                        icon: "M9 9h11v11H9Z M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1";
+                                        icon-size: 13px;
+                                        clicked => { root.copy-text(root.preview.translated); }
+                                    }
+                                }
+                                if root.preview.translated != "": StyledText {
+                                    selectable: true;
+                                    text: root.preview.translated-styled;
+                                    default-font-size: 12px;
+                                    default-color: ClippyTheme.foreground;
+                                    selection-foreground-color: ClippyTheme.foreground;
+                                    selection-background-color: ClippyTheme.selected;
+                                }
+                                if root.preview.translated == "" && root.preview.translation-note != "": Text {
+                                    text: root.preview.translation-note;
+                                    color: ClippyTheme.danger;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.has-item && root.message == "" && !root.is-image: Rectangle {
+                vertical-stretch: 1;
+                if root.preview.document.length > 0: RichDocumentView {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    blocks: root.preview.document;
+                }
+                if root.preview.document.length == 0: plain-scroll := ScrollView {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    horizontal-scrollbar-policy: always-off;
+                    mouse-drag-pan-enabled: false;
+                    VerticalLayout {
+                        width: plain-scroll.visible-width;
+                        padding: 12px;
+                        alignment: start;
+                        StyledText {
+                            selectable: true;
+                            text: root.preview.plain-body;
+                            default-font-family: root.preview.plain-font;
+                            default-font-size: 12.5px;
+                            default-color: ClippyTheme.foreground;
+                            selection-foreground-color: ClippyTheme.foreground;
+                            selection-background-color: ClippyTheme.selected;
+                        }
+                    }
+                }
+            }
+
+            if root.has-item && !root.is-image && root.message == "": Rectangle {
+                background: ClippyTheme.surface;
+                Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+                VerticalLayout {
+                    padding-top: 10px;
+                    padding-bottom: 12px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            spacing: 3px;
+                            horizontal-stretch: 1;
+                            PreviewLabel { text: @tr("Translation"); }
+                            Text {
+                                text: @tr("Target: {0} · {1}", root.target-language, root.destination);
+                                color: ClippyTheme.muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        SurfaceButton {
+                            y: (parent.height - self.height) / 2;
+                            height: 28px;
+                            label: root.preview.translation-busy ? @tr("Translating…") : @tr("Translate");
+                            primary: true;
+                            min-width: 96px;
+                            enabled: !root.preview.translation-busy && !root.loading && root.preview.content != "";
+                            clicked => { root.translate(root.preview.content); }
+                        }
+                    }
+                    if root.show-result: VerticalLayout {
+                        spacing: 6px;
+                        Rectangle { height: 1px; background: ClippyTheme.border; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: @tr("Result");
+                                color: ClippyTheme.accent;
+                                font-size: 11px;
+                                font-weight: 650;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if root.preview.translated != "": IconToolButton {
+                                width: 26px;
+                                height: 26px;
+                                outlined: true;
+                                label: @tr("Copy translation");
+                                icon: "M9 9h11v11H9Z M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1";
+                                icon-size: 13px;
+                                clicked => { root.copy-text(root.preview.translated); }
+                            }
+                        }
+                        if root.preview.translated != "": ScrollView {
+                            height: min(110px, max(28px, trans-inner.preferred-height));
+                            horizontal-scrollbar-policy: always-off;
+                            mouse-drag-pan-enabled: false;
+                            trans-inner := VerticalLayout {
+                                width: max(120px, root.width - 40px);
+                                alignment: start;
+                                StyledText {
+                                    selectable: true;
+                                    text: root.preview.translated-styled;
+                                    default-font-size: 12px;
+                                    default-color: ClippyTheme.foreground;
+                                    selection-foreground-color: ClippyTheme.foreground;
+                                    selection-background-color: ClippyTheme.selected;
+                                }
+                            }
+                        }
+                        if root.preview.translated == "" && root.preview.translation-note != "": Text {
+                            text: root.preview.translation-note;
+                            color: ClippyTheme.danger;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Text {
+                        text: @tr("Translation runs only when requested.");
+                        color: ClippyTheme.subtle;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

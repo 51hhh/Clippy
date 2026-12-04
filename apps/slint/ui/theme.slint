@@ -1,0 +1,55 @@
+import { Palette } from "std-widgets.slint";
+
+export global ClippyTheme {
+    in property <int> index;
+    out property <bool> dark: index == 1 || index == 2 || index == 5;
+    out property <color> background: theme-background(index);
+    out property <color> surface: index == 1 ? #1d2026 : index == 2 ? #3b4252 : index == 3 ? #f5eed0 : index == 4 ? #ffeded : index == 5 ? #1c1b3a : #ffffff;
+    out property <color> elevated: index == 1 ? #20232a : index == 2 ? #3b4252 : index == 3 ? #fffdf3 : index == 5 ? #1f1d44 : #ffffff;
+    out property <color> settings-canvas: index == 1 ? #121419 : index == 2 ? #272c36 : index == 3 ? #f5eed6 : index == 4 ? #fcf0f2 : index == 5 ? #0f0e22 : #f3f4f8;
+    out property <color> sidebar-surface: index == 1 ? #16181e : index == 2 ? #2c313d : index == 3 ? #f1e9ce : index == 4 ? #fae7eb : index == 5 ? #131229 : #f7f8fb;
+    out property <color> hover: index == 1 ? #262a32 : index == 2 ? #434c5e : index == 3 ? #ece5c2 : index == 4 ? #ffe0e2 : index == 5 ? #25234d : #f1f1f6;
+    out property <color> foreground: index == 1 ? #ecedf1 : index == 2 ? #eceff4 : index == 3 ? #2a3a3f : index == 4 ? #2a1a1f : index == 5 ? #f1ecff : #1c1d22;
+    out property <color> muted: index == 1 ? #b3b7c2 : index == 2 ? #d8dee9 : index == 3 ? #586e75 : index == 4 ? #6b4e54 : index == 5 ? #c1bce3 : #4f535d;
+    out property <color> subtle: index == 1 ? #969aa6 : index == 2 ? #aab2c0 : index == 3 ? #718081 : index == 4 ? #8c656a : index == 5 ? #a9a4cd : #656b78;
+    out property <color> accent: index == 1 ? #8aa4ff : index == 2 ? #88c0d0 : index == 3 ? #1f74b1 : index == 4 ? #b62558 : index == 5 ? #c084fc : #4453e0;
+    out property <color> highlight: theme-highlight(index);
+    out property <color> accent-soft: highlight.with-alpha(dark ? 0.18 : 0.14);
+    out property <color> selected: index == 1 ? #2c3550 : index == 2 ? #4c566a : index == 3 ? #e0d8b0 : index == 4 ? #ffd3d8 : index == 5 ? #312f63 : #e3ecfb;
+    out property <color> border: index == 1 ? #2a2e37 : index == 2 ? #434c5e : index == 3 ? #ddd5b6 : index == 4 ? #f4d3d6 : index == 5 ? #2a2853 : #e5e7ec;
+    out property <color> control-border: index == 1 ? #353944 : index == 2 ? #4c566a : index == 3 ? #d8d2b6 : index == 4 ? #e9c4ca : index == 5 ? #383461 : #d6d8dd;
+    out property <color> favorite: index == 1 ? #f4c145 : index == 2 ? #ebcb8b : index == 3 ? #b58900 : index == 4 ? #f59e0b : index == 5 ? #facc15 : #f1a73a;
+    out property <color> danger: dark ? #f47272 : #b83b3b;
+    out property <color> success: dark ? #86efac : #187951;
+    out property <color> warning: dark ? #f59e0b : #b45309;
+    out property <color> canvas-backdrop: dark ? #1e222b : #e9ecf2;
+    out property <color> shadow-color: dark ? #00000048 : #1015221a;
+    out property <color> floating-shadow-color: dark ? #0000007a : #0f172a42;
+    out property <color> window-border: control-border;
+    out property <length> control-radius: 7px;
+    out property <length> media-radius: 9px;
+    out property <length> card-radius: 12px;
+    out property <length> card-padding: 16px;
+    out property <length> card-gap: 14px;
+    out property <length> titlebar-height: 52px;
+    out property <length> titlebar-drag-inset: 120px;
+    out property <length> library-titlebar-height: 78px;
+    out property <length> library-titlebar-drag-inset: 61px;
+    out property <length> window-resize-border: 6px;
+    public pure function titlebar-contains(x: length, y: length, width: length, border: length) -> bool {
+        return x >= border && x < width - titlebar-drag-inset && y >= border && y < titlebar-height;
+    }
+    public pure function library-titlebar-contains(x: length, y: length, width: length, border: length) -> bool {
+        return x >= border && x < width - library-titlebar-drag-inset && y >= border && y < library-titlebar-height;
+    }
+    public pure function theme-background(theme: int) -> color {
+        return theme == 1 ? #16181d : theme == 2 ? #2e3440 : theme == 3 ? #fdf6e3 : theme == 4 ? #fff7f7 : theme == 5 ? #14132b : #fbfbfd;
+    }
+    public pure function theme-highlight(theme: int) -> color {
+        return theme == 1 ? #8aa4ff : theme == 2 ? #88c0d0 : theme == 3 ? #268bd2 : theme == 4 ? #d6336c : theme == 5 ? #c084fc : #5b6cff;
+    }
+    public function sync-native-palette() {
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    changed index => { self.sync-native-palette(); }
+}

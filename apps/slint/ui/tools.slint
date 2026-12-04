@@ -1,0 +1,325 @@
+import { ComboBox, ListView, ScrollView, TextEdit } from "std-widgets.slint";
+import { ClippyTheme, ConfirmBar, EmptyState, SelectableCard, SurfaceButton } from "components.slint";
+import { RichBlock, RichDocumentView } from "rich-document.slint";
+import { ClippyWindow } from "window.slint";
+
+export struct TranslationRow { title: string, source: string, result: string }
+export struct CodecFieldRow { label: string, value: string }
+
+export component ToolsWindow inherits ClippyWindow {
+    in-out property <string> source;
+    in-out property <string> result;
+    in-out property <[RichBlock]> result-document;
+    in-out property <[CodecFieldRow]> result-fields;
+    in property <string> note;
+    in property <bool> busy;
+    in property <[TranslationRow]> history;
+    in property <int> suggested-action: -1;
+    in property <string> suggested-label;
+    in property <int> reverse-action: -1;
+    in-out property <int> action-index;
+    callback run-action(int, string);
+    callback copy-text(string);
+    callback speak(string);
+    callback source-changed(string);
+    callback action-changed(int);
+    callback reload-history();
+    callback clear-history();
+    callback dismiss();
+    private property <bool> show-history;
+    private property <bool> confirm-clear;
+
+    title: @tr("Clippy Actions");
+    heading: root.show-history ? @tr("Translation history") : @tr("Text tools");
+    preferred-width: 800px;
+    preferred-height: 520px;
+    min-height: 380px;
+    min-width: 520px;
+    dismiss-window => { root.dismiss(); }
+
+    function clear-result() {
+        root.result = "";
+        root.result-document = [];
+        root.result-fields = [];
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        FocusScope {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
+            focus-on-click: false;
+            capture-key-pressed(event) => {
+                if event.text == Key.Escape && !root.busy {
+                    if root.show-history {
+                        root.show-history = false;
+                        root.confirm-clear = false;
+                    } else {
+                        root.dismiss();
+                    }
+                    return accept;
+                }
+                if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt
+                    && event.text == Key.Return && !root.show-history && !root.busy && !root.source.is-empty {
+                    root.run-action(root.action-index, root.source);
+                    return accept;
+                }
+                reject
+            }
+            VerticalLayout {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                padding: 12px;
+                spacing: 8px;
+        HorizontalLayout {
+            height: 30px;
+            spacing: 6px;
+            Text {
+                text: root.show-history
+                    ? @tr("Click a saved entry to restore it into the workbench.")
+                    : @tr("Translate, format, and inspect text");
+                color: ClippyTheme.muted;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            SurfaceButton {
+                outlined: true;
+                label: root.show-history ? @tr("Back to text tools") : @tr("Translation history");
+                enabled: !root.busy;
+                clicked => {
+                    root.show-history = !root.show-history;
+                    root.confirm-clear = false;
+                    if root.show-history { root.reload-history(); }
+                }
+            }
+        }
+        if root.show-history && root.history.length == 0: EmptyState {
+            vertical-stretch: 1;
+            title: @tr("No saved translations");
+            icon: "M4 4h16v16H4Z M8 9h8 M8 13h8 M8 17h5";
+        }
+        if root.show-history && root.history.length > 0: ListView {
+            vertical-stretch: 1;
+            for row in root.history: Rectangle {
+                height: 84px;
+                background: transparent;
+                SelectableCard {
+                    x: 0px; y: 0px; width: parent.width; height: 78px;
+                    clicked => {
+                        root.action-index = 0;
+                        root.action-changed(0);
+                        root.source = row.source;
+                        root.clear-result();
+                        root.result = row.result;
+                        root.source-changed(root.source);
+                        root.show-history = false;
+                    }
+                    VerticalLayout {
+                        x: 0px; y: 0px; width: parent.width; height: parent.height;
+                        padding: 10px; spacing: 3px;
+                        Text { text: row.title; color: ClippyTheme.accent; font-size: 12px; font-weight: 600; overflow: elide; }
+                        Text { text: row.source; color: ClippyTheme.muted; font-size: 12px; overflow: elide; }
+                        Text { text: row.result; color: ClippyTheme.foreground; font-size: 13px; overflow: elide; }
+                    }
+                }
+            }
+        }
+        if root.show-history && root.history.length > 0 && !root.confirm-clear: HorizontalLayout {
+            alignment: end;
+            SurfaceButton {
+                outlined: true;
+                danger: true;
+                label: @tr("Clear translation history");
+                clicked => { root.confirm-clear = true; }
+            }
+        }
+        if root.show-history && root.history.length > 0 && root.confirm-clear: ConfirmBar {
+            prompt: @tr("Clear saved translation history?");
+            confirm-label: @tr("Clear");
+            cancel => { root.confirm-clear = false; }
+            confirm => {
+                root.clear-history();
+                root.confirm-clear = false;
+            }
+        }
+        if !root.show-history: HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                Text { text: @tr("Source"); color: ClippyTheme.foreground; font-weight: 600; }
+                TextEdit {
+                    text <=> root.source;
+                    accessible-label: @tr("Source text");
+                    read-only: root.busy;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                    edited => {
+                        root.clear-result();
+                        root.source-changed(root.source);
+                    }
+                }
+                SurfaceButton { outlined: true; label: @tr("Copy source"); enabled: !root.busy && !root.source.is-empty; clicked => { root.copy-text(root.source); } }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                Text { text: root.action-index == 0 ? @tr("Translation") : @tr("Result"); color: ClippyTheme.foreground; font-weight: 600; }
+                if root.result-fields.length > 0: ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 6px;
+                        padding: 2px;
+                        for field in root.result-fields: SelectableCard {
+                            interactive: false;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: field.label;
+                                        color: ClippyTheme.accent;
+                                        font-size: 11px;
+                                        font-weight: 650;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    SurfaceButton {
+                                        label: @tr("Copy field");
+                                        caption: @tr("Copy");
+                                        height: 24px;
+                                        outlined: true;
+                                        enabled: !root.busy;
+                                        clicked => { root.copy-text(field.value); }
+                                    }
+                                }
+                                Text {
+                                    text: field.value;
+                                    color: ClippyTheme.foreground;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.result-fields.length == 0 && root.result-document.length > 0: Rectangle {
+                    vertical-stretch: 1;
+                    background: ClippyTheme.surface;
+                    border-width: 1px;
+                    border-color: ClippyTheme.control-border;
+                    border-radius: ClippyTheme.control-radius;
+                    clip: true;
+                    RichDocumentView {
+                        x: 0px; y: 0px; width: parent.width; height: parent.height;
+                        blocks: root.result-document;
+                    }
+                }
+                if root.result-fields.length == 0 && root.result-document.length == 0: TextEdit {
+                    text <=> root.result;
+                    accessible-label: @tr("Text result");
+                    read-only: true;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    SurfaceButton { outlined: true; label: @tr("Copy result"); enabled: !root.busy && !root.result.is-empty; clicked => { root.copy-text(root.result); } }
+                    SurfaceButton { outlined: true; label: @tr("Read aloud online"); enabled: !root.busy && !root.result.is-empty; clicked => { root.speak(root.result); } }
+                }
+            }
+        }
+        if !root.show-history: HorizontalLayout {
+            spacing: 8px;
+            ComboBox {
+                model: [
+                    @tr("Translate"),
+                    @tr("Markdown preview"),
+                    @tr("Format JSON"),
+                    @tr("Encode Base64"),
+                    @tr("Decode Base64"),
+                    @tr("Encode URL component"),
+                    @tr("Decode URL component"),
+                    @tr("Encode hex"),
+                    @tr("Decode hex"),
+                    @tr("Minify JSON"),
+                    @tr("Parse URL"),
+                    @tr("Encode HTML entities"),
+                    @tr("Decode HTML entities"),
+                    @tr("Escape Unicode"),
+                    @tr("Unescape Unicode"),
+                    @tr("ROT13"),
+                    @tr("MD5 hash"),
+                    @tr("SHA-1 hash"),
+                    @tr("SHA-256 hash"),
+                    @tr("SHA-512 hash"),
+                    @tr("Decode JWT"),
+                    @tr("Convert timestamp"),
+                    @tr("Convert number base"),
+                ];
+                current-index <=> root.action-index;
+                enabled: !root.busy;
+                selected => {
+                    root.clear-result();
+                    root.action-changed(self.current-index);
+                }
+            }
+            SurfaceButton {
+                label: root.action-index == 0 ? @tr("Translate") : @tr("Run");
+                primary: true;
+                enabled: !root.busy && !root.source.is-empty;
+                clicked => { root.run-action(root.action-index, root.source); }
+            }
+            SurfaceButton {
+                label: @tr("Reverse");
+                outlined: true;
+                enabled: !root.busy && root.reverse-action >= 0;
+                clicked => {
+                    root.action-index = root.reverse-action;
+                    root.action-changed(root.action-index);
+                    root.clear-result();
+                    if !root.source.is-empty {
+                        root.run-action(root.action-index, root.source);
+                    }
+                }
+            }
+            SurfaceButton {
+                label: @tr("Swap I/O");
+                outlined: true;
+                enabled: !root.busy && !root.result.is-empty;
+                clicked => {
+                    root.source = root.result;
+                    root.clear-result();
+                    root.source-changed(root.source);
+                }
+            }
+            SurfaceButton {
+                label: @tr("Clear");
+                outlined: true;
+                enabled: !root.busy && (!root.source.is-empty || !root.result.is-empty);
+                clicked => {
+                    root.source = "";
+                    root.clear-result();
+                    root.source-changed("");
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.suggested-action >= 0 && root.suggested-action != root.action-index: SurfaceButton {
+                outlined: true;
+                label: root.suggested-label;
+                enabled: !root.busy;
+                clicked => {
+                    root.action-index = root.suggested-action;
+                    root.action-changed(root.action-index);
+                    root.run-action(root.action-index, root.source);
+                }
+            }
+        }
+        Text { text: root.note; color: ClippyTheme.muted; overflow: elide; min-height: 18px; }
+            }
+        }
+    }
+}

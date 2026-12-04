@@ -1,0 +1,649 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { ClippyIcon, ClippyTheme, EmptyState, SurfaceButton } from "components.slint";
+
+export struct ClipRow {
+    id: string,
+    kind: string,
+    preview: string,
+    metadata: string,
+    favorite: bool,
+    sensitive: bool,
+    thumbnail: image,
+}
+
+component HistoryFilter inherits SurfaceButton {
+    in property <int> count;
+    caption: "";
+    pill: true;
+    height: 24px;
+    border-width: root.focused ? 1.5px : 0px;
+    background: root.hovered && !root.selected ? ClippyTheme.hover : transparent;
+
+    HorizontalLayout {
+        height: parent.height;
+        alignment: center;
+        spacing: 5px;
+        Text {
+            text: root.label;
+            color: root.selected ? ClippyTheme.accent : ClippyTheme.muted;
+            vertical-alignment: center;
+            font-size: 12px;
+            font-weight: root.selected ? 600 : 400;
+        }
+        Rectangle {
+            y: (parent.height - 16px) / 2;
+            width: count-text.preferred-width + 12px;
+            height: 16px;
+            border-radius: 8px;
+            border-color: ClippyTheme.border;
+            border-width: root.selected ? 0px : 1px;
+            background: ClippyTheme.background;
+            count-text := Text {
+                text: "" + root.count;
+                color: root.selected ? ClippyTheme.accent : ClippyTheme.muted;
+                font-size: 10px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export struct HistoryScrollRequest {
+    position: float,
+    revision: int,
+}
+
+export component HistoryPane inherits Rectangle {
+    in property <[ClipRow]> clips;
+    in property <string> status;
+    in property <int> all-count;
+    in property <int> favorite-count;
+    in property <int> total-count;
+    in property <bool> loading;
+    in property <bool> loading-more;
+    in property <bool> busy;
+    in property <bool> auto-paste;
+    in property <bool> can-load-more;
+    in property <bool> preview-open;
+    in property <int> focus-request;
+    in-out property <string> query;
+    in-out property <string> selected-id;
+    in-out property <int> selected-index: -1;
+    in-out property <float> scroll-position;
+    in property <HistoryScrollRequest> scroll-request;
+    in-out property <bool> favorites-only;
+    callback refresh();
+    callback load-more();
+    callback close-panel();
+    callback copy-item(string, bool);
+    callback modify-item(string, bool);
+    callback show-preview(bool);
+    callback open-codec();
+    callback focus-preview();
+    callback viewport-changed(int, int);
+    private property <string> expanded-id;
+    private property <int> focused-action: -1;
+    private property <int> action-count: 3;
+    private property <bool> search-visible;
+    private property <length> row-height: 77px;
+    private property <int> first-visible: max(0, floor(-list.content-y / root.row-height));
+    private property <int> end-visible: max(root.first-visible, ceil((list.height - list.content-y) / root.row-height));
+
+    private property <float> viewport-position: max(0, -list.content-y / root.row-height);
+    changed viewport-position => {
+        root.scroll-position = root.viewport-position;
+    }
+
+    changed scroll-request => {
+        list.content-y = -clamp(root.scroll-request.position * root.row-height, 0px,
+            max(0px, root.clips.length * root.row-height - list.height));
+    }
+
+    changed first-visible => { root.viewport-changed(root.first-visible, root.end-visible); }
+    changed end-visible => {
+        root.viewport-changed(root.first-visible, root.end-visible);
+        if !root.loading && !root.loading-more && root.can-load-more
+            && root.clips.length > 0 && root.end-visible >= root.clips.length - 4 {
+            root.load-more();
+        }
+    }
+    changed selected-id => {
+        if root.expanded-id != "" && root.expanded-id != root.selected-id {
+            root.expanded-id = "";
+            root.focused-action = -1;
+        }
+    }
+
+    function action-id-at(slot: int) -> int {
+        root.favorites-only ? (root.action-count - 1 - slot) : slot
+    }
+
+    function trigger-action(clip-id: string, clip-index: int, action: int) {
+        if action == 0 {
+            root.copy-item(clip-id, false);
+            root.expanded-id = "";
+            root.focused-action = -1;
+            keys.focus();
+        } else if action == 1 {
+            root.modify-item(clip-id, true);
+            keys.focus();
+        } else if action == 2 {
+            root.expanded-id = "";
+            root.focused-action = -1;
+            keys.focus();
+            root.modify-item(clip-id, false);
+        }
+    }
+
+    function select-row(index: int) {
+        root.selected-index = index;
+        root.selected-id = root.clips[index].id;
+    }
+
+    function move-row(step: int) {
+        if step < 0 && root.expanded-id == ""
+            && (root.clips.length == 0 || root.selected-index <= 0) {
+            root.search-visible = true;
+            root.expanded-id = "";
+            root.focused-action = -1;
+            search.focus();
+            return;
+        }
+        if root.clips.length > 0 && !root.loading {
+            let index = clamp(root.selected-index + step, 0, root.clips.length - 1);
+            root.select-row(index);
+            root.expanded-id = "";
+            root.focused-action = -1;
+            list.ensure-row-visible(index, ScrollBehavior.instant);
+            if index >= root.clips.length - 4 && !root.loading-more && root.can-load-more {
+                root.load-more();
+            }
+        }
+    }
+
+    function move-col(delta: int) {
+        if root.expanded-id == "" {
+            let can-expand = !root.loading && root.selected-id != "" && root.clips.length > 0;
+            let expand-dir = root.favorites-only ? delta < 0 : delta > 0;
+            if expand-dir && can-expand {
+                root.expanded-id = root.selected-id;
+                root.focused-action = 0;
+                return;
+            }
+            if delta < 0 && !root.favorites-only {
+                root.switch-filter(true);
+            } else if delta > 0 && root.favorites-only {
+                root.switch-filter(false);
+            }
+            return;
+        }
+        let effective = root.favorites-only ? -delta : delta;
+        let next = root.focused-action + effective;
+        if next < 0 {
+            root.expanded-id = "";
+            root.focused-action = -1;
+            return;
+        }
+        if next < root.action-count {
+            root.focused-action = next;
+        }
+    }
+
+    function reset-query() {
+        root.selected-id = "";
+        root.selected-index = -1;
+        root.expanded-id = "";
+        root.focused-action = -1;
+        list.content-y = 0px;
+        if !search.has-focus {
+            keys.focus();
+        }
+        root.refresh();
+    }
+
+    function switch-filter(favorites: bool) {
+        if favorites != root.favorites-only {
+            root.favorites-only = favorites;
+            root.reset-query();
+        }
+    }
+
+    forward-focus: keys;
+    init => { keys.focus(); }
+    changed focus-request => { keys.focus(); }
+    changed preview-open => { if !root.preview-open { keys.focus(); } }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if event.modifiers.control && event.text == "f" {
+                root.search-visible = true;
+                root.expanded-id = "";
+                root.focused-action = -1;
+                search.focus();
+                return accept;
+            }
+            if event.text == Key.Escape {
+                if root.search-visible {
+                    if root.query != "" {
+                        root.query = "";
+                        root.reset-query();
+                    } else {
+                        root.search-visible = false;
+                        keys.focus();
+                    }
+                } else if root.expanded-id != "" {
+                    root.expanded-id = "";
+                    root.focused-action = -1;
+                    keys.focus();
+                } else if root.preview-open {
+                    root.show-preview(false);
+                } else {
+                    root.close-panel();
+                }
+                return accept;
+            }
+            reject
+        }
+        key-pressed(event) => {
+            if event.text == Key.Tab && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                if event.modifiers.shift {
+                    if root.preview-open {
+                        root.focus-preview();
+                        return accept;
+                    }
+                } else if root.preview-open || root.selected-id != "" {
+                    root.show-preview(!root.preview-open);
+                    return accept;
+                }
+            }
+            if search.has-focus {
+                if event.text == Key.DownArrow && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                    keys.focus();
+                    if root.clips.length > 0 && !root.loading {
+                        root.select-row(0);
+                        root.expanded-id = "";
+                        root.focused-action = -1;
+                        list.ensure-row-visible(0, ScrollBehavior.instant);
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+            if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                root.move-row(event.text == Key.UpArrow ? -1 : 1);
+                return accept;
+            }
+            if !root.loading && root.selected-id != "" {
+                if event.text == Key.Return && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                    if root.expanded-id != "" && root.focused-action >= 0 && root.selected-index >= 0 {
+                        root.trigger-action(root.expanded-id, root.selected-index, root.focused-action);
+                        return accept;
+                    }
+                    if !root.busy {
+                        root.copy-item(root.selected-id, true);
+                        return accept;
+                    }
+                }
+                if !root.busy && event.modifiers.control && event.text == "c" {
+                    root.copy-item(root.selected-id, false);
+                    return accept;
+                }
+            }
+            if !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                if event.text == Key.PageUp {
+                    root.move-row(-6);
+                    return accept;
+                }
+                if event.text == Key.PageDown {
+                    root.move-row(6);
+                    return accept;
+                }
+                if event.text == Key.Home && root.clips.length > 0 && !root.loading {
+                    root.select-row(0);
+                    root.expanded-id = "";
+                    root.focused-action = -1;
+                    list.ensure-row-visible(0, ScrollBehavior.instant);
+                    return accept;
+                }
+                if event.text == Key.End && root.clips.length > 0 && !root.loading {
+                    let last = root.clips.length - 1;
+                    root.select-row(last);
+                    root.expanded-id = "";
+                    root.focused-action = -1;
+                    list.ensure-row-visible(last, ScrollBehavior.instant);
+                    if last >= root.clips.length - 4 && !root.loading-more && root.can-load-more {
+                        root.load-more();
+                    }
+                    return accept;
+                }
+                if event.text == "w" || event.text == "W" {
+                    root.move-row(-1);
+                    return accept;
+                }
+                if event.text == "s" || event.text == "S" {
+                    root.move-row(1);
+                    return accept;
+                }
+                if event.text == Key.LeftArrow || event.text == "a" || event.text == "A" {
+                    root.move-col(-1);
+                    return accept;
+                }
+                if event.text == Key.RightArrow || event.text == "d" || event.text == "D" {
+                    root.move-col(1);
+                    return accept;
+                }
+                if event.text == "`" {
+                    root.open-codec();
+                    return accept;
+                }
+                if event.text == " " && !root.loading && root.selected-id != "" {
+                    if root.expanded-id != "" && root.focused-action >= 0 && root.selected-index >= 0 {
+                        root.trigger-action(root.expanded-id, root.selected-index, root.focused-action);
+                        return accept;
+                    }
+                    if !root.busy {
+                        root.copy-item(root.selected-id, true);
+                        return accept;
+                    }
+                }
+                if !event.modifiers.shift && !root.busy && !root.loading {
+                    if event.text == "1" && 0 < root.clips.length { root.select-row(0); root.copy-item(root.clips[0].id, true); return accept; }
+                    if event.text == "2" && 1 < root.clips.length { root.select-row(1); root.copy-item(root.clips[1].id, true); return accept; }
+                    if event.text == "3" && 2 < root.clips.length { root.select-row(2); root.copy-item(root.clips[2].id, true); return accept; }
+                    if event.text == "4" && 3 < root.clips.length { root.select-row(3); root.copy-item(root.clips[3].id, true); return accept; }
+                    if event.text == "5" && 4 < root.clips.length { root.select-row(4); root.copy-item(root.clips[4].id, true); return accept; }
+                    if event.text == "6" && 5 < root.clips.length { root.select-row(5); root.copy-item(root.clips[5].id, true); return accept; }
+                    if event.text == "7" && 6 < root.clips.length { root.select-row(6); root.copy-item(root.clips[6].id, true); return accept; }
+                    if event.text == "8" && 7 < root.clips.length { root.select-row(7); root.copy-item(root.clips[7].id, true); return accept; }
+                    if event.text == "9" && 8 < root.clips.length { root.select-row(8); root.copy-item(root.clips[8].id, true); return accept; }
+                    if event.text == "0" && 9 < root.clips.length { root.select-row(9); root.copy-item(root.clips[9].id, true); return accept; }
+                }
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding-top: 4px;
+            Rectangle {
+                height: root.search-visible ? 43px : 0px;
+                visible: root.search-visible;
+                background: ClippyTheme.elevated;
+                Rectangle { y: parent.height - 1px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    ClippyIcon {
+                        y: (parent.height - self.height) / 2;
+                        width: 15px;
+                        height: 15px;
+                        drawing: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14Z M20 20l-4.2-4.2";
+                        ink: ClippyTheme.muted;
+                    }
+                    search := LineEdit {
+                        horizontal-stretch: 1;
+                        height: 32px;
+                        y: (parent.height - self.height) / 2;
+                        text <=> root.query;
+                        placeholder-text: @tr("Search clipboard");
+                        edited => { root.reset-query(); }
+                        accepted => { if !root.loading && !root.busy && root.selected-id != "" { root.copy-item(root.selected-id, true); } }
+                    }
+                    SurfaceButton {
+                        label: @tr("Close search"); caption: "Esc"; height: 28px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => {
+                            root.search-visible = false;
+                            if root.query != "" { root.query = ""; root.reset-query(); }
+                            keys.focus();
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                list := ListView {
+                    width: parent.width;
+                    height: parent.height;
+                    for clip[index] in root.clips: Rectangle {
+                        property <color> row-bg: clip.id == root.selected-id || hit.has-hover ? ClippyTheme.hover : ClippyTheme.background;
+                        height: root.row-height;
+                        background: self.row-bg;
+                        clip: true;
+                        accessible-role: list-item;
+                        accessible-label: clip.preview;
+                        accessible-action-default => { if !root.loading { root.select-row(index); keys.focus(); } }
+
+                        hit := TouchArea {
+                            enabled: !root.loading;
+                            mouse-cursor: pointer;
+                            clicked => { root.select-row(index); root.expanded-id = ""; root.focused-action = -1; keys.focus(); }
+                            double-clicked => { if !root.busy { root.copy-item(clip.id, true); } }
+                            pointer-event(event) => {
+                                if !root.loading && event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                    root.select-row(index);
+                                    root.expanded-id = root.expanded-id == clip.id ? "" : clip.id;
+                                    root.focused-action = -1;
+                                    keys.focus();
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: clip.id == root.selected-id;
+                            x: 0px;
+                            y: 6px;
+                            width: 3px;
+                            height: parent.height - 12px;
+                            border-radius: 2px;
+                            background: ClippyTheme.highlight;
+                        }
+                        Rectangle { y: parent.height - 1px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 8px;
+                            spacing: 6px;
+
+                            row-content := Rectangle {
+                                horizontal-stretch: 1;
+                                property <bool> multiline: !clip.sensitive && clip.kind != "Image";
+                                if !clip.sensitive && clip.thumbnail.width > 0: Rectangle {
+                                    x: 0px; y: 6px; width: parent.width; height: 62px;
+                                    Rectangle {
+                                        x: 0px; y: 0px; height: 40px;
+                                        width: clamp(clip.thumbnail.width * 40px / clip.thumbnail.height, 36px, 104px);
+                                        border-radius: 4px; clip: true; background: ClippyTheme.elevated;
+                                        Image { source: clip.thumbnail; width: parent.width; height: parent.height; image-fit: contain; }
+                                    }
+                                    Text {
+                                        x: 0px; y: 45px; width: parent.width;
+                                        text: clip.metadata; color: ClippyTheme.subtle;
+                                        font-size: 11px; overflow: elide;
+                                    }
+                                    if clip.favorite: Path {
+                                        x: clamp(clip.thumbnail.width * 40px / clip.thumbnail.height, 36px, 104px) + 8px; y: 2px; width: 12px; height: 12px;
+                                        viewbox-width: 24; viewbox-height: 24;
+                                        commands: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2Z";
+                                        fill: ClippyTheme.favorite;
+                                        stroke: ClippyTheme.favorite;
+                                        stroke-width: 1.5px;
+                                    }
+                                }
+                                if clip.sensitive || clip.thumbnail.width == 0: VerticalLayout {
+                                    x: 0px;
+                                    width: parent.width;
+                                    y: (parent.height - self.height) / 2;
+                                    height: row-content.multiline ? 52px : 34px;
+                                    spacing: 3px;
+                                    HorizontalLayout {
+                                        height: parent.height - 16px;
+                                        spacing: 6px;
+                                        if clip.favorite: Rectangle {
+                                            width: 12px;
+                                            Path {
+                                                x: 0px; y: (parent.height - self.height) / 2;
+                                                width: 12px; height: 12px;
+                                                viewbox-width: 24; viewbox-height: 24;
+                                                commands: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2Z";
+                                                fill: ClippyTheme.favorite;
+                                                stroke: ClippyTheme.favorite;
+                                                stroke-width: 1.5px;
+                                            }
+                                        }
+                                        Text {
+                                            text: clip.preview;
+                                            color: clip.sensitive ? ClippyTheme.muted : ClippyTheme.foreground;
+                                            font-size: 13px;
+                                            overflow: elide;
+                                            wrap: row-content.multiline ? word-wrap : no-wrap;
+                                            max-lines: row-content.multiline ? 2 : 1;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    Text {
+                                        text: clip.metadata;
+                                        color: ClippyTheme.subtle;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                        height: 13px;
+                                    }
+                                }
+                            }
+                            trigger := SurfaceButton {
+                                label: @tr("Item actions"); caption: ""; width: 24px; height: 28px;
+                                y: (parent.height - self.height) / 2;
+                                selected: root.expanded-id == clip.id;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 2.5px;
+                                    for _ in 3: Rectangle {
+                                        y: (parent.height - self.height) / 2;
+                                        width: 3px; height: 3px; border-radius: 1.5px;
+                                        background: trigger.selected ? ClippyTheme.accent
+                                            : trigger.hovered ? ClippyTheme.foreground
+                                            : ClippyTheme.muted;
+                                    }
+                                }
+                                clicked => {
+                                    root.select-row(index);
+                                    root.expanded-id = root.expanded-id == clip.id ? "" : clip.id;
+                                    root.focused-action = -1;
+                                    keys.focus();
+                                }
+                            }
+                        }
+                        if root.expanded-id == clip.id: Rectangle {
+                            property <color> fade-bg: clip.id == root.selected-id || hit.has-hover ? ClippyTheme.hover : ClippyTheme.background;
+                            width: 118px;
+                            height: parent.height - 2px;
+                            x: root.favorites-only ? 8px : parent.width - self.width - 36px;
+                            y: 1px;
+                            background: root.favorites-only
+                                ? @linear-gradient(270deg, transparent 0%, fade-bg 20%, fade-bg 100%)
+                                : @linear-gradient(90deg, transparent 0%, fade-bg 20%, fade-bg 100%);
+                            TouchArea { }
+                            HorizontalLayout {
+                                padding-left: root.favorites-only ? 4px : 22px;
+                                padding-right: root.favorites-only ? 22px : 4px;
+                                spacing: 4px;
+                                alignment: center;
+                                for slot in root.action-count: act-btn := Rectangle {
+                                    property <int> action-id: root.action-id-at(slot);
+                                    property <bool> is-selected: root.focused-action == self.action-id;
+                                    property <bool> is-danger: self.action-id == 2;
+                                    property <bool> is-fav: self.action-id == 1 && clip.favorite;
+                                    property <bool> act-enabled: self.action-id == 0 ? !root.busy : true;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 28px;
+                                    height: 28px;
+                                    border-radius: 6px;
+                                    border-width: 1px;
+                                    border-color: act-btn.is-selected ? ClippyTheme.highlight
+                                        : act-btn.is-danger && act-touch.has-hover ? ClippyTheme.danger
+                                        : act-touch.has-hover ? ClippyTheme.highlight.with-alpha(0.55)
+                                        : ClippyTheme.border;
+                                    background: !act-btn.act-enabled ? ClippyTheme.surface.with-alpha(0.6)
+                                        : act-btn.is-danger && act-touch.pressed ? ClippyTheme.danger.darker(0.12)
+                                        : act-btn.is-danger && act-touch.has-hover ? ClippyTheme.danger
+                                        : act-btn.is-selected || act-touch.has-hover ? ClippyTheme.accent-soft
+                                        : ClippyTheme.surface;
+                                    accessible-role: button;
+                                    accessible-label: self.action-id == 0 ? @tr("Copy")
+                                        : self.action-id == 1 ? (clip.favorite ? @tr("Remove favorite") : @tr("Add favorite"))
+                                        : @tr("Delete");
+                                    accessible-enabled: act-btn.act-enabled;
+                                    accessible-action-default => {
+                                        if act-btn.act-enabled {
+                                            root.trigger-action(clip.id, index, act-btn.action-id);
+                                        }
+                                    }
+                                    act-touch := TouchArea {
+                                        enabled: act-btn.act-enabled;
+                                        mouse-cursor: pointer;
+                                        clicked => { root.trigger-action(clip.id, index, act-btn.action-id); }
+                                    }
+                                    Path {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 15px;
+                                        height: 15px;
+                                        viewbox-width: 24;
+                                        viewbox-height: 24;
+                                        commands: act-btn.action-id == 0 ? "M9 9h11v11H9Z M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+                                            : act-btn.action-id == 1 ? "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2Z"
+                                            : "M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M10 11v6 M14 11v6";
+                                        fill: act-btn.is-fav && !(act-btn.is-danger && act-touch.has-hover) ? ClippyTheme.favorite : transparent;
+                                        stroke: !act-btn.act-enabled ? ClippyTheme.muted.with-alpha(0.55)
+                                            : act-btn.is-danger && act-touch.has-hover ? #ffffff
+                                            : act-btn.is-fav ? ClippyTheme.favorite
+                                            : act-btn.is-danger ? ClippyTheme.danger
+                                            : act-btn.is-selected || act-touch.has-hover ? ClippyTheme.accent
+                                            : ClippyTheme.muted;
+                                        stroke-width: 1.8px;
+                                        stroke-line-cap: round;
+                                        stroke-line-join: round;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.clips.length == 0: EmptyState {
+                    width: parent.width; height: parent.height;
+                    title: root.loading ? @tr("Loading history…") : root.status;
+                    icon: "M8 5H5v16h14V5h-3 M9 3h6v4H9Z M8 12h8 M8 16h5";
+                }
+            }
+
+            Rectangle {
+                height: 37px;
+                background: ClippyTheme.surface;
+                Rectangle { y: 0px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+                Rectangle {
+                    x: root.favorites-only ? 8px : parent.width / 2;
+                    y: 7px;
+                    width: parent.width / 2 - 8px;
+                    height: 24px;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: ClippyTheme.highlight;
+                    background: ClippyTheme.accent-soft;
+                    animate x { duration: 150ms; easing: ease-out; }
+                }
+                HistoryFilter {
+                    x: 8px; y: 7px; width: parent.width / 2 - 8px;
+                    label: @tr("Favorites"); count: root.favorite-count; selected: root.favorites-only;
+                    clicked => { root.switch-filter(true); if !search.has-focus { keys.focus(); } }
+                }
+                HistoryFilter {
+                    x: parent.width / 2; y: 7px; width: parent.width / 2 - 8px;
+                    label: @tr("All"); count: root.all-count; selected: !root.favorites-only;
+                    clicked => { root.switch-filter(false); if !search.has-focus { keys.focus(); } }
+                }
+            }
+        }
+    }
+}

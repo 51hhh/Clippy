@@ -1,0 +1,71 @@
+[package]
+name = "clippy-slint"
+version = "2.0.0"
+description = "Clippy native Slint desktop application"
+authors = ["zhongweixi2000"]
+edition = "2021"
+license = "MIT"
+build = "build.rs"
+autobins = false
+default-run = "clippy-slint"
+
+[[bin]]
+name = "clippy-slint"
+path = "src/bin/clippy-slint.rs"
+
+[[bin]]
+name = "clippy-slint-qa"
+path = "src/bin/clippy-slint-qa.rs"
+required-features = ["qa-build"]
+
+[features]
+default = ["renderer-femtovg", "vp9-recording", "native-recording-audio"]
+qa-build = []
+renderer-femtovg = ["slint/renderer-femtovg"]
+linux-release = ["slint/renderer-skia-software", "native-recording-audio", "recording-playback-native"]
+vp9-recording = ["clippy-media/recording-vp9-prototype"]
+recording-playback-gstreamer-qa = ["vp9-recording", "clippy-media/recording-playback-gstreamer"]
+recording-playback-native = ["vp9-recording", "clippy-media/recording-playback-native-stream"]
+native-recording-audio = [
+    "vp9-recording",
+    "clippy-media/recording-opus-webm",
+    "clippy-media/recording-linux-audio",
+    "clippy-media/recording-macos-audio",
+    "clippy-media/recording-windows-audio",
+]
+
+[dependencies]
+anyhow = "1"
+clippy-capture = { path = "../../crates/clippy-capture" }
+clippy-core = { path = "../../crates/clippy-core" }
+clippy-media = { path = "../../crates/clippy-media", features = ["speech-playback-native"] }
+clippy-platform = { path = "../../crates/clippy-platform" }
+clippy-storage = { path = "../../crates/clippy-storage" }
+clippy-vision = { path = "../../crates/clippy-vision" }
+clippy-translate = { path = "../../crates/clippy-translate" }
+clippy-update = { path = "../../crates/clippy-update" }
+html5ever = "0.39"
+http = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+open = { version = "5.3.4", features = ["shellexecute-on-windows"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+serde_json = "1"
+slint = { version = "=1.19.0", default-features = false, features = [
+    "accessibility",
+    "backend-winit",
+    "compat-1-18",
+    "std",
+    "system-tray",
+    "unstable-winit-030",
+] }
+sys-locale = "0.3"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "sync"] }
+two-face = { version = "=0.5.2", default-features = false, features = ["syntect-fancy"] }
+
+[build-dependencies]
+rspolib = "0.1"
+slint-build = { version = "=1.19.0", default-features = false, features = ["compat-1-18"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

@@ -1,0 +1,24 @@
+[package]
+name = "clippy-storage"
+version = "2.0.0"
+description = "Clippy 的 SQLite 持久化与搜索适配器"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+clippy-capture = { path = "../clippy-capture" }
+clippy-core = { path = "../clippy-core" }
+clippy-private-files = { path = "../clippy-private-files" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+log = "0.4"
+rusqlite = { version = "0.41", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+# 修订坐标从 SQLite 读回后需要保留原数值，文档摘要才能稳定去重。
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+thiserror = "2"
+zip = { version = "9.0.5", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
