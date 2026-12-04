@@ -1163,6 +1163,36 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_backup_preserves_pinned_revision_of_sensitive_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("images.clippy.zip");
+        let live = dir.path().join("clips.db");
+        let backup = dir.path().join("backup.db");
+        let mut snapshot = image_snapshot();
+        snapshot.clips[0].is_sensitive = true;
+        write_archive(&archive, &snapshot).unwrap();
+        let storage = crate::StorageEngine::new(&live).unwrap();
+        storage
+            .import_archive_snapshot(&read_archive(&archive).unwrap())
+            .unwrap();
+
+        crate::backup_database(&live, &backup).unwrap();
+        crate::sanitize_upgrade_backup(&backup).unwrap();
+
+        let restored = crate::StorageEngine::new(&backup).unwrap();
+        let exported = restored
+            .export_archive_snapshot(ArchiveScope::Full, true)
+            .unwrap();
+        assert!(exported.clips.is_empty());
+        assert_eq!(exported.workspaces.len(), 1);
+        assert_eq!(
+            exported.workspaces[0].content,
+            snapshot.workspaces[0].content
+        );
+        assert_eq!(storage.get_clips(None, false, 0, 10).unwrap().len(), 1);
+    }
+
+    #[test]
     fn duplicate_merge_is_conservative_and_relation_failure_rolls_back() {
         let storage = crate::StorageEngine::new_in_memory().unwrap();
         let mut first = text_snapshot();

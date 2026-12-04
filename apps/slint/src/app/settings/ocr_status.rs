@@ -2,7 +2,7 @@ use super::{send, App, AppWindow, Message, OcrStatus};
 use crate::locale::{message, tr};
 use clippy_vision::{
     health_status, invalidate_executable_cache, uses_enhanced_configuration, NativeOcr,
-    OcrHealthStatus,
+    OcrHealthStatus, NATIVE_OCR_ENGINE_ID,
 };
 use slint::Weak;
 #[cfg(target_os = "linux")]
@@ -62,7 +62,8 @@ pub(super) fn refresh_for_candidate(
         || enabled != app.config.ocr_enabled;
 
     // 只有没有显式或环境增强配置时才优先走随包 PP-OCRv6，避免修改清单草稿后无法验证。
-    let has_manifest_draft = !manifest.trim().is_empty() || uses_enhanced_configuration();
+    let has_manifest_draft = !manifest.trim().is_empty()
+        || (!app.vision.has_qa_override() && uses_enhanced_configuration());
     let target = if !enabled {
         Target::Disabled
     } else if !has_manifest_draft {
@@ -370,14 +371,27 @@ fn check(target: Target) -> OcrStatus {
                 ),
             };
             out.engine = tr("Bundled PP-OCRv6").into();
-            out.pipeline = "ppocrv6+edgegnn".into();
+            out.pipeline = NATIVE_OCR_ENGINE_ID.into();
             out.enhanced_state = if out.available {
-                tr("Ready")
+                match native.check_edge_assets() {
+                    Ok(true) => tr("Ready"),
+                    Ok(false) => tr("Not configured"),
+                    Err(error) => {
+                        out.tone = 2;
+                        out.fallback_detail = error.into();
+                        tr("Invalid")
+                    }
+                }
             } else {
                 tr("Invalid")
             }
             .into();
-            out.config_source = tr("Bundled").into();
+            out.config_source = if out.available {
+                tr("Local EdgeGNN")
+            } else {
+                tr("Bundled")
+            }
+            .into();
             if unsaved {
                 out.unsaved_hint = tr("Save to apply the OCR changes.").into();
             }

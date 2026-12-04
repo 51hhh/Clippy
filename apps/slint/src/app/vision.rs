@@ -75,21 +75,27 @@ pub(super) struct Vision {
 }
 
 impl Vision {
-    pub(super) fn new(channel: DistributionChannel) -> Self {
+    pub(super) fn new(channel: DistributionChannel, data_dir: &Path) -> Self {
         let explicit = if channel == DistributionChannel::Qa {
-            std::env::var_os("CLIPPY_QA_OCR_DIR").map(PathBuf::from)
+            std::env::var_os("CLIPPY_QA_OCR_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
         } else {
             None
         };
         let qa_override = explicit.is_some();
         let native = explicit
             .or_else(|| bundled_ocr_dir(&std::env::current_exe().ok()?))
-            .map(|path| Arc::new(NativeOcr::new(path)));
+            .map(|path| Arc::new(NativeOcr::new(path).with_local_edge(data_dir)));
         Self {
             native,
             qa_override,
             ..Self::default()
         }
+    }
+
+    pub(super) fn has_qa_override(&self) -> bool {
+        self.qa_override
     }
 
     pub(super) fn native_engine(&self) -> Option<Arc<NativeOcr>> {
@@ -353,8 +359,14 @@ impl View {
             .collect();
         self.update_boxes();
         self.window.set_original(result.text.into());
-        self.window
-            .set_status(crate::locale::message("OCR · {0}", &[&result.pipeline.id]).into());
+        let id = &result.pipeline.id;
+        let status = match result.fallback_reason.as_deref() {
+            Some(reason) if result.pipeline.engine == clippy_vision::NATIVE_OCR_ENGINE_ID => {
+                crate::locale::message("OCR · {0} · EdgeGNN unavailable ({1})", &[id, &reason])
+            }
+            _ => crate::locale::message("OCR · {0}", &[id]),
+        };
+        self.window.set_status(status.into());
         self.update_paragraphs();
         if let Some(paragraph) = self.paragraphs.first() {
             self.window.set_selected_paragraph(paragraph.id);

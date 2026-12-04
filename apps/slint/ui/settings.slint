@@ -1,4 +1,4 @@
-import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { AboutSlint, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import {
     ActionFooterBar,
     ClippyIcon,
@@ -1731,6 +1731,12 @@ export component SettingsPane inherits Rectangle {
                                 }
                                 if root.update-view.overview.portal-summary != "": SettingHint {
                                     text: root.update-view.overview.portal-summary;
+                                }
+                            }
+
+                            SettingGroupCard {
+                                AboutSlint {
+                                    height: self.min-height;
                                 }
                             }
 

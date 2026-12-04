@@ -1,7 +1,10 @@
+mod detector;
+mod document_orientation;
+mod edge;
 mod engine;
 
 use clippy_ocr_protocol::{
-    Line, MAX_REPLY_BYTES, REQUEST_SIZE, Reply, Request, rgba_bytes, validate_lines,
+    MAX_REPLY_BYTES, REQUEST_SIZE, Recognition, Reply, Request, rgba_bytes, validate_recognition,
 };
 use engine::Engine;
 use image::RgbImage;
@@ -28,15 +31,15 @@ fn composite_rgba(mut pixels: Vec<u8>) -> Vec<u8> {
 }
 
 fn recognize(
-    engine: &Engine,
+    engine: &mut Engine,
     request: Request,
     rgba: Vec<u8>,
-) -> Result<Vec<Line>, Box<dyn Error>> {
+) -> Result<Recognition, Box<dyn Error>> {
     let image = RgbImage::from_raw(request.width, request.height, composite_rgba(rgba))
         .expect("已按请求尺寸读取完整像素");
-    let lines = engine.recognize(image)?;
-    validate_lines(&lines, request)?;
-    Ok(lines)
+    let result = engine.recognize(image)?;
+    validate_recognition(&result, request)?;
+    Ok(result)
 }
 
 fn write_reply(output: &mut impl Write, reply: Reply) -> Result<(), Box<dyn Error>> {
@@ -53,22 +56,45 @@ fn write_reply(output: &mut impl Write, reply: Reply) -> Result<(), Box<dyn Erro
     Ok(())
 }
 
+fn read_header_start(input: &mut impl Read, first: &mut u8) -> io::Result<bool> {
+    loop {
+        match input.read(std::slice::from_mut(first)) {
+            Ok(0) => return Ok(false),
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    let bundle = std::env::args_os()
-        .nth(1)
+    let mut args = std::env::args_os().skip(1);
+    let bundle = args
+        .next()
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or("Expected an absolute OCR bundle directory")?;
-    let engine = Engine::open(&bundle).map_err(|error| error.to_string());
+    let edge_manifest = args.next().map(PathBuf::from);
+    if edge_manifest
+        .as_ref()
+        .is_some_and(|path| !path.is_absolute())
+    {
+        return Err("Expected an absolute EdgeGNN manifest path".into());
+    }
+    if args.next().is_some() {
+        return Err("Unexpected OCR worker argument".into());
+    }
+    let mut engine =
+        Engine::open(&bundle, edge_manifest.as_deref()).map_err(|error| error.to_string());
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut header = [0; REQUEST_SIZE];
-    while input.read(&mut header[..1])? != 0 {
+    while read_header_start(&mut input, &mut header[0])? {
         input.read_exact(&mut header[1..])?;
         let request = Request::decode(header)?;
         let mut pixels = vec![0; rgba_bytes(request.width, request.height)?];
         input.read_exact(&mut pixels)?;
-        let result = match &engine {
+        let result = match &mut engine {
             Ok(engine) => recognize(engine, request, pixels).map_err(|error| error.to_string()),
             Err(error) => Err(error.clone()),
         };

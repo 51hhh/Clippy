@@ -28,21 +28,33 @@ impl Drop for PrimaryInstance {
 }
 
 impl Instance {
-    /// 正式版必须同时取得同一数据目录的文件锁和已发行 Tauri 版本使用的系统端点。
+    /// 正式版同时使用数据目录锁和已发行 Tauri 版本的系统端点。无会话总线的 X11 使用文件锁。
     pub fn acquire_for(directory: &Path, identity: &DeploymentIdentity) -> io::Result<Self> {
         let platform = identity.current_platform();
         let activation = directory.join("open-panel");
         let legacy = if identity.channel == DistributionChannel::Production {
             // 两套宿主以相同顺序获取原生端点和文件锁，已有旧版可处理打开面板。
-            let Some(lease) = legacy::Lease::acquire(platform.application_id, activation.clone())?
-            else {
-                return Ok(Self::Forwarded);
-            };
-            Some(lease)
+            match legacy::Lease::acquire(platform.application_id, activation.clone()) {
+                Ok(Some(lease)) => Some(lease),
+                Ok(None) => return Ok(Self::Forwarded),
+                #[cfg(target_os = "linux")]
+                Err(error) if legacy::can_use_file_lock(&error) => None,
+                Err(error) => return Err(error),
+            }
         } else {
             None
         };
-        Self::acquire_data_lock(directory, platform.single_instance_key, activation, legacy)
+        #[cfg(target_os = "linux")]
+        let needs_initial_panel = identity.channel == DistributionChannel::Production
+            && legacy.as_ref().is_none_or(legacy::Lease::uses_standard_bus);
+        let instance =
+            Self::acquire_data_lock(directory, platform.single_instance_key, activation, legacy)?;
+        #[cfg(target_os = "linux")]
+        if let (true, Self::Primary(owner)) = (needs_initial_panel, &instance) {
+            // 托盘仍用原会话地址，主实例通过现有唤醒入口显示面板。
+            signal_activation(&owner.activation)?;
+        }
+        Ok(instance)
     }
 
     /// 当前 Tauri 宿主已通过单实例插件持有原生端点，只需补齐同一份数据锁。

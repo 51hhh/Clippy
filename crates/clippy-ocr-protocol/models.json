@@ -18,5 +18,10 @@
     "line-orientation.onnx",
     "https://huggingface.co/PaddlePaddle/PP-LCNet_x0_25_textline_ori_onnx/resolve/aea1f18d97338aaf84b463f90192f2820524a00a/inference.onnx",
     "94a6a0a0425f2b5f08b5df72086f2d72abe40f1d22f6d12d2cd83674f11f2ff3"
+  ],
+  [
+    "document-orientation.onnx",
+    "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/b4a8e80671e651d8a7a231cb781b4bc9a938c263/inference.onnx",
+    "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92"
   ]
 ]

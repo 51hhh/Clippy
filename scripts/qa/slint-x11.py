@@ -2110,6 +2110,7 @@ def run(binary, root):
         desktop.click(x + 87, y + 204)
         desktop.scroll_down(x + width - 110, y + height - 120)
         desktop.scroll_down(x + width - 110, y + height - 120)
+        desktop.scroll_down(x + width - 110, y + height - 120)
         # 扫描右对齐危险按钮 / ConfirmBar 确认按钮定位 Y 中心（避免 ScrollView 内容高度变化导致偏移）。
         clear_btn_x = x + width - 120
 
@@ -2149,6 +2150,7 @@ def run(binary, root):
         wait_for(confirmation_open, "history confirmation did not reopen")
         desktop.click(x + 87, y + 84)
         desktop.click(x + 87, y + 204)
+        desktop.scroll_down(x + width - 110, y + height - 120)
         desktop.scroll_down(x + width - 110, y + height - 120)
         desktop.scroll_down(x + width - 110, y + height - 120)
         wait_for(lambda: not confirmation_open(), "changing settings pages retained the confirmation")

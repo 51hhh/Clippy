@@ -1954,6 +1954,9 @@ msgstr "已取消文字识别"
 msgid "OCR · {0}"
 msgstr "OCR · {0}"
 
+msgid "OCR · {0} · EdgeGNN unavailable ({1})"
+msgstr "OCR · {0} · EdgeGNN 不可用（{1}）"
+
 msgid "Open the recording library"
 msgstr "请先打开录屏库"
 
@@ -2684,3 +2687,6 @@ msgstr "正在检查桌面采集…"
 
 msgid "RemoteDesktop desktop portal is unavailable"
 msgstr "RemoteDesktop 桌面 Portal 不可用"
+
+msgid "Local EdgeGNN"
+msgstr "本机 EdgeGNN"

@@ -1,5 +1,7 @@
 use clippy_ocr_protocol::Line;
 
+mod paragraphs;
+
 struct Bounds {
     min: [f64; 2],
     max: [f64; 2],
@@ -23,7 +25,7 @@ impl Bounds {
     }
 }
 
-pub(super) fn group_lines(lines: &[Line]) -> Vec<Vec<usize>> {
+pub(super) fn group_lines(lines: &[Line], edge_labels: Option<&[usize]>) -> Vec<Vec<usize>> {
     let indices: Vec<_> = (0..lines.len()).collect();
     match lines.len() {
         0 => return Vec::new(),
@@ -35,7 +37,7 @@ pub(super) fn group_lines(lines: &[Line]) -> Vec<Vec<usize>> {
     let layout = Layout { boxes, line_height };
     let mut paragraphs = Vec::new();
     layout.partition(indices, &mut paragraphs);
-    paragraphs
+    paragraphs::refine(paragraphs, lines, &layout.boxes, line_height, edge_labels)
 }
 
 struct Layout {
@@ -230,7 +232,10 @@ mod tests {
             line(20.0, 134.0, 240.0, 24.0),
             line(625.0, 135.0, 240.0, 24.0),
         ];
-        assert_eq!(group_lines(&lines), [vec![0, 1], vec![2, 4], vec![3, 5]]);
+        assert_eq!(
+            group_lines(&lines, None),
+            [vec![0, 1], vec![2, 4], vec![3, 5]]
+        );
     }
 
     #[test]
@@ -247,7 +252,7 @@ mod tests {
             }
         }
         assert_eq!(
-            group_lines(&lines),
+            group_lines(&lines, Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8])),
             [vec![0, 1, 2], vec![3, 4, 5], vec![6, 7, 8]]
         );
     }
@@ -260,6 +265,65 @@ mod tests {
             line(10.0, 94.0, 260.0, 24.0),
             line(10.0, 180.0, 220.0, 24.0),
         ];
-        assert_eq!(group_lines(&lines), [vec![0], vec![1, 2], vec![3]]);
+        assert_eq!(group_lines(&lines, None), [vec![0], vec![1, 2], vec![3]]);
+    }
+
+    #[test]
+    fn edge_disagreement_does_not_split_evenly_spaced_lines() {
+        let lines = [
+            line(10.0, 76.0, 210.0, 24.0),
+            line(10.0, 12.0, 210.0, 24.0),
+            line(10.0, 44.0, 210.0, 24.0),
+        ];
+        assert_eq!(group_lines(&lines, None), [vec![1, 2, 0]]);
+        assert_eq!(group_lines(&lines, Some(&[0, 1, 1])), [vec![1, 2, 0]]);
+    }
+
+    #[test]
+    fn edge_partition_can_confirm_a_weak_gap_without_reordering() {
+        let lines = [
+            line(10.0, 57.0, 210.0, 20.0),
+            line(10.0, 4.0, 210.0, 20.0),
+            line(10.0, 28.0, 210.0, 20.0),
+            line(10.0, 81.0, 210.0, 20.0),
+        ];
+        assert_eq!(group_lines(&lines, None), [vec![1, 2, 0, 3]]);
+        assert_eq!(group_lines(&lines, Some(&[1, 0, 0, 2])), [vec![1, 2, 0, 3]]);
+        assert_eq!(
+            group_lines(&lines, Some(&[1, 0, 0, 1])),
+            [vec![1, 2], vec![0, 3]]
+        );
+    }
+
+    #[test]
+    fn first_line_indent_starts_a_paragraph_and_retains_its_continuation() {
+        let lines = [
+            line(10.0, 12.0, 210.0, 20.0),
+            line(10.0, 40.0, 210.0, 20.0),
+            line(24.0, 68.0, 210.0, 20.0),
+            line(10.0, 96.0, 210.0, 20.0),
+        ];
+        let expected = [vec![0, 1], vec![2, 3]];
+        assert_eq!(group_lines(&lines, None), expected);
+        assert_eq!(group_lines(&lines, Some(&[0, 0, 2, 3])), expected);
+    }
+
+    #[test]
+    fn source_code_keeps_its_indented_statement_inside_the_block() {
+        let lines: Vec<_> = ["fn sample() {", "if ready {", "emit(value);", "}"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let mut source = line(
+                    if index == 2 { 30.0 } else { 10.0 },
+                    12.0 + 28.0 * index as f64,
+                    170.0,
+                    20.0,
+                );
+                source.text = text.into();
+                source
+            })
+            .collect();
+        assert_eq!(group_lines(&lines, Some(&[0, 0, 2, 3])), [vec![0, 1, 2, 3]]);
     }
 }

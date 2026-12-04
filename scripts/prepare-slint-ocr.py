@@ -117,7 +117,8 @@ def smoke_test(bundle, executable):
     process = run(str(bundle / executable), str(bundle), input=image, capture_output=True, timeout=60,
                   env={**os.environ, "ORT_DISABLE_TELEMETRY": "1"})
     (size,) = struct.unpack_from("<I", process.stdout)
-    if size != len(process.stdout) - 4 or json.loads(process.stdout[4:]) != {"id": 1, "result": {"Ok": []}}:
+    empty = {"lines": [], "document_orientation": None, "edge_labels": None}
+    if size != len(process.stdout) - 4 or json.loads(process.stdout[4:]) != {"id": 1, "result": {"Ok": empty}}:
         raise ValueError(f"OCR bundle did not initialize or handle an empty image: {process.stdout[4:]!r}")
 
 

@@ -80,7 +80,7 @@ pub fn backup_database(source: &Path, destination: &Path) -> Result<(), StorageE
     Ok(())
 }
 
-/// 此操作只接受升级快照。保留收藏和旧库格式，并清除临时敏感项及 SQLite 中的残留。
+/// 此操作只接受升级快照。保留收藏、Pin 和旧库格式，并清除临时敏感项及 SQLite 中的残留。
 pub fn sanitize_upgrade_backup(path: &Path) -> Result<(), StorageError> {
     let engine = StorageEngine {
         conn: Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?,
@@ -124,6 +124,13 @@ pub fn sanitize_upgrade_backup(path: &Path) -> Result<(), StorageError> {
         engine.purge_orphan_translations()?;
     }
     if has_image_revisions {
+        if has_table("pin_workspace_items")? {
+            tx.execute_batch(
+                "DELETE FROM upgrade_removed_revisions WHERE EXISTS (
+                     SELECT 1 FROM pin_workspace_items WHERE revision_id = upgrade_removed_revisions.id
+                 );",
+            )?;
+        }
         tx.execute_batch(
             "DELETE FROM image_revisions WHERE id IN (SELECT id FROM upgrade_removed_revisions) AND NOT EXISTS (
                  SELECT 1 FROM clip_image_revisions WHERE revision_id = image_revisions.id

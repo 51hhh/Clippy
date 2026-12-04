@@ -156,6 +156,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     } else {
         ""
     };
+    let vision = vision::Vision::new(identity.channel, &paths.data_dir);
     APP.with(|app| {
         app.replace(Some(App {
             identity,
@@ -205,7 +206,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
             tray_watcher,
             longshot: None,
             capture_task_id: 0,
-            vision: vision::Vision::new(identity.channel),
+            vision,
             recordings: recording::Recordings::default(),
             tools: tools::Tools::default(),
             codec: codec_pane::CodecState::default(),
