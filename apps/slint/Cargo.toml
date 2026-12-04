@@ -44,7 +44,7 @@ clippy-storage = { path = "../../crates/clippy-storage" }
 clippy-vision = { path = "../../crates/clippy-vision" }
 clippy-translate = { path = "../../crates/clippy-translate" }
 clippy-update = { path = "../../crates/clippy-update" }
-html5ever = "0.39"
+html5ever = "0.40"
 http = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 open = { version = "5.3.4", features = ["shellexecute-on-windows"] }
@@ -61,7 +61,7 @@ slint = { version = "=1.19.0", default-features = false, features = [
 sys-locale = "0.3"
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "sync"] }
-two-face = { version = "=0.5.2", default-features = false, features = ["syntect-fancy"] }
+two-face = { version = "=0.5.3", default-features = false, features = ["syntect-fancy"] }
 
 [build-dependencies]
 rspolib = "0.1"

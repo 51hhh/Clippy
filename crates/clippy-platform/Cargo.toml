@@ -21,7 +21,7 @@ arboard = "3"
 clippy-core = { path = "../clippy-core" }
 clippy-private-files = { path = "../clippy-private-files" }
 dirs = "7"
-global-hotkey = "0.7"
+global-hotkey = "0.10"
 image = { version = "0.25", default-features = false }
 raw-window-handle = { version = "0.6", features = ["std"] }
 
@@ -34,29 +34,29 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 libwayshot-xcap = "0.3"
 log = "0.4"
 memmap2 = "0.9"
-nix = { version = "0.30", default-features = false, features = ["time"] }
+nix = { version = "0.31", default-features = false, features = ["time"] }
 pipewire = { version = "0.9", features = ["v0_3_34"] }
 rustix = { version = "1", features = ["event", "fs", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-smithay-client-toolkit = { version = "0.19", default-features = false }
+smithay-client-toolkit = { version = "0.20", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "macros", "net", "sync", "time"] }
 url = "2"
 wayland-client = { version = "0.31", features = ["system"] }
-x11rb = { version = "0.13", features = ["image", "randr", "xfixes", "xtest"] }
+x11rb = { version = "0.14", features = ["image", "randr", "xfixes", "xtest"] }
 zbus = "5"
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
-auto-launch = "0.5"
+auto-launch = "0.6"
 enigo = { version = "0.6", default-features = false }
-rfd = { version = "0.16", default-features = false }
+rfd = { version = "0.18", default-features = false }
 xcap = { version = "0.9", features = ["wgc"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 dispatch2 = "0.3"
-libloading = "0.8"
+libloading = "0.9"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSPasteboard", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "NSWorkspace", "std",
@@ -81,7 +81,7 @@ objc2-io-surface = { version = "0.3", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-version = "=0.1.7"
+windows-version = "=0.101.0"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
