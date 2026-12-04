@@ -1928,15 +1928,49 @@ def run(binary, root):
         click_settings_save(x, y, width, height)
         wait_for(lambda: configured("global_shortcut") == "Ctrl+F8", "clipboard shortcut was not saved after cancel")
 
+        def button_is_accent(bx, by):
+            patch = Gdk.pixbuf_get_from_window(
+                Gdk.get_default_root_window(), bx - 10, by - 10, 20, 20,
+            )
+            if patch is None:
+                return False
+            pixels = patch.get_pixels()
+            stride = patch.get_rowstride()
+            channels = patch.get_n_channels()
+            accent_hits = sum(
+                1
+                for row in range(0, 20, 2)
+                for col in range(0, 20, 2)
+                if pixels[row * stride + col * channels + 2]
+                - max(pixels[row * stride + col * channels], pixels[row * stride + col * channels + 1]) >= 45
+            )
+            return accent_hits >= 10
+
+        def start_screenshot_shortcut_record(bx, by, bwidth):
+            time.sleep(0.1)
+            btn_x = bx + bwidth - 157
+            for dy in (359, 376, 394, 412, 342, 430):
+                desktop.click(btn_x, by + dy)
+                end = time.monotonic() + 0.25
+                context = GLib.MainContext.default()
+                while time.monotonic() < end:
+                    while context.pending():
+                        context.iteration(False)
+                    if button_is_accent(btn_x, by + dy):
+                        return
+                    time.sleep(0.025)
+            raise AssertionError("could not activate screenshot shortcut Record button")
+
         desktop.click(x + 87, y + 124)
-        desktop.click(x + width - 157, y + 359)
+        start_screenshot_shortcut_record(x, y, width)
         desktop.keys("Control_L", "F8")
         click_settings_save(x, y, width, height)
         time.sleep(0.2)
         assert configured("capture_shortcut") == "Ctrl+Alt+Shift+K", "duplicate shortcut was accepted"
         desktop.click(x + 87, y + 84)
+        time.sleep(0.08)
         desktop.click(x + 87, y + 124)
-        desktop.click(x + width - 157, y + 359)
+        start_screenshot_shortcut_record(x, y, width)
         desktop.keys("Control_L", "Shift_L", "F9")
         click_settings_save(x, y, width, height)
         wait_for(lambda: configured("capture_shortcut") == "Ctrl+Shift+F9", "recorded screenshot shortcut was not saved")

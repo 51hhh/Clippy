@@ -122,13 +122,15 @@ impl Drop for OwnedSocket {
 }
 
 fn drain_activation(mut stream: UnixStream) -> bool {
-    if stream
-        .set_read_timeout(Some(Duration::from_millis(100)))
-        .is_err()
+    // BSD/macOS 上 accept() 会继承监听 socket 的 O_NONBLOCK，显式恢复阻塞以配合读超时。
+    if stream.set_nonblocking(false).is_err()
+        || stream
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .is_err()
     {
         return false;
     }
-    let deadline = Instant::now() + Duration::from_millis(250);
+    let deadline = Instant::now() + Duration::from_millis(500);
     let mut buffer = [0; 4096];
     let mut bytes = 0;
     // 不解释外部进程的参数，也不让半开的连接拖住退出。
@@ -136,6 +138,16 @@ fn drain_activation(mut stream: UnixStream) -> bool {
         match stream.read(&mut buffer) {
             Ok(0) => return bytes > 0,
             Ok(read) => bytes += read,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Interrupted
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
             Err(_) => break,
         }
     }
@@ -164,6 +176,28 @@ mod tests {
             .unwrap()
             .write_all(b"/tmp\0\0old")
             .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !marker.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(marker.exists());
+        drop(slint);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn delayed_client_write_still_forwards_activation() {
+        let folder = tempfile::tempdir_in("/tmp").unwrap();
+        let path = folder.path().join("clippy_delayed_si.sock");
+        let marker = folder.path().join("open-panel-delayed");
+
+        let slint = Lease::bind(path.clone(), marker.clone()).unwrap().unwrap();
+        let mut client = UnixStream::connect(&path).unwrap();
+        // 让服务端 accept() 先于客户端写入到达，验证清除 O_NONBLOCK 后的等待行为。
+        thread::sleep(Duration::from_millis(20));
+        client.write_all(b"/tmp\0\0delayed").unwrap();
+        drop(client);
+
         let deadline = Instant::now() + Duration::from_secs(2);
         while !marker.exists() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));

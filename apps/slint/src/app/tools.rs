@@ -1,6 +1,9 @@
-use super::{clipboard, pins, post, preview_document, settings, vision, App, Event};
+#[cfg(target_os = "linux")]
+use super::pins;
+use super::{clipboard, post, preview_document, settings, vision, App, Event};
 use crate::{locale::tr, ClippyTheme, CodecFieldRow, ToolsWindow, TranslationRow};
 use anyhow::{ensure, Context, Result};
+#[cfg(target_os = "linux")]
 use clippy_capture::editor::Editor;
 use clippy_core::{
     clipboard::{is_sensitive_text, MAX_CLIPBOARD_TEXT_BYTES},
