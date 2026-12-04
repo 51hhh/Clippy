@@ -1,6 +1,6 @@
 [package]
 name = "clippy-update"
-version = "0.2.0"
+version = "2.0.0"
 description = "Clippy 稳定发行清单和流式验签"
 edition = "2021"
 license = "MIT"

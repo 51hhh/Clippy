@@ -1,6 +1,6 @@
 [package]
 name = "clippy-private-files"
-version = "0.2.0"
+version = "2.0.0"
 description = "Clippy 的私有文件权限与原子提交"
 edition = "2021"
 license = "MIT"

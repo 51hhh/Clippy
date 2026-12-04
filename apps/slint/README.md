@@ -1,6 +1,6 @@
 # Clippy Slint
 
-Clippy v0.2.0 采用 Slint 1.19.0。Linux x64 正式包和默认 QA 包使用 Skia 软件渲染，Windows、macOS 和默认开发构建使用 FemtoVG。
+Clippy v2.0.0 采用 Slint 1.19.0。Linux x64 正式包和默认 QA 包使用 Skia 软件渲染，Windows、macOS 和默认开发构建使用 FemtoVG。
 应用驻留在托盘，使用 SQLite/FTS 历史，支持原生截图、编辑、贴图工作区、长截图、OCR、翻译及区域录屏。
 窗口、OCR 和媒体资源按需创建。v0.1.x Tauri 维护线位于 `apps/legacy-tauri/`。
 
@@ -33,10 +33,27 @@ Packager 配置直接读取已经构建的二进制和资源目录。Windows 的
 shell hook 在扩展长度工作目录下把路径解析为 UNC。
 
 QA 与正式版本有独立的数据目录、单实例和快捷键身份。Linux 使用 GNOME Mutter/PipeWire 或 X11
-截图。安装包自带 PP-OCRv6 small 和 CPU 运行库，打开图片文字工具时按需识别，运行时无需 Python。
-显式配置的增强引擎继续生效，直接从源码运行时仍可用本机 Tesseract。正式包与 QA 包在录屏库原生播放
-VP9 WebM 和 Clippy 旧版生成的 MJPEG AVI。文本发音使用本机 `ffplay`。
+截图。安装包自带 PP-OCRv6 Small 检测和识别、PP-LCNet 行方向与整图方向模型，以及 CPU 运行库。
+检测输入长边上限为 1280 px，源图长边达到 1920 px 时用 1600 px 上限。原图裁片每批识别两行，CPU 会话关闭内存池。
+整图分类只在首批文字框出现一致的旋转信号时执行。运行时无需 Python。显式配置的增强引擎继续生效，
+直接从源码运行时仍可用本机 Tesseract。正式包与 QA 包在录屏库原生播放
+VP9 WebM 和 Clippy 旧版生成的 MJPEG AVI。文本发音使用内置原生音频播放。
 真实平台验收以同一 SHA 上的 [Slint 真机 QA 记录](../../docs/native-qa.md#slint-v02-安装包验收)为准。
+
+在应用数据目录中放置 `ocr-edge.json`，可让 Rust worker 使用本机已有使用权的四输入 EdgeGNN ONNX。
+默认正式身份数据目录：Linux 为 `~/.local/share/com.clippy.app`，Windows 为 `%APPDATA%\com.clippy.app`，macOS 为 `~/Library/Application Support/com.clippy.desktop`。配置示例中的路径和摘要需替换为实际值。
+
+```json
+{
+  "path": "/absolute/local-models/paragraph_recognition.onnx",
+  "sha256": "REPLACE_WITH_THE_FILE_SHA256"
+}
+```
+
+重启应用后打开图片文字工具。结果显示 `ppocrv6-small-rust-v3+edgegnn` 时，表示本次执行了 EdgeGNN 推理。
+原生排版主要依据缩进、标题和行距分段。模型只在同栏两侧都是连续同组的文字时辅助判断较弱的段距。
+本地模型读取、校验或推理失败时，识别结果会说明原因，文字与段落仍可复制。设置页分别显示随包 OCR 和本地模型的状态。
+本地权重独立于公开资源包。资源固定版本与摘要见 [模型清单](../../crates/clippy-ocr-protocol/models.json)。
 
 Native QA 工作流使用 `linux-release` 复现正式包的渲染器、录屏和回放特性。Linux x64 可选 `linux_renderer_ab` 额外编入 FemtoVG。
 对照包的 `QA-BUILD.txt` 标记

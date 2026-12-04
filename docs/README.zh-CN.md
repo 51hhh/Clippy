@@ -29,8 +29,7 @@
 
 Clippy 安静地驻留在系统托盘，后台监听剪贴板变化，让你通过一个快捷键即可搜索和回溯所有复制过的内容——文本、HTML、图片。
 
-当前正式的 v0.1.x 使用 **Tauri 2.12.4 + Rust**；v0.2.0 正在独立目录中迁移到
-**Slint 1.19.0**，目前只是可编译壳层，还不是功能完整或已发布的替代版本。项目不使用 Electron。
+Clippy v2.0.0 采用原生 **Slint 1.19.0 + Rust** 构建（不再依赖 WebView / Electron）；旧版 v0.1.x **Tauri 2.12.4** 维护线保留于 `apps/legacy-tauri/`。
 
 ## 截图展示
 
@@ -80,7 +79,9 @@ sudo dpkg -i clippy_*.deb
 chmod +x Clippy_*.AppImage && ./Clippy_*.AppImage
 ```
 
-**OCR（可选）：** 图片文字识别需要 Tesseract 5。“一键安装”仅在 Linux 展示；其他平台会显示对应的手动安装命令：
+**v2.0.0 Slint 安装包离线 OCR：** 安装包内置 PP-OCRv6 Small 检测/识别、PP-LCNet 行方向与按需整图方向模型，无需安装 Python 或 Tesseract；可选 EdgeGNN 段落分割见 [Slint 使用说明](../apps/slint/README.md)。
+
+**v0.1.x 及无随包模型的源码构建 OCR：** 图片文字识别使用 Tesseract 5。“一键安装”仅在 Linux 展示；其他平台会显示对应的手动安装命令：
 
 ```bash
 # Debian / Ubuntu
@@ -116,7 +117,7 @@ cargo tauri build --config apps/legacy-tauri/native/tauri.ci.conf.json
 
 | 层 | 技术 |
 |----|-----|
-| 框架 | Tauri 2.12.4（v0.1.x）；Slint 1.19.0（v0.2 迁移） |
+| 框架 | Slint 1.19.0（v2.0.0+）；Tauri 2.12.4（v0.1.x 维护线） |
 | 后端 | Rust — arboard, rusqlite, sha2, image, ashpd |
 | 前端 | 原生 HTML / CSS / JS (ES Modules) |
 | 预览 | highlight.js · marked · DOMPurify |
@@ -190,7 +191,7 @@ apps/legacy-tauri/native/src/                # Rust 后端
 ├── pin/                      # 统一 PinManager 与窗口生命周期
 └── translation/              # 服务适配器、错误、request-id 和密钥环
 
-apps/slint/                   # Slint 原生 UI 迁移壳层（v0.2.0）
+apps/slint/                   # Slint 原生桌面应用（v2.0.0+）
 ├── src/main.rs               # Rust 入口
 ├── ui/                       # Slint 组件
 └── slint-project.json        # 语言版本与主 UI
@@ -200,12 +201,12 @@ apps/slint/                   # Slint 原生 UI 迁移壳层（v0.2.0）
 
 ```bash
 cd apps/legacy-tauri/frontend && npx tauri dev --config ../native/tauri.conf.json
-cargo run -p clippy-slint                    # v0.2 原生 UI 骨架
+cargo run -p clippy-slint                    # v2.0 Slint 原生应用
 cd apps/legacy-tauri/native && cargo check --all-targets     # 编译检查
 cd apps/legacy-tauri/native && cargo test                   # 单元测试
 cd apps/legacy-tauri/native && cargo clippy --all-targets -- -D warnings  # Lint
 cd apps/legacy-tauri/frontend && npx vitest run # 前端测试
-./scripts/ci-local.sh                        # v0.2 完整门禁（共享 Rust 层 + Slint）
+./scripts/ci-local.sh                        # v2.0 完整门禁（共享 Rust 层 + Slint）
 ./scripts/ci-local.sh --segment legacy       # 仅在维护 v0.1.x 时重建旧版
 ```
 
@@ -220,7 +221,7 @@ cd apps/legacy-tauri/frontend && npx vitest run # 前端测试
 ## 致谢
 
 - [Tauri](https://tauri.app/) — 更小、更快、更安全的桌面应用框架
-- [Slint](https://slint.dev/) — v0.2.0 迁移选用的原生 UI 工具包
+- [Slint](https://slint.dev/) — Clippy v2.0.0+ 采用的原生 UI 工具包
 - [arboard](https://github.com/1Password/arboard) — 跨平台剪贴板库
 - [rusqlite](https://github.com/rusqlite/rusqlite) — Rust 的 SQLite 绑定
 - [ashpd](https://github.com/bilelmoussaoui/ashpd) — XDG Portal 绑定

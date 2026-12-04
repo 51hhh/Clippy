@@ -1,6 +1,6 @@
 [package]
 name = "clippy-core"
-version = "0.2.0"
+version = "2.0.0"
 description = "Clippy 的 UI 无关业务模型与核心能力"
 edition = "2021"
 license = "MIT"

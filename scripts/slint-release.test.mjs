@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { buildQaBuildInfo, parseArguments } from "./qa-build-info.mjs";
 import { formatGitHubOutput, resolveReleaseBackend } from "./resolve-release-backend.mjs";
 import { artifactName, buildUpdaterManifest, SLINT_UPDATER_PLATFORMS, UPDATER_PLATFORMS } from "./generate-updater-manifest.mjs";
-import { decodeInstallerSignature, installVersions, updaterAssetNames, verifyReleaseAssets } from "./slint-release.mjs";
+import { checkVersions, decodeInstallerSignature, installVersions, updaterAssetNames, verifyReleaseAssets } from "./slint-release.mjs";
 import { appendWindowsCrtResources } from "./slint-release.mjs";
 
 test("native versions keep alpha, beta, RC and stable in the same upgrade order", () => {
@@ -263,3 +263,30 @@ test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks 
   assert.match(build, /packaged_paddle_rejects_models_changed_before_lazy_loading/);
 });
 
+test("v2.0.0 release contracts align manifests, installer ordering and backend routing", () => {
+  assert.deepEqual(installVersions("v2.0.0-rc.1"), {
+    deb: "2.0.0~rc.1",
+    windows: "2.0.60",
+    macosShort: "2.0.0",
+    macosBuild: "2.0.60",
+  });
+  assert.deepEqual(installVersions("v2.0.0"), {
+    deb: "2.0.0",
+    windows: "2.0.99",
+    macosShort: "2.0.0",
+    macosBuild: "2.0.99",
+  });
+  assert.deepEqual(resolveReleaseBackend("v2.0.0"), {
+    tag: "v2.0.0",
+    version: "2.0.0",
+    prerelease: null,
+    build: null,
+    backend: "slint",
+    framework: "Slint",
+    frameworkVersion: "1.19.0",
+    excludedFramework: "Tauri",
+  });
+  const checked = checkVersions("v2.0.0");
+  assert.equal(checked.version, "2.0.0");
+  assert.equal(checked.backend, "slint");
+});

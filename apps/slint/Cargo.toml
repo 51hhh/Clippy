@@ -1,6 +1,6 @@
 [package]
 name = "clippy-slint"
-version = "0.2.0"
+version = "2.0.0"
 description = "Clippy native Slint desktop application"
 authors = ["zhongweixi2000"]
 edition = "2021"
