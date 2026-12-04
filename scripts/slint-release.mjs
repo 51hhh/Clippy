@@ -40,7 +40,7 @@ function absolute(path) {
 }
 
 function read(path) {
-  return readFileSync(absolute(path), "utf8");
+  return readFileSync(absolute(path), "utf8").replace(/\r\n?/g, "\n");
 }
 
 function packageInfo(tag, platform, sha, signing) {

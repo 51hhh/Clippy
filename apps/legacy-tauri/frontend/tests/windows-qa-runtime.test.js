@@ -68,7 +68,7 @@ describe("Windows QA app-local CRT deployment", () => {
     expect(() => verifyLocalRuntimeClosure(inspectPe(pe(["MSVCP140.dll"])), new Map())).toThrow("Missing app-local dependency msvcp140.dll");
   });
   it("keeps the default OS-only executable independent of CRT staging", () => {
-    expect(verifyLocalRuntimeClosure(inspectPe(pe(["USER32.dll", "kernel32.dll"])), new Map())).toEqual([]);
+    expect(verifyLocalRuntimeClosure(inspectPe(pe(["USER32.dll", "kernel32.dll", "MSI.dll"])), new Map())).toEqual([]);
   });
   it("accepts complete CRT files and checks recursive dependencies case-insensitively", () => {
     expect(verify(runtime()).required).toEqual(["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]);

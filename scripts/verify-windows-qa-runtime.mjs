@@ -14,7 +14,7 @@ const OS_DLLS = new Set([
   "advapi32.dll", "avrt.dll", "bcrypt.dll", "bcryptprimitives.dll", "cfgmgr32.dll", "combase.dll",
   "comctl32.dll", "comdlg32.dll", "credui.dll", "crypt32.dll", "d2d1.dll", "d3d11.dll", "dbghelp.dll",
   "dnsapi.dll", "dwmapi.dll", "dwrite.dll", "dxgi.dll", "gdi32.dll", "imm32.dll", "iphlpapi.dll",
-  "kernel32.dll", "mmdevapi.dll", "msimg32.dll", "msvcrt.dll", "normaliz.dll", "ntdll.dll", "ole32.dll",
+  "kernel32.dll", "mmdevapi.dll", "msi.dll", "msimg32.dll", "msvcrt.dll", "normaliz.dll", "ntdll.dll", "ole32.dll",
   "oleacc.dll", "oleaut32.dll", "opengl32.dll", "powrprof.dll", "propsys.dll", "psapi.dll", "rpcrt4.dll",
   "secur32.dll", "setupapi.dll", "shcore.dll", "shell32.dll", "shlwapi.dll", "ucrtbase.dll",
   "uiautomationcore.dll", "user32.dll", "userenv.dll", "uxtheme.dll", "version.dll", "winmm.dll",

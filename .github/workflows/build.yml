@@ -147,6 +147,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: Verify codec pins and installer versions
+        run: |
+          node scripts/verify-recording-codec-supply-chain.mjs
+          node --test scripts/slint-release.test.mjs
+
       - name: Install Windows source-build shell dependencies
         if: runner.os == 'Windows'
         id: slint_msys2
@@ -201,6 +211,20 @@ jobs:
 
       - name: Slint Rust tests
         run: cargo test --locked -p clippy-slint
+
+      - name: Slint Windows release binary PE closure
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --locked -p clippy-slint --bin clippy-slint --features recording-playback-native
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { CRT_FILES, inspectPe, verifyLocalRuntimeClosure } from "./scripts/verify-windows-qa-runtime.mjs";
+            const pe = inspectPe(readFileSync("target/debug/clippy-slint.exe"));
+            const crt = new Map([...CRT_FILES].map((name) => [name, { imports: [], delayImports: [] }]));
+            console.log("Slint Windows PE imports:", [...pe.imports, ...pe.delayImports].sort().join(", "));
+            console.log("Slint Windows CRT closure:", verifyLocalRuntimeClosure(pe, crt).join(", "));
+          '
 
       - name: Shared native A/V tests
         run: cargo test --locked -p clippy-media --features recording-opus-webm,recording-windows-audio,recording-macos-audio,recording-macos-resampling,speech-playback-native -- --test-threads=1

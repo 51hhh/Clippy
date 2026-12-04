@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,10 @@ import { formatGitHubOutput, resolveReleaseBackend } from "./resolve-release-bac
 import { artifactName, buildUpdaterManifest, SLINT_UPDATER_PLATFORMS, UPDATER_PLATFORMS } from "./generate-updater-manifest.mjs";
 import { checkVersions, decodeInstallerSignature, installVersions, updaterAssetNames, verifyReleaseAssets } from "./slint-release.mjs";
 import { appendWindowsCrtResources } from "./slint-release.mjs";
+
+function readRepoText(relativePath) {
+  return readFileSync(new URL(relativePath, import.meta.url), "utf8").replace(/\r\n?/g, "\n");
+}
 
 test("native versions keep alpha, beta, RC and stable in the same upgrade order", () => {
   const tags = ["v0.2.0-alpha.1", "v0.2.0-beta.1", "v0.2.0-rc.1", "v0.2.0", "v0.2.1-alpha.1"];
@@ -57,7 +61,7 @@ test("Slint drafts require the legacy updater names and matching installer diges
 test("Slint drafts keep SemVer prereleases out of the stable update feed", () => {
   assert.match(formatGitHubOutput(resolveReleaseBackend("v0.2.0-rc.1")), /^is_prerelease=true$/m);
   assert.match(formatGitHubOutput(resolveReleaseBackend("v0.2.0")), /^is_prerelease=false$/m);
-  const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+  const workflow = readRepoText("../.github/workflows/release.yml");
   assert.match(workflow, /is_prerelease: \$\{\{ steps\.release_route\.outputs\.is_prerelease \}\}/);
   const draft = workflow.split("- name: Attach Slint installers and update feed to a draft")[1];
   assert.match(draft, /SLINT_RELEASE_PRERELEASE: \$\{\{ needs\.check-version\.outputs\.is_prerelease \}\}/);
@@ -99,17 +103,15 @@ test("the Slint feed keeps legacy targets and routes existing MSI installs to th
 });
 
 test("signer fixtures bind the versioned file name to the manifest asset", () => {
-  const signature = readFileSync(new URL(
-    "../crates/clippy-update/tests/fixtures/appimage-signature.txt", import.meta.url,
-  ), "utf8");
+  const signature = readRepoText("../crates/clippy-update/tests/fixtures/appimage-signature.txt");
   assert.ok(decodeInstallerSignature(signature, "Clippy_0.2.1_amd64.AppImage").length);
   assert.throws(() => decodeInstallerSignature(signature, "Clippy_0.2.2_amd64.AppImage"), /different installer/);
   assert.throws(() => decodeInstallerSignature(signature, "Clippy_0.2.1_linux-x64.deb"), /different installer/);
 });
 
 test("Slint QA workflows pass valid playback fields to the metadata builder", () => {
-  const native = readFileSync(new URL("../.github/workflows/native-qa.yml", import.meta.url), "utf8");
-  const macos = readFileSync(new URL("../.github/workflows/slint-macos-qa.yml", import.meta.url), "utf8");
+  const native = readRepoText("../.github/workflows/native-qa.yml");
+  const macos = readRepoText("../.github/workflows/slint-macos-qa.yml");
   for (const [platform, player, workflow] of [
     ["linux-x64", "pulseaudio", native],
     ["windows-x64", "wasapi", native],
@@ -125,10 +127,10 @@ test("Slint QA workflows pass valid playback fields to the metadata builder", ()
 });
 
 test("Slint release builds Linux with Skia Software and native playback", () => {
-  const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+  const workflow = readRepoText("../.github/workflows/release.yml");
   const release = workflow.split("\n  build-slint:\n")[1].split("\n  update-slint-release:\n")[0];
-  const manifest = readFileSync(new URL("../apps/slint/Cargo.toml", import.meta.url), "utf8");
-  const packager = readFileSync(new URL("../apps/slint/Packager.toml", import.meta.url), "utf8");
+  const manifest = readRepoText("../apps/slint/Cargo.toml");
+  const packager = readRepoText("../apps/slint/Packager.toml");
   assert.match(release, /build_args=\(--features recording-playback-native\)/);
   assert.match(release, /build_args=\(--no-default-features --features linux-release\)/);
   assert.match(release, /cargo build .*--bin clippy-slint "\$\{build_args\[@\]\}"/);
@@ -143,7 +145,7 @@ test("Slint release builds Linux with Skia Software and native playback", () => 
 
 test("Slint packages supply Winit's dynamically loaded X11 libraries", () => {
   for (const name of ["Packager.toml", "Packager.qa.toml"]) {
-    const packager = readFileSync(new URL(`../apps/slint/${name}`, import.meta.url), "utf8");
+    const packager = readRepoText(`../apps/slint/${name}`);
     const deb = packager.split("\n[deb]\n")[1].split("\n[")[0];
     const appimage = packager.split("\n[appimage]\n")[1].split("\n[")[0];
     assert.match(packager, /x11-appimage-runtime-notices\.txt" = "[^"\n]*\/X11-AppImage-Runtime\.txt"/);
@@ -158,7 +160,7 @@ test("Slint packages supply Winit's dynamically loaded X11 libraries", () => {
 
 test("Slint AppImages use the host PipeWire runtime", () => {
   for (const name of ["Packager.toml", "Packager.qa.toml"]) {
-    const packager = readFileSync(new URL(`../apps/slint/${name}`, import.meta.url), "utf8");
+    const packager = readRepoText(`../apps/slint/${name}`);
     const appimage = packager.split("\n[appimage]\n")[1].split("\n[")[0];
     const exclusions = appimage.match(/^excluded-libraries = \[([^\n]+)\]$/m)?.[1] ?? "";
     for (const library of ["libpipewire-*.so*", "libspa-*.so*"]) {
@@ -168,8 +170,8 @@ test("Slint AppImages use the host PipeWire runtime", () => {
 });
 
 test("Intel OCR preparation pins the same full checkout SHA as macOS packaging", () => {
-  const native = readFileSync(new URL("../.github/workflows/native-qa.yml", import.meta.url), "utf8");
-  const macos = readFileSync(new URL("../.github/workflows/slint-macos-qa.yml", import.meta.url), "utf8");
+  const native = readRepoText("../.github/workflows/native-qa.yml");
+  const macos = readRepoText("../.github/workflows/slint-macos-qa.yml");
   const intel = native.split("\n  prepare-slint-intel-ocr:\n")[1].split("\n  build-slint-macos:\n")[0];
   const checkout = /^\s*- uses: actions\/checkout@(\S+)/m;
   const pin = intel.match(checkout)?.[1];
@@ -192,11 +194,11 @@ test("Linux x64 Slint QA reports Skia Software and the optional renderer compari
 });
 
 test("Slint About tab retains AboutSlint and packages ship rxing Apache-2.0 license", () => {
-  const settings = readFileSync(new URL("../apps/slint/ui/settings.slint", import.meta.url), "utf8");
+  const settings = readRepoText("../apps/slint/ui/settings.slint");
   assert.match(settings, /import \{[^}]*\bAboutSlint\b[^}]*\} from "std-widgets\.slint"/);
   assert.match(settings, /\bAboutSlint\s*\{/);
   for (const name of ["Packager.toml", "Packager.qa.toml"]) {
-    const packager = readFileSync(new URL(`../apps/slint/${name}`, import.meta.url), "utf8");
+    const packager = readRepoText(`../apps/slint/${name}`);
     assert.match(packager, /rxing-0\.9\.2\.txt"[^}]*target = "licenses\/THIRD-PARTY-LICENSES-rxing-0\.9\.2\.txt"/);
   }
 });
@@ -205,7 +207,7 @@ test("appendWindowsCrtResources injects verified DLLs and rejects unknown or inc
   const directory = mkdtempSync(join(tmpdir(), "clippy-win-crt-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const configPath = join(directory, "tauri.windows.qa-runtime.conf.json");
-  const baseTemplate = readFileSync(new URL("../apps/slint/Packager.toml", import.meta.url), "utf8");
+  const baseTemplate = readRepoText("../apps/slint/Packager.toml");
   writeFileSync(configPath, JSON.stringify({
     bundle: {
       resources: {
@@ -235,11 +237,11 @@ test("appendWindowsCrtResources injects verified DLLs and rejects unknown or inc
 });
 
 test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks and OCR crates", () => {
-  const release = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
-  const build = readFileSync(new URL("../.github/workflows/build.yml", import.meta.url), "utf8");
-  const nativeQa = readFileSync(new URL("../.github/workflows/native-qa.yml", import.meta.url), "utf8");
-  const ciLocal = readFileSync(new URL("../scripts/ci-local.sh", import.meta.url), "utf8");
-  const ciWindows = readFileSync(new URL("../scripts/ci-windows.ps1", import.meta.url), "utf8");
+  const release = readRepoText("../.github/workflows/release.yml");
+  const build = readRepoText("../.github/workflows/build.yml");
+  const nativeQa = readRepoText("../.github/workflows/native-qa.yml");
+  const ciLocal = readRepoText("../scripts/ci-local.sh");
+  const ciWindows = readRepoText("../scripts/ci-windows.ps1");
 
   assert.doesNotMatch(release, />\s*slint-dependencies\.txt\b/);
   assert.match(release, /\n  prepare-slint-intel-ocr:\n[\s\S]*macos-worker-target:\s*'11\.0'/);
@@ -289,4 +291,44 @@ test("v2.0.0 release contracts align manifests, installer ordering and backend r
   const checked = checkVersions("v2.0.0");
   assert.equal(checked.version, "2.0.0");
   assert.equal(checked.backend, "slint");
+});
+
+test("buildQaBuildInfo and appendWindowsCrtResources handle Windows CRLF checkouts", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "clippy-crlf-fixture-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  mkdirSync(join(directory, "apps/slint"), { recursive: true });
+  for (const relative of ["apps/slint/Cargo.toml", "apps/slint/Packager.qa.toml"]) {
+    const crlf = readRepoText(`../${relative}`).replace(/\n/g, "\r\n");
+    writeFileSync(join(directory, relative), crlf);
+  }
+  const report = buildQaBuildInfo(
+    { backend: "slint", platform: "windows-x64", signing: "test", sha: "a".repeat(40) },
+    directory,
+  );
+  for (const expected of ["version=2.0.0", "framework_version=1.19.0", "identity=com.clippy.qa.slint"]) {
+    assert.ok(report.split("\n").includes(expected), `missing CRLF QA field ${expected}`);
+  }
+
+  const crtConfig = join(directory, "tauri.windows.qa-runtime.conf.json");
+  writeFileSync(crtConfig, JSON.stringify({
+    bundle: {
+      resources: {
+        "C:\\stage\\msvcp140.dll": "msvcp140.dll",
+        "C:\\stage\\vcruntime140.dll": "vcruntime140.dll",
+        "C:\\stage\\vcruntime140_1.dll": "vcruntime140_1.dll",
+        "C:\\stage\\windows-qa-vc-runtime.json": "licenses/windows-qa-vc-runtime.json",
+      },
+    },
+  }));
+  const crlfTemplate = readRepoText("../apps/slint/Packager.toml").replace(/\n/g, "\r\n");
+  const merged = appendWindowsCrtResources(crlfTemplate, crtConfig);
+  assert.match(merged, /target = "msvcp140\.dll"/);
+  assert.match(merged, /target = "licenses\/windows-qa-vc-runtime\.json"/);
+});
+
+test("Linux AppImage runtime script pre-stages AppRun-x86_64 with mode 0755", () => {
+  const script = readRepoText("./prepare-slint-appimage-runtime.sh");
+  assert.match(script, /f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f/);
+  assert.match(script, /\/AppRun-x86_64/);
+  assert.match(script, /0755/);
 });

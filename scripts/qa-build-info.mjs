@@ -26,7 +26,7 @@ const RESERVED_FIELDS = new Set([
 ]);
 
 function read(repositoryRoot, path) {
-  return readFileSync(resolve(repositoryRoot, path), "utf8");
+  return readFileSync(resolve(repositoryRoot, path), "utf8").replace(/\r\n?/g, "\n");
 }
 
 function capture(source, pattern, label) {
