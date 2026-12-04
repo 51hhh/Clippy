@@ -253,6 +253,14 @@ def worker_name(system):
     return "clippy-ocr-worker.exe" if system == "windows-x64" else "clippy-ocr-worker"
 
 
+def is_replaceable_bundle(bundle: Path) -> bool:
+    if bundle.is_symlink() or not bundle.is_dir():
+        return False
+    if (bundle / "OCR-BUNDLE.json").is_file():
+        return True
+    return all(entry.is_dir() and not entry.is_symlink() for entry in bundle.rglob("*"))
+
+
 def prepare(args):
     system = host_platform()
     if system == "windows-x64" and args.windows_crt is None:
@@ -287,7 +295,7 @@ def prepare(args):
         verify_bundle(stage)
         previous = Path(temporary) / "previous"
         if bundle.exists():
-            if bundle.is_symlink() or not (bundle / "OCR-BUNDLE.json").is_file():
+            if not is_replaceable_bundle(bundle):
                 raise ValueError(f"Refusing to replace a directory that is not an OCR bundle: {bundle}")
             bundle.replace(previous)
         try:

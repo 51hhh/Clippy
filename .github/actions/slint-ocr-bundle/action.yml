@@ -30,6 +30,7 @@ runs:
         OCR_MACOS_WORKER_TARGET: ${{ inputs.macos-worker-target }}
       run: |
         cargo build --locked --release --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
+        rm -rf target/packager/slint-ocr
         if [ "$RUNNER_OS" = Windows ]; then
           python -B scripts/prepare-slint-ocr.py --worker target/release/clippy-ocr-worker.exe \
             --windows-crt "$OCR_CRT_MANIFEST"
