@@ -1,9 +1,13 @@
-use super::super::http::post_json;
-use super::super::service::{append_endpoint_path, endpoint_allows_anonymous_auth, ProviderClient};
+use super::super::http::{get_json, post_json};
+use super::super::service::{
+    append_endpoint_path, endpoint_allows_anonymous_auth, validate_endpoint, ProviderClient,
+};
 use super::super::types::{
     ProviderCredentials, ProviderTranslation, TranslationError, TranslationRequest,
 };
 use serde_json::json;
+
+const MAX_LISTED_MODELS: usize = 24;
 
 pub(crate) struct OpenAiCompatibleProvider;
 
@@ -71,11 +75,65 @@ fn parse_response(response: &serde_json::Value) -> Result<ProviderTranslation, T
     if translated_text.is_empty() {
         return Err(TranslationError::InvalidResponse);
     }
+    let detected_source_language = response
+        .get("clippy_meta")
+        .and_then(|meta| meta.get("detected_source_language"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|lang| !lang.is_empty())
+        .map(str::to_string);
 
     Ok(ProviderTranslation {
         translated_text,
-        detected_source_language: None,
+        detected_source_language,
     })
+}
+
+/// 拉取 OpenAI 兼容端点 `/models` 列表，优先提取自建网关返回的 `alias`，其次回退 `id`。
+pub(crate) fn list_models(
+    endpoint: &str,
+    credentials: &ProviderCredentials,
+) -> Result<Vec<String>, TranslationError> {
+    validate_endpoint(endpoint)?;
+    let api_key = resolve_api_key(endpoint, credentials)?;
+    let models_url = append_endpoint_path(endpoint, "/models");
+    let response = get_json(&models_url, api_key)?;
+    parse_models_response(&response)
+}
+
+fn parse_models_response(response: &serde_json::Value) -> Result<Vec<String>, TranslationError> {
+    let entries = response
+        .get("data")
+        .and_then(serde_json::Value::as_array)
+        .ok_or(TranslationError::InvalidResponse)?;
+    let mut models = Vec::new();
+    for entry in entries {
+        let candidate = entry
+            .get("alias")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                entry
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            });
+        let Some(name) = candidate else {
+            continue;
+        };
+        if !models.iter().any(|existing| existing == name) {
+            models.push(name.to_string());
+            if models.len() >= MAX_LISTED_MODELS {
+                break;
+            }
+        }
+    }
+    if models.is_empty() {
+        return Err(TranslationError::InvalidResponse);
+    }
+    Ok(models)
 }
 
 fn clean_model_output(raw: &str) -> String {
@@ -162,13 +220,14 @@ mod tests {
     #[test]
     fn response_requires_non_empty_first_message_content_and_strips_think_blocks() {
         let response = json!({
-            "choices": [{ "message": { "content": "<think>reasoning</think>\n你好" } }]
+            "choices": [{ "message": { "content": "<think>reasoning</think>\n你好" } }],
+            "clippy_meta": { "detected_source_language": "en" }
         });
         assert_eq!(
             parse_response(&response).unwrap(),
             ProviderTranslation {
                 translated_text: "你好".to_string(),
-                detected_source_language: None,
+                detected_source_language: Some("en".to_string()),
             }
         );
         assert_eq!(
@@ -225,5 +284,79 @@ mod tests {
         assert_eq!(captured.target(), "/v1/chat/completions");
         assert_eq!(captured.header("authorization"), None);
         assert_eq!(result.translated_text, "你好，世界");
+    }
+
+    #[test]
+    fn list_models_prefers_aliases_deduplicates_and_rejects_missing_key() {
+        assert_eq!(
+            list_models("https://example.test/v1", &ProviderCredentials::default()),
+            Err(TranslationError::MissingApiKey)
+        );
+
+        let server = MockServer::json_once(json!({
+            "object": "list",
+            "data": [
+                {"alias": "qwen", "id": "@cf/qwen/qwen3.8-27b"},
+                {"id": "gpt-4o-mini"},
+                {"alias": "qwen", "id": "@cf/qwen/qwen3.8-27b"},
+                {"alias": "", "id": "fast"}
+            ]
+        }));
+        let endpoint = format!("{}/v1", server.base_url);
+        let models = list_models(&endpoint, &ProviderCredentials::default()).unwrap();
+        let captured = server.recv();
+        server.finish();
+
+        assert_eq!(captured.method(), "GET");
+        assert_eq!(captured.target(), "/v1/models");
+        assert_eq!(captured.header("authorization"), None);
+        assert_eq!(models, vec!["qwen", "gpt-4o-mini", "fast"]);
+    }
+
+    #[test]
+    #[ignore = "需要通过环境变量 CLIPPY_LIVE_TRANSLATE_ENDPOINT 提供在线网关地址"]
+    fn live_endpoint_round_trip_via_env() {
+        let endpoint = std::env::var("CLIPPY_LIVE_TRANSLATE_ENDPOINT")
+            .expect("set CLIPPY_LIVE_TRANSLATE_ENDPOINT before running live test");
+        let creds = ProviderCredentials::default();
+        let models = list_models(&endpoint, &creds).expect("fetch live models");
+        assert!(models.iter().any(|m| m == "qwen"), "models={models:?}");
+
+        let config = clippy_core::config::AppConfig {
+            preferred_languages: vec!["zh".to_string(), "en".to_string()],
+            ..Default::default()
+        };
+        let service = crate::TranslationService::new();
+
+        for (sample, model, expected_target, label) in [
+            (
+                "Clippy keeps `git status` verbatim.",
+                "qwen",
+                "zh",
+                "EN->ZH",
+            ),
+            ("请在本地先跑门禁测试。", "sealion", "en", "ZH->EN"),
+        ] {
+            let dir = crate::direction::resolve_direction(&config, sample, None, None);
+            assert_eq!(dir.target, expected_target, "{label}");
+            let req = TranslationRequest::with_options(
+                sample.to_string(),
+                dir.source,
+                dir.target,
+                TranslationProvider::OpenAiCompatible,
+                ProviderOptions {
+                    endpoint: endpoint.clone(),
+                    model: Some(model.to_string()),
+                    ..ProviderOptions::default()
+                },
+                0,
+            );
+            let res = service.translate(req, creds.clone()).expect(label);
+            println!(
+                "[{label}] model={model} detected={:?} -> {}",
+                res.detected_source_language, res.translated_text
+            );
+            assert!(!res.translated_text.is_empty());
+        }
     }
 }

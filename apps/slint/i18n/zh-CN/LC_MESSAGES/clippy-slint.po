@@ -2798,3 +2798,15 @@ msgstr "未知的翻译模型语言对：{0}"
 
 msgid "Model storage error: {0}"
 msgstr "模型存储操作失败：{0}"
+
+msgid "Test & Fetch Models"
+msgstr "测试连接并拉取模型"
+
+msgid "Testing connection…"
+msgstr "正在测试连接…"
+
+msgid "Connected · {0} models available"
+msgstr "连接成功 · 已获取 {0} 个可用模型"
+
+msgid "Connection failed: {0}"
+msgstr "连接失败：{0}"
