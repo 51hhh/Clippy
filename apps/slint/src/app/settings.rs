@@ -225,14 +225,26 @@ pub(super) fn connect_window_frame<T: ComponentHandle + 'static>(
     window: &T,
     theme: ClippyTheme<'_>,
 ) {
+    connect_window_frame_events(window, theme, |_, _| EventResult::Propagate);
+}
+
+pub(super) fn connect_window_frame_events<T: ComponentHandle + 'static>(
+    window: &T,
+    theme: ClippyTheme<'_>,
+    intercept: impl FnMut(&T, &WindowEvent) -> EventResult + 'static,
+) {
     let border = theme.get_window_resize_border();
     let height = theme.get_titlebar_height();
     let inset = theme.get_titlebar_drag_inset();
-    connect_titlebar(window, move |window, x, y| {
-        let native = window.window();
-        let width = native.size().to_logical(native.scale_factor()).width;
-        x >= border && x < width - inset && y >= border && y < height
-    });
+    connect_window_events(
+        window,
+        move |window, x, y| {
+            let native = window.window();
+            let width = native.size().to_logical(native.scale_factor()).width;
+            x >= border && x < width - inset && y >= border && y < height
+        },
+        intercept,
+    );
 }
 
 pub(super) fn connect_window_events<T: ComponentHandle + 'static>(
