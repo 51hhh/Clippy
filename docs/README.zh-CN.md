@@ -99,13 +99,12 @@ Windows 请安装当前 Tesseract 5 构建后重启 Clippy。Clippy 依次探测
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
 
-### 3 步部署并接入 Clippy
-1. **一键部署**：点击上方 **Deploy to Cloudflare**（或命令行：`cd workers/cf-translate && npx wrangler deploy && npx wrangler secret put API_KEY`），并在向导中填入自定义的访问密钥 `API_KEY`（通过 `.dev.vars.example` 自动提示）。
-2. **获取地址**：部署完成后访问生成的 `https://clippy-translate.<你的子域>.workers.dev/`，首页会直接显示可复制的 `/v1` 连接地址并支持在线调试。
-3. **填入 Clippy**：打开 **设置 → Translation → OpenAI-compatible**：
-   - **Endpoint**：粘贴 `https://clippy-translate.<你的子域>.workers.dev/v1`
-   - **Model**：填 `auto`（默认使用 `qwen`），也可随时切换为 `fast` / `gemma` / `gemma4` / `mistral` / `m2m100`
-   - **API Key**：填入 `API_KEY` → **Store credentials**
+### 3 步零配置部署并接入 Clippy
+1. **一键部署**：点击上方 **Deploy to Cloudflare**（或命令行：`cd workers/cf-translate && npx wrangler deploy`），直接点击 **Deploy**（全程无需填密钥、环境变量或锁定模型）。
+2. **领取一行随机地址**：部署后首次打开 Worker 首页（`https://clippy-translate.<你的子域>.workers.dev/`），内置 SQLite Durable Object 会自动生成并展示一次唯一连接地址 `.../s/clippy_.../v1`，复制保存即可。
+3. **填入 Clippy 并随时切模型**：打开 **设置 → Translation → OpenAI-compatible**：
+   - **Endpoint**：直接粘贴那一行随机连接地址（无需单独填写 System keychain API Key）
+   - **Model**：可点击预设标签在 Clippy 内随时切换 `qwen` / `fast` / `gemma` / `gemma4` / `mistral` / `m2m100`（或手填任意 `@cf/...` 模型）
    - **Alternate Languages**：按顺位勾选目标语言优先级（例如 `1: zh`, `2: en`），即可自动识别源语并双向互转（英文自动翻中文、中文自动翻英文，日/法/韩等语种自动翻第一顺位语言）。
 
 ### 支持模型别名与实测对比
@@ -123,8 +122,8 @@ Windows 请安装当前 Tesseract 5 构建后重启 Clippy。Clippy 依次探测
 ```bash
 cd workers/cf-translate
 CLOUDFLARE_ACCOUNT_ID="你的AccountID" CLOUDFLARE_API_TOKEN="你的Token" npm run bench
-# 或直接评测已部署好的 Worker：
-WORKER_URL="https://clippy-translate.<你的子域>.workers.dev" WORKER_API_KEY="你的API_KEY" npm run bench
+# 或直接用随机连接地址评测已部署 Worker（无需单独填 API Key）：
+WORKER_URL="https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1" npm run bench
 ```
 
 ## 从源码构建

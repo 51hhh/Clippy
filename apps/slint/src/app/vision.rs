@@ -10,7 +10,7 @@ use clippy_storage::NewTranslation;
 use clippy_translate::{
     direction::resolve_direction,
     secrets,
-    service::is_loopback_http,
+    service::endpoint_allows_anonymous_auth,
     shutdown_offline_worker,
     types::{
         ProviderCredentials, ProviderOptions, TranslationError, TranslationProvider,
@@ -723,7 +723,9 @@ where
     }
     match read_keyring() {
         Ok(credentials) => Ok(credentials),
-        Err(TranslationError::KeyringUnavailable) if is_loopback_http(request.endpoint()) => {
+        Err(TranslationError::KeyringUnavailable)
+            if endpoint_allows_anonymous_auth(request.endpoint()) =>
+        {
             Ok(ProviderCredentials::default())
         }
         Err(error) => Err(error),
@@ -877,6 +879,23 @@ mod tests {
                 .unwrap();
         assert!(creds.is_empty());
 
+        let embedded_token_req = TranslationRequest::with_options(
+            "Hello".into(),
+            "en".into(),
+            "zh".into(),
+            TranslationProvider::OpenAiCompatible,
+            ProviderOptions {
+                endpoint: "https://clippy-translate.example.workers.dev/s/clippy_0123456789abcdef0123456789abcdef/v1".into(),
+                ..Default::default()
+            },
+            2,
+        );
+        let embedded_creds = credentials_for_request(&embedded_token_req, || {
+            Err(TranslationError::KeyringUnavailable)
+        })
+        .unwrap();
+        assert!(embedded_creds.is_empty());
+
         let remote_req = TranslationRequest::with_options(
             "Hello".into(),
             "en".into(),
@@ -886,7 +905,7 @@ mod tests {
                 endpoint: "https://api.example.com/v1".into(),
                 ..Default::default()
             },
-            2,
+            3,
         );
         assert_eq!(
             credentials_for_request(&remote_req, || Err(TranslationError::KeyringUnavailable))

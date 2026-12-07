@@ -9,8 +9,8 @@
 - **精简翻译引擎为 CTranslate2 离线 + OpenAI-compatible 双引擎**：
   - 删除 `libretranslate`、`deepl`、`google`、`bing`、`youdao` 翻译接口与非官方网页抓取回退逻辑。
   - 新增独立 `apps/translate-worker/`（基于 `ct2rs` + `sentencepiece`、`ruy`/`accelerate` 后端，定制 `ArgosTokenizer` 与 60s 空闲自退），以纯二进制形式打包随附，首次使用按需下载并校验 Argos `en-zh` / `zh-en` 模型包到 `<data_dir>/models/translate`。
-  - OpenAI-compatible 支持系统钥匙串密钥或本地回环 HTTP 无密钥直连（如 Ollama），升级防注入提示词、`30s` 超时与 `<think>` 标签兜底清理，启用双引擎时支持按优先顺序自动回退。
-  - 新增独立一键部署的 [Cloudflare Workers AI OpenAI 兼容翻译网关](workers/cf-translate/README.md)，内置语言自动识别、优先级自动互转、模型白名单/别名路由（`qwen` / `fast` / `gemma` / `gemma4` / `mistral` / `m2m100`）、Edge Cache 缓存及多模型实测对比脚本；同步升级 Clippy 本地 `resolve_direction`，使已配置 `preferred_languages` 时严格按顺位自动互转。
+  - OpenAI-compatible 支持系统钥匙串密钥、Cloudflare 网关一行随机链接（`/s/<token>/v1`）免单独密钥以及本地回环 HTTP 无密钥直连（如 Ollama），设置页内置模型快捷切换标签并支持随时更换任意模型，升级防注入提示词、`30s` 超时与 `<think>`/`<thought>` 标签兜底清理，启用双引擎时支持按优先顺序自动回退。
+  - 新增零配置一键部署的 [Cloudflare Workers AI OpenAI 兼容翻译网关](workers/cf-translate/README.md)：通过 Free 方案 SQLite Durable Object 在首次访问时自动生成唯一随机连接 URL（支持 `/rotate` 轮换），无需在部署向导中填写任何变量/密钥或锁定模型；内置语言自动识别、优先级自动互转、动态 `@cf/...` 模型切换、`fast` 自动降级、Edge Cache 缓存及多模型实测对比脚本；同步升级 Clippy 本地 `resolve_direction`，使已配置 `preferred_languages` 时严格按顺位自动互转。
   - 配置文件版本升至 `v3`，自动从 `v1`/`v2` 迁移并保留已配置的 `openai_compatible` 端点与模型。
 - **离线模型管理与跨平台升级保留 / 卸载清理**：
   - Slint 设置页新增「Offline Models」管理卡片与 Screenshot 页快速下载入口，支持下载进度、取消、删除与一键清理全部已下载模型；应用亦支持 `--clean-models` CLI 参数。

@@ -1,24 +1,25 @@
 # Clippy Cloudflare Workers AI 翻译网关
 
-一个零第三方运行时依赖的轻量级 Cloudflare Worker，为 [Clippy](https://github.com/51hhh/Clippy) 提供 **OpenAI 兼容翻译接口**、**语言自动识别 + 优先级自动互转** 以及 **多开放模型切换/自动降级**。
-
-> 所有 Cloudflare 账号（含 Free 免费计划）每日自带 **10,000 Neurons** 免费额度，按 `qwen` 估算可免费翻译约 **1,800 次/天**；配合 24 小时 Edge Cache，相同文本重复翻译消耗 **0 Neurons**。
+一个零配置、零第三方运行时依赖的轻量级 Cloudflare Worker，为 [Clippy](https://github.com/51hhh/Clippy) 提供：
+- **一键部署零表单填写**：无需提前在 Cloudflare 配置 `API_KEY`、环境变量或固定模型；
+- **一行随机连接地址**：部署后首次访问网关首页自动生成并持久化 `https://<你的子域>.workers.dev/s/clippy_.../v1`，直接粘贴到 Clippy Endpoint 即可使用（无需单独填 API Key）；
+- **Clippy 内随时切换模型**：部署时不绑定单一模型，可在 Clippy 设置页一键切换 `qwen` / `fast` / `gemma` / `gemma4` / `mistral` / `m2m100` 或任意 `@cf/...` 模型，主模型异常时自动降级到 `fast`；
+- **语言自动识别与优先级互转** + **24 小时 Edge Cache**（免费账号每日 **10,000 Neurons** 额度，重复译文消耗 0 Neurons）。
 
 ---
 
-## 一键部署到 Cloudflare
-
-点击下方按钮即可将本目录直接部署到你自己的 Cloudflare 账号：
+## 一键部署到 Cloudflare（零配置 3 步）
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
 
-### 部署步骤（3 步拿到接入地址）
-1. 点击上方 **Deploy to Cloudflare**，登录 Cloudflare 并授权仓库克隆。
-2. 部署向导会自动绑定 **Workers AI (`AI`)**，并在表单中提示你填写必填密钥：
-   - **`API_KEY`**：自定义一个高强度访问密码（例如 `openssl rand -hex 24`），防止外部白嫖你的额度；支持英文逗号分隔多把 Key。
-   - 可选变量：`DEFAULT_MODEL`（默认 `qwen`）、`FALLBACK_MODEL`（默认 `fast`）、`LANGUAGE_PRIORITY`（默认 `zh-CN,en`）。
-3. 部署成功后打开浏览器访问分配给你的域名（`https://clippy-translate.<你的子域>.workers.dev/`）：
-   - 网页首页会自动展示可直接复制的 **Endpoint URL**（末尾带 `/v1`）并内置**在线翻译测试面板**。
+1. 点击上方 **Deploy to Cloudflare**，选择 Git 账户后直接点击 **Deploy**（无需填写任何环境变量、Secret 或模型）。
+2. 部署成功后打开分配给你的域名首页 `https://clippy-translate.<你的子域>.workers.dev/`：
+   - 网页会在首次访问时自动通过 Free 方案内置的 SQLite Durable Object 生成 **唯一随机连接地址**（形如 `https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1`）并展示一次，点击复制保存。
+   - 若怀疑泄露或忘记地址，可对原前缀发起 `POST .../rotate` 轮换，或在 Cloudflare Dashboard 重置 `GatewayState` Durable Object。
+3. 打开 **Clippy 设置 → Translation → OpenAI-compatible**：
+   - **Endpoint**：直接粘贴复制的随机连接地址（`.../s/clippy_.../v1`），**无需填 System keychain API Key**；
+   - **Model**：点击预设标签自由切换模型（默认 `qwen`），或填入任意 Cloudflare `@cf/...` 模型 ID；
+   - **Alternate Languages**：按顺序点选偏好语言（例如 `1: zh`, `2: en`），即可自动识别原文并在中/英之间按优先级双向互转。
 
 ---
 
@@ -26,77 +27,49 @@
 
 ```bash
 cd workers/cf-translate
-
-# 1. 登录并部署 Worker
 npx wrangler login
 npx wrangler deploy
-
-# 2. 写入访问鉴权密钥（必填，否则 /v1/* 接口默认 Fail-Closed 返回 503）
-npx wrangler secret put API_KEY
 ```
 
-本地调试可复制 `.dev.vars.example` 为 `.dev.vars` 并填入密钥（已被 `.gitignore` 忽略），然后执行 `npm run dev` 启动本地调试服务。
+部署后访问输出域名首页一次即可领取随机连接地址；本地调试可执行 `npm run dev`。
 
 ---
 
-## 在 Clippy 中接入
+## 支持的预设模型与自由切换说明
 
-打开 **Clippy 设置 → Translation**：
-1. 在 **Provider** 下拉框选择 **`OpenAI-compatible`** 并开启开关（也可同时保留 **`Local Offline (CTranslate2)`** 排在前面，形成“本地中英离线优先 + Cloudflare AI 全语种与高质量兜底”）。
-2. **Endpoint**：填写 `https://clippy-translate.<你的子域>.workers.dev/v1`（无需手动拼接 `/chat/completions`）。
-3. **Model**：填写 `auto`（指向环境变量 `DEFAULT_MODEL`），或直接填下方任意别名。
-4. **System keychain → API key**：填写部署时设置的 `API_KEY` → 点击 **Store credentials**。
-5. **Alternate Languages**：按顺序勾选常用语言（如 `1: zh`, `2: en`），即可实现**自动识别 + 双向互转**（英文自动翻中文、中文自动翻英文，其它语种自动翻第一优先级语言）。
-6. 点击底部的 **Save provider settings**。
+所有模型均可在 **Clippy 设置页** 随时切换，也可直接填写 Workers AI 任意 `@cf/...` 模型 ID：
 
----
-
-## 支持的模型别名与特点
-
-| 别名（`Model` 填此项） | Workers AI 实际模型 ID | 特点与适用场景 |
+| Model 预设别名 | Workers AI 实际模型 ID | 特点与适用场景 |
 |---|---|---|
-| `auto` / `qwen` | `@cf/qwen/qwen3-30b-a3b-fp8` | **默认推荐**：3B 激活 MoE，中英日及代码/Markdown 保真极佳，已自动抑制 `<think>` |
-| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | 极速低延迟，适合短句与欧美语种 |
-| `gemma` / `quality` | `@cf/google/gemma-3-12b-it` | 多语种复杂长句与文学润色质量高 |
-| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | 旗舰开放多语种大模型 |
+| `auto` / `qwen` | `@cf/qwen/qwen3-30b-a3b-fp8` | **默认推荐**：3B 激活 MoE，中英日及代码/Markdown 保真极佳，自动抑制 `<think>` |
+| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | 极速低延迟（亦作默认降级兜底模型） |
+| `gemma` / `quality` | `@cf/google/gemma-3-12b-it` | 多语种复杂长句与文学润色 |
+| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | 旗舰开放多语种 MoE 大模型 |
 | `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | 欧洲语种与超长文本 |
-| `m2m100` | `@cf/meta/m2m100-1.2b` | Meta 100 语种专用 seq2seq 翻译模型，无提示词废话 |
+| `m2m100` | `@cf/meta/m2m100-1.2b` | Meta 100 语种专用 seq2seq 翻译模型 |
 
 ---
 
 ## 多模型实测与单元测试
 
 ```bash
-# 运行 Worker 全量本地单元测试
+# 运行 Worker 单元测试（11 项，包含随机地址生成/鉴权/轮换与自由切模型）
 npm test
 
-# 使用真实 Cloudflare Workers AI 实测对比各模型效果与耗时（方式 A：部署前直连 CF API）
-CLOUDFLARE_ACCOUNT_ID="你的AccountID" \
-CLOUDFLARE_API_TOKEN="你的WorkersAI权限Token" \
-BENCH_PRIORITY="zh-CN,en" \
-npm run bench
+# 使用真实 Cloudflare Workers AI 实测对比各模型效果与耗时（方式 A：用已部署随机链接直接测）
+WORKER_URL="https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1" npm run bench
 
-# 方式 B：直接评测已部署的 Worker
-WORKER_URL="https://clippy-translate.<你的子域>.workers.dev" \
-WORKER_API_KEY="你的API_KEY" \
-npm run bench
+# 方式 B：使用 Account ID + API Token 直连 Cloudflare REST API 测各模型
+CLOUDFLARE_ACCOUNT_ID="你的AccountID" CLOUDFLARE_API_TOKEN="你的Token" npm run bench
 ```
 
-## 接口与环境变量速览
+## 接口速览
 
-- `GET /`：自部署引导与在线翻译测试页（绝不回显服务端密钥）。
-- `GET /health`：健康检查。
-- `GET /v1/models`：列出支持的模型别名目录（需 Bearer 鉴权）。
-- `POST /v1/chat/completions`：标准 OpenAI Chat Completions 接口。
-- `POST /v1/translate`：轻量 JSON 接口，支持 `{ text, source?, target?, model?, priority? }`。
+- `GET /`：首次访问生成并一次性展示随机连接地址，同时提供在线多模型测试页。
+- `GET /health`：健康检查（不暴露随机密钥）。
+- `POST /s/<token>/rotate`：立即作废旧随机地址并返回新随机地址。
+- `GET /s/<token>/v1/models`：列出内置模型目录。
+- `POST /s/<token>/v1/chat/completions`：标准 OpenAI Chat Completions 接口（兼容 Clippy）。
+- `POST /s/<token>/v1/translate`：轻量 JSON 接口 `{ text, source?, target?, model?, priority? }`。
 
-| 环境变量 / Secret | 默认值 | 说明 |
-|---|---|---|
-| `API_KEY` *(Secret)* | 必填 | Bearer 访问密钥（逗号分隔可配多把） |
-| `DEFAULT_MODEL` | `qwen` | 请求 `model="auto"` 或留空时的默认模型 |
-| `FALLBACK_MODEL` | `fast` | 主模型失败时的自动降级模型（留空关闭） |
-| `LANGUAGE_PRIORITY` | `zh-CN,en` | 自动识别后的目标语言优先级顺序 |
-| `ALLOW_ANY_CF_MODEL` | `false` | 设为 `"true"` 允许直接传未列在白名单的 `@cf/...` 模型 |
-| `CACHE_TTL_SECONDS` | `86400` | Edge Cache 缓存秒数（`0` 关闭缓存） |
-| `MAX_INPUT_BYTES` | `65536` | 单次请求体积上限 |
-| `AI_GATEWAY_ID` | `""` | 可选填入 Cloudflare AI Gateway ID 以启用日志与限流看板 |
+> 也完全兼容传统的 `Authorization: Bearer <token>` 请求头（若通过可选运维 Secret 传入 `API_KEY`，同样支持作为备用 Bearer 密钥）。

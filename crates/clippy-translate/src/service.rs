@@ -173,6 +173,38 @@ pub fn is_loopback_http(endpoint: &str) -> bool {
     }
 }
 
+/// 判断端点是否携带自托管路径随机密钥（如 `https://host/s/<token>/v1`）。
+pub fn is_embedded_token_endpoint(endpoint: &str) -> bool {
+    let Ok(parsed) = Url::parse(endpoint.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" || parsed.host().is_none() {
+        return false;
+    }
+    let Some(mut segments) = parsed.path_segments() else {
+        return false;
+    };
+    while let Some(seg) = segments.next() {
+        if seg == "s" {
+            if let Some(token) = segments.next() {
+                if token.len() >= 24
+                    && token
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// 是否允许不单独填写系统钥匙串 API Key（本地回环或自带路径随机密钥的自部署网关）。
+pub fn endpoint_allows_anonymous_auth(endpoint: &str) -> bool {
+    is_loopback_http(endpoint) || is_embedded_token_endpoint(endpoint)
+}
+
 pub(super) fn append_endpoint_path(endpoint: &str, path: &str) -> String {
     let base = endpoint.trim_end_matches('/');
     if base.ends_with(path) {
@@ -264,6 +296,24 @@ mod tests {
             ),
             "https://example.test/v1/chat/completions"
         );
+    }
+
+    #[test]
+    fn embedded_token_endpoints_require_https_and_long_token() {
+        assert!(is_embedded_token_endpoint(
+            "https://clippy-translate.example.workers.dev/s/clippy_0123456789abcdef0123456789abcdef/v1"
+        ));
+        assert!(endpoint_allows_anonymous_auth(
+            "https://clippy-translate.example.workers.dev/s/clippy_0123456789abcdef0123456789abcdef/v1"
+        ));
+        assert!(endpoint_allows_anonymous_auth("http://127.0.0.1:11434/v1"));
+        assert!(!is_embedded_token_endpoint(
+            "http://clippy-translate.example.workers.dev/s/clippy_0123456789abcdef0123456789abcdef/v1"
+        ));
+        assert!(!is_embedded_token_endpoint(
+            "https://clippy-translate.example.workers.dev/s/short_token/v1"
+        ));
+        assert!(!is_embedded_token_endpoint("https://api.openai.com/v1"));
     }
 
     #[test]

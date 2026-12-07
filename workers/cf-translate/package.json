@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "OpenAI-compatible Cloudflare Workers AI translation gateway for Clippy with language detection and priority swapping",
+  "description": "Zero-config OpenAI-compatible Cloudflare Workers AI translation gateway for Clippy with one-time generated random endpoint URL and dynamic model switching",
   "scripts": {
     "dev": "wrangler dev",
     "start": "wrangler dev",
@@ -19,20 +19,8 @@
       "AI": {
         "description": "Workers AI binding used for zero-hop inference across Qwen3, Llama, Gemma, Mistral, and M2M100 models."
       },
-      "API_KEY": {
-        "description": "Required Bearer API key (or comma-separated keys) to protect your Worker endpoint. Paste this same key into Clippy Settings -> OpenAI-compatible."
-      },
-      "DEFAULT_MODEL": {
-        "description": "Default model alias when Clippy uses 'auto' or leaves Model blank (qwen, fast, gemma, gemma4, mistral, m2m100)."
-      },
-      "FALLBACK_MODEL": {
-        "description": "Secondary model alias used if the primary model fails."
-      },
-      "LANGUAGE_PRIORITY": {
-        "description": "Comma-separated target language priority order for automatic bidirectional translation, e.g. 'zh-CN,en'."
-      },
-      "AI_GATEWAY_ID": {
-        "description": "Optional Cloudflare AI Gateway ID for analytics, rate limiting, and logs."
+      "GATEWAY_STATE": {
+        "description": "SQLite-backed Durable Object persisting the randomly generated private access token hash on first visit."
       }
     }
   }
