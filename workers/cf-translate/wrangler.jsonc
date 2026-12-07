@@ -8,13 +8,20 @@
   "ai": {
     "binding": "AI"
   },
-  "vars": {
-    "DEFAULT_MODEL": "qwen",
-    "FALLBACK_MODEL": "fast",
-    "LANGUAGE_PRIORITY": "zh-CN,en",
-    "ALLOW_ANY_CF_MODEL": "false",
-    "CACHE_TTL_SECONDS": "86400",
-    "MAX_INPUT_BYTES": "65536",
-    "AI_GATEWAY_ID": ""
-  }
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "GATEWAY_STATE",
+        "class_name": "GatewayState"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "GatewayState"
+      ]
+    }
+  ]
 }

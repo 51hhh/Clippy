@@ -231,6 +231,36 @@ component AlternateLanguages inherits VerticalLayout {
     }
 }
 
+component ModelPresetChips inherits VerticalLayout {
+    in property <string> current-model;
+    in property <int> columns: 3;
+    callback select-model(string);
+
+    private property <[string]> presets: ["qwen", "fast", "gemma", "gemma4", "mistral", "m2m100"];
+    private property <int> rows: Math.ceil(root.presets.length / root.columns);
+    spacing: 6px;
+    for row in root.rows: HorizontalLayout {
+        spacing: 6px;
+        for column in root.columns: Rectangle {
+            private property <int> index: row * root.columns + column;
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
+            height: 28px;
+            if index < root.presets.length: SurfaceButton {
+                width: 100%;
+                height: 28px;
+                horizontal-padding: 8px;
+                pill: true;
+                outlined: true;
+                selected: root.current-model == root.presets[index];
+                label: root.presets[index];
+                clicked => { root.select-model(root.presets[index]); }
+            }
+        }
+    }
+}
+
 component PastePermissionActions inherits HorizontalLayout {
     in property <int> permission-model;
     in property <bool> can-forget: true;
@@ -1365,7 +1395,7 @@ export component SettingsPane inherits Rectangle {
                                             placeholder-text: root.endpoint-placeholder(root.active-provider-draft);
                                         }
                                         SettingHint {
-                                            text: @tr("Required endpoint URL for OpenAI-compatible services (HTTPS or loopback HTTP such as http://localhost:11434/v1).");
+                                            text: @tr("Paste your Cloudflare Worker random URL (https://.../s/.../v1), an HTTPS OpenAI-compatible endpoint, or http://localhost:11434/v1.");
                                         }
                                     }
 
@@ -1374,7 +1404,15 @@ export component SettingsPane inherits Rectangle {
                                         FieldLabel { text: @tr("Model"); }
                                         SettingInput {
                                             text <=> root.model-draft;
-                                            placeholder-text: "gpt-4o-mini";
+                                            placeholder-text: "qwen";
+                                        }
+                                        ModelPresetChips {
+                                            current-model: root.model-draft;
+                                            columns: root.width < 520px ? 2 : 3;
+                                            select-model(model-id) => { root.model-draft = model-id; }
+                                        }
+                                        SettingHint {
+                                            text: @tr("Switch Cloudflare models freely here at any time, or type any custom model ID (e.g. gpt-4o-mini or @cf/...).");
                                         }
                                     }
                                 }
@@ -1445,7 +1483,7 @@ export component SettingsPane inherits Rectangle {
                                     placeholder-text: @tr("API key");
                                 }
                                 SettingHint {
-                                    text: @tr("Required for HTTPS cloud APIs. Local loopback servers (e.g. Ollama) can leave the API key blank.");
+                                    text: @tr("Required for standard HTTPS APIs. Optional for Cloudflare Worker random links (/s/.../v1) and loopback servers (e.g. Ollama).");
                                 }
                                 HorizontalLayout {
                                     alignment: start;

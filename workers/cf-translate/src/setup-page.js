@@ -9,20 +9,52 @@ function escapeHtml(text) {
 }
 
 /**
- * 返回自部署引导页 HTML，展示可直接复制到 Clippy 设置页的 /v1 连接地址及在线调试面板。
- * 页面绝不回显服务端 API_KEY。
+ * 返回零配置网关引导页 HTML：
+ * - 首次访问展示自动生成的一行随机连接地址（直接填 Clippy Endpoint，无需单独 API Key）；
+ * - 后续访问隐藏随机令牌明文，防止外部打开根域名窃取链接。
  */
-export function renderSetupPage({ origin, defaultModel, languagePriority, keyConfigured }) {
-  const endpoint = `${origin.replace(/\/$/, "")}/v1`;
+export function renderSetupPage({ origin, firstVisit, initialized, token, languagePriority }) {
+  const baseOrigin = origin.replace(/\/$/, "");
+  const generatedEndpoint = firstVisit && token ? `${baseOrigin}/s/${token}/v1` : "";
   const modelOptions = MODEL_CATALOG.map(
     (item) => `<option value="${escapeHtml(item.alias)}">${escapeHtml(item.alias)} (${escapeHtml(item.id)})</option>`
   ).join("");
   const modelRows = MODEL_CATALOG.map(
     (item) => `<tr><td><code>${escapeHtml(item.alias)}</code></td><td><code>${escapeHtml(item.id)}</code></td><td>${escapeHtml(item.description)}</td></tr>`
   ).join("");
-  const statusBanner = keyConfigured
-    ? `<div class="badge ok">API_KEY Secret 已配置（鉴权已启用）</div>`
-    : `<div class="badge warn">未检测到 API_KEY Secret，请先运行 wrangler secret put API_KEY 或在控制台 Variables &amp; Secrets 中配置</div>`;
+
+  const badge = !initialized
+    ? `<div class="badge warn">Durable Object 状态未初始化，请检查 GATEWAY_STATE 绑定</div>`
+    : firstVisit
+      ? `<div class="badge ok">已自动生成专属随机连接地址（请立即复制保存，刷新页面后将自动隐藏）</div>`
+      : `<div class="badge muted">随机连接地址已生成（出于安全原因，再次打开页面不再明文回显）</div>`;
+
+  const connectionCard = firstVisit
+    ? `
+  <div class="card">
+    <strong>1. 复制这一行链接填入 Clippy（无需单独填 API Key）</strong>
+    <div class="row">
+      <input id="endpoint" readonly value="${escapeHtml(generatedEndpoint)}" />
+      <button type="button" onclick="copyEndpoint()">复制连接地址</button>
+      <button type="button" class="secondary" onclick="rotateEndpoint()">重新随机生成</button>
+    </div>
+    <ul>
+      <li>打开 <strong>Clippy 设置 → Translation → OpenAI-compatible</strong>：</li>
+      <li><strong>Endpoint</strong>：粘贴上方链接即可（内含随机密钥）</li>
+      <li><strong>Model</strong>：可在 Clippy 设置里随时自由切换（<code>qwen</code> / <code>fast</code> / <code>gemma</code> / <code>gemma4</code> / <code>mistral</code> / <code>m2m100</code> 或任意 <code>@cf/...</code>）</li>
+    </ul>
+  </div>`
+    : `
+  <div class="card">
+    <strong>1. Clippy 接入说明（一行随机连接地址）</strong>
+    <p style="margin: 8px 0 0;">
+      部署后首次访问本页时已生成形如 <code>${escapeHtml(baseOrigin)}/s/clippy_.../v1</code> 的唯一连接地址并只显示一次。
+      将其粘贴到 <strong>Clippy 设置 → Translation → OpenAI-compatible → Endpoint</strong> 即可使用（无需单独填写 API Key），模型可随时在 Clippy 中自由切换。
+    </p>
+    <p style="margin: 8px 0 0; opacity: .78; font-size: .92em;">
+      若忘记该地址或怀疑泄露：对原地址前缀发送 <code>POST .../rotate</code> 可立即轮换；或在 Cloudflare Dashboard → Workers → Settings → Durable Objects 中清空 <code>GatewayState</code> 后刷新本页即可重新生成。
+    </p>
+  </div>`;
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -40,6 +72,7 @@ export function renderSetupPage({ origin, defaultModel, languagePriority, keyCon
     code { padding: 2px 6px; border-radius: 5px; background: color-mix(in srgb, currentColor 9%, transparent); font-size: .9em; }
     input, select, textarea, button { font: inherit; padding: 8px 10px; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 24%, transparent); background: transparent; color: inherit; }
     input, select, textarea { width: 100%; box-sizing: border-box; }
+    .row > input { flex: 1; min-width: 240px; }
     button { cursor: pointer; font-weight: 600; background: #2563eb; color: #fff; border-color: #2563eb; white-space: nowrap; }
     button.secondary { background: transparent; color: inherit; border-color: color-mix(in srgb, currentColor 25%, transparent); }
     table { width: 100%; border-collapse: collapse; font-size: .92em; margin-top: 8px; }
@@ -47,6 +80,7 @@ export function renderSetupPage({ origin, defaultModel, languagePriority, keyCon
     .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: .88em; font-weight: 600; }
     .ok { background: color-mix(in srgb, #16a34a 18%, transparent); color: #16a34a; }
     .warn { background: color-mix(in srgb, #dc2626 16%, transparent); color: #dc2626; }
+    .muted { background: color-mix(in srgb, currentColor 10%, transparent); }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
     pre { white-space: pre-wrap; word-break: break-word; padding: 10px; border-radius: 6px; background: color-mix(in srgb, currentColor 7%, transparent); min-height: 44px; }
@@ -54,41 +88,25 @@ export function renderSetupPage({ origin, defaultModel, languagePriority, keyCon
 </head>
 <body>
   <h1>Clippy Cloudflare AI 翻译网关</h1>
-  <p class="sub">OpenAI 兼容 + 语言自动识别与优先级互转 · 支持免费 Workers AI 每日 10,000 Neurons</p>
-  ${statusBanner}
+  <p class="sub">零配置部署 · 一行随机连接地址 · 模型随时在 Clippy 内自由切换</p>
+  ${badge}
 
-  <div class="card">
-    <strong>1. Clippy 接入参数（设置 → Translation → OpenAI-compatible）</strong>
-    <div class="row">
-      <input id="endpoint" readonly value="${escapeHtml(endpoint)}" />
-      <button type="button" onclick="copyEndpoint()">复制 Endpoint</button>
-    </div>
-    <ul>
-      <li><strong>Endpoint</strong>：<code>${escapeHtml(endpoint)}</code></li>
-      <li><strong>Model</strong>：填 <code>auto</code>（当前默认 <code>${escapeHtml(defaultModel)}</code>）或任一下方别名</li>
-      <li><strong>API Key</strong>：填入部署时配置的 <code>API_KEY</code> Secret</li>
-      <li><strong>默认语言优先级</strong>：<code>${escapeHtml(languagePriority)}</code>（中文自动译英文、英文及其他语种按优先级自动译中文）</li>
-    </ul>
-  </div>
+  ${connectionCard}
 
   <div class="card">
     <strong>2. 在线测试与模型对比</strong>
+    <div style="margin-top: 10px;">
+      <label>随机连接地址（Endpoint URL）</label>
+      <input id="testEndpoint" value="${escapeHtml(generatedEndpoint)}" placeholder="${escapeHtml(baseOrigin)}/s/clippy_.../v1" />
+    </div>
     <div class="grid" style="margin-top: 10px;">
       <div>
-        <label>API Key（仅当前浏览器使用）</label>
-        <input id="apiKey" type="password" placeholder="输入你的 API_KEY" />
-      </div>
-      <div>
-        <label>模型（Model）</label>
+        <label>模型（Model，可随时切换）</label>
         <select id="model">${modelOptions}</select>
       </div>
       <div>
         <label>语言优先级（逗号分隔）</label>
-        <input id="priority" value="${escapeHtml(languagePriority)}" placeholder="zh-CN,en" />
-      </div>
-      <div>
-        <label>指定目标语（可选，留空自动互转）</label>
-        <input id="target" placeholder="auto" />
+        <input id="priority" value="${escapeHtml(languagePriority || "zh-CN,en")}" placeholder="zh-CN,en" />
       </div>
     </div>
     <div style="margin-top: 10px;">
@@ -103,9 +121,9 @@ export function renderSetupPage({ origin, defaultModel, languagePriority, keyCon
   </div>
 
   <div class="card">
-    <strong>3. 支持的模型别名目录</strong>
+    <strong>3. 可随时在 Clippy 中切换的 Workers AI 模型</strong>
     <table>
-      <thead><tr><th>Clippy 填写</th><th>Workers AI 模型 ID</th><th>说明</th></tr></thead>
+      <thead><tr><th>Clippy Model</th><th>Workers AI 模型 ID</th><th>说明</th></tr></thead>
       <tbody>${modelRows}</tbody>
     </table>
   </div>
@@ -113,27 +131,41 @@ export function renderSetupPage({ origin, defaultModel, languagePriority, keyCon
   <script>
     function copyEndpoint() {
       const input = document.getElementById("endpoint");
-      navigator.clipboard?.writeText(input.value);
+      if (input) navigator.clipboard?.writeText(input.value);
+    }
+    async function rotateEndpoint() {
+      const endpointEl = document.getElementById("endpoint");
+      const testEl = document.getElementById("testEndpoint");
+      if (!endpointEl) return;
+      const base = endpointEl.value.replace(/\\/v1\\/?$/, "");
+      const res = await fetch(base + "/rotate", { method: "POST" });
+      const data = await res.json();
+      if (res.ok && data.endpoint) {
+        endpointEl.value = data.endpoint;
+        if (testEl) testEl.value = data.endpoint;
+      }
     }
     async function runTest() {
       const out = document.getElementById("output");
       const meta = document.getElementById("meta");
-      const key = document.getElementById("apiKey").value.trim();
+      const endpoint = document.getElementById("testEndpoint").value.trim().replace(/\\/$/, "");
+      if (!endpoint) {
+        out.textContent = "请先粘贴随机连接地址（例如 https://.../s/clippy_.../v1）";
+        return;
+      }
+      const baseEndpoint = /\\/v1$/i.test(endpoint) ? endpoint : endpoint + "/v1";
       out.textContent = "请求中…";
       meta.textContent = "";
       const started = performance.now();
       try {
-        const res = await fetch("/v1/translate", {
+        const res = await fetch(baseEndpoint + "/translate", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(key ? { Authorization: "Bearer " + key } : {})
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             text: document.getElementById("sourceText").value,
             model: document.getElementById("model").value,
             priority: document.getElementById("priority").value,
-            target: document.getElementById("target").value.trim() || "auto"
+            target: "auto"
           })
         });
         const elapsed = Math.round(performance.now() - started);

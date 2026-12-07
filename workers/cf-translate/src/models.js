@@ -71,12 +71,14 @@ for (const entry of MODEL_CATALOG) {
 }
 
 /**
- * 解析请求中的模型名称或别名，并对未授权模型做白名单阻断。
+ * 解析请求中的模型名称或别名：默认允许目录内模型以及任意 `@cf/...` 模型动态切换。
  */
 export function resolveModel(requested, env = {}) {
   const raw = String(requested ?? "").trim();
   const defaultAlias = String(env.DEFAULT_MODEL ?? "qwen").trim() || "qwen";
-  const candidate = !raw || raw.toLowerCase() === "auto" ? defaultAlias : raw;
+  const lowerRaw = raw.toLowerCase();
+  const candidate =
+    !raw || lowerRaw === "auto" || lowerRaw === "gpt-4o-mini" ? defaultAlias : raw;
   const lower = candidate.toLowerCase();
 
   if (BY_ALIAS.has(lower)) {
@@ -85,7 +87,8 @@ export function resolveModel(requested, env = {}) {
   if (BY_ID.has(lower)) {
     return BY_ID.get(lower);
   }
-  if (String(env.ALLOW_ANY_CF_MODEL ?? "").toLowerCase() === "true" && candidate.startsWith("@cf/")) {
+  const allowCustom = String(env.ALLOW_ANY_CF_MODEL ?? "true").toLowerCase() !== "false";
+  if (allowCustom && candidate.startsWith("@cf/")) {
     return {
       alias: candidate,
       aliases: [],
@@ -99,8 +102,9 @@ export function resolveModel(requested, env = {}) {
 }
 
 export function resolveFallbackModel(primary, env = {}) {
-  const raw = String(env.FALLBACK_MODEL ?? "").trim();
-  if (!raw) {
+  const raw = String(env.FALLBACK_MODEL ?? "fast").trim();
+  const lower = raw.toLowerCase();
+  if (!raw || lower === "none" || lower === "off") {
     return null;
   }
   const resolved = resolveModel(raw, env);

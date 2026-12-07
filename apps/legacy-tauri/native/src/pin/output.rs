@@ -97,8 +97,10 @@ pub(crate) fn register_source_revision(
     let adjustments_json = serde_json::to_string(&project.adjustments)
         .map_err(|error| format!("调整序列化失败: {error}"))?;
     let document_hash = super::project::revision_document_hash(
-        project.renderer_version, (project.source_width, project.source_height),
-        &annotations_json, &adjustments_json,
+        project.renderer_version,
+        (project.source_width, project.source_height),
+        &annotations_json,
+        &adjustments_json,
     );
     storage
         .register_image_revision(crate::storage::ImageRevisionWrite {

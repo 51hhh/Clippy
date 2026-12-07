@@ -2721,11 +2721,14 @@ msgstr "下载 PP-OCRv6 模型"
 msgid "Runs locally on your device via CTranslate2 (English ↔ Chinese). Download language packs below; no API key required."
 msgstr "通过 CTranslate2 在本地离线运行（英译中 / 中译英），在下方下载语言模型包即可使用，无需 API Key。"
 
-msgid "Required endpoint URL for OpenAI-compatible services (HTTPS or loopback HTTP such as http://localhost:11434/v1)."
-msgstr "OpenAI 兼容服务所需的接口地址（支持 HTTPS 或本地回环 HTTP，例如 http://localhost:11434/v1）。"
+msgid "Paste your Cloudflare Worker random URL (https://.../s/.../v1), an HTTPS OpenAI-compatible endpoint, or http://localhost:11434/v1."
+msgstr "粘贴 Cloudflare Worker 生成的随机链接（https://.../s/.../v1）、通用 HTTPS 接口或本地回环地址（如 http://localhost:11434/v1）。"
 
-msgid "Required for HTTPS cloud APIs. Local loopback servers (e.g. Ollama) can leave the API key blank."
-msgstr "HTTPS 云端接口需要 API Key；本地回环服务（如 Ollama）可留空。"
+msgid "Switch Cloudflare models freely here at any time, or type any custom model ID (e.g. gpt-4o-mini or @cf/...)."
+msgstr "可随时在此自由切换 Cloudflare 预设模型，或手动输入任意模型 ID（例如 gpt-4o-mini 或 @cf/...）。"
+
+msgid "Required for standard HTTPS APIs. Optional for Cloudflare Worker random links (/s/.../v1) and loopback servers (e.g. Ollama)."
+msgstr "常规 HTTPS 接口需要 API Key；Cloudflare 随机连接地址（/s/.../v1）与本地回环服务（如 Ollama）可留空。"
 
 msgid "Offline Models"
 msgstr "离线模型"

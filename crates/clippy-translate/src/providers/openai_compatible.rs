@@ -1,5 +1,5 @@
 use super::super::http::post_json;
-use super::super::service::{append_endpoint_path, is_loopback_http, ProviderClient};
+use super::super::service::{append_endpoint_path, endpoint_allows_anonymous_auth, ProviderClient};
 use super::super::types::{
     ProviderCredentials, ProviderTranslation, TranslationError, TranslationRequest,
 };
@@ -13,17 +13,23 @@ impl ProviderClient for OpenAiCompatibleProvider {
         request: &TranslationRequest,
         credentials: &ProviderCredentials,
     ) -> Result<ProviderTranslation, TranslationError> {
-        let is_loopback = is_loopback_http(request.endpoint());
-        let api_key = match credentials.key() {
-            Some(key) => Some(key),
-            None if is_loopback => None,
-            None => return Err(TranslationError::MissingApiKey),
-        };
+        let api_key = resolve_api_key(request.endpoint(), credentials)?;
         let endpoint = append_endpoint_path(request.endpoint(), "/chat/completions");
         let body = request_body(request);
 
         let response = post_json(&endpoint, &body, api_key)?;
         parse_response(&response)
+    }
+}
+
+fn resolve_api_key<'a>(
+    endpoint: &str,
+    credentials: &'a ProviderCredentials,
+) -> Result<Option<&'a str>, TranslationError> {
+    match credentials.key() {
+        Some(key) => Ok(Some(key)),
+        None if endpoint_allows_anonymous_auth(endpoint) => Ok(None),
+        None => Err(TranslationError::MissingApiKey),
     }
 }
 
@@ -182,6 +188,13 @@ mod tests {
         assert_eq!(
             OpenAiCompatibleProvider.translate(&remote_request(), &ProviderCredentials::default()),
             Err(TranslationError::MissingApiKey)
+        );
+        assert_eq!(
+            resolve_api_key(
+                "https://clippy-translate.example.workers.dev/s/clippy_0123456789abcdef0123456789abcdef/v1",
+                &ProviderCredentials::default()
+            ),
+            Ok(None)
         );
     }
 

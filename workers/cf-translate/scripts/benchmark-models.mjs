@@ -71,15 +71,27 @@ function parseJsonOrThrow(rawBody, status, prefix) {
   }
 }
 
+function resolveWorkerTranslateUrl(rawUrl) {
+  const clean = rawUrl.trim().replace(/\/+$/, "");
+  if (clean.endsWith("/v1/translate")) {
+    return clean;
+  }
+  if (clean.endsWith("/v1")) {
+    return `${clean}/translate`;
+  }
+  return `${clean}/v1/translate`;
+}
+
 async function callViaWorker({ workerUrl, apiKey, modelAlias, text, priority }) {
-  const endpoint = `${workerUrl.replace(/\/$/, "")}/v1/translate`;
+  const endpoint = resolveWorkerTranslateUrl(workerUrl);
   const started = performance.now();
+  const headers = { "Content-Type": "application/json" };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
   const res = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
+    headers,
     body: JSON.stringify({ text, model: modelAlias, priority }),
   });
   const elapsedMs = Math.round(performance.now() - started);
@@ -152,12 +164,12 @@ async function main() {
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
   const priority = process.env.BENCH_PRIORITY?.trim() || "zh-CN,en";
 
-  const useWorker = Boolean(workerUrl && workerKey);
+  const useWorker = Boolean(workerUrl && (workerKey || /\/s\/[^/]+/.test(workerUrl)));
   const useDirect = Boolean(accountId && apiToken);
   if (!useWorker && !useDirect) {
     console.error(
-      "请设置 (WORKER_URL + WORKER_API_KEY) 或 (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN) 后再运行评测。\n" +
-        "示例：CLOUDFLARE_ACCOUNT_ID=xxx CLOUDFLARE_API_TOKEN=yyy node scripts/benchmark-models.mjs"
+      "请设置 WORKER_URL=https://<worker>.workers.dev/s/<token>/v1 或 (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN) 后再运行评测。\n" +
+        "示例：WORKER_URL=\"https://clippy-translate.xxx.workers.dev/s/clippy_xxx/v1\" node scripts/benchmark-models.mjs"
     );
     process.exit(2);
   }

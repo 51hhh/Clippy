@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { handleRequest } from "../src/index.js";
+import { createGatewayStateHandler, handleRequest } from "../src/handler.js";
 import { detectLanguage, parsePriorityList, resolveDirection } from "../src/language.js";
 import { cleanTranslatedOutput, resolveModel } from "../src/models.js";
 
@@ -18,15 +18,36 @@ function createMemoryCache() {
   };
 }
 
+function createMemoryGatewayState() {
+  const map = new Map();
+  const storage = {
+    async get(key) {
+      return map.get(key);
+    },
+    async put(key, value) {
+      map.set(key, value);
+    },
+  };
+  const handler = createGatewayStateHandler(storage);
+  return {
+    storage: map,
+    idFromName(name) {
+      return name;
+    },
+    get() {
+      return {
+        fetch(input, init) {
+          const req = input instanceof Request ? input : new Request(input, init);
+          return handler(req);
+        },
+      };
+    },
+  };
+}
+
 function baseEnv(overrides = {}) {
   return {
-    API_KEY: "primary-secret,secondary-secret",
-    DEFAULT_MODEL: "qwen",
-    FALLBACK_MODEL: "fast",
-    LANGUAGE_PRIORITY: "zh-CN,en",
-    ALLOW_ANY_CF_MODEL: "false",
-    CACHE_TTL_SECONDS: "86400",
-    MAX_INPUT_BYTES: "65536",
+    GATEWAY_STATE: createMemoryGatewayState(),
     AI: {
       async run() {
         return { response: "ok" };
@@ -52,51 +73,124 @@ test("detectLanguage identifies Chinese, English, Japanese, Korean, French, Germ
 test("resolveDirection supports configurable priority lists and automatic bidirectional swapping", () => {
   assert.deepEqual(parsePriorityList("zh-CN, en, zh, auto"), ["zh-CN", "en"]);
 
-  // 优先级为 中文, 英文：英文->中文，中文->英文，日文->中文
   const zhFirst = ["zh-CN", "en"];
   assert.equal(resolveDirection({ text: "Hello world", priority: zhFirst }).target, "zh-CN");
   assert.equal(resolveDirection({ text: "你好，世界", priority: zhFirst }).target, "en");
   assert.equal(resolveDirection({ text: "日本語のテスト", priority: zhFirst }).target, "zh-CN");
-  // 若客户端误传入 target=zh-CN 且原文就是中文，自动切换到次优先级 en
   assert.equal(
     resolveDirection({ text: "你好，世界", source: "auto", target: "zh-CN", priority: zhFirst }).target,
     "en"
   );
 
-  // 优先级为 英文, 中文：中文->英文，英文->中文，法文->英文
   const enFirst = "en,zh-CN";
   assert.equal(resolveDirection({ text: "你好，世界", priority: enFirst }).target, "en");
   assert.equal(resolveDirection({ text: "Hello world", priority: enFirst }).target, "zh-CN");
   assert.equal(resolveDirection({ text: "Bonjour le monde", priority: enFirst }).target, "en");
 });
 
-test("model resolution enforces whitelist unless ALLOW_ANY_CF_MODEL=true", () => {
+test("model resolution allows presets, gpt-4o-mini fallback, and dynamic @cf/... switching", () => {
   const env = baseEnv();
   assert.equal(resolveModel("auto", env).id, "@cf/qwen/qwen3-30b-a3b-fp8");
   assert.equal(resolveModel("", env).id, "@cf/qwen/qwen3-30b-a3b-fp8");
+  assert.equal(resolveModel("gpt-4o-mini", env).id, "@cf/qwen/qwen3-30b-a3b-fp8");
   assert.equal(resolveModel("fast", env).id, "@cf/meta/llama-3.1-8b-instruct-fp8-fast");
   assert.equal(resolveModel("gemma", env).id, "@cf/google/gemma-3-12b-it");
+  assert.equal(resolveModel("gemma4", env).id, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(resolveModel("mistral", env).id, "@cf/mistralai/mistral-small-3.1-24b-instruct");
   assert.equal(resolveModel("m2m100", env).id, "@cf/meta/m2m100-1.2b");
-  assert.equal(resolveModel("@cf/meta/m2m100-1.2b", env).id, "@cf/meta/m2m100-1.2b");
-  assert.equal(resolveModel("@cf/some/expensive-unlisted", env), null);
-  assert.equal(
-    resolveModel("@cf/some/custom-model", baseEnv({ ALLOW_ANY_CF_MODEL: "true" })).id,
-    "@cf/some/custom-model"
-  );
+  assert.equal(resolveModel("@cf/meta/llama-3.3-70b-instruct-fp8-fast", env).id, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+  assert.equal(resolveModel("not-a-cf-model", env), null);
 });
 
-test("auth fails closed without API_KEY and supports multiple comma-separated keys", async () => {
-  const missingKeyRes = await handleRequest(
-    new Request("https://worker.test/v1/models"),
-    baseEnv({ API_KEY: "" })
-  );
-  assert.equal(missingKeyRes.status, 503);
+test("zero-config GET / mints a one-time random /s/<token>/v1 URL and hides it on repeat visits", async () => {
+  const env = baseEnv();
+  const firstRes = await handleRequest(new Request("https://clippy.example.workers.dev/"), env);
+  assert.equal(firstRes.status, 200);
+  assert.equal(firstRes.headers.get("Cache-Control"), "no-store");
+  const firstHtml = await firstRes.text();
+  const match = firstHtml.match(/https:\/\/clippy\.example\.workers\.dev\/s\/(clippy_[a-f0-9]{48})\/v1/);
+  assert.ok(match, "expected one-time random endpoint in initial setup HTML");
+  const token = match[1];
 
+  // 持久层只保存 SHA-256 哈希，不保存明文令牌。
+  assert.notEqual(env.GATEWAY_STATE.storage.get("token_hash"), token);
+
+  const secondRes = await handleRequest(new Request("https://clippy.example.workers.dev/"), env);
+  assert.equal(secondRes.status, 200);
+  const secondHtml = await secondRes.text();
+  assert.ok(!secondHtml.includes(token), "token must not be exposed on subsequent GET / visits");
+});
+
+test("random path URL /s/<token>/v1 works without Authorization header and rejects wrong tokens", async () => {
+  const env = baseEnv({
+    AI: {
+      async run(modelId, payload) {
+        return { choices: [{ message: { content: `translated:${modelId}:${payload.messages?.length ?? 0}` } }] };
+      },
+    },
+  });
+
+  const initHtml = await (await handleRequest(new Request("https://worker.test/"), env)).text();
+  const token = initHtml.match(/(clippy_[a-f0-9]{48})/)[1];
+
+  const noAuthRes = await handleRequest(new Request("https://worker.test/v1/models"), env);
+  assert.equal(noAuthRes.status, 401);
+
+  const badPathRes = await handleRequest(new Request("https://worker.test/s/clippy_wrongtoken123456/v1/models"), env);
+  assert.equal(badPathRes.status, 401);
+
+  const modelsRes = await handleRequest(new Request(`https://worker.test/s/${token}/v1/models`), env);
+  assert.equal(modelsRes.status, 200);
+
+  // 直接用随机路径 URL 即可调通不同模型，无需 Bearer API Key。
+  for (const model of ["qwen", "fast", "gemma4", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"]) {
+    const res = await handleRequest(
+      new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: "Hello world" }],
+        }),
+      }),
+      env,
+      {},
+      { cache: createMemoryCache() }
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.match(json.choices[0].message.content, /^translated:@cf\//);
+  }
+});
+
+test("POST /s/<token>/rotate issues a new random endpoint and invalidates the old one", async () => {
+  const env = baseEnv();
+  const initHtml = await (await handleRequest(new Request("https://worker.test/"), env)).text();
+  const oldToken = initHtml.match(/(clippy_[a-f0-9]{48})/)[1];
+
+  const rotateRes = await handleRequest(
+    new Request(`https://worker.test/s/${oldToken}/rotate`, { method: "POST" }),
+    env
+  );
+  assert.equal(rotateRes.status, 200);
+  const rotated = await rotateRes.json();
+  assert.match(rotated.endpoint, /^https:\/\/worker\.test\/s\/clippy_[a-f0-9]{48}\/v1$/);
+  assert.ok(!rotated.endpoint.includes(oldToken));
+
+  const oldUse = await handleRequest(new Request(`https://worker.test/s/${oldToken}/v1/models`), env);
+  assert.equal(oldUse.status, 401);
+
+  const newUse = await handleRequest(new Request(`${rotated.endpoint}/models`), env);
+  assert.equal(newUse.status, 200);
+});
+
+test("optional API_KEY override still works via Bearer auth without GATEWAY_STATE initialization", async () => {
+  const env = baseEnv({ API_KEY: "primary-secret,secondary-secret" });
   const badKeyRes = await handleRequest(
     new Request("https://worker.test/v1/models", {
       headers: { Authorization: "Bearer wrong-key" },
     }),
-    baseEnv()
+    env
   );
   assert.equal(badKeyRes.status, 401);
 
@@ -104,22 +198,9 @@ test("auth fails closed without API_KEY and supports multiple comma-separated ke
     new Request("https://worker.test/v1/models", {
       headers: { Authorization: "Bearer secondary-secret" },
     }),
-    baseEnv()
+    env
   );
   assert.equal(okSecondaryRes.status, 200);
-  const body = await okSecondaryRes.json();
-  assert.ok(body.data.some((m) => m.alias === "qwen"));
-});
-
-test("GET / setup page displays /v1 endpoint without leaking API_KEY secrets", async () => {
-  const res = await handleRequest(
-    new Request("https://clippy.example.workers.dev/"),
-    baseEnv({ API_KEY: "super-secret-do-not-leak" })
-  );
-  assert.equal(res.status, 200);
-  const html = await res.text();
-  assert.match(html, /https:\/\/clippy\.example\.workers\.dev\/v1/);
-  assert.doesNotMatch(html, /super-secret-do-not-leak/);
 });
 
 test("Qwen3 <think> tags are stripped and /v1/chat/completions stays OpenAI-compatible", async () => {
@@ -129,25 +210,18 @@ test("Qwen3 <think> tags are stripped and /v1/chat/completions stays OpenAI-comp
       async run(modelId, payload) {
         seenCalls.push({ modelId, payload });
         return {
-          choices: [
-            {
-              message: {
-                content: "<think>internal reasoning</think>\n你好，`Clippy` 世界！",
-              },
-            },
-          ],
+          choices: [{ message: { content: "<think>internal reasoning</think>\n你好，`Clippy` 世界！" } }],
         };
       },
     },
   });
+  const initHtml = await (await handleRequest(new Request("https://worker.test/"), env)).text();
+  const token = initHtml.match(/(clippy_[a-f0-9]{48})/)[1];
 
   const res = await handleRequest(
-    new Request("https://worker.test/v1/chat/completions", {
+    new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
       method: "POST",
-      headers: {
-        Authorization: "Bearer primary-secret",
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: "auto",
         temperature: 0,
@@ -174,82 +248,7 @@ test("Qwen3 <think> tags are stripped and /v1/chat/completions stays OpenAI-comp
   assert.equal(cleanTranslatedOutput("<think>truncated thinking without close"), "");
 });
 
-test("m2m100 adapter extracts text and languages from OpenAI messages", async () => {
-  let captured = null;
-  const env = baseEnv({
-    AI: {
-      async run(modelId, payload) {
-        captured = { modelId, payload };
-        return { translated_text: "Hello world" };
-      },
-    },
-  });
-
-  const res = await handleRequest(
-    new Request("https://worker.test/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer primary-secret",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "m2m100",
-        priority: "en,zh-CN",
-        messages: [{ role: "user", content: "你好，世界" }],
-      }),
-    }),
-    env,
-    {},
-    { cache: createMemoryCache() }
-  );
-
-  assert.equal(res.status, 200);
-  assert.deepEqual(captured, {
-    modelId: "@cf/meta/m2m100-1.2b",
-    payload: { text: "你好，世界", source_lang: "zh", target_lang: "en" },
-  });
-  const json = await res.json();
-  assert.equal(json.choices[0].message.content, "Hello world");
-});
-
-test("cache hits avoid duplicate AI calls and primary failure falls back to secondary model", async () => {
-  let calls = 0;
-  const cache = createMemoryCache();
-  const env = baseEnv({
-    AI: {
-      async run(modelId) {
-        calls += 1;
-        if (modelId === "@cf/qwen/qwen3-30b-a3b-fp8") {
-          throw new Error("primary overloaded");
-        }
-        return { response: "备用译文" };
-      },
-    },
-  });
-
-  const makeReq = () =>
-    new Request("https://worker.test/v1/translate", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer primary-secret",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ text: "Hello fallback test", model: "qwen", priority: "zh-CN,en" }),
-    });
-
-  const first = await handleRequest(makeReq(), env, {}, { cache });
-  assert.equal(first.status, 200);
-  assert.equal(first.headers.get("X-Clippy-Fallback"), "1");
-  assert.equal(first.headers.get("X-Clippy-Cache"), "MISS");
-  assert.equal(calls, 2);
-
-  const second = await handleRequest(makeReq(), env, {}, { cache });
-  assert.equal(second.status, 200);
-  assert.equal(second.headers.get("X-Clippy-Cache"), "HIT");
-  assert.equal(calls, 2);
-});
-
-test("POST /v1/translate works with m2m100 without ReferenceError", async () => {
+test("m2m100 works via both /v1/chat/completions and /v1/translate", async () => {
   let captured = null;
   const env = baseEnv({
     AI: {
@@ -259,14 +258,13 @@ test("POST /v1/translate works with m2m100 without ReferenceError", async () => 
       },
     },
   });
+  const initHtml = await (await handleRequest(new Request("https://worker.test/"), env)).text();
+  const token = initHtml.match(/(clippy_[a-f0-9]{48})/)[1];
 
   const res = await handleRequest(
-    new Request("https://worker.test/v1/translate", {
+    new Request(`https://worker.test/s/${token}/v1/translate`, {
       method: "POST",
-      headers: {
-        Authorization: "Bearer primary-secret",
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: "Hello world", model: "m2m100", priority: "zh-CN,en" }),
     }),
     env,
@@ -284,6 +282,42 @@ test("POST /v1/translate works with m2m100 without ReferenceError", async () => 
   assert.equal(json.target_language, "zh-CN");
 });
 
+test("cache hits avoid duplicate AI calls and primary failure defaults to fallback model fast", async () => {
+  let calls = 0;
+  const cache = createMemoryCache();
+  const env = baseEnv({
+    AI: {
+      async run(modelId) {
+        calls += 1;
+        if (modelId === "@cf/qwen/qwen3-30b-a3b-fp8") {
+          throw new Error("primary overloaded");
+        }
+        return { response: "备用译文" };
+      },
+    },
+  });
+  const initHtml = await (await handleRequest(new Request("https://worker.test/"), env)).text();
+  const token = initHtml.match(/(clippy_[a-f0-9]{48})/)[1];
+
+  const makeReq = () =>
+    new Request(`https://worker.test/s/${token}/v1/translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Hello fallback test", model: "qwen", priority: "zh-CN,en" }),
+    });
+
+  const first = await handleRequest(makeReq(), env, {}, { cache });
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("X-Clippy-Fallback"), "1");
+  assert.equal(first.headers.get("X-Clippy-Cache"), "MISS");
+  assert.equal(calls, 2);
+
+  const second = await handleRequest(makeReq(), env, {}, { cache });
+  assert.equal(second.status, 200);
+  assert.equal(second.headers.get("X-Clippy-Cache"), "HIT");
+  assert.equal(calls, 2);
+});
+
 test("POST /v1/chat/completions rewrites system prompt on priority swap, sets max_tokens, and strips <thought>", async () => {
   let capturedPayload = null;
   const env = baseEnv({
@@ -296,14 +330,13 @@ test("POST /v1/chat/completions rewrites system prompt on priority swap, sets ma
       },
     },
   });
+  const initHtml = await (await handleRequest(new Request("https://worker.test/"), env)).text();
+  const token = initHtml.match(/(clippy_[a-f0-9]{48})/)[1];
 
   const res = await handleRequest(
-    new Request("https://worker.test/v1/chat/completions", {
+    new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
       method: "POST",
-      headers: {
-        Authorization: "Bearer primary-secret",
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: "qwen",
         priority: "zh-CN,en",

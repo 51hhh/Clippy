@@ -100,13 +100,12 @@ Want high-quality, multi-language AI translation using Cloudflare's free **10,00
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
 
-### 3-Step Setup
-1. **Deploy**: Click **Deploy to Cloudflare** above (or via CLI: `cd workers/cf-translate && npx wrangler deploy && npx wrangler secret put API_KEY`), and set your custom `API_KEY` secret in the deployment wizard (defined via `.dev.vars.example`).
-2. **Copy Endpoint**: Open your deployed Worker URL (`https://clippy-translate.<your-subdomain>.workers.dev/`) to copy the `/v1` endpoint URL and optionally run an inline test.
-3. **Connect Clippy**: Open **Settings → Translation → OpenAI-compatible**:
-   - **Endpoint**: `https://clippy-translate.<your-subdomain>.workers.dev/v1`
-   - **Model**: `auto` (defaults to `qwen`), or choose `fast` / `gemma` / `gemma4` / `mistral` / `m2m100`
-   - **API Key**: Your Worker `API_KEY` → **Store credentials**
+### 3-Step Zero-Config Setup
+1. **Deploy**: Click **Deploy to Cloudflare** above (or run `cd workers/cf-translate && npx wrangler deploy`) and click **Deploy** directly—no API keys, env vars, or model lock-in required up front.
+2. **Copy Your One-Time Random Link**: Open your deployed Worker root URL (`https://clippy-translate.<your-subdomain>.workers.dev/`) once; it automatically mints and persists a private random connection URL (`.../s/clippy_.../v1`) using Cloudflare's free SQLite Durable Objects.
+3. **Connect & Switch Models in Clippy**: Open **Settings → Translation → OpenAI-compatible**:
+   - **Endpoint**: Paste the single random URL (`.../s/clippy_.../v1`)—leave **API Key** blank.
+   - **Model**: Switch freely anytime via the quick preset chips (`qwen`, `fast`, `gemma`, `gemma4`, `mistral`, `m2m100`) or enter any `@cf/...` Workers AI model ID.
    - **Alternate Languages**: Click your preferred languages in priority order (e.g. `1: zh`, `2: en`) for automatic language detection and bidirectional swapping (English → Chinese, Chinese → English, other languages → top priority).
 
 ### Supported Model Aliases & Benchmarking
@@ -124,8 +123,8 @@ Run live comparisons across models with your Cloudflare account or deployed Work
 ```bash
 cd workers/cf-translate
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... npm run bench
-# Or against your deployed Worker:
-WORKER_URL="https://clippy-translate.<your-subdomain>.workers.dev" WORKER_API_KEY="..." npm run bench
+# Or directly with your single deployed Worker URL:
+WORKER_URL="https://clippy-translate.<your-subdomain>.workers.dev/s/clippy_.../v1" npm run bench
 ```
 
 ## Build from Source

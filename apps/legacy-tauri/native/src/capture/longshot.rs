@@ -17,11 +17,13 @@ pub(crate) mod window_host;
 // lifecycle 与控制窗 registry 通过 AppState 保持唯一实例；重导出固定 capture 领域边界。
 pub(crate) use auto_scroll::LongshotAutoDirection;
 pub(in crate::capture) use auto_scroll::LongshotAutoTarget;
+pub(super) use clippy_capture::longshot::{
+    LongshotAppendOutcome, LongshotSession, LongshotSnapshot,
+};
 pub(super) use frame_adapter::LongshotFrameAdapter;
 pub(crate) use lifecycle::LongshotLifecycle;
 pub(super) use manager::{LongshotManager, LongshotSessionToken, LongshotStart};
 pub(super) use recapture::capture_monitor_frame;
-pub(super) use clippy_capture::longshot::{LongshotAppendOutcome, LongshotSession, LongshotSnapshot};
 pub(crate) use window_host::{
     handle_controller_destroyed, LongshotActivation, LongshotAutoCapability,
     LongshotControllerHandle, LongshotControllerLaunch, LongshotControllerRegistry,
