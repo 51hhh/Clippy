@@ -228,6 +228,14 @@ fn agent() -> &'static ureq::Agent {
     &AGENT
 }
 
+/// 统一的 JSON GET，保留给只读取模型列表等只读查询的场景。
+pub(super) fn get_json(
+    endpoint: &str,
+    bearer_token: Option<&str>,
+) -> Result<Value, TranslationError> {
+    HttpRequest::get(endpoint).bearer(bearer_token).send_json()
+}
+
 /// 统一的 JSON POST，保留给只需要 JSON + Bearer 的 provider。
 pub(super) fn post_json(
     endpoint: &str,

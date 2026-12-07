@@ -106,6 +106,10 @@ export component AppWindow inherits Window {
     in property <[OfflineModelItem]> offline-models;
     in property <string> models-dir-path;
     in property <TranslationSettings> translation-settings;
+    in property <[string]> translation-models;
+    in property <bool> translation-testing;
+    in property <string> translation-test-status;
+    in property <int> translation-test-tone;
     in property <[AlternateLanguage]> alternate-languages;
     in property <string> translation-destination;
     in property <int> provider-index;
@@ -153,6 +157,7 @@ export component AppWindow inherits Window {
     callback select-provider(int);
     callback toggle-alternate-language(int);
     callback apply-translation(int, TranslationSettings);
+    callback test-translation-connection(string, string);
     callback store-credentials(int, string, string);
     callback delete-credentials(int);
     callback data-action(int, string);
@@ -311,6 +316,10 @@ export component AppWindow inherits Window {
             offline-models: root.offline-models;
             models-dir-path: root.models-dir-path;
             translation: root.translation-settings;
+            translation-models: root.translation-models;
+            translation-testing: root.translation-testing;
+            translation-test-status: root.translation-test-status;
+            translation-test-tone: root.translation-test-tone;
             alternate-languages: root.alternate-languages;
             provider-index: root.provider-index;
             auto-paste: root.auto-paste;
@@ -333,6 +342,7 @@ export component AppWindow inherits Window {
             select-provider(index) => { root.select-provider(index); }
             toggle-alternate-language(index) => { root.toggle-alternate-language(index); }
             apply-translation(index, value) => { root.apply-translation(index, value); }
+            test-translation-connection(endpoint, key) => { root.test-translation-connection(endpoint, key); }
             store-credentials(index, key, secret) => { root.store-credentials(index, key, secret); }
             delete-credentials(index) => { root.delete-credentials(index); }
             data-action(action, path) => { root.data-action(action, path); }

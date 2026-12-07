@@ -17,7 +17,11 @@ use clippy_platform::{
     shortcuts as platform_shortcuts, startup,
 };
 use clippy_storage::{read_archive, write_new_archive, ArchiveScope};
-use clippy_translate::{secrets, service::validate_endpoint, types::TranslationProvider};
+use clippy_translate::{
+    secrets,
+    service::{endpoint_allows_anonymous_auth, fetch_openai_models, validate_endpoint},
+    types::{ProviderCredentials, TranslationError, TranslationProvider},
+};
 use slint::{
     winit_030::{
         winit::{
@@ -49,6 +53,9 @@ const THEMES: [&str; 6] = [
     "midnight",
 ];
 
+const DEFAULT_OPENAI_MODELS: [&str; 6] =
+    ["qwen", "fast", "sealion", "llama70b", "mistral", "gemma4"];
+
 struct SettingsUiState {
     provider_drafts: Vec<TranslationServiceConfig>,
     source_draft: Option<String>,
@@ -56,6 +63,8 @@ struct SettingsUiState {
     keychain_generation: u64,
     keychain_status: Vec<Option<bool>>,
     credentials_nonce: i32,
+    translation_test_generation: u64,
+    translation_models: Vec<String>,
     system_probe: capabilities::SystemProbe,
     gnome_conflicts: Vec<(String, String)>,
     export_scope: ArchiveScope,
@@ -74,6 +83,11 @@ impl Default for SettingsUiState {
             keychain_generation: 0,
             keychain_status: Vec::new(),
             credentials_nonce: 0,
+            translation_test_generation: 0,
+            translation_models: DEFAULT_OPENAI_MODELS
+                .iter()
+                .map(|id| (*id).to_string())
+                .collect(),
             system_probe: capabilities::SystemProbe::default(),
             gnome_conflicts: Vec::new(),
             export_scope: ArchiveScope::Full,
@@ -108,6 +122,11 @@ pub(super) enum Message {
         u64,
         usize,
         std::result::Result<bool, String>,
+    ),
+    TranslationTested(
+        slint::Weak<AppWindow>,
+        u64,
+        std::result::Result<Vec<String>, String>,
     ),
     OpenSettingsRefresh(slint::Weak<AppWindow>),
     SystemProbeReady(slint::Weak<AppWindow>, capabilities::SystemProbe),
@@ -285,6 +304,7 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig, paths: &AppPaths) 
         .unwrap_or(0);
     window.set_provider_index(index as i32);
     translation(window, config, index as i32).expect("设置页中的翻译服务索引有效");
+    sync_translation_models_from_state(window);
     let caps = Capabilities::current();
     window.set_tmux_available(caps.supports_tmux);
     connect_app_inputs(window);
@@ -355,6 +375,11 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig, paths: &AppPaths) 
             }
             let result = app.apply_translation(index, value);
             app.settings_result(result);
+        })
+    });
+    window.on_test_translation_connection(|endpoint, api_key| {
+        use_app(|app| {
+            start_translation_test(app, endpoint.as_str(), api_key.as_str());
         })
     });
     window.on_store_credentials(|index, key, secret| {
@@ -668,6 +693,59 @@ fn refresh_translation_keychain_view(
     current.destination_summary = summary.into();
     current.credentials_nonce = cred_nonce;
     window.set_translation_settings(current);
+}
+
+fn sync_translation_models(window: &AppWindow, models: &[String]) {
+    let items: Vec<SharedString> = models.iter().take(12).map(|m| m.as_str().into()).collect();
+    window.set_translation_models(ModelRc::new(VecModel::from(items)));
+}
+
+fn sync_translation_models_from_state(window: &AppWindow) {
+    let models = SETTINGS_UI.with(|state| state.borrow().translation_models.clone());
+    sync_translation_models(window, &models);
+}
+
+fn start_translation_test(app: &App, endpoint: &str, api_key_draft: &str) {
+    let Some(window) = &app.window else {
+        return;
+    };
+    let endpoint = endpoint.trim().to_owned();
+    let api_key_draft = api_key_draft.trim().to_owned();
+    let owner = window.as_weak();
+    let gen = SETTINGS_UI.with(|state| {
+        let mut s = state.borrow_mut();
+        s.translation_test_generation += 1;
+        s.translation_test_generation
+    });
+    let ns = namespace(app.identity);
+    window.set_translation_testing(true);
+    window.set_translation_test_tone(2);
+    window.set_translation_test_status(tr("Testing connection…").into());
+
+    thread::Builder::new()
+        .name("clippy-translation-test".into())
+        .spawn(move || {
+            let result = (|| -> std::result::Result<Vec<String>, TranslationError> {
+                validate_endpoint(&endpoint)?;
+                let credentials = if !api_key_draft.is_empty() {
+                    ProviderCredentials::new(Some(api_key_draft), None)
+                } else {
+                    match secrets::get_credentials_in(&ns, TranslationProvider::OpenAiCompatible) {
+                        Ok(creds) => creds,
+                        Err(TranslationError::KeyringUnavailable)
+                            if endpoint_allows_anonymous_auth(&endpoint) =>
+                        {
+                            ProviderCredentials::default()
+                        }
+                        Err(err) => return Err(err),
+                    }
+                };
+                fetch_openai_models(&endpoint, &credentials)
+            })()
+            .map_err(|err| err.to_string());
+            send(Message::TranslationTested(owner, gen, result));
+        })
+        .ok();
 }
 
 fn start_keychain_check(app: &App, index: i32) {
@@ -1367,6 +1445,7 @@ impl App {
         init_ui_state(&self.config);
         if let Some(window) = owner.upgrade() {
             models::sync_window(&window, &self.paths);
+            sync_translation_models_from_state(&window);
             let active = window.get_provider_index();
             let _ = show_provider_draft(&window, &self.config, active);
             refresh_shortcut_conflicts(&window);
@@ -1541,6 +1620,41 @@ impl App {
                     if let Some(window) = owner.upgrade() {
                         if window.get_provider_index() == idx as i32 {
                             refresh_translation_keychain_view(&window, &self.config, idx, false);
+                        }
+                    }
+                }
+            }
+            Message::TranslationTested(owner, gen, result) => {
+                let current =
+                    SETTINGS_UI.with(|state| state.borrow().translation_test_generation == gen);
+                if !current {
+                    return;
+                }
+                if let Some(window) = owner.upgrade() {
+                    window.set_translation_testing(false);
+                    match result {
+                        Ok(models) => {
+                            let count = models.len().to_string();
+                            SETTINGS_UI.with(|state| {
+                                state.borrow_mut().translation_models = models.clone();
+                            });
+                            sync_translation_models(&window, &models);
+                            window.set_translation_test_tone(1);
+                            window.set_translation_test_status(
+                                crate::locale::message(
+                                    "Connected · {0} models available",
+                                    &[&count],
+                                )
+                                .into(),
+                            );
+                        }
+                        Err(error_text) => {
+                            window.set_translation_test_tone(3);
+                            let localized = tr(&error_text);
+                            window.set_translation_test_status(
+                                crate::locale::message("Connection failed: {0}", &[&localized])
+                                    .into(),
+                            );
                         }
                     }
                 }

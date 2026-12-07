@@ -111,6 +111,14 @@ pub fn shutdown_offline_worker() {
     super::providers::local_offline::shutdown_worker();
 }
 
+/// 查询 OpenAI 兼容服务或 Cloudflare 网关公开的模型/别名列表，供设置页连接测试与快捷切换使用。
+pub fn fetch_openai_models(
+    endpoint: &str,
+    credentials: &ProviderCredentials,
+) -> Result<Vec<String>, TranslationError> {
+    super::providers::openai_compatible::list_models(endpoint, credentials)
+}
+
 /// provider 到实现的唯一映射。
 fn provider_client(provider: TranslationProvider) -> &'static dyn ProviderClient {
     match provider {
