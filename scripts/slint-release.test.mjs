@@ -292,6 +292,10 @@ test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks 
     assert.match(packager, /target = "translate"/, `${name} must bundle translate worker resource`);
     assert.match(packager, /translate-worker-licenses\.md/, `${name} must bundle translate worker third-party licenses`);
   }
+  const translateCargo = readRepoText("../apps/translate-worker/Cargo.toml");
+  assert.match(translateCargo, /sentencepiece\s*=\s*\{[^}]*"static"/, "translate-worker must statically link sentencepiece");
+  const translateCargoConfig = readRepoText("../apps/translate-worker/.cargo/config.toml");
+  assert.match(translateCargoConfig, /target-feature=\+crt-static/, "translate-worker must enable +crt-static on Windows MSVC");
   assert.match(build, /timeout-minutes:\s*45/);
   assert.match(build, /packaged_paddle_rejects_models_changed_before_lazy_loading/);
   assert.match(build, /Slint Linux Skia Software clippy/);

@@ -1,0 +1,4 @@
+# ct2rs-sys 在 Windows 上固定以 /MT（static_crt）构建 CTranslate2；
+# 为避免与 sentencepiece-sys 及 Rust 默认 /MD 混链触发 LNK2038，统一启用 crt-static。
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

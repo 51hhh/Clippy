@@ -27,6 +27,7 @@ const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
 
 #[derive(Default)]
 pub(super) struct ModelUiState {
+    pub(super) installed: HashMap<String, bool>,
     pub(super) downloads: HashMap<String, ActiveDownload>,
     pub(super) errors: HashMap<String, String>,
 }
@@ -44,17 +45,38 @@ fn model_specs() -> [(&'static str, &'static str, &'static str); 3] {
     ]
 }
 
-pub(super) fn sync_window(window: &AppWindow, paths: &AppPaths) {
+fn refresh_installed(paths: &AppPaths) {
+    let entries: Vec<(&'static str, bool)> = model_specs()
+        .into_iter()
+        .map(|(id, _, _)| {
+            let installed = match id {
+                "ocr" => ocr_models_installed(&paths.ocr_models_dir),
+                pair => translate_model_installed(&paths.translate_models_dir, pair),
+            };
+            (id, installed)
+        })
+        .collect();
+    SETTINGS_UI.with(|state| {
+        let mut s = state.borrow_mut();
+        s.models.installed.clear();
+        for (id, installed) in entries {
+            s.models.installed.insert(id.to_string(), installed);
+        }
+    });
+}
+
+fn render_window(window: &AppWindow, paths: &AppPaths) {
+    let needs_refresh = SETTINGS_UI.with(|state| state.borrow().models.installed.is_empty());
+    if needs_refresh {
+        refresh_installed(paths);
+    }
     window.set_models_dir_path(paths.models_dir.display().to_string().into());
     let items: Vec<OfflineModelItem> = SETTINGS_UI.with(|state| {
         let s = state.borrow();
         model_specs()
             .into_iter()
             .map(|(id, name, size_label)| {
-                let installed = match id {
-                    "ocr" => ocr_models_installed(&paths.ocr_models_dir),
-                    pair => translate_model_installed(&paths.translate_models_dir, pair),
-                };
+                let installed = s.models.installed.get(id).copied().unwrap_or(false);
                 let active = s.models.downloads.get(id);
                 let error = s.models.errors.get(id).cloned().unwrap_or_default();
                 let status_text = if active.is_some() {
@@ -82,6 +104,11 @@ pub(super) fn sync_window(window: &AppWindow, paths: &AppPaths) {
             .collect()
     });
     window.set_offline_models(ModelRc::new(VecModel::from(items)));
+}
+
+pub(super) fn sync_window(window: &AppWindow, paths: &AppPaths) {
+    refresh_installed(paths);
+    render_window(window, paths);
 }
 
 pub(super) fn handle_action(app: &mut App, action: &str, model_id: &str) -> Result<()> {
@@ -133,7 +160,7 @@ fn start_download(app: &mut App, owner: Weak<AppWindow>, model_id: &str) -> Resu
             .clone()
     });
     if let Some(window) = owner.upgrade() {
-        sync_window(&window, &app.paths);
+        render_window(&window, &app.paths);
     }
 
     match model_id {
@@ -158,7 +185,7 @@ fn start_download(app: &mut App, owner: Weak<AppWindow>, model_id: &str) -> Resu
             state.borrow_mut().models.downloads.remove(model_id);
         });
         if let Some(window) = owner.upgrade() {
-            sync_window(&window, &app.paths);
+            render_window(&window, &app.paths);
         }
         return Err(error.into());
     }
@@ -228,7 +255,7 @@ fn cancel_download(app: &mut App, owner: Weak<AppWindow>, model_id: &str) {
         }
     });
     if let Some(window) = owner.upgrade() {
-        sync_window(&window, &app.paths);
+        render_window(&window, &app.paths);
     }
 }
 
@@ -295,7 +322,7 @@ pub(super) fn on_progress(
         }
     });
     if let Some(window) = owner.upgrade() {
-        sync_window(&window, &app.paths);
+        render_window(&window, &app.paths);
     }
 }
 
@@ -375,5 +402,38 @@ fn format_download_error(error: ModelDownloadError) -> String {
             message("Unknown translation model pair: {0}", &[&pair])
         }
         ModelDownloadError::Io(detail) => message("Model storage error: {0}", &[&detail]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clippy_platform::identity::PRODUCTION_IDENTITY;
+
+    #[test]
+    fn refresh_installed_populates_and_updates_cached_model_states() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_data_root(root.path(), &PRODUCTION_IDENTITY);
+
+        refresh_installed(&paths);
+        SETTINGS_UI.with(|state| {
+            let s = state.borrow();
+            assert_eq!(s.models.installed.get("ocr"), Some(&false));
+            assert_eq!(s.models.installed.get("en-zh"), Some(&false));
+            assert_eq!(s.models.installed.get("zh-en"), Some(&false));
+        });
+
+        let en_zh_dir = paths.translate_models_dir.join("en-zh");
+        std::fs::create_dir_all(&en_zh_dir).unwrap();
+        std::fs::write(en_zh_dir.join("model.bin"), b"stub").unwrap();
+        std::fs::write(en_zh_dir.join("sentencepiece.model"), b"stub").unwrap();
+
+        refresh_installed(&paths);
+        SETTINGS_UI.with(|state| {
+            let s = state.borrow();
+            assert_eq!(s.models.installed.get("ocr"), Some(&false));
+            assert_eq!(s.models.installed.get("en-zh"), Some(&true));
+            assert_eq!(s.models.installed.get("zh-en"), Some(&false));
+        });
     }
 }
