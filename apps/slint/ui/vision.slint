@@ -11,16 +11,20 @@ export struct TextBox {
     width: float,
     height: float,
     translated: string,
+    selected: bool,
+    order-label: string,
 }
 
 export struct TextParagraph {
     id: int,
     source: string,
     translated: string,
+    format-tag: string,
     left: float,
     top: float,
     width: float,
     height: float,
+    selected: bool,
 }
 
 export struct CodeMatch { id: int, format: string, text: string }
@@ -121,13 +125,39 @@ export component ImageTextWindow inherits ClippyWindow {
     in property <int> selected-code: -1;
     in-out property <bool> show-translation: true;
     in property <bool> can-cloud-retranslate;
-    callback select-line(int);
+    in property <bool> has-multi-selection;
+    in property <bool> click-order-active;
+    in property <string> selection-summary;
+
+    private property <bool> drag-active;
+    private property <bool> marquee-active;
+    private property <bool> preview-focused;
+    private property <length> drag-start-x;
+    private property <length> drag-start-y;
+    private property <length> drag-curr-x;
+    private property <length> drag-curr-y;
+
+    callback click-image(float, float);
+    callback preview-marquee(float, float, float, float);
+    callback finish-marquee(float, float, float, float);
+    callback cancel-marquee();
     callback select-paragraph(int);
+    callback clear-selection();
+    callback select-all-boxes();
+    callback toggle-selection-order();
     callback select-code(int);
     callback copy-code(int);
     callback copy-result();
     callback translate();
     callback dismiss();
+
+    function clamped-x(px: length) -> float {
+        clamp(px / max(1px, depiction.width), 0.0, 1.0)
+    }
+
+    function clamped-y(py: length) -> float {
+        clamp(py / max(1px, depiction.height), 0.0, 1.0)
+    }
 
     title: root.scan-mode ? @tr("Clippy Code Scan") : @tr("Clippy Image Text");
     heading: root.scan-mode ? @tr("Scan code") : @tr("Image Text");
@@ -139,12 +169,24 @@ export component ImageTextWindow inherits ClippyWindow {
 
     Rectangle {
         vertical-stretch: 1;
-        FocusScope {
+        root-keys := FocusScope {
             x: 0px; y: 0px; width: parent.width; height: parent.height;
             focus-on-click: false;
             capture-key-pressed(event) => {
                 if event.text == Key.Escape {
+                    if !root.scan-mode && root.has-multi-selection {
+                        root.clear-selection();
+                        return accept;
+                    }
                     root.dismiss();
+                    return accept;
+                }
+                if !root.scan-mode && !root.preview-focused && root.boxes.length > 0
+                    && (event.modifiers.control || event.modifiers.meta)
+                    && !event.modifiers.alt
+                    && (event.text == "a" || event.text == "A")
+                {
+                    root.select-all-boxes();
                     return accept;
                 }
                 reject
@@ -174,23 +216,17 @@ export component ImageTextWindow inherits ClippyWindow {
                     viewbox-width: root.image-width;
                     viewbox-height: root.image-height;
                     commands: box.outline;
-                    stroke: box.line == root.selected-line ? #ffd158 : #29a7ef;
-                    stroke-width: box.line == root.selected-line ? 2px : 1px;
-                    fill: transparent;
-                }
-                for box in root.boxes: TouchArea {
-                    x: box.left * depiction.width;
-                    y: box.top * depiction.height;
-                    width: box.width * depiction.width;
-                    height: box.height * depiction.height;
-                    clicked => { root.select-line(box.line); }
+                    stroke: box.selected ? #ffd158 : #29a7ef;
+                    stroke-width: box.selected ? 2px : 1px;
+                    fill: box.selected ? #ffd15826 : transparent;
                 }
                 for result in root.paragraphs: TranslationOverlay {
                     x: result.left * depiction.width;
                     y: result.top * depiction.height;
                     width: result.width * depiction.width;
                     height: result.height * depiction.height;
-                    active: root.show-translation && (root.selected-line < 0 || root.selected-paragraph != result.id);
+                    active: root.show-translation && !root.has-multi-selection
+                        && (root.selected-line < 0 || root.selected-paragraph != result.id);
                     translated: result.translated;
                 }
                 for box in root.boxes: TranslationOverlay {
@@ -198,8 +234,99 @@ export component ImageTextWindow inherits ClippyWindow {
                     y: box.top * depiction.height;
                     width: box.width * depiction.width;
                     height: box.height * depiction.height;
-                    active: root.show-translation && box.line == root.selected-line;
+                    active: root.show-translation && !root.has-multi-selection
+                        && box.line == root.selected-line;
                     translated: box.translated;
+                }
+                for box in root.boxes: Rectangle {
+                    visible: box.order-label != "";
+                    width: max(16px, order-badge-text.preferred-width + 8px);
+                    height: 16px;
+                    x: clamp(box.left * depiction.width - 2px, 0px, max(0px, depiction.width - self.width));
+                    y: clamp(box.top * depiction.height - self.height - 2px, 0px, max(0px, depiction.height - self.height));
+                    border-radius: 8px;
+                    background: #ffd158;
+                    border-width: 1px;
+                    border-color: #1f232b;
+                    order-badge-text := Text {
+                        text: box.order-label;
+                        color: #151820;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.marquee-active: Rectangle {
+                    x: min(root.drag-start-x, root.drag-curr-x);
+                    y: min(root.drag-start-y, root.drag-curr-y);
+                    width: max(1px, abs(root.drag-curr-x - root.drag-start-x));
+                    height: max(1px, abs(root.drag-curr-y - root.drag-start-y));
+                    background: #29a7ef30;
+                    border-width: 1.5px;
+                    border-color: #ffd158;
+                    border-radius: 2px;
+                }
+                TouchArea {
+                    enabled: !root.scan-mode;
+                    mouse-cursor: crosshair;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.cancel {
+                            if root.drag-active {
+                                root.drag-active = false;
+                                root.marquee-active = false;
+                                root.cancel-marquee();
+                            }
+                        } else if event.button == PointerEventButton.left {
+                            if event.kind == PointerEventKind.down {
+                                root-keys.focus();
+                                root.drag-start-x = clamp(self.mouse-x, 0px, depiction.width);
+                                root.drag-start-y = clamp(self.mouse-y, 0px, depiction.height);
+                                root.drag-curr-x = root.drag-start-x;
+                                root.drag-curr-y = root.drag-start-y;
+                                root.drag-active = true;
+                                root.marquee-active = false;
+                            } else if event.kind == PointerEventKind.up && root.drag-active {
+                                root.drag-curr-x = clamp(self.mouse-x, 0px, depiction.width);
+                                root.drag-curr-y = clamp(self.mouse-y, 0px, depiction.height);
+                                root.drag-active = false;
+                                if root.marquee-active {
+                                    root.marquee-active = false;
+                                    root.finish-marquee(
+                                        min(root.clamped-x(root.drag-start-x), root.clamped-x(root.drag-curr-x)),
+                                        min(root.clamped-y(root.drag-start-y), root.clamped-y(root.drag-curr-y)),
+                                        max(root.clamped-x(root.drag-start-x), root.clamped-x(root.drag-curr-x)),
+                                        max(root.clamped-y(root.drag-start-y), root.clamped-y(root.drag-curr-y)),
+                                    );
+                                } else {
+                                    root.click-image(
+                                        root.clamped-x(self.mouse-x),
+                                        root.clamped-y(self.mouse-y),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    moved => {
+                        if self.pressed && root.drag-active {
+                            root.drag-curr-x = clamp(self.mouse-x, 0px, depiction.width);
+                            root.drag-curr-y = clamp(self.mouse-y, 0px, depiction.height);
+                            if !root.marquee-active
+                                && (abs(root.drag-curr-x - root.drag-start-x) >= 5px
+                                    || abs(root.drag-curr-y - root.drag-start-y) >= 5px)
+                            {
+                                root.marquee-active = true;
+                            }
+                            if root.marquee-active {
+                                root.preview-marquee(
+                                    min(root.clamped-x(root.drag-start-x), root.clamped-x(root.drag-curr-x)),
+                                    min(root.clamped-y(root.drag-start-y), root.clamped-y(root.drag-curr-y)),
+                                    max(root.clamped-x(root.drag-start-x), root.clamped-x(root.drag-curr-x)),
+                                    max(root.clamped-y(root.drag-start-y), root.clamped-y(root.drag-curr-y)),
+                                );
+                            }
+                        }
+                    }
                 }
                 if root.scan-mode: CodeMarkerLayer {
                     width: depiction.width; height: depiction.height;
@@ -230,11 +357,29 @@ export component ImageTextWindow inherits ClippyWindow {
                     background: transparent;
                     card := SelectableCard {
                         x: 0px; y: 0px; width: parent.width;
-                        height: max(53px, 12px + source-label.height + (translation-label.visible ? 4px + translation-label.height : 0px));
-                        selected: root.selected-paragraph == result.id;
+                        height: max(53px, (result.format-tag != "" ? 33px : 12px) + source-label.height + (translation-label.visible ? 4px + translation-label.height : 0px));
+                        selected: result.selected;
                         clicked => { root.select-paragraph(result.id); }
+                        if result.format-tag != "": Rectangle {
+                            x: 6px; y: 6px;
+                            width: format-badge.preferred-width + 10px;
+                            height: 17px;
+                            border-radius: 4px;
+                            background: ClippyTheme.hover;
+                            border-width: 1px;
+                            border-color: ClippyTheme.border;
+                            format-badge := Text {
+                                text: result.format-tag;
+                                font-size: 10px;
+                                font-weight: 600;
+                                color: ClippyTheme.muted;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
                         source-label := Text {
-                            x: 6px; y: 6px; width: parent.width - 12px; height: self.preferred-height;
+                            x: 6px; y: result.format-tag != "" ? 27px : 6px;
+                            width: parent.width - 12px; height: self.preferred-height;
                             text: result.source; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.foreground;
                         }
                         translation-label := Text {
@@ -257,11 +402,35 @@ export component ImageTextWindow inherits ClippyWindow {
                 select-code(id) => { root.select-code(id); }
                 copy-code(id) => { root.copy-code(id); }
             }
-            if (!root.scan-mode && root.paragraphs.length > 0) || (root.scan-mode && root.code-matches.length > 0): TextEdit {
+            if !root.scan-mode && root.paragraphs.length > 0 && root.selection-summary != "": HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.selection-summary;
+                    color: ClippyTheme.muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.click-order-active: SurfaceButton {
+                    outlined: true;
+                    height: 24px;
+                    label: @tr("Auto-layout");
+                    clicked => { root.toggle-selection-order(); }
+                }
+                if root.has-multi-selection: SurfaceButton {
+                    outlined: true;
+                    height: 24px;
+                    label: @tr("Clear");
+                    clicked => { root.clear-selection(); }
+                }
+            }
+            if (!root.scan-mode && root.paragraphs.length > 0) || (root.scan-mode && root.code-matches.length > 0): preview-edit := TextEdit {
                 text: root.current-text == "" ? root.original : root.current-text;
                 read-only: true;
                 wrap: word-wrap;
-                height: 110px;
+                height: 132px;
+                changed has-focus => { root.preview-focused = self.has-focus; }
             }
             if !root.scan-mode && root.paragraphs.length > 0: ToggleRow {
                 label: @tr("Show translation on image");
@@ -276,12 +445,20 @@ export component ImageTextWindow inherits ClippyWindow {
                 SurfaceButton {
                     primary: true;
                     label: root.can-cloud-retranslate
-                        ? (root.selected-line >= 0 ? @tr("Cloud Translate Line") : @tr("Cloud Translate Paragraph"))
-                        : (root.selected-line >= 0 ? @tr("Translate Line") : @tr("Translate Paragraph"));
+                        ? (root.has-multi-selection
+                            ? @tr("Cloud Translate Selection")
+                            : root.selected-line >= 0
+                                ? @tr("Cloud Translate Line")
+                                : @tr("Cloud Translate Paragraph"))
+                        : (root.has-multi-selection
+                            ? @tr("Translate Selection")
+                            : root.selected-line >= 0
+                                ? @tr("Translate Line")
+                                : @tr("Translate Paragraph"));
                     accessible-description: @tr("Translate with {0}", root.service);
                     horizontal-stretch: 1;
                     visible: !root.scan-mode && root.service != "";
-                    enabled: !root.busy && root.selected-paragraph >= 0;
+                    enabled: !root.busy && (root.selected-paragraph >= 0 || root.selected-line >= 0 || root.has-multi-selection);
                     clicked => { root.translate(); }
                 }
                 SurfaceButton { outlined: true; label: @tr("Close"); clicked => { root.dismiss(); } }

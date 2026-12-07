@@ -1,6 +1,6 @@
 use super::{
     enhanced::{cached, remember},
-    native_layout::group_lines,
+    native_layout::group_lines_structured,
     runtime::{ocr_runtime, prepare_permit},
     tesseract::RECOGNITION_TIMEOUT,
     OcrLine, OcrParagraph, OcrPipeline, StructuredOcr, StructuredResult,
@@ -388,25 +388,24 @@ async fn read_reply(output: &mut ChildStdout) -> io::Result<Reply> {
 }
 
 fn structured(request: Request, result: Recognition) -> StructuredOcr {
-    let groups = group_lines(&result.lines);
+    let blocks = group_lines_structured(&result.lines);
     let rotation = result.document_orientation.unwrap_or(Rotation::Upright);
     let count = result.lines.len();
     let mut source: Vec<_> = result.lines.into_iter().map(Some).collect();
     let mut text = String::new();
     let mut lines = Vec::with_capacity(count);
-    let mut paragraphs = Vec::with_capacity(groups.len());
-    for (index, group) in groups.into_iter().enumerate() {
+    let mut paragraphs = Vec::with_capacity(blocks.len());
+    for (index, block) in blocks.into_iter().enumerate() {
         let paragraph_id = index as u32;
-        if index > 0 {
+        if index > 0 && !text.is_empty() && !block.text.is_empty() {
             text.push_str("\n\n");
         }
-        let mut line_ids = Vec::with_capacity(group.len());
-        for (offset, index) in group.into_iter().enumerate() {
-            let line = source[index].take().expect("排版为每行分配唯一段落");
-            if offset > 0 {
-                text.push('\n');
-            }
-            text.push_str(&line.text);
+        text.push_str(&block.text);
+        let mut line_ids = Vec::with_capacity(block.box_ids.len());
+        for raw_idx in block.box_ids {
+            let line = source[raw_idx as usize]
+                .take()
+                .expect("排版为每行分配唯一段落");
             let id = lines.len() as u32;
             line_ids.push(id);
             lines.push(OcrLine {

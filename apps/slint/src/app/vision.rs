@@ -18,11 +18,20 @@ use clippy_translate::{
     },
     TranslationService,
 };
-use clippy_vision::{code_detection, NativeOcr, StructuredOcr};
+use clippy_vision::{
+    code_detection, format_selection, DetectedFormat, LayoutBox, NativeOcr, SelectionOrder,
+    StructuredOcr,
+};
 use image::RgbaImage;
-use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
+use slint::{
+    winit_030::{
+        winit::{event::WindowEvent, keyboard::ModifiersState},
+        EventResult,
+    },
+    CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel,
+};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -39,8 +48,14 @@ pub(super) enum Mode {
 
 pub(super) enum Message {
     Recognized(u64, Result<Recognition>),
-    SelectLine(i32),
-    SelectParagraph(i32),
+    ClickImage(f32, f32, bool),
+    PreviewMarquee([f32; 4], bool),
+    FinishMarquee([f32; 4], bool),
+    CancelMarquee,
+    SelectParagraph(i32, bool),
+    ClearSelection,
+    SelectAllBoxes,
+    ToggleSelectionOrder,
     SelectCode(u64, i32),
     Copy(u64, Option<i32>),
     Translate,
@@ -49,10 +64,14 @@ pub(super) enum Message {
     Close,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Selection {
     Line(i32),
     Paragraph(i32),
+    Multi {
+        lines: Vec<i32>,
+        order: SelectionOrder,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,11 +81,303 @@ pub(super) enum TranslationAttempt {
 }
 
 impl Selection {
-    fn name(self) -> &'static str {
+    fn name(&self) -> &'static str {
         match self {
             Self::Line(_) => "line",
             Self::Paragraph(_) => "paragraph",
+            Self::Multi { .. } => "selection",
         }
+    }
+}
+
+fn ctrl_modifier_pressed(state: ModifiersState) -> bool {
+    state.control_key() || (cfg!(target_os = "macos") && state.super_key())
+}
+
+fn format_tag_label(format: DetectedFormat) -> String {
+    match format {
+        DetectedFormat::MarkdownTable { .. } => tr("Table").to_owned(),
+        DetectedFormat::CodeBlock => tr("Code").to_owned(),
+        DetectedFormat::List => tr("List").to_owned(),
+        DetectedFormat::KeyValue => tr("Key-Value").to_owned(),
+        DetectedFormat::SingleLine
+        | DetectedFormat::Paragraph
+        | DetectedFormat::MultiParagraph
+        | DetectedFormat::ClickSequence => String::new(),
+    }
+}
+
+fn format_summary_label(format: DetectedFormat) -> String {
+    match format {
+        DetectedFormat::MarkdownTable { rows, cols } => {
+            crate::locale::message("Table ({0}×{1})", &[&rows.to_string(), &cols.to_string()])
+        }
+        DetectedFormat::CodeBlock => tr("Code").to_owned(),
+        DetectedFormat::List => tr("List").to_owned(),
+        DetectedFormat::KeyValue => tr("Key-Value").to_owned(),
+        DetectedFormat::SingleLine => tr("Single Line").to_owned(),
+        DetectedFormat::Paragraph | DetectedFormat::MultiParagraph => tr("Paragraph").to_owned(),
+        DetectedFormat::ClickSequence => tr("Click Order").to_owned(),
+    }
+}
+
+/// 在归一化坐标 `[0.0..=1.0]` 中查找鼠标点击命中的识别框；重叠时优先命中面积最小者。
+fn hit_test_box(boxes: &[TextBox], x: f32, y: f32) -> Option<i32> {
+    boxes
+        .iter()
+        .filter(|b| x >= b.left && x <= b.left + b.width && y >= b.top && y <= b.top + b.height)
+        .min_by(|a, b| {
+            let area_a = a.width * a.height;
+            let area_b = b.width * b.height;
+            area_a.total_cmp(&area_b).then_with(|| a.line.cmp(&b.line))
+        })
+        .map(|b| b.line)
+}
+
+/// 返回与归一化框选矩形 `[left, top, right, bottom]` 相交的全部识别框 ID。
+fn intersect_marquee_boxes(boxes: &[TextBox], rect: [f32; 4]) -> Vec<i32> {
+    let min_x = rect[0].min(rect[2]);
+    let min_y = rect[1].min(rect[3]);
+    let max_x = rect[0].max(rect[2]);
+    let max_y = rect[1].max(rect[3]);
+    boxes
+        .iter()
+        .filter(|b| {
+            let bx_right = b.left + b.width;
+            let bx_bottom = b.top + b.height;
+            bx_right >= min_x && b.left <= max_x && bx_bottom >= min_y && b.top <= max_y
+        })
+        .map(|b| b.line)
+        .collect()
+}
+
+#[derive(Default, Debug, Clone)]
+struct SelectionState {
+    selection: Option<Selection>,
+    selection_explicit: bool,
+    ordered_ids: Vec<i32>,
+    formatted_text: String,
+    detected_format: Option<DetectedFormat>,
+}
+
+impl SelectionState {
+    fn set_initial_paragraph(&mut self, paragraph_id: i32) {
+        self.selection = Some(Selection::Paragraph(paragraph_id));
+        self.selection_explicit = false;
+        self.ordered_ids.clear();
+        self.formatted_text.clear();
+        self.detected_format = None;
+    }
+
+    fn clear(&mut self) {
+        self.selection = None;
+        self.selection_explicit = false;
+        self.ordered_ids.clear();
+        self.formatted_text.clear();
+        self.detected_format = None;
+    }
+
+    fn has_multi(&self) -> bool {
+        matches!(self.selection, Some(Selection::Multi { .. }))
+    }
+
+    fn explicit_line_ids(&self, paragraph_lines: &HashMap<i32, Vec<i32>>) -> Vec<i32> {
+        if !self.selection_explicit {
+            return Vec::new();
+        }
+        match &self.selection {
+            Some(Selection::Line(id)) => vec![*id],
+            Some(Selection::Paragraph(pid)) => {
+                paragraph_lines.get(pid).cloned().unwrap_or_default()
+            }
+            Some(Selection::Multi { lines, .. }) => lines.clone(),
+            None => Vec::new(),
+        }
+    }
+
+    fn apply_multi(
+        &mut self,
+        raw_ids: Vec<i32>,
+        order: SelectionOrder,
+        layout_boxes: &HashMap<i32, LayoutBox>,
+    ) {
+        let mut seen = HashSet::new();
+        let mut selected = Vec::new();
+        for id in raw_ids {
+            if seen.insert(id) {
+                if let Some(lb) = layout_boxes.get(&id) {
+                    selected.push(lb.clone());
+                }
+            }
+        }
+        if selected.is_empty() {
+            self.clear();
+            return;
+        }
+        let formatted = format_selection(&selected, order);
+        let ordered: Vec<i32> = formatted
+            .ordered_ids
+            .into_iter()
+            .map(|id| id as i32)
+            .collect();
+        self.ordered_ids = ordered.clone();
+        self.formatted_text = formatted.text;
+        self.detected_format = Some(formatted.format);
+        self.selection = Some(Selection::Multi {
+            lines: ordered,
+            order,
+        });
+        self.selection_explicit = true;
+    }
+
+    fn click_box(
+        &mut self,
+        hit: Option<i32>,
+        ctrl: bool,
+        layout_boxes: &HashMap<i32, LayoutBox>,
+        paragraph_lines: &HashMap<i32, Vec<i32>>,
+    ) -> bool {
+        if !ctrl {
+            match hit {
+                Some(line_id) => {
+                    self.selection = Some(Selection::Line(line_id));
+                    self.selection_explicit = true;
+                    self.ordered_ids = vec![line_id];
+                    self.formatted_text.clear();
+                    self.detected_format = Some(DetectedFormat::SingleLine);
+                }
+                None => self.clear(),
+            }
+            return true;
+        }
+
+        let Some(line_id) = hit else {
+            return false;
+        };
+        let mut ids = self.explicit_line_ids(paragraph_lines);
+        if let Some(pos) = ids.iter().position(|&id| id == line_id) {
+            ids.remove(pos);
+        } else {
+            ids.push(line_id);
+        }
+        if ids.is_empty() {
+            self.clear();
+        } else {
+            self.apply_multi(ids, SelectionOrder::ClickOrder, layout_boxes);
+        }
+        true
+    }
+
+    fn select_paragraph(
+        &mut self,
+        paragraph_id: i32,
+        ctrl: bool,
+        layout_boxes: &HashMap<i32, LayoutBox>,
+        paragraph_lines: &HashMap<i32, Vec<i32>>,
+    ) -> bool {
+        if !ctrl {
+            self.selection = Some(Selection::Paragraph(paragraph_id));
+            self.selection_explicit = true;
+            self.ordered_ids.clear();
+            self.formatted_text.clear();
+            self.detected_format = None;
+            return true;
+        }
+        let Some(p_ids) = paragraph_lines.get(&paragraph_id) else {
+            return false;
+        };
+        let mut ids = self.explicit_line_ids(paragraph_lines);
+        if !p_ids.is_empty() && p_ids.iter().all(|id| ids.contains(id)) {
+            ids.retain(|id| !p_ids.contains(id));
+        } else {
+            for &id in p_ids {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        if ids.is_empty() {
+            self.clear();
+        } else {
+            self.apply_multi(ids, SelectionOrder::ClickOrder, layout_boxes);
+        }
+        true
+    }
+
+    fn finish_marquee(
+        &mut self,
+        hit_ids: Vec<i32>,
+        ctrl: bool,
+        layout_boxes: &HashMap<i32, LayoutBox>,
+        paragraph_lines: &HashMap<i32, Vec<i32>>,
+    ) -> bool {
+        if !ctrl {
+            if hit_ids.is_empty() {
+                self.clear();
+            } else {
+                self.apply_multi(hit_ids, SelectionOrder::Spatial, layout_boxes);
+            }
+            return true;
+        }
+
+        if hit_ids.is_empty() {
+            return false;
+        }
+        let base_ids = self.explicit_line_ids(paragraph_lines);
+        let base_order = match &self.selection {
+            Some(Selection::Multi {
+                order: SelectionOrder::ClickOrder,
+                ..
+            }) if self.selection_explicit => SelectionOrder::ClickOrder,
+            _ => SelectionOrder::Spatial,
+        };
+
+        if base_order == SelectionOrder::ClickOrder {
+            // 保留已点选序列，把新框住的框按空间阅读序依次追加在末尾。
+            let spatial_new: Vec<LayoutBox> = hit_ids
+                .iter()
+                .filter_map(|id| layout_boxes.get(id).cloned())
+                .collect();
+            let new_sorted = format_selection(&spatial_new, SelectionOrder::Spatial);
+            let mut merged = base_ids;
+            for id in new_sorted.ordered_ids {
+                let id = id as i32;
+                if !merged.contains(&id) {
+                    merged.push(id);
+                }
+            }
+            self.apply_multi(merged, SelectionOrder::ClickOrder, layout_boxes);
+        } else {
+            let mut merged = base_ids;
+            merged.extend(hit_ids);
+            self.apply_multi(merged, SelectionOrder::Spatial, layout_boxes);
+        }
+        true
+    }
+
+    fn toggle_to_spatial(&mut self, layout_boxes: &HashMap<i32, LayoutBox>) -> bool {
+        let Some(Selection::Multi {
+            lines,
+            order: SelectionOrder::ClickOrder,
+        }) = self.selection.clone()
+        else {
+            return false;
+        };
+        self.apply_multi(lines, SelectionOrder::Spatial, layout_boxes);
+        true
+    }
+
+    fn preview_highlighted_set(
+        &self,
+        marquee_hits: &[i32],
+        ctrl: bool,
+        paragraph_lines: &HashMap<i32, Vec<i32>>,
+    ) -> HashSet<i32> {
+        let mut highlighted: HashSet<i32> = marquee_hits.iter().copied().collect();
+        if ctrl {
+            highlighted.extend(self.explicit_line_ids(paragraph_lines));
+        }
+        highlighted
     }
 }
 
@@ -201,8 +512,12 @@ struct View {
     id: u64,
     window: ImageTextWindow,
     lines: HashMap<i32, (i32, String)>,
+    layout_boxes: HashMap<i32, LayoutBox>,
+    paragraph_lines: HashMap<i32, Vec<i32>>,
     boxes: Vec<TextBox>,
     paragraphs: Vec<TextParagraph>,
+    selection: SelectionState,
+    multi_translations: HashMap<Selection, String>,
     translated_providers: HashMap<Selection, TranslationProvider>,
     cancelled: Arc<AtomicBool>,
 }
@@ -210,7 +525,10 @@ struct View {
 impl Drop for View {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        self.multi_translations.clear();
         self.translated_providers.clear();
+        self.window.set_has_multi_selection(false);
+        self.window.set_click_order_active(false);
         self.window.set_can_cloud_retranslate(false);
         self.window.set_picture(slint::Image::default());
         self.window.set_boxes(ModelRc::default());
@@ -230,7 +548,20 @@ impl View {
         let window = ImageTextWindow::new()?;
         let appearance = window.global::<ClippyTheme>();
         appearance.set_index(settings::theme_index(&config.theme));
-        settings::connect_window_frame(&window, appearance);
+        let ctrl_held = Arc::new(AtomicBool::new(false));
+        let ctrl_events = Arc::clone(&ctrl_held);
+        settings::connect_window_frame_events(&window, appearance, move |_, event| {
+            match event {
+                WindowEvent::ModifiersChanged(value) => {
+                    ctrl_events.store(ctrl_modifier_pressed(value.state()), Ordering::Release);
+                }
+                WindowEvent::Focused(false) => {
+                    ctrl_events.store(false, Ordering::Release);
+                }
+                _ => {}
+            }
+            EventResult::Propagate
+        });
         window.set_picture(editor::to_slint(image));
         window.set_image_width(image.width() as f32);
         window.set_image_height(image.height() as f32);
@@ -238,8 +569,40 @@ impl View {
         window.set_busy(true);
         window.set_status(tr("Reading image…").into());
         window.set_service(settings::format_translation_destination(config).into());
-        window.on_select_line(|line| send(Message::SelectLine(line)));
-        window.on_select_paragraph(|paragraph| send(Message::SelectParagraph(paragraph)));
+
+        let ctrl_click = Arc::clone(&ctrl_held);
+        window.on_click_image(move |x, y| {
+            send(Message::ClickImage(
+                x,
+                y,
+                ctrl_click.load(Ordering::Acquire),
+            ))
+        });
+        let ctrl_preview = Arc::clone(&ctrl_held);
+        window.on_preview_marquee(move |left, top, right, bottom| {
+            send(Message::PreviewMarquee(
+                [left, top, right, bottom],
+                ctrl_preview.load(Ordering::Acquire),
+            ))
+        });
+        let ctrl_finish = Arc::clone(&ctrl_held);
+        window.on_finish_marquee(move |left, top, right, bottom| {
+            send(Message::FinishMarquee(
+                [left, top, right, bottom],
+                ctrl_finish.load(Ordering::Acquire),
+            ))
+        });
+        window.on_cancel_marquee(|| send(Message::CancelMarquee));
+        let ctrl_paragraph = Arc::clone(&ctrl_held);
+        window.on_select_paragraph(move |paragraph| {
+            send(Message::SelectParagraph(
+                paragraph,
+                ctrl_paragraph.load(Ordering::Acquire),
+            ))
+        });
+        window.on_clear_selection(|| send(Message::ClearSelection));
+        window.on_select_all_boxes(|| send(Message::SelectAllBoxes));
+        window.on_toggle_selection_order(|| send(Message::ToggleSelectionOrder));
         window.on_select_code(move |code| send(Message::SelectCode(id, code)));
         window.on_copy_code(move |code| send(Message::Copy(id, Some(code))));
         window.on_copy_result(move || send(Message::Copy(id, None)));
@@ -254,8 +617,12 @@ impl View {
             id,
             window,
             lines: HashMap::new(),
+            layout_boxes: HashMap::new(),
+            paragraph_lines: HashMap::new(),
             boxes: Vec::new(),
             paragraphs: Vec::new(),
+            selection: SelectionState::default(),
+            multi_translations: HashMap::new(),
             translated_providers: HashMap::new(),
             cancelled: Arc::new(AtomicBool::new(false)),
         })
@@ -326,6 +693,11 @@ impl View {
         result
             .paragraphs
             .sort_by_key(|paragraph| paragraph.reading_order);
+        self.lines.clear();
+        self.layout_boxes.clear();
+        self.paragraph_lines.clear();
+        self.boxes.clear();
+
         let mut paragraph_bounds = HashMap::<u32, [f64; 4]>::new();
         for line in result.lines.into_iter().filter(|line| line.accepted) {
             let [first, second, third, fourth] = line.quad.as_slice() else {
@@ -346,9 +718,11 @@ impl View {
                 bounds[2].max(right),
                 bounds[3].max(bottom),
             ];
+            let line_id = line.id as i32;
+            let paragraph_id = line.paragraph_id as i32;
             self.boxes.push(TextBox {
-                line: line.id as i32,
-                paragraph: line.paragraph_id as i32,
+                line: line_id,
+                paragraph: paragraph_id,
                 outline: format!(
                     "M {},{} L {},{} L {},{} L {},{} Z",
                     first[0],
@@ -366,45 +740,88 @@ impl View {
                 width: ((right - left) / width) as f32,
                 height: ((bottom - top) / height) as f32,
                 translated: Default::default(),
+                selected: false,
+                order_label: Default::default(),
             });
-            self.lines
-                .insert(line.id as i32, (line.paragraph_id as i32, line.text));
+            self.layout_boxes.insert(
+                line_id,
+                LayoutBox {
+                    id: line.id,
+                    text: line.text.clone(),
+                    left,
+                    top,
+                    right: right.max(left + 1.0),
+                    bottom: bottom.max(top + 1.0),
+                },
+            );
+            self.lines.insert(line_id, (paragraph_id, line.text));
         }
-        self.paragraphs = result
+
+        let is_native_pipeline = result.pipeline.id == clippy_vision::NATIVE_OCR_ENGINE_ID;
+        let native_blocks: Vec<&str> = if is_native_pipeline && !result.text.is_empty() {
+            result.text.split("\n\n").collect()
+        } else {
+            Vec::new()
+        };
+        let valid_para_count = result
             .paragraphs
-            .into_iter()
-            .filter_map(|paragraph| {
-                let [left, top, right, bottom] = *paragraph_bounds.get(&paragraph.id)?;
-                let source = paragraph
-                    .line_ids
-                    .into_iter()
-                    .filter_map(|line| {
-                        self.lines
-                            .get(&(line as i32))
-                            .map(|(_, text)| text.as_str())
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                Some(TextParagraph {
-                    id: paragraph.id as i32,
-                    source: source.into(),
-                    translated: Default::default(),
-                    left: (left / width) as f32,
-                    top: (top / height) as f32,
-                    width: ((right - left) / width) as f32,
-                    height: ((bottom - top) / height) as f32,
-                })
-            })
-            .collect();
-        self.update_boxes();
+            .iter()
+            .filter(|paragraph| paragraph_bounds.contains_key(&paragraph.id))
+            .count();
+        let use_native_text =
+            is_native_pipeline && native_blocks.len() == valid_para_count && valid_para_count > 0;
+
+        let mut built_paragraphs = Vec::with_capacity(result.paragraphs.len());
+        let mut native_idx = 0usize;
+        for paragraph in result.paragraphs {
+            let Some(&[left, top, right, bottom]) = paragraph_bounds.get(&paragraph.id) else {
+                continue;
+            };
+            let para_id = paragraph.id as i32;
+            let mut line_ids = Vec::with_capacity(paragraph.line_ids.len());
+            let mut para_boxes = Vec::with_capacity(paragraph.line_ids.len());
+            for raw_id in paragraph.line_ids {
+                let lid = raw_id as i32;
+                if self.lines.contains_key(&lid) {
+                    line_ids.push(lid);
+                }
+                if let Some(lb) = self.layout_boxes.get(&lid) {
+                    para_boxes.push(lb.clone());
+                }
+            }
+            let formatted = format_selection(&para_boxes, SelectionOrder::Spatial);
+            let source = if use_native_text {
+                let text = native_blocks[native_idx].to_string();
+                native_idx += 1;
+                text
+            } else {
+                formatted.text
+            };
+            self.paragraph_lines.insert(para_id, line_ids);
+            built_paragraphs.push(TextParagraph {
+                id: para_id,
+                source: source.into(),
+                translated: Default::default(),
+                format_tag: format_tag_label(formatted.format).into(),
+                left: (left / width) as f32,
+                top: (top / height) as f32,
+                width: ((right - left) / width) as f32,
+                height: ((bottom - top) / height) as f32,
+                selected: false,
+            });
+        }
+        self.paragraphs = built_paragraphs;
+
         self.window.set_original(result.text.into());
         let id = &result.pipeline.id;
         let status = crate::locale::message("OCR · {0}", &[id]);
         self.window.set_status(status.into());
-        self.update_paragraphs();
         if let Some(paragraph) = self.paragraphs.first() {
-            self.window.set_selected_paragraph(paragraph.id);
+            self.selection.set_initial_paragraph(paragraph.id);
+        } else {
+            self.selection.clear();
         }
+        self.sync_selection_ui();
     }
 
     fn update_paragraphs(&self) {
@@ -418,37 +835,196 @@ impl View {
     }
 
     fn selection(&self) -> Option<Selection> {
-        let line = self.window.get_selected_line();
-        let paragraph = self.window.get_selected_paragraph();
-        if line >= 0 {
-            Some(Selection::Line(line))
-        } else {
-            (paragraph >= 0).then_some(Selection::Paragraph(paragraph))
+        self.selection.selection.clone()
+    }
+
+    fn preview_marquee(&mut self, rect: [f32; 4], ctrl: bool) {
+        let hits = intersect_marquee_boxes(&self.boxes, rect);
+        let highlighted =
+            self.selection
+                .preview_highlighted_set(&hits, ctrl, &self.paragraph_lines);
+        let mut changed = false;
+        for b in &mut self.boxes {
+            let should_select = highlighted.contains(&b.line);
+            if b.selected != should_select || !b.order_label.is_empty() {
+                b.selected = should_select;
+                b.order_label = Default::default();
+                changed = true;
+            }
+        }
+        if changed {
+            self.update_boxes();
+        }
+    }
+
+    fn sync_selection_ui(&mut self) {
+        let order_badges: HashMap<i32, usize> = match &self.selection.selection {
+            Some(Selection::Multi {
+                lines,
+                order: SelectionOrder::ClickOrder,
+            }) => lines
+                .iter()
+                .enumerate()
+                .map(|(index, &id)| (id, index + 1))
+                .collect(),
+            _ => HashMap::new(),
+        };
+
+        for b in &mut self.boxes {
+            b.selected = match &self.selection.selection {
+                Some(Selection::Line(id)) => b.line == *id,
+                Some(Selection::Paragraph(pid)) => b.paragraph == *pid,
+                Some(Selection::Multi { lines, .. }) => lines.contains(&b.line),
+                None => false,
+            };
+            b.order_label = order_badges
+                .get(&b.line)
+                .map(|rank| rank.to_string())
+                .unwrap_or_default()
+                .into();
+        }
+
+        for p in &mut self.paragraphs {
+            p.selected = match &self.selection.selection {
+                Some(Selection::Paragraph(pid)) => p.id == *pid,
+                Some(Selection::Multi { lines, .. }) => {
+                    self.paragraph_lines.get(&p.id).is_some_and(|p_lines| {
+                        !p_lines.is_empty() && p_lines.iter().all(|id| lines.contains(id))
+                    })
+                }
+                Some(Selection::Line(_)) | None => false,
+            };
+        }
+
+        match &self.selection.selection {
+            Some(Selection::Line(id)) => {
+                if let Some((paragraph, text)) = self.lines.get(id) {
+                    let translated = self
+                        .boxes
+                        .iter()
+                        .find(|b| b.line == *id)
+                        .map(|b| b.translated.clone())
+                        .unwrap_or_default();
+                    self.window.set_selected_line(*id);
+                    self.window.set_selected_paragraph(*paragraph);
+                    self.window.set_current_text(if translated.is_empty() {
+                        text.clone().into()
+                    } else {
+                        translated
+                    });
+                }
+            }
+            Some(Selection::Paragraph(pid)) => {
+                if let Some(paragraph) = self.paragraphs.iter().find(|p| p.id == *pid) {
+                    self.window.set_selected_line(-1);
+                    self.window.set_selected_paragraph(*pid);
+                    self.window
+                        .set_current_text(if paragraph.translated.is_empty() {
+                            paragraph.source.clone()
+                        } else {
+                            paragraph.translated.clone()
+                        });
+                }
+            }
+            Some(Selection::Multi { .. }) => {
+                self.window.set_selected_line(-1);
+                self.window.set_selected_paragraph(-1);
+                let display = self
+                    .selection
+                    .selection
+                    .as_ref()
+                    .and_then(|sel| self.multi_translations.get(sel))
+                    .map(|t| t.as_str())
+                    .unwrap_or(self.selection.formatted_text.as_str());
+                self.window.set_current_text(display.into());
+            }
+            None => {
+                self.window.set_selected_line(-1);
+                self.window.set_selected_paragraph(-1);
+                self.window.set_current_text(Default::default());
+            }
+        }
+
+        self.window
+            .set_has_multi_selection(self.selection.has_multi());
+        self.window.set_click_order_active(matches!(
+            self.selection.selection,
+            Some(Selection::Multi {
+                order: SelectionOrder::ClickOrder,
+                ..
+            })
+        ));
+        let summary = match &self.selection.selection {
+            Some(Selection::Multi {
+                lines,
+                order: SelectionOrder::Spatial,
+            }) => {
+                let format_label = self
+                    .selection
+                    .detected_format
+                    .map(format_summary_label)
+                    .unwrap_or_else(|| tr("Paragraph").to_owned());
+                crate::locale::message(
+                    "{0} boxes · Spatial · {1}",
+                    &[&lines.len().to_string(), &format_label],
+                )
+            }
+            Some(Selection::Multi {
+                lines,
+                order: SelectionOrder::ClickOrder,
+            }) => crate::locale::message("{0} boxes · Click Order", &[&lines.len().to_string()]),
+            _ if !self.boxes.is_empty() => {
+                tr("Ctrl+Click multi-select · Drag box-select").to_owned()
+            }
+            _ => String::new(),
+        };
+        self.window.set_selection_summary(summary.into());
+        self.update_boxes();
+        self.update_paragraphs();
+    }
+
+    fn selection_source_text(&self, selection: &Selection) -> Option<String> {
+        match selection {
+            Selection::Line(id) => self.lines.get(id).map(|(_, text)| text.clone()),
+            Selection::Paragraph(id) => self
+                .paragraphs
+                .iter()
+                .find(|region| region.id == *id)
+                .map(|region| region.source.to_string()),
+            Selection::Multi { lines, order } => {
+                let selected: Vec<LayoutBox> = lines
+                    .iter()
+                    .filter_map(|id| self.layout_boxes.get(id).cloned())
+                    .collect();
+                if selected.is_empty() {
+                    None
+                } else {
+                    Some(format_selection(&selected, *order).text)
+                }
+            }
         }
     }
 
     fn remember_translation(&mut self, selection: Selection, translated: &str) {
-        match selection {
+        match &selection {
             Selection::Line(id) => {
-                let region = self
-                    .boxes
-                    .iter_mut()
-                    .find(|region| region.line == id)
-                    .expect("当前窗口保留被翻译的行");
-                region.translated = translated.into();
-                self.update_boxes();
+                if let Some(region) = self.boxes.iter_mut().find(|region| region.line == *id) {
+                    region.translated = translated.into();
+                    self.update_boxes();
+                }
             }
             Selection::Paragraph(id) => {
-                let region = self
-                    .paragraphs
-                    .iter_mut()
-                    .find(|region| region.id == id)
-                    .expect("当前窗口保留被翻译的段落");
-                region.translated = translated.into();
-                self.update_paragraphs();
+                if let Some(region) = self.paragraphs.iter_mut().find(|region| region.id == *id) {
+                    region.translated = translated.into();
+                    self.update_paragraphs();
+                }
+            }
+            Selection::Multi { .. } => {
+                self.multi_translations
+                    .insert(selection.clone(), translated.to_string());
             }
         }
-        if self.selection() == Some(selection) {
+        if self.selection().as_ref() == Some(&selection) {
             self.window.set_current_text(translated.into());
         }
     }
@@ -516,25 +1092,62 @@ impl App {
                 view.sync_cloud_retranslate(has_cloud_translation(&self.config));
                 crate::memory::reclaim_unused();
             }
-            Message::SelectLine(line) => {
-                if let Some((paragraph, text)) = view.lines.get(&line) {
-                    view.window.set_selected_line(line);
-                    view.window.set_selected_paragraph(*paragraph);
-                    view.window.set_current_text(text.clone().into());
+            Message::ClickImage(x, y, ctrl) => {
+                let hit = hit_test_box(&view.boxes, x, y);
+                if view
+                    .selection
+                    .click_box(hit, ctrl, &view.layout_boxes, &view.paragraph_lines)
+                {
+                    view.sync_selection_ui();
                     view.sync_cloud_retranslate(has_cloud_translation(&self.config));
                 }
             }
-            Message::SelectParagraph(id) => {
-                if let Some(paragraph) = view.paragraphs.iter().find(|paragraph| paragraph.id == id)
-                {
-                    view.window.set_selected_line(-1);
-                    view.window.set_selected_paragraph(id);
-                    view.window
-                        .set_current_text(if paragraph.translated.is_empty() {
-                            paragraph.source.clone()
-                        } else {
-                            paragraph.translated.clone()
-                        });
+            Message::PreviewMarquee(rect, ctrl) => {
+                view.preview_marquee(rect, ctrl);
+            }
+            Message::FinishMarquee(rect, ctrl) => {
+                let hits = intersect_marquee_boxes(&view.boxes, rect);
+                if view.selection.finish_marquee(
+                    hits,
+                    ctrl,
+                    &view.layout_boxes,
+                    &view.paragraph_lines,
+                ) {
+                    view.sync_selection_ui();
+                    view.sync_cloud_retranslate(has_cloud_translation(&self.config));
+                } else {
+                    view.sync_selection_ui();
+                }
+            }
+            Message::CancelMarquee => {
+                view.sync_selection_ui();
+            }
+            Message::SelectParagraph(id, ctrl) => {
+                if view.selection.select_paragraph(
+                    id,
+                    ctrl,
+                    &view.layout_boxes,
+                    &view.paragraph_lines,
+                ) {
+                    view.sync_selection_ui();
+                    view.sync_cloud_retranslate(has_cloud_translation(&self.config));
+                }
+            }
+            Message::ClearSelection => {
+                view.selection.clear();
+                view.sync_selection_ui();
+                view.sync_cloud_retranslate(has_cloud_translation(&self.config));
+            }
+            Message::SelectAllBoxes => {
+                let all_ids: Vec<i32> = view.boxes.iter().map(|b| b.line).collect();
+                view.selection
+                    .apply_multi(all_ids, SelectionOrder::Spatial, &view.layout_boxes);
+                view.sync_selection_ui();
+                view.sync_cloud_retranslate(has_cloud_translation(&self.config));
+            }
+            Message::ToggleSelectionOrder => {
+                if view.selection.toggle_to_spatial(&view.layout_boxes) {
+                    view.sync_selection_ui();
                     view.sync_cloud_retranslate(has_cloud_translation(&self.config));
                 }
             }
@@ -569,17 +1182,10 @@ impl App {
             Message::Translate if !self.vision.translation_running => {
                 let selection = view
                     .selection()
-                    .context(tr("Select a line or paragraph").to_owned())?;
-                let text = match selection {
-                    Selection::Line(id) => view.lines[&id].1.clone(),
-                    Selection::Paragraph(id) => view
-                        .paragraphs
-                        .iter()
-                        .find(|region| region.id == id)
-                        .expect("所选段落来自当前窗口")
-                        .source
-                        .to_string(),
-                };
+                    .context(tr("Select a line, paragraph, or region").to_owned())?;
+                let text = view
+                    .selection_source_text(&selection)
+                    .context(tr("Select a line, paragraph, or region").to_owned())?;
                 let has_cloud = has_cloud_translation(&self.config);
                 let attempt = if has_cloud
                     && view.translated_providers.get(&selection)
@@ -599,11 +1205,12 @@ impl App {
                 let id = view.id;
                 let cancel = view.cancelled.clone();
                 let namespace = super::settings::namespace(self.identity);
+                let selection_for_worker = selection.clone();
                 thread::Builder::new()
                     .name("clippy-image-translation".into())
                     .spawn(move || {
                         let result = translate(requests, &namespace, &cancel);
-                        send(Message::Translated(id, selection, text, result));
+                        send(Message::Translated(id, selection_for_worker, text, result));
                     })?;
                 self.vision.translation_running = true;
                 view.window.set_busy(true);
@@ -620,19 +1227,21 @@ impl App {
                 view.window.set_busy(false);
                 let result = result?;
                 let has_cloud = has_cloud_translation(&self.config);
-                view.translated_providers.insert(selection, result.provider);
+                let selection_name = tr(selection.name());
+                view.translated_providers
+                    .insert(selection.clone(), result.provider);
                 view.remember_translation(selection, &result.translated_text);
                 view.sync_cloud_retranslate(has_cloud);
                 let status = if result.provider == TranslationProvider::LocalOffline && has_cloud {
                     crate::locale::message(
                         "Translated {0} (Local) · Click again for Cloud",
-                        &[&tr(selection.name())],
+                        &[&selection_name],
                     )
                 } else {
                     let provider_label = translation_provider_label(result.provider, &self.config);
                     crate::locale::message(
                         "Translated {0} ({1})",
-                        &[&tr(selection.name()), &provider_label],
+                        &[&selection_name, &provider_label],
                     )
                 };
                 view.window.set_status(status.into());
@@ -1067,5 +1676,147 @@ mod tests {
         assert!((40. ..60.).contains(&quad[0][1]), "{quad:?}");
         assert!((400. ..450.).contains(&quad[2][0]), "{quad:?}");
         assert_eq!((result.width, result.height), (720, 150));
+    }
+
+    fn text_box(
+        line: i32,
+        paragraph: i32,
+        left: f32,
+        top: f32,
+        width: f32,
+        height: f32,
+    ) -> TextBox {
+        TextBox {
+            line,
+            paragraph,
+            outline: Default::default(),
+            left,
+            top,
+            width,
+            height,
+            translated: Default::default(),
+            selected: false,
+            order_label: Default::default(),
+        }
+    }
+
+    fn sample_layout_map() -> (HashMap<i32, LayoutBox>, HashMap<i32, Vec<i32>>) {
+        let specs = [
+            (0, "Key", 20.0, 20.0, 60.0, 20.0),
+            (1, "Value", 220.0, 21.0, 70.0, 20.0),
+            (2, "Engine", 20.0, 56.0, 72.0, 20.0),
+            (3, "PP-OCRv6", 221.0, 57.0, 100.0, 20.0),
+        ];
+        let mut boxes = HashMap::new();
+        for (id, text, l, t, w, h) in specs {
+            boxes.insert(
+                id,
+                LayoutBox {
+                    id: id as u32,
+                    text: text.into(),
+                    left: l,
+                    top: t,
+                    right: l + w,
+                    bottom: t + h,
+                },
+            );
+        }
+        let mut para_lines = HashMap::new();
+        para_lines.insert(0, vec![0, 1, 2, 3]);
+        (boxes, para_lines)
+    }
+
+    #[test]
+    fn hit_test_and_marquee_intersection_handle_overlap_and_bounds() {
+        let boxes = vec![
+            text_box(0, 0, 0.1, 0.1, 0.5, 0.4),
+            text_box(1, 0, 0.2, 0.2, 0.1, 0.1),
+            text_box(2, 1, 0.7, 0.7, 0.2, 0.1),
+        ];
+        // 重叠区优先命中面积更小的框 1，外围仅命中框 0，空白处返回 None
+        assert_eq!(hit_test_box(&boxes, 0.25, 0.25), Some(1));
+        assert_eq!(hit_test_box(&boxes, 0.45, 0.35), Some(0));
+        assert_eq!(hit_test_box(&boxes, 0.95, 0.95), None);
+
+        // 反向拖拉矩形（右下 -> 左上）同样正确相交所有接触框
+        assert_eq!(
+            intersect_marquee_boxes(&boxes, [0.55, 0.45, 0.15, 0.15]),
+            vec![0, 1]
+        );
+        assert_eq!(
+            intersect_marquee_boxes(&boxes, [0.0, 0.0, 1.0, 1.0]),
+            vec![0, 1, 2]
+        );
+    }
+
+    #[test]
+    fn ctrl_click_and_marquee_preserve_click_order_and_spatial_table_formatting() {
+        let (layout_boxes, para_lines) = sample_layout_map();
+        let mut state = SelectionState::default();
+        // 初始隐式选中首段，首次 Ctrl+click 应仅从点击框起步，而非拖带隐式首段。
+        state.set_initial_paragraph(0);
+        assert!(state.click_box(Some(3), true, &layout_boxes, &para_lines));
+        assert_eq!(
+            state.selection,
+            Some(Selection::Multi {
+                lines: vec![3],
+                order: SelectionOrder::ClickOrder
+            })
+        );
+
+        // 继续 Ctrl+click 0、2，严格保留 [3, 0, 2] 点击先后顺序；再次 Ctrl+click 0 则移除 0。
+        assert!(state.click_box(Some(0), true, &layout_boxes, &para_lines));
+        assert!(state.click_box(Some(2), true, &layout_boxes, &para_lines));
+        assert_eq!(state.ordered_ids, vec![3, 0, 2]);
+        assert!(state.click_box(Some(0), true, &layout_boxes, &para_lines));
+        assert_eq!(state.ordered_ids, vec![3, 2]);
+        assert_eq!(state.formatted_text, "PP-OCRv6\n\nEngine");
+
+        // 点击「Auto-layout」切回空间排序
+        assert!(state.toggle_to_spatial(&layout_boxes));
+        assert_eq!(state.ordered_ids, vec![2, 3]);
+
+        // 拖拉框选 4 个表格单元，自动排序并格式化为 Markdown 表格
+        assert!(state.finish_marquee(vec![3, 1, 2, 0], false, &layout_boxes, &para_lines));
+        assert_eq!(
+            state.detected_format,
+            Some(DetectedFormat::MarkdownTable { rows: 2, cols: 2 })
+        );
+        assert_eq!(
+            state.formatted_text,
+            "| Key | Value |\n| --- | --- |\n| Engine | PP-OCRv6 |"
+        );
+
+        // 不同选择顺序拥有独立的云端重译状态键
+        let spatial_key = state.selection.clone().unwrap();
+        let click_key = Selection::Multi {
+            lines: vec![0, 1, 2, 3],
+            order: SelectionOrder::ClickOrder,
+        };
+        assert_ne!(spatial_key, click_key);
+
+        state.clear();
+        assert_eq!(state.selection, None);
+    }
+
+    #[test]
+    fn ctrl_paragraph_and_ctrl_marquee_accumulate_boxes_cleanly() {
+        let (layout_boxes, mut para_lines) = sample_layout_map();
+        para_lines.insert(0, vec![0, 1]);
+        para_lines.insert(1, vec![2, 3]);
+
+        let mut state = SelectionState::default();
+        assert!(state.select_paragraph(1, true, &layout_boxes, &para_lines));
+        assert_eq!(state.ordered_ids, vec![2, 3]);
+        assert!(state.select_paragraph(0, true, &layout_boxes, &para_lines));
+        assert_eq!(state.ordered_ids, vec![2, 3, 0, 1]);
+
+        // 再 Ctrl+click 已全包含的段落 1，将其整段移出
+        assert!(state.select_paragraph(1, true, &layout_boxes, &para_lines));
+        assert_eq!(state.ordered_ids, vec![0, 1]);
+
+        // Ctrl+框选补充 [2, 3]
+        assert!(state.finish_marquee(vec![3, 2], true, &layout_boxes, &para_lines));
+        assert_eq!(state.ordered_ids, vec![0, 1, 2, 3]);
     }
 }

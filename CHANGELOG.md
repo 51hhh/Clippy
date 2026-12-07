@@ -2,6 +2,14 @@
 
 ## 未发布
 
+- **OCR 智能段落/表格版面重建与识字窗 Ctrl 多选 / 拖拉框选**：
+  - 在 `crates/clippy-vision/src/layout_rules.rs` 新增并导出统一的 OCR 版面聚类与格式重建引擎（[规则文档](docs/ocr-layout-rules.md)），替换原生 `native_layout` 对单框碎片的拆分策略，消除侧栏大量零散单句碎片。
+  - 默认空间模式按**从左到右、从上到下**排序，并基于中位行高动态容错 `px` 级微抖动（`y_jitter`/`x_jitter`）；支持同行空格/引号/标点拆框合并（中英混排空格与直引号配对）、自然折行段落合并（英文软连字符回接 `implemen-\ntation` → `implementation`、中文无多余空格衔接）、大间距/等列对齐网格**自动渲染为 GFM Markdown 表格**（同时保护双栏散文不误判成表）、无序/有序列表悬挂续行合并、代码块缩进还原、堆叠键值对保留及混合页表格子切片。
+  - 重构 `ImageTextWindow`（`apps/slint/ui/vision.slint` 与 `apps/slint/src/app/vision.rs`）支持左边图片交互式多选与翻译闭环：
+    - **鼠标左键拖拉框选**：实时绘制半透明框选矩形与高亮预览，松开后按空间顺序智能合并/生成表格或段落；
+    - **`Ctrl/Cmd + 点击` 多选**：在原图识别框及右侧段落卡片上累加/反选多段文本，框左上角显示序号角标（`1, 2, 3...`），**严格保留点击先后顺序**组装输出（邻接点击仍智能同行/续行合并），并支持点击「自动排版」一键转为空间排序、`Ctrl+A` 全选及 `Esc` 逐级取消多选；
+    - 多选内容直接接入底部文本编辑框、复制以及**本地离线优先 → 再次点击云端重译**完整翻译链路，并补充 `clippy-vision` 与 `vision.rs` 单元测试及中文本地化条目。
+
 - **移除 EdgeGNN 并解耦 PP-OCRv6 离线模型包**：
   - 删除私有闭源的 EdgeGNN 排版分支、`edge_labels` / `edge_warning` 协议字段及设置页清单入口。
   - 安装包不再预置约 38 MB 的 PP-OCRv6 模型文件（保留 `clippy-ocr-worker` 与 ONNX Runtime CPU 运行库）；`prepare-slint-ocr.py` 与 `.github/actions/slint-ocr-bundle` 默认切换为 `runtime-only`，仅 Ubuntu `build.yml` 保留按需 `--with-models` 真模型回归。

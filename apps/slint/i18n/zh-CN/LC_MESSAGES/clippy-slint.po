@@ -2924,3 +2924,51 @@ msgstr "在本机通过 CTranslate2 离线运行（支持中英互译）；在�
 
 msgid "Only text you explicitly translate is sent to the active provider endpoint. With both engines enabled, the first click runs locally and clicking again invokes Cloud AI."
 msgstr "只有你主动点击翻译的文本才会发送到当前启用的服务。同时启用双引擎时，首次点击优先本地离线翻译，再次点击可调用云端 AI 重译。"
+
+msgid "Table"
+msgstr "表格"
+
+msgid "Table ({0}×{1})"
+msgstr "表格（{0}×{1}）"
+
+msgid "Code"
+msgstr "代码块"
+
+msgid "List"
+msgstr "列表"
+
+msgid "Key-Value"
+msgstr "键值对"
+
+msgid "Single Line"
+msgstr "单行"
+
+msgid "Paragraph"
+msgstr "段落"
+
+msgid "Click Order"
+msgstr "按点击顺序"
+
+msgid "selection"
+msgstr "所选区域"
+
+msgid "{0} boxes · Spatial · {1}"
+msgstr "已选 {0} 个框 · 自动排版 · {1}"
+
+msgid "{0} boxes · Click Order"
+msgstr "已选 {0} 个框 · 点击顺序"
+
+msgid "Ctrl+Click multi-select · Drag box-select"
+msgstr "Ctrl+点击多选（按顺序） · 拖拉框选"
+
+msgid "Auto-layout"
+msgstr "自动排版"
+
+msgid "Translate Selection"
+msgstr "翻译所选内容"
+
+msgid "Cloud Translate Selection"
+msgstr "云端翻译所选内容"
+
+msgid "Select a line, paragraph, or region"
+msgstr "请先选择一行、段落或框选区域"
