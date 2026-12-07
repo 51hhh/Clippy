@@ -105,18 +105,19 @@ Want high-quality, multi-language AI translation using Cloudflare's free **10,00
 2. **Copy Your One-Time Random Link**: Open your deployed Worker root URL (`https://clippy-translate.<your-subdomain>.workers.dev/`) once; it automatically mints and persists a private random connection URL (`.../s/clippy_.../v1`) using Cloudflare's free SQLite Durable Objects.
 3. **Connect & Switch Models in Clippy**: Open **Settings → Translation → OpenAI-compatible**:
    - **Endpoint**: Paste the single random URL (`.../s/clippy_.../v1`)—leave **API Key** blank.
-   - **Model**: Switch freely anytime via the quick preset chips (`qwen`, `fast`, `gemma`, `gemma4`, `mistral`, `m2m100`) or enter any `@cf/...` Workers AI model ID.
+   - **Model**: Switch freely anytime via the quick preset chips (`qwen`, `fast`, `sealion`, `llama70b`, `mistral`, `gemma4`) or enter `m2m100` / any `@cf/...` Workers AI model ID.
    - **Alternate Languages**: Click your preferred languages in priority order (e.g. `1: zh`, `2: en`) for automatic language detection and bidirectional swapping (English → Chinese, Chinese → English, other languages → top priority).
 
 ### Supported Model Aliases & Benchmarking
 
 | Alias | Workers AI Model ID | Highlights |
 |---|---|---|
-| `auto` / `qwen` | `@cf/qwen/qwen3-30b-a3b-fp8` | Default choice: 3B-active MoE, strong CJK/technical/code fidelity, thinking tags suppressed |
-| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | Ultra-low latency |
-| `gemma` / `quality` | `@cf/google/gemma-3-12b-it` | Polished multilingual prose |
-| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | Flagship open multilingual model |
-| `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | Strong European languages & long context |
+| `auto` / `qwen` | `@cf/qwen/qwen3.8-27b` | Default choice: <1s latency with thinking disabled, top CJK/technical/code fidelity (~14 Neurons/call) |
+| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | Ultra-fast & ~1.6 Neurons/call (also default fallback) |
+| `sealion` / `gemma` / `quality` | `@cf/aisingapore/gemma-sea-lion-v4-27b-it` | Fast APAC/CJK multilingual (~0.5s, ~6.8 Neurons/call) |
+| `llama70b` / `llama3.3` | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 70B flagship prose & long-sentence fluency (~0.7s, ~10 Neurons/call) |
+| `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | Strong European languages & long context (~0.8s, ~7 Neurons/call) |
+| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | Deep-reasoning flagship (built-in thinking, ~7–16s) |
 | `m2m100` | `@cf/meta/m2m100-1.2b` | Dedicated 100-language seq2seq NMT |
 
 Run live comparisons across models with your Cloudflare account or deployed Worker:
