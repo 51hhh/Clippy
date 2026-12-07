@@ -1,0 +1,112 @@
+"""Unit tests for scripts/prepare-slint-ocr.py cache & macOS ORT recovery."""
+
+import importlib.util
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SCRIPT_PATH = Path(__file__).resolve().with_name("prepare-slint-ocr.py")
+SPEC = importlib.util.spec_from_file_location("prepare_slint_ocr", SCRIPT_PATH)
+assert SPEC is not None and SPEC.loader is not None
+prepare_slint_ocr = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(prepare_slint_ocr)
+
+
+class PrepareSlintOcrTests(unittest.TestCase):
+    def test_default_cache_dir_prefers_override_then_runner_temp(self):
+        with mock.patch.dict(
+            os.environ,
+            {"CLIPPY_OCR_CACHE_DIR": "/custom/ocr-cache", "RUNNER_TEMP": "/runner/tmp"},
+            clear=False,
+        ):
+            self.assertEqual(prepare_slint_ocr.default_cache_dir(), Path("/custom/ocr-cache"))
+
+        with mock.patch.dict(
+            os.environ,
+            {"CLIPPY_OCR_CACHE_DIR": "", "RUNNER_TEMP": "/runner/tmp"},
+            clear=False,
+        ):
+            self.assertEqual(
+                prepare_slint_ocr.default_cache_dir(),
+                Path("/runner/tmp/clippy-slint-ocr-cache"),
+            )
+
+        with mock.patch.dict(
+            os.environ,
+            {"CLIPPY_OCR_CACHE_DIR": "", "RUNNER_TEMP": ""},
+            clear=False,
+        ):
+            self.assertEqual(
+                prepare_slint_ocr.default_cache_dir(),
+                prepare_slint_ocr.ROOT / "target/packager/slint-ocr-cache",
+            )
+
+    def test_broken_submodule_gitfile_triggers_clean_reclone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / f"onnxruntime-{prepare_slint_ocr.ORT_SOURCE}"
+            (source / ".git").mkdir(parents=True)
+            (source / "VERSION_NUMBER").write_text("1.24.2\n", encoding="utf-8")
+            onnx_dir = source / "cmake/external/onnx"
+            onnx_dir.mkdir(parents=True)
+            # 模拟 Swatinem/rust-cache 恢复后残留的失效 gitfile。
+            broken_gitfile = onnx_dir / ".git"
+            broken_gitfile.write_text("gitdir: ../../.git/modules/cmake/external/onnx\n", encoding="utf-8")
+
+            self.assertFalse(prepare_slint_ocr.is_healthy_macos_ort_source(source))
+
+            commands = []
+
+            def fake_run(*args, **kwargs):
+                self.assertFalse(
+                    broken_gitfile.exists(),
+                    "corrupt cached onnxruntime source must be removed before git init",
+                )
+                commands.append(args)
+                if args[:3] == ("git", "-C", str(source)) and args[3] == "rev-parse":
+                    return mock.Mock(stdout=prepare_slint_ocr.ORT_SOURCE + "\n")
+                return mock.Mock(stdout="")
+
+            with mock.patch.object(prepare_slint_ocr, "run", side_effect=fake_run):
+                prepare_slint_ocr.ensure_macos_ort_source(source)
+
+            self.assertEqual(commands[0][:2], ("git", "init"))
+            self.assertEqual(commands[-1][3:], ("submodule", "update", "--init", "--depth", "1", "--", "cmake/external/onnx"))
+
+    def test_build_macos_ort_reuses_verified_prebuilt_without_git_or_cmake(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / "cache"
+            bundle = root / "bundle"
+            bundle.mkdir()
+            prebuilt = cache / f"ort-prebuilt-{prepare_slint_ocr.ORT_SOURCE}-arm64-macos11.0"
+            prebuilt.mkdir(parents=True)
+            (prebuilt / "libonnxruntime.dylib").write_bytes(b"fake-dylib-bytes")
+            (prebuilt / "ONNXRuntime-LICENSE").write_text("MIT License\n", encoding="utf-8")
+            (prebuilt / "ONNXRuntime-ThirdPartyNotices.txt").write_text("Notices\n", encoding="utf-8")
+
+            with (
+                mock.patch.object(prepare_slint_ocr, "verify_macos_binary") as verify_mock,
+                mock.patch.object(prepare_slint_ocr, "ensure_macos_ort_source") as ensure_mock,
+                mock.patch.object(prepare_slint_ocr, "run") as run_mock,
+            ):
+                metadata = prepare_slint_ocr.build_macos_ort(cache, "arm64", bundle)
+
+            self.assertEqual(
+                metadata,
+                {"commit": prepare_slint_ocr.ORT_SOURCE, "deploymentTarget": "11.0"},
+            )
+            verify_mock.assert_called_once_with(prebuilt / "libonnxruntime.dylib", "arm64", (11, 0))
+            ensure_mock.assert_not_called()
+            run_mock.assert_not_called()
+            self.assertEqual((bundle / "libonnxruntime.dylib").read_bytes(), b"fake-dylib-bytes")
+            self.assertEqual((bundle / "licenses/ONNXRuntime-LICENSE").read_text(encoding="utf-8"), "MIT License\n")
+            self.assertEqual(
+                (bundle / "licenses/ONNXRuntime-ThirdPartyNotices.txt").read_text(encoding="utf-8"),
+                "Notices\n",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

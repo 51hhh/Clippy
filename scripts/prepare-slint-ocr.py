@@ -21,7 +21,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUNDLE = ROOT / "target/packager/slint-ocr"
-DEFAULT_CACHE = ROOT / "target/packager/slint-ocr-cache"
+def default_cache_dir():
+    if override := os.environ.get("CLIPPY_OCR_CACHE_DIR"):
+        return Path(override)
+    if runner_temp := os.environ.get("RUNNER_TEMP"):
+        # 放到 RUST_CACHE 托管的 target/ 之外，避免不完整的 git/submodule 缓存污染源码树。
+        return Path(runner_temp) / "clippy-slint-ocr-cache"
+    return ROOT / "target/packager/slint-ocr-cache"
+
+
+DEFAULT_CACHE = default_cache_dir()
 MODEL_PINS = ROOT / "crates/clippy-ocr-protocol/models.json"
 ORT_VERSION = "1.24.2"
 ORT_SOURCE = "058787ceead760166e3c50a0a4cba8a833a6f53f"
@@ -147,20 +156,73 @@ def stage_macos_protoc(cache):
     return source
 
 
-def build_macos_ort(cache, arch, bundle):
-    # 上游二进制的部署目标是 14.0，源码构建保留两个架构的 11.0 合同。
-    source = cache / f"onnxruntime-{ORT_SOURCE}"
-    source.mkdir(exist_ok=True)
-    if not (source / "VERSION_NUMBER").is_file():
-        run("git", "init", "--quiet", str(source))
-        # 原仓库当前不可访问，镜像必须交付微软发行记录中的同一提交。
-        run("git", "-C", str(source), "fetch", "--depth", "1", "https://github.com/ROCm/onnxruntime.git", ORT_SOURCE)
-        run("git", "-C", str(source), "checkout", "--quiet", "--detach", "FETCH_HEAD")
+def is_healthy_macos_ort_source(source: Path) -> bool:
+    onnx_dir = source / "cmake/external/onnx"
+    if not (source / "VERSION_NUMBER").is_file() or not (source / ".git").exists():
+        return False
+    if not (onnx_dir / ".git").exists():
+        return False
+    head = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", "HEAD"],
+        capture_output=True, text=True, check=False,
+    )
+    if head.returncode != 0 or head.stdout.strip() != ORT_SOURCE:
+        return False
+    submodule = subprocess.run(
+        ["git", "-C", str(onnx_dir), "rev-parse", "--is-inside-work-tree"],
+        capture_output=True, text=True, check=False,
+    )
+    return submodule.returncode == 0 and submodule.stdout.strip() == "true"
+
+
+def ensure_macos_ort_source(source: Path) -> None:
+    if is_healthy_macos_ort_source(source):
+        return
+    if source.is_symlink():
+        source.unlink()
+    elif source.exists():
+        shutil.rmtree(source)
+    source.mkdir(parents=True, exist_ok=True)
+    run("git", "init", "--quiet", str(source))
+    # 原仓库当前不可访问，镜像必须交付微软发行记录中的同一提交。
+    run("git", "-C", str(source), "fetch", "--depth", "1", "https://github.com/ROCm/onnxruntime.git", ORT_SOURCE)
+    run("git", "-C", str(source), "checkout", "--quiet", "--detach", "FETCH_HEAD")
     if run("git", "-C", str(source), "rev-parse", "HEAD", capture_output=True, text=True).stdout.strip() != ORT_SOURCE:
         raise ValueError("Cached ONNX Runtime source revision mismatch")
     run("git", "-C", str(source), "submodule", "update", "--init", "--depth", "1", "--", "cmake/external/onnx")
+
+
+def copy_prebuilt_macos_ort(prebuilt: Path, bundle: Path) -> None:
+    (bundle / "licenses").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(prebuilt / "libonnxruntime.dylib", bundle / "libonnxruntime.dylib")
+    for name in ("ONNXRuntime-LICENSE", "ONNXRuntime-ThirdPartyNotices.txt"):
+        shutil.copyfile(prebuilt / name, bundle / "licenses" / name)
+
+
+def build_macos_ort(cache, arch, bundle):
+    # 上游二进制的部署目标是 14.0，源码构建保留两个架构的 11.0 合同。
+    prebuilt = cache / f"ort-prebuilt-{ORT_SOURCE}-{arch}-macos11.0"
+    prebuilt_files = (
+        prebuilt / "libonnxruntime.dylib",
+        prebuilt / "ONNXRuntime-LICENSE",
+        prebuilt / "ONNXRuntime-ThirdPartyNotices.txt",
+    )
+    if all(path.is_file() for path in prebuilt_files):
+        try:
+            verify_macos_binary(prebuilt_files[0], arch, (11, 0))
+            copy_prebuilt_macos_ort(prebuilt, bundle)
+            return {"commit": ORT_SOURCE, "deploymentTarget": "11.0"}
+        except (ValueError, subprocess.CalledProcessError):
+            shutil.rmtree(prebuilt)
+
+    source = cache / f"onnxruntime-{ORT_SOURCE}"
+    ensure_macos_ort_source(source)
     protoc_source = stage_macos_protoc(cache)
     build = cache / f"ort-{ORT_SOURCE}-{arch}"
+    if build.is_symlink():
+        build.unlink()
+    elif build.exists() and not (build / "CMakeCache.txt").is_file():
+        shutil.rmtree(build)
     compiler_flags = []
     if arch == "x86_64":
         # 部分 AVX2 源未包含配置头，补充定义与生成头文件中的空宏保持一致。
@@ -174,9 +236,17 @@ def build_macos_ort(cache, arch, bundle):
     run("cmake", "--build", str(build), "--target", "onnxruntime", "--parallel", "3")
     dylib = build / "libonnxruntime.dylib"
     verify_macos_binary(dylib, arch, (11, 0))
-    shutil.copyfile(dylib, bundle / dylib.name)
-    for name in ("LICENSE", "ThirdPartyNotices.txt"):
-        shutil.copyfile(source / name, bundle / "licenses" / ("ONNXRuntime-" + name))
+    prebuilt.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=prebuilt.parent) as temporary:
+        staged = Path(temporary) / "prebuilt"
+        staged.mkdir()
+        shutil.copyfile(dylib, staged / "libonnxruntime.dylib")
+        for name in ("LICENSE", "ThirdPartyNotices.txt"):
+            shutil.copyfile(source / name, staged / ("ONNXRuntime-" + name))
+        if prebuilt.exists():
+            shutil.rmtree(prebuilt)
+        staged.replace(prebuilt)
+    copy_prebuilt_macos_ort(prebuilt, bundle)
     return {"commit": ORT_SOURCE, "deploymentTarget": "11.0"}
 
 
@@ -311,7 +381,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker", type=Path)
     parser.add_argument("--bundle", type=Path, default=DEFAULT_BUNDLE)
-    parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
+    parser.add_argument("--cache", type=Path, default=default_cache_dir())
     parser.add_argument("--windows-crt", type=Path)
     parser.add_argument("--macos-worker-target", default="11.0", choices=("11.0", "12.3"))
     parser.add_argument("--smoke", action="store_true", help="run the worker in an extracted or signed installer payload")

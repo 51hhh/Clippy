@@ -656,7 +656,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: slint-release-ocr-macos-x64-${{ github.sha }}
+          name: slint-ocr-stage-macos-x64-${{ github.sha }}
           path: target/packager/slint-ocr-exchange
           if-no-files-found: error
           overwrite: true
@@ -780,7 +780,7 @@ jobs:
         if: matrix.platform == 'macos-x64'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: slint-release-ocr-macos-x64-${{ github.sha }}
+          name: slint-ocr-stage-macos-x64-${{ github.sha }}
           path: target/packager/slint-ocr-exchange
 
       - name: Verify and stage the Intel OCR bundle

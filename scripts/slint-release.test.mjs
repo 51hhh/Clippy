@@ -54,6 +54,9 @@ test("Slint drafts require the legacy updater names and matching installer diges
   writeFileSync(linuxInfo, JSON.stringify({ ...JSON.parse(originalInfo), renderer: "femtovg" }));
   await assert.rejects(verifyReleaseAssets(directory, version, commit), /provenance mismatch for linux-x64/);
   writeFileSync(linuxInfo, originalInfo);
+  writeFileSync(join(directory, "ocr-bundle.tar.gz"), "stray intermediate bundle");
+  await assert.rejects(verifyReleaseAssets(directory, version, commit), /Unexpected release asset/);
+  rmSync(join(directory, "ocr-bundle.tar.gz"));
   appendFileSync(join(directory, linuxPayload), "changed");
   await assert.rejects(verifyReleaseAssets(directory, version, commit), /Installer digest mismatch/);
 });
