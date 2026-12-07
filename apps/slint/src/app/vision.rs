@@ -9,7 +9,7 @@ use clippy_platform::identity::DistributionChannel;
 use clippy_storage::NewTranslation;
 use clippy_translate::{
     direction::resolve_direction,
-    secrets,
+    secrets, shutdown_offline_worker,
     types::{ProviderOptions, TranslationProvider, TranslationRequest, TranslationResult},
     TranslationService,
 };
@@ -141,6 +141,7 @@ impl Vision {
         if let Some(native) = &self.native {
             native.shutdown();
         }
+        shutdown_offline_worker();
     }
 }
 
@@ -540,7 +541,11 @@ impl App {
                         .source
                         .to_string(),
                 };
-                let request = translation_request(&self.config, text.clone())?;
+                let request = translation_request(
+                    &self.config,
+                    &self.paths.translate_models_dir,
+                    text.clone(),
+                )?;
                 let id = view.id;
                 let cancel = view.cancelled.clone();
                 let namespace = super::settings::namespace(self.identity);
@@ -623,7 +628,11 @@ pub(super) fn recognize(
         .map_err(anyhow::Error::msg)
 }
 
-pub(super) fn translation_request(config: &AppConfig, text: String) -> Result<TranslationRequest> {
+pub(super) fn translation_request(
+    config: &AppConfig,
+    translate_models_dir: &Path,
+    text: String,
+) -> Result<TranslationRequest> {
     if is_sensitive_text(&text) {
         anyhow::bail!(tr("Sensitive text cannot be sent to a translation provider").to_owned());
     }
@@ -634,6 +643,10 @@ pub(super) fn translation_request(config: &AppConfig, text: String) -> Result<Tr
         .context(tr("Enable a translation provider in Settings").to_owned())?;
     let provider = service.provider.parse::<TranslationProvider>()?;
     let languages = resolve_direction(config, &text, None, None);
+    let models_dir = std::env::var_os("CLIPPY_QA_TRANSLATE_MODELS_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| translate_models_dir.to_path_buf());
     Ok(TranslationRequest::with_options(
         text,
         languages.source,
@@ -642,9 +655,8 @@ pub(super) fn translation_request(config: &AppConfig, text: String) -> Result<Tr
         ProviderOptions {
             endpoint: service.endpoint.clone(),
             model: Some(service.model.clone()),
-            region: Some(service.region.clone()),
-            project: Some(service.project.clone()),
-            ..ProviderOptions::default()
+            models_dir: Some(models_dir),
+            worker_path: None,
         },
         0,
     ))
@@ -687,7 +699,11 @@ mod tests {
 
     #[test]
     fn sensitive_image_text_is_rejected_before_credentials_or_http() {
-        let result = translation_request(&AppConfig::default(), "password: hunter2".into());
+        let result = translation_request(
+            &AppConfig::default(),
+            Path::new("/tmp"),
+            "password: hunter2".into(),
+        );
         assert!(matches!(result, Err(error) if error.to_string().contains("Sensitive")));
     }
 

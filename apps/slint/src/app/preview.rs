@@ -399,7 +399,11 @@ impl App {
         if self.preview.translation.is_some() {
             return Ok(());
         }
-        let translation = vision::translation_request(&self.config, source.clone())?;
+        let translation = vision::translation_request(
+            &self.config,
+            &self.paths.translate_models_dir,
+            source.clone(),
+        )?;
         let namespace = settings::namespace(self.identity);
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();

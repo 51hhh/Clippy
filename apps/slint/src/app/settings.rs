@@ -531,12 +531,8 @@ fn stash_provider_draft(index: usize, value: &TranslationSettings) {
 
 fn provider_display_name(provider: TranslationProvider) -> &'static str {
     match provider {
-        TranslationProvider::LibreTranslate => tr("LibreTranslate-compatible"),
+        TranslationProvider::LocalOffline => tr("Local Offline (CTranslate2)"),
         TranslationProvider::OpenAiCompatible => tr("OpenAI-compatible"),
-        TranslationProvider::DeepL => "DeepL",
-        TranslationProvider::Google => "Google",
-        TranslationProvider::Bing => "Bing",
-        TranslationProvider::Youdao => tr("Youdao"),
     }
 }
 
@@ -611,9 +607,7 @@ fn show_provider_draft(window: &AppWindow, config: &AppConfig, index: i32) -> Re
     });
     let (credentials_status, has_credentials, credentials_checking) =
         keychain_status_text(provider, known);
-    let fallback_enabled = !provider.requires_credentials()
-        && provider != TranslationProvider::LibreTranslate
-        && !has_credentials;
+    let fallback_enabled = false;
     window.set_translation_settings(TranslationSettings {
         enabled: entry.enabled,
         endpoint: entry.endpoint.into(),
@@ -655,9 +649,7 @@ fn refresh_translation_keychain_view(
     });
     let (credentials_status, has_credentials, credentials_checking) =
         keychain_status_text(provider, known);
-    let fallback_enabled = !provider.requires_credentials()
-        && provider != TranslationProvider::LibreTranslate
-        && !has_credentials;
+    let fallback_enabled = false;
     let mut current = window.get_translation_settings();
     current.has_credentials = has_credentials;
     current.credentials_checking = credentials_checking;
@@ -1616,17 +1608,11 @@ fn validate_and_normalize_services(drafts: &mut [TranslationServiceConfig]) -> R
 }
 
 fn validate_credentials_input(
-    provider: TranslationProvider,
+    _provider: TranslationProvider,
     credentials: &Option<(String, String)>,
 ) -> Result<()> {
-    if let Some((key, secret)) = credentials {
+    if let Some((key, _secret)) = credentials {
         ensure!(!key.trim().is_empty(), tr("API key"));
-        if provider.requires_api_secret() {
-            ensure!(
-                !secret.trim().is_empty(),
-                tr("Enter both App Key and API Secret for Youdao.")
-            );
-        }
     }
     Ok(())
 }
@@ -1789,15 +1775,13 @@ mod tests {
             ..Default::default()
         };
         let mut drafts = merged_provider_drafts(&config);
-        assert_eq!(drafts.len(), 6);
+        assert_eq!(drafts.len(), 2);
         assert!(validate_and_normalize_services(&mut drafts).is_err());
 
         drafts[1].endpoint = "http://remote.example.com/v1".into();
         assert!(validate_and_normalize_services(&mut drafts).is_err());
 
         drafts[1].endpoint = "http://127.0.0.1:11434/v1".into();
-        drafts[3].project = "my-gcp-project".into();
-        drafts[4].region = "eastasia".into();
         assert!(validate_and_normalize_services(&mut drafts).is_ok());
 
         let summary = destination_summary(&drafts);
@@ -1805,20 +1789,15 @@ mod tests {
     }
 
     #[test]
-    fn youdao_credentials_require_both_key_and_secret() {
+    fn credentials_validation_rejects_blank_api_key() {
         assert!(validate_credentials_input(
-            TranslationProvider::Youdao,
-            &Some(("app-key".into(), "".into())),
+            TranslationProvider::OpenAiCompatible,
+            &Some(("   ".into(), "".into())),
         )
         .is_err());
         assert!(validate_credentials_input(
-            TranslationProvider::Youdao,
-            &Some(("app-key".into(), "secret".into())),
-        )
-        .is_ok());
-        assert!(validate_credentials_input(
-            TranslationProvider::DeepL,
-            &Some(("deepl-key".into(), "".into())),
+            TranslationProvider::OpenAiCompatible,
+            &Some(("sk-test-key".into(), "".into())),
         )
         .is_ok());
     }

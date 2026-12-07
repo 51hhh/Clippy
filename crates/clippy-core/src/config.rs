@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// v2 起翻译配置从单服务字段改为 `translation_services` 列表。
-pub const CURRENT_CONFIG_VERSION: u32 = 2;
+/// v3 起翻译配置收口为 `local_offline`（CTranslate2）和 `openai_compatible`。
+pub const CURRENT_CONFIG_VERSION: u32 = 3;
 
 fn current_config_version() -> u32 {
     CURRENT_CONFIG_VERSION
@@ -160,12 +160,8 @@ fn default_auto_paste() -> bool {
 
 fn default_translation_services() -> Vec<TranslationServiceConfig> {
     vec![
-        TranslationServiceConfig::new("libretranslate", true),
+        TranslationServiceConfig::new("local_offline", true),
         TranslationServiceConfig::new("openai_compatible", false),
-        TranslationServiceConfig::new("deepl", false),
-        TranslationServiceConfig::new("google", false),
-        TranslationServiceConfig::new("bing", false),
-        TranslationServiceConfig::new("youdao", false),
     ]
 }
 
@@ -223,15 +219,19 @@ const V1_DEFAULT_ENDPOINTS: [(&str, &str); 2] = [
     ("openai_compatible", "https://api.openai.com/v1"),
 ];
 
+const RETIRED_TRANSLATION_PROVIDERS: [&str; 5] =
+    ["libretranslate", "deepl", "google", "bing", "youdao"];
+
 impl AppConfig {
     pub fn migrate(&mut self) -> ConfigMigration {
         let mut outcome = ConfigMigration::default();
+        let prev_version = self.version;
 
         if self.translation_services.is_empty() {
             self.translation_services = default_translation_services();
             outcome.changed = true;
         }
-        if self.version < 2 {
+        if prev_version < 2 {
             match self.migrate_translation_services_from_v1() {
                 Ok(changed) => outcome.changed |= changed,
                 Err(provider) => outcome.unknown_legacy_translation_provider = Some(provider),
@@ -239,6 +239,9 @@ impl AppConfig {
             self.legacy_translation_provider.clear();
             self.legacy_translation_endpoint.clear();
             self.legacy_translation_model.clear();
+        }
+        if self.normalize_translation_services_for_v3(prev_version < 3) {
+            outcome.changed = true;
         }
         if self.version != CURRENT_CONFIG_VERSION {
             self.version = CURRENT_CONFIG_VERSION;
@@ -248,10 +251,75 @@ impl AppConfig {
         outcome
     }
 
+    fn normalize_translation_services_for_v3(&mut self, upgrading_from_legacy: bool) -> bool {
+        let mut normalized: Vec<TranslationServiceConfig> = Vec::with_capacity(2);
+        let mut changed = false;
+
+        for service in &self.translation_services {
+            if !matches!(
+                service.provider.as_str(),
+                "local_offline" | "openai_compatible"
+            ) {
+                changed = true;
+                continue;
+            }
+            if normalized
+                .iter()
+                .any(|existing| existing.provider == service.provider)
+            {
+                changed = true;
+                continue;
+            }
+            normalized.push(service.clone());
+        }
+
+        if !normalized
+            .iter()
+            .any(|service| service.provider == "local_offline")
+        {
+            changed = true;
+            let any_enabled = normalized.iter().any(|service| service.enabled);
+            let local = TranslationServiceConfig::new("local_offline", false);
+            if any_enabled {
+                normalized.push(local);
+            } else {
+                normalized.insert(0, local);
+            }
+        }
+        if !normalized
+            .iter()
+            .any(|service| service.provider == "openai_compatible")
+        {
+            changed = true;
+            normalized.push(TranslationServiceConfig::new("openai_compatible", false));
+        }
+
+        if upgrading_from_legacy && !normalized.iter().any(|service| service.enabled) {
+            if let Some(local) = normalized
+                .iter_mut()
+                .find(|service| service.provider == "local_offline")
+            {
+                local.enabled = true;
+                changed = true;
+            }
+        }
+
+        if changed {
+            self.translation_services = normalized;
+        }
+        changed
+    }
+
     fn migrate_translation_services_from_v1(&mut self) -> Result<bool, String> {
         let legacy_provider = self.legacy_translation_provider.trim().to_string();
         if legacy_provider.is_empty() {
             return Ok(false);
+        }
+        if RETIRED_TRANSLATION_PROVIDERS.contains(&legacy_provider.as_str()) {
+            for service in &mut self.translation_services {
+                service.enabled = service.provider == "local_offline";
+            }
+            return Ok(true);
         }
         let Some(service) = self
             .translation_services
@@ -369,14 +437,14 @@ mod tests {
         assert_eq!(config.storage_mode, "persistent");
         assert_eq!(config.theme, "light");
         assert_eq!(config.language, "auto");
-        assert_eq!(config.translation_services.len(), 6);
+        assert_eq!(config.translation_services.len(), 2);
         assert_eq!(
             config
                 .enabled_translation_services()
                 .iter()
                 .map(|service| service.provider.as_str())
                 .collect::<Vec<_>>(),
-            ["libretranslate"]
+            ["local_offline"]
         );
     }
 
@@ -413,17 +481,70 @@ mod tests {
     }
 
     #[test]
+    fn v2_config_migrates_to_v3_preserving_openai_and_dropping_retired_providers() {
+        let mut v2 = parse_config_json(
+            r#"{
+                "version": 2,
+                "max_history": 100,
+                "storage_mode": "persistent",
+                "theme": "light",
+                "translation_services": [
+                    {"provider": "libretranslate", "enabled": true},
+                    {"provider": "deepl", "enabled": false},
+                    {"provider": "openai_compatible", "enabled": true, "endpoint": "https://api.deepseek.com/v1", "model": "deepseek-chat"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        let outcome = v2.migrate();
+        assert!(outcome.changed);
+        assert_eq!(v2.version, CURRENT_CONFIG_VERSION);
+        assert_eq!(v2.translation_services.len(), 2);
+        assert_eq!(v2.translation_services[0].provider, "openai_compatible");
+        assert!(v2.translation_services[0].enabled);
+        assert_eq!(
+            v2.translation_services[0].endpoint,
+            "https://api.deepseek.com/v1"
+        );
+        assert_eq!(v2.translation_services[1].provider, "local_offline");
+        assert!(!v2.translation_services[1].enabled);
+
+        let mut v2_retired_only = parse_config_json(
+            r#"{
+                "version": 2,
+                "max_history": 100,
+                "storage_mode": "persistent",
+                "theme": "light",
+                "translation_services": [
+                    {"provider": "libretranslate", "enabled": true},
+                    {"provider": "openai_compatible", "enabled": false}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert!(v2_retired_only.migrate().changed);
+        assert_eq!(
+            v2_retired_only
+                .enabled_translation_services()
+                .iter()
+                .map(|s| s.provider.as_str())
+                .collect::<Vec<_>>(),
+            ["local_offline"]
+        );
+    }
+
+    #[test]
     fn migration_preserves_custom_endpoint_and_reports_unknown_provider() {
         let mut custom = AppConfig {
             version: 1,
-            legacy_translation_provider: "libretranslate".into(),
-            legacy_translation_endpoint: "https://translate.example.com".into(),
+            legacy_translation_provider: "openai_compatible".into(),
+            legacy_translation_endpoint: "https://translate.example.com/v1".into(),
             ..AppConfig::default()
         };
         assert!(custom.migrate().changed);
         assert_eq!(
             custom.enabled_translation_services()[0].endpoint,
-            "https://translate.example.com"
+            "https://translate.example.com/v1"
         );
 
         let mut unknown = AppConfig {
@@ -439,7 +560,7 @@ mod tests {
         );
         assert_eq!(
             unknown.enabled_translation_services()[0].provider,
-            "libretranslate"
+            "local_offline"
         );
     }
 

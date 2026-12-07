@@ -443,7 +443,11 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         if action == 0 {
-            let request = vision::translation_request(&self.config, source.clone())?;
+            let request = vision::translation_request(
+                &self.config,
+                &self.paths.translate_models_dir,
+                source.clone(),
+            )?;
             let namespace = settings::namespace(self.identity);
             let database = self.storage.client();
             let clip_id = self.tools.clip_id;

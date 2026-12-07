@@ -29,6 +29,7 @@ default-members = [
 ]
 exclude = [
     "apps/ocr-worker",
+    "apps/translate-worker",
     "apps/legacy-tauri/native/vendor/libspa",
     "apps/legacy-tauri/native/vendor/xcap",
     "apps/slint/vendor/softbuffer",
