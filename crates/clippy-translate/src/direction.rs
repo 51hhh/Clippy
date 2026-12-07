@@ -1,11 +1,12 @@
-//! 翻译方向：目标语言与「源语言 = 目标语言」时的自动换向。
+//! 翻译方向：支持基于语言优先级列表的自动识别与双向互转。
 //!
 //! 行为参考 translator 的 `language_direction`（GPL-3.0-only，未复制其代码）：
-//! 用户没有显式指定源语言时，按字符集粗判文本语言；若粗判结果就是目标语言，
-//! 就换到备选语言，避免出现「英文翻成英文」这类无意义请求。
+//! 用户没有显式指定源语言时，先识别文本语种；
+//! - 若配置了优先级语言列表（`preferred_languages`，如 `["zh", "en"]`），自动挑选列表里
+//!   第一个与文本语言不同的语种（实现英文→中文、中文→英文及小语种→首顺位语言）；
+//! - 未配置优先级列表时，沿用 `translation_target_language`，若与文本同语种则换向。
 //!
-//! 粗判**只**用于决定是否换向：发给 provider 的源语言仍然是 `auto`，
-//! 拉丁脚本不能证明英文；不确定时保留用户目标，避免误换成另一门语言。
+//! 语言识别**只**用于决定翻译目标：发给 provider 的源语言在未显式指定时仍保持 `auto`。
 
 use clippy_core::config::AppConfig;
 
@@ -14,6 +15,49 @@ pub const AUTO_LANGUAGE: &str = "auto";
 /// 配置与备选语言都为空时的兜底语言对。
 const FALLBACK_TARGET: &str = "en";
 const FALLBACK_COUNTERPART: &str = "zh";
+
+const FRENCH_MARKERS: &[&str] = &[
+    "bonjour", "merci", "avec", "pour", "dans", "les", "des", "une", "est", "pas", "vous", "nous",
+    "monde", "cette", "sont", "mais", "tout", "comme",
+];
+const GERMAN_MARKERS: &[&str] = &[
+    "guten", "morgen", "danke", "nicht", "und", "der", "die", "das", "ist", "ein", "eine", "mit",
+    "für", "welt", "sind", "auch", "wie", "bitte",
+];
+const SPANISH_MARKERS: &[&str] = &[
+    "hola", "gracias", "buenos", "para", "por", "con", "los", "las", "una", "mundo", "como",
+    "esta", "pero", "muy", "todos", "porque", "puede",
+];
+const ENGLISH_MARKERS: &[&str] = &[
+    "the",
+    "and",
+    "for",
+    "with",
+    "that",
+    "this",
+    "from",
+    "are",
+    "was",
+    "have",
+    "hello",
+    "world",
+    "please",
+    "thank",
+    "what",
+    "when",
+    "where",
+    "which",
+    "how",
+    "you",
+    "your",
+    "not",
+    "can",
+    "will",
+    "about",
+    "into",
+    "clip",
+    "clipboard",
+];
 
 /// 一次请求最终使用的翻译方向。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,14 +87,36 @@ pub fn resolve_direction(
         return TranslationDirection { source, target };
     }
 
-    let target = explicit_language(Some(&config.translation_target_language))
-        .unwrap_or_else(|| FALLBACK_TARGET.to_string());
-    // 用户指定了源语言就直接用它判断，否则退回字符集粗判。
+    // 用户指定了源语言就直接用它判断，否则先识别文本语种（覆盖 CJK 与常见拉丁语种）。
     let effective_source =
-        explicit_source.or_else(|| detect_script_language(text).map(str::to_string));
-    let target = match effective_source {
-        Some(effective) if same_language(&effective, &target) => swapped_target(config, &effective),
-        _ => target,
+        explicit_source.or_else(|| detect_text_language(text).map(str::to_string));
+
+    let has_priority_list = config
+        .preferred_languages
+        .iter()
+        .any(|language| explicit_language(Some(language)).is_some());
+
+    let target = if has_priority_list {
+        let priority = preferred_languages(config);
+        match effective_source {
+            Some(effective) => priority
+                .into_iter()
+                .find(|language| !same_language(language, &effective))
+                .unwrap_or_else(|| default_counterpart(&effective).to_string()),
+            None => priority
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| FALLBACK_TARGET.to_string()),
+        }
+    } else {
+        let configured_target = explicit_language(Some(&config.translation_target_language))
+            .unwrap_or_else(|| FALLBACK_TARGET.to_string());
+        match effective_source {
+            Some(effective) if same_language(&effective, &configured_target) => {
+                swapped_target(config, &effective)
+            }
+            _ => configured_target,
+        }
     };
 
     TranslationDirection { source, target }
@@ -135,10 +201,7 @@ fn language_key(language: &str) -> String {
     normalized.split('-').next().unwrap_or_default().to_string()
 }
 
-/// 按字符集粗判文本语言，判不出返回 None（例如纯数字或纯符号）。
-///
-/// 拉丁字母无法区分英/西/法/德：以它为主时返回未知，保留配置目标。
-/// 用户显式指定源语言时仍支持英文自动换向。
+/// 按字符集粗判非拉丁文本语言，拉丁文本与纯符号返回 None（供离线双语引擎分流使用）。
 pub(crate) fn detect_script_language(text: &str) -> Option<&'static str> {
     let mut latin = 0usize;
     let mut han = 0usize;
@@ -163,9 +226,10 @@ pub(crate) fn detect_script_language(text: &str) -> Option<&'static str> {
     if kana > 0 {
         return Some("ja");
     }
+    // 汉字/谚文单字信息密度高于拉丁字母，避免含少量英文标识符的中文短句被误判。
     [
-        ("ko", hangul),
-        ("zh", han),
+        ("ko", hangul.saturating_mul(3)),
+        ("zh", han.saturating_mul(3)),
         ("ru", cyrillic),
         ("ar", arabic),
         ("unknown", latin),
@@ -174,6 +238,74 @@ pub(crate) fn detect_script_language(text: &str) -> Option<&'static str> {
     .filter(|(_, count)| *count > 0)
     .max_by_key(|(_, count)| *count)
     .and_then(|(language, _)| (language != "unknown").then_some(language))
+}
+
+/// 综合字符集、特有变音符与常见功能词识别文本语种（覆盖中/英/日/韩/法/德/西/俄/阿）。
+pub fn detect_text_language(text: &str) -> Option<&'static str> {
+    if let Some(script_lang) = detect_script_language(text) {
+        return Some(script_lang);
+    }
+
+    let mut latin = 0usize;
+    let mut french_score = 0usize;
+    let mut german_score = 0usize;
+    let mut spanish_score = 0usize;
+
+    for ch in text.chars() {
+        if matches!(ch as u32, 0x41..=0x5a | 0x61..=0x7a | 0xc0..=0x24f) {
+            latin += 1;
+        }
+        if "éèêëàâùûîïçœæÉÈÊËÀÂÙÛÎÏÇŒÆ".contains(ch) {
+            french_score += 2;
+        }
+        if "äöüßÄÖÜ".contains(ch) {
+            german_score += 2;
+        }
+        if "ñÑ¿¡áíóúÁÍÓÚ".contains(ch) {
+            spanish_score += 2;
+        }
+    }
+    if latin == 0 {
+        return None;
+    }
+
+    let mut english_score = 0usize;
+    let mut word_count = 0usize;
+    for raw_word in text.split(|ch: char| !ch.is_alphabetic()) {
+        if raw_word.is_empty() {
+            continue;
+        }
+        word_count += 1;
+        let word = raw_word.to_ascii_lowercase();
+        if FRENCH_MARKERS.contains(&word.as_str()) {
+            french_score += 2;
+        }
+        if GERMAN_MARKERS.contains(&word.as_str()) {
+            german_score += 2;
+        }
+        if SPANISH_MARKERS.contains(&word.as_str()) {
+            spanish_score += 2;
+        }
+        if ENGLISH_MARKERS.contains(&word.as_str()) {
+            english_score += 2;
+        }
+    }
+
+    let best_other = [
+        ("fr", french_score),
+        ("de", german_score),
+        ("es", spanish_score),
+    ]
+    .into_iter()
+    .max_by_key(|(_, score)| *score);
+
+    if let Some((lang, score)) = best_other {
+        if score >= 2 && score > english_score {
+            return Some(lang);
+        }
+    }
+
+    (word_count > 0).then_some("en")
 }
 
 #[cfg(test)]
@@ -199,22 +331,45 @@ mod tests {
     }
 
     #[test]
-    fn uncertain_latin_scripts_keep_the_configured_english_target() {
-        let config = config("auto", "en", &["en", "zh"]);
-        for text in [
-            "Bonjour le monde",
-            "Hola mundo",
-            "Guten Morgen",
-            "Hello there",
-        ] {
-            let direction = resolve_direction(&config, text, None, None);
+    fn priority_list_drives_automatic_bidirectional_translation() {
+        // 优先级为 中文、英文：英文翻中文、中文翻英文、其他语种翻最高优先级中文
+        let zh_first = config("auto", "en", &["zh", "en"]);
+        assert_eq!(
+            resolve_direction(&zh_first, "Hello world", None, None).target,
+            "zh"
+        );
+        assert_eq!(
+            resolve_direction(&zh_first, "你好，世界", None, None).target,
+            "en"
+        );
+        assert_eq!(
+            resolve_direction(&zh_first, "Bonjour le monde", None, None).target,
+            "zh"
+        );
+        assert_eq!(
+            resolve_direction(&zh_first, "日本語のテスト", None, None).target,
+            "zh"
+        );
+        assert_eq!(
+            resolve_direction(&zh_first, "42 :-)", None, None).target,
+            "zh"
+        );
+
+        // 优先级为 英文、中文：中文翻英文、英文翻中文、法/德/西文翻英文
+        let en_first = config("auto", "zh", &["en", "zh"]);
+        assert_eq!(
+            resolve_direction(&en_first, "你好，世界", None, None).target,
+            "en"
+        );
+        assert_eq!(
+            resolve_direction(&en_first, "Hello there", None, None).target,
+            "zh"
+        );
+        for text in ["Bonjour le monde", "Hola mundo", "Guten Morgen"] {
+            let direction = resolve_direction(&en_first, text, None, None);
             assert_eq!(direction.target, "en", "{text}");
             assert_eq!(direction.source, AUTO_LANGUAGE);
         }
-        assert_eq!(
-            resolve_direction(&config, "Hello", Some("en"), None).target,
-            "zh"
-        );
     }
 
     #[test]
@@ -224,7 +379,7 @@ mod tests {
             resolve_direction(&config, "你好，世界", None, None).target,
             "en"
         );
-        // 判不出语言时同样保持配置的目标语言。
+        // 判不出语言时使用最高优先级目标语言。
         assert_eq!(
             resolve_direction(&config, "42 :-)", None, None).target,
             "en"
@@ -267,9 +422,14 @@ mod tests {
 
     #[test]
     fn a_single_preferred_language_gains_a_counterpart() {
-        let direction = resolve_direction(&config("auto", "fr", &["fr"]), "Bonjour", None, None);
-        // 拉丁脚本源语言未知，保持配置目标。
-        assert_eq!(direction.target, "fr");
+        let direction = resolve_direction(
+            &config("auto", "fr", &["fr"]),
+            "Bonjour le monde",
+            None,
+            None,
+        );
+        // 识别到法文且唯一优先级就是 fr，自动切换为对手语言 en。
+        assert_eq!(direction.target, "en");
         let direction = resolve_direction(&config("en", "en", &["en"]), "Hello", None, None);
         assert_eq!(direction.target, "zh");
     }
@@ -294,10 +454,18 @@ mod tests {
     fn script_detection_prefers_kana_over_han_for_japanese() {
         assert_eq!(detect_script_language("日本語のテキスト"), Some("ja"));
         assert_eq!(detect_script_language("这是一段中文"), Some("zh"));
+        assert_eq!(
+            detect_script_language("React 中的 useEffect 怎么用"),
+            Some("zh")
+        );
         assert_eq!(detect_script_language("한국어 문장"), Some("ko"));
         assert_eq!(detect_script_language("Привет"), Some("ru"));
         assert_eq!(detect_script_language("مرحبا"), Some("ar"));
         assert_eq!(detect_script_language("Grüße"), None);
         assert_eq!(detect_script_language("123 —— ()"), None);
+        assert_eq!(detect_text_language("Grüße"), Some("de"));
+        assert_eq!(detect_text_language("Bonjour le monde"), Some("fr"));
+        assert_eq!(detect_text_language("Hola mundo"), Some("es"));
+        assert_eq!(detect_text_language("Hello Clippy"), Some("en"));
     }
 }

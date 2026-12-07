@@ -333,7 +333,10 @@ mod tests {
             Some("Bearer local-secret")
         );
         assert_eq!(captured.json()["model"], "local-model");
-        assert_eq!(captured.json()["messages"][1]["content"], "Hello");
+        assert_eq!(
+            captured.json()["messages"][1]["content"],
+            "<source_text>\nHello\n</source_text>"
+        );
         assert_eq!(result.translated_text, "Bonjour");
     }
 }

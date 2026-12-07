@@ -1630,8 +1630,8 @@ msgstr "德语"
 msgid "Priority {0}"
 msgstr "优先级 {0}"
 
-msgid "When the text is already in the target language, use the first alternate that is different. Select alternates in priority order."
-msgstr "原文已经是目标语言时，使用第一个与原文语言不同的备选项。请按优先级顺序选择。"
+msgid "Priority target languages for auto-translation (e.g. 1: zh, 2: en translates English to Chinese and Chinese to English). Select in priority order."
+msgstr "自动互转的目标语言优先级（例如 1: zh、2: en 时，英文翻中文，中文翻英文，其余语种翻第一顺位）。请按优先级点击排序。"
 
 msgid "Open folder"
 msgstr "打开所在文件夹"

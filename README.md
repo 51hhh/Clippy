@@ -62,7 +62,7 @@ Clippy v2.0.0 uses **Slint 1.19.0 + Rust** for a native desktop experience (with
 - **Screenshot workflow** — One frozen overlay does everything: click empty space for the whole screen, click a window to grab it, or drag a free area; the full toolbar sits next to the selection and the selection stays re-framable; the check mark copies the cropped and annotated image straight to the clipboard
 - **Annotation** — 16 tools in three groups (select/draw/effects) with image adjustments, undo/redo and a single-canvas export, shared by the overlay and Pin windows
 - **Editable PNG projects** — Saves a flattened preview together with the canonical source and edit operations in one PNG; drag that project PNG onto the main window to continue editing, while ordinary images continue to enter through the clipboard automatically
-- **Translation** — LibreTranslate-compatible and OpenAI-compatible providers with Secret Service keys, timeout/retry and sensitive-content protection
+- **Translation** — Dual-engine translation: local offline **CTranslate2** (`en ↔ zh` Argos models downloaded on demand) plus any **OpenAI-compatible** endpoint (cloud LLMs, loopback Ollama, or the bundled [Cloudflare Workers AI gateway](workers/cf-translate/README.md)), with automatic language detection, priority-ordered bidirectional swapping, system keychain secrets, timeout/retry, and sensitive-content protection
 - **6 themes** — Light, Dark, Nord, Solarized, Rose, Midnight
 - **Favorites** — Pin clips to a dedicated tab, immune to history cleanup
 - **Auto update** — Built-in updater via GitHub Releases
@@ -80,7 +80,7 @@ sudo dpkg -i clippy_*.deb
 chmod +x Clippy_*.AppImage && ./Clippy_*.AppImage
 ```
 
-**OCR in the v2.0.0 Slint packages** uses bundled PP-OCRv6 Small for offline text detection and recognition. The app corrects text-line orientation and checks document orientation when needed. See the [Slint guide](apps/slint/README.md) for optional EdgeGNN paragraph segmentation.
+**OCR in the v2.0.0 Slint packages** bundles the `clippy-ocr-worker` runtime (ONNX Runtime CPU); PP-OCRv6 Small models (`~38 MB`) can be downloaded on demand in Settings into the fixed user model directory (preserved on upgrade, cleaned on uninstall). See the [Slint guide](apps/slint/README.md) for details.
 
 **OCR in v0.1.x and Slint source builds without the bundled models** uses Tesseract 5. On Linux, the app provides an Install button. On other platforms it shows the manual installation command.
 
@@ -93,6 +93,40 @@ brew install tesseract
 ```
 
 On Windows, install a current Tesseract 5 build, then restart Clippy. Clippy checks `CLIPPY_TESSERACT_PATH`, a future bundled sidecar, the process `PATH`, and conventional Linux/macOS/Windows install locations in that order. Without Tesseract, Clippy works normally and only OCR is unavailable.
+
+## Self-Hosted Cloudflare Workers AI Translation Gateway
+
+Want high-quality, multi-language AI translation using Cloudflare's free **10,000 Neurons/day** Workers AI quota (~1,800 translations/day with Qwen3)? Deploy the standalone OpenAI-compatible gateway in [`workers/cf-translate/`](workers/cf-translate/README.md):
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
+
+### 3-Step Setup
+1. **Deploy**: Click **Deploy to Cloudflare** above (or run `cd workers/cf-translate && npx wrangler deploy && npx wrangler secret put API_KEY`), and set your custom `API_KEY` secret in the deployment wizard.
+2. **Copy Endpoint**: Open your deployed Worker URL (`https://clippy-translate.<your-subdomain>.workers.dev/`) to copy the `/v1` endpoint URL and optionally run an inline test.
+3. **Connect Clippy**: Open **Settings → Translation → OpenAI-compatible**:
+   - **Endpoint**: `https://clippy-translate.<your-subdomain>.workers.dev/v1`
+   - **Model**: `auto` (defaults to `qwen`), or choose `fast` / `gemma` / `gemma4` / `mistral` / `m2m100`
+   - **API Key**: Your Worker `API_KEY` → **Store credentials**
+   - **Alternate Languages**: Click your preferred languages in priority order (e.g. `1: zh`, `2: en`) for automatic language detection and bidirectional swapping (English → Chinese, Chinese → English, other languages → top priority).
+
+### Supported Model Aliases & Benchmarking
+
+| Alias | Workers AI Model ID | Highlights |
+|---|---|---|
+| `auto` / `qwen` | `@cf/qwen/qwen3-30b-a3b-fp8` | Default choice: 3B-active MoE, strong CJK/technical/code fidelity, thinking tags suppressed |
+| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | Ultra-low latency |
+| `gemma` / `quality` | `@cf/google/gemma-3-12b-it` | Polished multilingual prose |
+| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | Flagship open multilingual model |
+| `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | Strong European languages & long context |
+| `m2m100` | `@cf/meta/m2m100-1.2b` | Dedicated 100-language seq2seq NMT |
+
+Run live comparisons across models with your Cloudflare account or deployed Worker:
+```bash
+cd workers/cf-translate
+CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... npm run bench
+# Or against your deployed Worker:
+WORKER_URL="https://clippy-translate.<your-subdomain>.workers.dev" WORKER_API_KEY="..." npm run bench
+```
 
 ## Build from Source
 

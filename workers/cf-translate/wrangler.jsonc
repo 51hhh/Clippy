@@ -1,0 +1,22 @@
+{
+  "name": "clippy-translate",
+  "main": "./src/index.js",
+  "compatibility_date": "2026-03-01",
+  "ai": {
+    "binding": "AI"
+  },
+  "secrets": {
+    "required": [
+      "API_KEY"
+    ]
+  },
+  "vars": {
+    "DEFAULT_MODEL": "qwen",
+    "FALLBACK_MODEL": "fast",
+    "LANGUAGE_PRIORITY": "zh-CN,en",
+    "ALLOW_ANY_CF_MODEL": "false",
+    "CACHE_TTL_SECONDS": "86400",
+    "MAX_INPUT_BYTES": "65536",
+    "AI_GATEWAY_ID": ""
+  }
+}
