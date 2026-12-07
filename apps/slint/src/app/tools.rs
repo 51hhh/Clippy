@@ -445,6 +445,7 @@ impl App {
         if action == 0 {
             let requests = vision::translation_requests(
                 &self.config,
+                self.identity.channel,
                 &self.paths.translate_models_dir,
                 source.clone(),
             )?;

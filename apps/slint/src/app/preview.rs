@@ -401,6 +401,7 @@ impl App {
         }
         let translations = vision::translation_requests(
             &self.config,
+            self.identity.channel,
             &self.paths.translate_models_dir,
             source.clone(),
         )?;

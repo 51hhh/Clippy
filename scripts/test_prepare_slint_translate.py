@@ -48,6 +48,50 @@ class PrepareSlintTranslateTests(unittest.TestCase):
                 prepare_slint_translate.smoke_test(bundle, "clippy-translate-worker")
             run_mock.assert_called_once()
 
+    def test_stage_windows_crt_runs_pe_closure_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = root / "bundle"
+            bundle.mkdir()
+            dll = root / "vcruntime140.dll"
+            dll.write_bytes(b"fake-crt")
+            manifest_path = root / "crt.json"
+            manifest_path.write_text(
+                json.dumps({
+                    "sourceSha": "deadbeef",
+                    "files": [
+                        {
+                            "name": "vcruntime140.dll",
+                            "stagedPath": str(dll),
+                            "sha256": prepare_slint_translate.sha256(dll),
+                        }
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+            def fake_run(cmd, **kwargs):
+                if cmd[:2] == ["git", "rev-parse"]:
+                    return mock.Mock(stdout="deadbeef\n")
+                return mock.Mock(stdout="")
+
+            with mock.patch.object(
+                prepare_slint_translate.subprocess,
+                "run",
+                side_effect=fake_run,
+            ) as run_mock:
+                prepare_slint_translate.stage_windows_crt(bundle, manifest_path)
+
+            self.assertEqual((bundle / "vcruntime140.dll").read_bytes(), b"fake-crt")
+            self.assertEqual(
+                run_mock.call_args_list[-1][0][0],
+                [
+                    "node",
+                    str(prepare_slint_translate.ROOT / "scripts/verify-slint-translate-pe.mjs"),
+                    str(bundle),
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

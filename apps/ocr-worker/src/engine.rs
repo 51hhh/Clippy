@@ -58,8 +58,7 @@ impl Engine {
         let models = models_dir
             .map(Path::to_path_buf)
             .unwrap_or_else(|| bundle.join("models"));
-        // 先校验按需加载的整图方向模型；其余 Eager 资源直接从已校验字节构建会话以消除 TOCTOU。
-        verify_model(&models, DOCUMENT_ORIENTATION)?;
+        // 先加载 ONNX Runtime 动态库，确保 runtime-only 包 --smoke 能真正校验运行时加载；
         // 截图尺寸交替时也让 CPU 会话归还临时缓冲区。
         let environment = ort::init_from(bundle.join(RUNTIME))?
             .with_execution_providers([ort::ep::CPU::default()
@@ -68,6 +67,8 @@ impl Engine {
                 .error_on_failure()])
             .build()?;
         oar_ocr::core::inference::set_ort_environment(environment)?;
+        // 校验按需加载的整图方向模型；其余 Eager 资源直接从已校验字节构建会话以消除 TOCTOU。
+        verify_model(&models, DOCUMENT_ORIENTATION)?;
         let session = OrtSessionConfig::default()
             .with_intra_threads(INTRA_THREADS)
             .with_inter_threads(INTER_THREADS)

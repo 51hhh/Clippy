@@ -188,6 +188,25 @@ impl NativeOcr {
         Ok(requests)
     }
 
+    /// 停止当前运行中的 OCR 监督线程与子进程，同时保留状态为 `Idle` 以便后续再次按需拉起。
+    pub fn reset_worker(&self) {
+        let supervisor = {
+            let mut guard = self.state.lock().expect("OCR 监督状态锁被污染");
+            if matches!(&*guard, State::Running(_)) {
+                match std::mem::replace(&mut *guard, State::Idle) {
+                    State::Running(supervisor) => Some(supervisor),
+                    _ => unreachable!(),
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(supervisor) = supervisor {
+            let _ = supervisor.stop.send(());
+            let _ = supervisor.thread.join();
+        }
+    }
+
     pub fn shutdown(&self) {
         let state = std::mem::replace(
             &mut *self.state.lock().expect("OCR 监督状态锁被污染"),
@@ -471,6 +490,23 @@ mod tests {
             .recognize(image, Arc::new(AtomicBool::new(false)))
             .await;
         assert_eq!(result.unwrap_err(), MISSING_MODELS_MESSAGE);
+    }
+
+    #[test]
+    fn reset_worker_leaves_engine_recoverable_unlike_shutdown() {
+        let engine = NativeOcr::new(PathBuf::from("/bundle"), PathBuf::from("/models"));
+        engine.reset_worker();
+        assert!(matches!(*engine.state.lock().unwrap(), State::Idle));
+
+        // 已有缺失模型的错误路径应按模型缺失返回，而非变成永久 Stopped。
+        assert_eq!(
+            engine.sender().err().as_deref(),
+            Some(MISSING_MODELS_MESSAGE)
+        );
+
+        engine.shutdown();
+        assert!(matches!(*engine.state.lock().unwrap(), State::Stopped));
+        assert_eq!(engine.sender().err().as_deref(), Some("OCR 监督线程已关闭"));
     }
 
     #[tokio::test]

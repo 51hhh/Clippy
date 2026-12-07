@@ -21,10 +21,17 @@ if [ -z "$namespace" ] || [[ "$namespace" == *"/"* ]]; then
   exit 1
 fi
 
-work_dir=$(mktemp -d)
-trap 'rm -rf -- "$work_dir"' EXIT
+tmp_root=$(mktemp -d)
+trap 'rm -rf -- "$tmp_root"' EXIT
+work_dir="$tmp_root/pkg"
+repacked="$tmp_root/repacked.deb"
 
 dpkg-deb -R "$deb_path" "$work_dir"
+
+if [ -e "$work_dir/DEBIAN/postrm" ]; then
+  echo "拒绝覆盖已存在的 DEBIAN/postrm: $deb_path" >&2
+  exit 1
+fi
 
 cat > "$work_dir/DEBIAN/postrm" <<EOF
 #!/bin/sh
@@ -41,7 +48,12 @@ esac
 clean_user_models() {
   home_dir="\$1"
   [ -n "\$home_dir" ] || return 0
-  target="\$home_dir/.local/share/$namespace/models"
+  [ ! -L "\$home_dir" ] || return 0
+  local_dir="\$home_dir/.local"
+  share_dir="\$local_dir/share"
+  ns_dir="\$share_dir/$namespace"
+  target="\$ns_dir/models"
+  [ ! -L "\$local_dir" ] && [ ! -L "\$share_dir" ] && [ ! -L "\$ns_dir" ] && [ ! -L "\$target" ] || return 0
   if [ -d "\$target" ]; then
     rm -rf -- "\$target"
   fi
@@ -65,6 +77,5 @@ exit 0
 EOF
 
 chmod 0755 "$work_dir/DEBIAN/postrm"
-repacked="$work_dir/repacked.deb"
 dpkg-deb -b "$work_dir" "$repacked" >/dev/null
 mv -f -- "$repacked" "$deb_path"

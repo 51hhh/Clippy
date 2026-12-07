@@ -157,6 +157,22 @@ pub fn validate_endpoint(endpoint: &str) -> Result<(), TranslationError> {
     }
 }
 
+/// 判断端点是否为本机回环明文 HTTP（如 Ollama），用于决定是否允许无系统钥匙串凭据直连。
+pub fn is_loopback_http(endpoint: &str) -> bool {
+    let Ok(parsed) = Url::parse(endpoint.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "http" {
+        return false;
+    }
+    match parsed.host() {
+        Some(Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 pub(super) fn append_endpoint_path(endpoint: &str, path: &str) -> String {
     let base = endpoint.trim_end_matches('/');
     if base.ends_with(path) {

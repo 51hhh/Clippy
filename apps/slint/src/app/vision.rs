@@ -9,7 +9,9 @@ use clippy_platform::identity::DistributionChannel;
 use clippy_storage::NewTranslation;
 use clippy_translate::{
     direction::resolve_direction,
-    secrets, shutdown_offline_worker,
+    secrets,
+    service::is_loopback_http,
+    shutdown_offline_worker,
     types::{
         ProviderCredentials, ProviderOptions, TranslationError, TranslationProvider,
         TranslationRequest, TranslationResult,
@@ -137,6 +139,12 @@ impl Vision {
     pub(super) fn set_theme(&self, theme: i32) {
         if let Some(view) = &self.window {
             view.window.global::<ClippyTheme>().set_index(theme);
+        }
+    }
+
+    pub(super) fn reset_ocr_worker(&self) {
+        if let Some(native) = &self.native {
+            native.reset_worker();
         }
     }
 
@@ -546,6 +554,7 @@ impl App {
                 };
                 let requests = translation_requests(
                     &self.config,
+                    self.identity.channel,
                     &self.paths.translate_models_dir,
                     text.clone(),
                 )?;
@@ -633,6 +642,7 @@ pub(super) fn recognize(
 
 pub(super) fn translation_requests(
     config: &AppConfig,
+    channel: DistributionChannel,
     translate_models_dir: &Path,
     text: String,
 ) -> Result<Vec<TranslationRequest>> {
@@ -646,10 +656,14 @@ pub(super) fn translation_requests(
         tr("Enable a translation provider in Settings")
     );
     let languages = resolve_direction(config, &text, None, None);
-    let models_dir = std::env::var_os("CLIPPY_QA_TRANSLATE_MODELS_DIR")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| translate_models_dir.to_path_buf());
+    let qa_override = (channel == DistributionChannel::Qa)
+        .then(|| {
+            std::env::var_os("CLIPPY_QA_TRANSLATE_MODELS_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .flatten();
+    let models_dir = resolve_translate_models_dir(channel, translate_models_dir, qa_override);
 
     let mut requests = Vec::with_capacity(services.len());
     for service in services {
@@ -671,6 +685,18 @@ pub(super) fn translation_requests(
     Ok(requests)
 }
 
+fn resolve_translate_models_dir(
+    channel: DistributionChannel,
+    translate_models_dir: &Path,
+    qa_override: Option<PathBuf>,
+) -> PathBuf {
+    if channel == DistributionChannel::Qa {
+        qa_override.unwrap_or_else(|| translate_models_dir.to_path_buf())
+    } else {
+        translate_models_dir.to_path_buf()
+    }
+}
+
 pub(super) fn translate(
     requests: Vec<TranslationRequest>,
     namespace: &str,
@@ -678,13 +704,30 @@ pub(super) fn translate(
 ) -> Result<TranslationResult> {
     let service = TranslationService::new();
     translate_with_runner(requests, cancelled, |request| {
-        let credentials = if request.provider == TranslationProvider::LocalOffline {
-            ProviderCredentials::default()
-        } else {
-            secrets::get_credentials_in(namespace, request.provider)?
-        };
+        let credentials = credentials_for_request(&request, || {
+            secrets::get_credentials_in(namespace, request.provider)
+        })?;
         service.translate(request, credentials)
     })
+}
+
+fn credentials_for_request<F>(
+    request: &TranslationRequest,
+    read_keyring: F,
+) -> std::result::Result<ProviderCredentials, TranslationError>
+where
+    F: FnOnce() -> std::result::Result<ProviderCredentials, TranslationError>,
+{
+    if request.provider == TranslationProvider::LocalOffline {
+        return Ok(ProviderCredentials::default());
+    }
+    match read_keyring() {
+        Ok(credentials) => Ok(credentials),
+        Err(TranslationError::KeyringUnavailable) if is_loopback_http(request.endpoint()) => {
+            Ok(ProviderCredentials::default())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn translate_with_runner<F>(
@@ -750,6 +793,7 @@ mod tests {
     fn sensitive_image_text_is_rejected_before_credentials_or_http() {
         let result = translation_requests(
             &AppConfig::default(),
+            DistributionChannel::Production,
             Path::new("/tmp"),
             "password: hunter2".into(),
         );
@@ -765,8 +809,13 @@ mod tests {
                 service.endpoint = "https://api.example.test/v1".into();
             }
         }
-        let requests =
-            translation_requests(&config, Path::new("/tmp"), "Bonjour le monde".into()).unwrap();
+        let requests = translation_requests(
+            &config,
+            DistributionChannel::Production,
+            Path::new("/tmp"),
+            "Bonjour le monde".into(),
+        )
+        .unwrap();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0].provider, TranslationProvider::LocalOffline);
         assert_eq!(requests[1].provider, TranslationProvider::OpenAiCompatible);
@@ -795,6 +844,55 @@ mod tests {
         .unwrap_err();
         assert_eq!(calls, 1);
         assert!(error.to_string().contains("too large"));
+    }
+
+    #[test]
+    fn qa_translate_override_and_loopback_keyring_fallback_behave_safely() {
+        let prod = resolve_translate_models_dir(
+            DistributionChannel::Production,
+            Path::new("/prod/models"),
+            Some(PathBuf::from("/qa/override")),
+        );
+        assert_eq!(prod, PathBuf::from("/prod/models"));
+        let qa = resolve_translate_models_dir(
+            DistributionChannel::Qa,
+            Path::new("/qa/models"),
+            Some(PathBuf::from("/qa/override")),
+        );
+        assert_eq!(qa, PathBuf::from("/qa/override"));
+
+        let loopback_req = TranslationRequest::with_options(
+            "Hello".into(),
+            "en".into(),
+            "zh".into(),
+            TranslationProvider::OpenAiCompatible,
+            ProviderOptions {
+                endpoint: "http://127.0.0.1:11434/v1".into(),
+                ..Default::default()
+            },
+            1,
+        );
+        let creds =
+            credentials_for_request(&loopback_req, || Err(TranslationError::KeyringUnavailable))
+                .unwrap();
+        assert!(creds.is_empty());
+
+        let remote_req = TranslationRequest::with_options(
+            "Hello".into(),
+            "en".into(),
+            "zh".into(),
+            TranslationProvider::OpenAiCompatible,
+            ProviderOptions {
+                endpoint: "https://api.example.com/v1".into(),
+                ..Default::default()
+            },
+            2,
+        );
+        assert_eq!(
+            credentials_for_request(&remote_req, || Err(TranslationError::KeyringUnavailable))
+                .err(),
+            Some(TranslationError::KeyringUnavailable)
+        );
     }
 
     #[test]

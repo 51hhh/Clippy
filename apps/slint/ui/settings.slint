@@ -1238,12 +1238,17 @@ export component SettingsPane inherits Rectangle {
                                             enabled: root.ocr-enabled-draft && !root.ocr-status.checking;
                                             clicked => { root.data-action(8, root.ocr-enabled-draft ? "1" : "0"); }
                                         }
-                                        if root.ocr-status.can-download-models: FormButton {
+                                        if root.ocr-status.can-download-models && !(root.offline-models.length > 0 && root.offline-models[0].id == "ocr" && root.offline-models[0].downloading): FormButton {
                                             height: 34px;
                                             primary: true;
                                             label: @tr("Download PP-OCRv6 Models");
                                             enabled: root.ocr-enabled-draft && !root.ocr-status.checking;
                                             clicked => { root.model-action("download", "ocr"); }
+                                        }
+                                        if root.offline-models.length > 0 && root.offline-models[0].id == "ocr" && root.offline-models[0].downloading: FormButton {
+                                            height: 34px;
+                                            label: @tr("Cancel");
+                                            clicked => { root.model-action("cancel", "ocr"); }
                                         }
                                         if root.ocr-status.can-install-tesseract: FormButton {
                                             height: 34px;
@@ -1279,6 +1284,10 @@ export component SettingsPane inherits Rectangle {
                                         spacing: 8px;
                                         SettingHint { text: @tr("Details"); }
                                         SettingHint { text: root.ocr-status.fallback-detail; color: ClippyTheme.warning; horizontal-stretch: 1; }
+                                    }
+                                    if root.offline-models.length > 0 && root.offline-models[0].id == "ocr" && root.offline-models[0].downloading && root.offline-models[0].progress-text != "": SettingHint {
+                                        text: root.offline-models[0].progress-text;
+                                        color: ClippyTheme.accent;
                                     }
                                     if root.ocr-status.unsaved-hint != "": SettingHint {
                                         text: root.ocr-status.unsaved-hint;

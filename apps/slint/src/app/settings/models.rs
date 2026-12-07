@@ -136,17 +136,32 @@ fn start_download(app: &mut App, owner: Weak<AppWindow>, model_id: &str) -> Resu
         sync_window(&window, &app.paths);
     }
 
+    match model_id {
+        "ocr" => app.vision.reset_ocr_worker(),
+        _ => shutdown_offline_worker(),
+    }
+
     let id = model_id.to_string();
     let paths = app.paths.clone();
-    thread::Builder::new()
+    let spawn_owner = owner.clone();
+    if let Err(error) = thread::Builder::new()
         .name(format!("clippy-model-dl-{id}"))
         .spawn(move || {
             let outcome = match id.as_str() {
-                "ocr" => run_ocr_download(&owner, &id, &paths, &cancel),
-                pair => run_translate_download(&owner, &id, pair, &paths, &cancel),
+                "ocr" => run_ocr_download(&spawn_owner, &id, &paths, &cancel),
+                pair => run_translate_download(&spawn_owner, &id, pair, &paths, &cancel),
             };
-            send(Message::ModelFinished(owner, id, outcome));
-        })?;
+            send(Message::ModelFinished(spawn_owner, id, outcome));
+        })
+    {
+        SETTINGS_UI.with(|state| {
+            state.borrow_mut().models.downloads.remove(model_id);
+        });
+        if let Some(window) = owner.upgrade() {
+            sync_window(&window, &app.paths);
+        }
+        return Err(error.into());
+    }
     app.clear_settings_error();
     Ok(())
 }
@@ -226,6 +241,7 @@ fn delete_one(app: &mut App, owner: Weak<AppWindow>, model_id: &str) -> Result<(
     );
     match model_id {
         "ocr" => {
+            app.vision.reset_ocr_worker();
             delete_ocr_models(&app.paths.ocr_models_dir).map_err(|error| anyhow!("{error}"))?;
             ocr_status::refresh(app, owner.clone());
         }
@@ -252,6 +268,7 @@ fn clear_all(app: &mut App, owner: Weak<AppWindow>) -> Result<()> {
         !any_downloading,
         tr("Cancel active downloads before clearing all models")
     );
+    app.vision.reset_ocr_worker();
     shutdown_offline_worker();
     crate::clean_models(app.identity)?;
     SETTINGS_UI.with(|state| {
@@ -300,6 +317,12 @@ pub(super) fn on_finished(
             }
         }
     });
+    if outcome.is_ok() {
+        match model_id.as_str() {
+            "ocr" => app.vision.reset_ocr_worker(),
+            _ => shutdown_offline_worker(),
+        }
+    }
     if let Some(window) = owner.upgrade() {
         sync_window(&window, &app.paths);
     }
@@ -341,6 +364,16 @@ fn format_download_error(error: ModelDownloadError) -> String {
         ModelDownloadError::HttpStatus(status) => {
             message("Download server returned HTTP {0}", &[&status])
         }
-        other => other.to_string(),
+        ModelDownloadError::Network(detail) => {
+            message("Model network request failed: {0}", &[&detail])
+        }
+        ModelDownloadError::InvalidUrl => tr("Invalid model URL or unsupported scheme").to_string(),
+        ModelDownloadError::InvalidArchive(detail) => {
+            message("Invalid model archive: {0}", &[&detail])
+        }
+        ModelDownloadError::UnknownModel(pair) => {
+            message("Unknown translation model pair: {0}", &[&pair])
+        }
+        ModelDownloadError::Io(detail) => message("Model storage error: {0}", &[&detail]),
     }
 }

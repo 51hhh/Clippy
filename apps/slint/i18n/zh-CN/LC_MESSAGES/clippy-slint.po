@@ -2780,3 +2780,18 @@ msgstr "{0} 校验和不匹配"
 
 msgid "Download server returned HTTP {0}"
 msgstr "模型服务器返回 HTTP {0}"
+
+msgid "Model network request failed: {0}"
+msgstr "模型下载网络请求失败：{0}"
+
+msgid "Invalid model URL or unsupported scheme"
+msgstr "无效的模型下载地址或不支持的协议"
+
+msgid "Invalid model archive: {0}"
+msgstr "无效的模型归档包：{0}"
+
+msgid "Unknown translation model pair: {0}"
+msgstr "未知的翻译模型语言对：{0}"
+
+msgid "Model storage error: {0}"
+msgstr "模型存储操作失败：{0}"

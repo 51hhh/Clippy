@@ -24,6 +24,7 @@ resources = [
   { src = "third-party-licenses/symphonia-0.6.1-NOTICE.txt", target = "licenses/symphonia-0.6.1-NOTICE.txt" },
   { src = "third-party-licenses/minisign-verify-0.3.0-MIT.txt", target = "licenses/minisign-verify-0.3.0-MIT.txt" },
   { src = "third-party-licenses/cargo-packager-template-MIT.txt", target = "licenses/cargo-packager-template-MIT.txt" },
+  { src = "third-party-licenses/translate-worker-licenses.md", target = "licenses/translate-worker-licenses.md" },
   { src = "../legacy-tauri/native/assets/fonts/OFL-1.1.txt", target = "licenses/NotoSansCJK-OFL-1.1.txt" },
   { src = "../legacy-tauri/native/third-party-licenses/rxing-0.9.2.txt", target = "licenses/THIRD-PARTY-LICENSES-rxing-0.9.2.txt" },
   { src = "../legacy-tauri/native/third-party-licenses/shiguredo_libvpx-2026.2.0-canary.1.txt", target = "licenses/shiguredo_libvpx-2026.2.0-canary.1.txt" },

@@ -1016,6 +1016,7 @@ impl App {
                 populate(&window, &self.config);
                 refresh_shortcut_conflicts(&window);
                 if language_changed {
+                    models::sync_window(&window, &self.paths);
                     let _ = show_provider_draft(&window, &self.config, active_provider);
                     self.update.show(&window, self.identity);
                     #[cfg(target_os = "linux")]

@@ -87,6 +87,7 @@ def stage_windows_crt(bundle, windows_crt):
         if not re.fullmatch(r"[a-z0-9_]+\.dll", name) or sha256(staged) != entry["sha256"]:
             raise ValueError(f"Invalid staged Windows CRT file: {name}")
         shutil.copyfile(staged, bundle / name)
+    subprocess.run(["node", str(ROOT / "scripts/verify-slint-translate-pe.mjs"), str(bundle)], check=True)
 
 
 def prepare(args):

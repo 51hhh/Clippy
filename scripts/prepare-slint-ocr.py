@@ -139,7 +139,13 @@ def smoke_test(bundle, executable):
                       env={**os.environ, "ORT_DISABLE_TELEMETRY": "1"})
     (size,) = struct.unpack_from("<I", process.stdout)
     payload = json.loads(process.stdout[4:])
-    if size != len(process.stdout) - 4 or payload.get("id") != 1 or "Err" not in payload.get("result", {}):
+    err = payload.get("result", {}).get("Err")
+    if (
+        size != len(process.stdout) - 4
+        or payload.get("id") != 1
+        or not isinstance(err, str)
+        or "Cannot read OCR model" not in err
+    ):
         raise ValueError(f"Runtime-only OCR bundle failed worker protocol smoke check: {process.stdout[4:]!r}")
 
 

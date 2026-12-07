@@ -139,7 +139,7 @@ fn language_key(language: &str) -> String {
 ///
 /// 拉丁字母无法区分英/西/法/德：以它为主时返回未知，保留配置目标。
 /// 用户显式指定源语言时仍支持英文自动换向。
-fn detect_script_language(text: &str) -> Option<&'static str> {
+pub(crate) fn detect_script_language(text: &str) -> Option<&'static str> {
     let mut latin = 0usize;
     let mut han = 0usize;
     let mut kana = 0usize;

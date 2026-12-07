@@ -84,7 +84,16 @@
         <Property Id="AUTOLAUNCHAPP" Secure="yes" />
         <Property Id="LAUNCHAPPARGS" Secure="yes" />
         <CustomAction Id="StartAfterLegacyUpdate" FileKey="Path" ExeCommand="[LAUNCHAPPARGS]" Return="asyncNoWait" Impersonate="yes" />
-        <CustomAction Id="RemoveClippyModels" Directory="TARGETDIR" ExeCommand='cmd.exe /C rmdir /S /Q "[AppDataFolder]{{identifier}}\models"' Execute="immediate" Return="ignore" Impersonate="yes" />
+        <SetProperty Id="RemoveClippyModels"
+                     Value='"[SystemFolder]cmd.exe" /C rmdir /S /Q "[AppDataFolder]{{identifier}}\models"'
+                     Before="RemoveClippyModels"
+                     Sequence="execute">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</SetProperty>
+        <CustomAction Id="RemoveClippyModels"
+                      BinaryKey="WixCA"
+                      DllEntry="WixQuietExec"
+                      Execute="commit"
+                      Return="ignore"
+                      Impersonate="yes" />
 
         <UI>
             <!-- launch app checkbox -->

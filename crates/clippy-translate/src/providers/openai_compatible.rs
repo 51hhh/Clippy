@@ -1,10 +1,9 @@
 use super::super::http::post_json;
-use super::super::service::{append_endpoint_path, ProviderClient};
+use super::super::service::{append_endpoint_path, is_loopback_http, ProviderClient};
 use super::super::types::{
     ProviderCredentials, ProviderTranslation, TranslationError, TranslationRequest,
 };
 use serde_json::json;
-use url::{Host, Url};
 
 pub(crate) struct OpenAiCompatibleProvider;
 
@@ -25,21 +24,6 @@ impl ProviderClient for OpenAiCompatibleProvider {
 
         let response = post_json(&endpoint, &body, api_key)?;
         parse_response(&response)
-    }
-}
-
-fn is_loopback_http(endpoint: &str) -> bool {
-    let Ok(parsed) = Url::parse(endpoint) else {
-        return false;
-    };
-    if parsed.scheme() != "http" {
-        return false;
-    }
-    match parsed.host() {
-        Some(Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback(),
-        None => false,
     }
 }
 

@@ -1,9 +1,11 @@
 import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { buildQaBuildInfo, parseArguments } from "./qa-build-info.mjs";
 import { formatGitHubOutput, resolveReleaseBackend } from "./resolve-release-backend.mjs";
 import { artifactName, buildUpdaterManifest, SLINT_UPDATER_PLATFORMS, UPDATER_PLATFORMS } from "./generate-updater-manifest.mjs";
@@ -279,9 +281,16 @@ test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks 
   assert.match(nativeQa, /scripts\/inject-deb-postrm\.sh/, "native-qa.yml must inject .deb postrm");
   assert.match(releaseWorker, /slint-translate-bundle/, "slint-release-package.yml must stage translate worker");
   assert.match(nativeQa, /slint-translate-bundle/, "native-qa.yml must stage translate worker");
+  const verifyMsi = readRepoText("./verify-slint-ocr-msi.ps1");
+  assert.match(verifyMsi, /prepare-slint-translate\.py/, "verify-slint-ocr-msi.ps1 must smoke test translate bundle");
+  assert.match(verifyMsi, /verify-slint-translate-pe\.mjs/, "verify-slint-ocr-msi.ps1 must verify translate PE CRT closure");
+  const wixMain = readRepoText("../apps/slint/package-assets/windows/wix-main.wxs");
+  assert.match(wixMain, /Id="RemoveClippyModels"[^>]*DllEntry="WixQuietExec"[\s\S]*Execute="commit"/, "MSI uninstall model cleanup must commit quietly");
+  assert.doesNotMatch(wixMain, /Id="RemoveClippyModels"[\s\S]*Execute="immediate"/, "MSI uninstall model cleanup must not run immediate");
   for (const name of ["Packager.toml", "Packager.qa.toml"]) {
     const packager = readRepoText(`../apps/slint/${name}`);
     assert.match(packager, /target = "translate"/, `${name} must bundle translate worker resource`);
+    assert.match(packager, /translate-worker-licenses\.md/, `${name} must bundle translate worker third-party licenses`);
   }
   assert.match(build, /timeout-minutes:\s*45/);
   assert.match(build, /packaged_paddle_rejects_models_changed_before_lazy_loading/);
@@ -357,4 +366,36 @@ test("Linux AppImage runtime script pre-stages AppRun-x86_64 with mode 0755", ()
   assert.match(script, /f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f/);
   assert.match(script, /\/AppRun-x86_64/);
   assert.match(script, /0755/);
+});
+
+test("inject-deb-postrm.sh repacks cleanly without embedding repacked.deb and guards symlinks", (t) => {
+  try {
+    execFileSync("dpkg-deb", ["--version"], { stdio: "ignore" });
+  } catch {
+    t.skip("dpkg-deb not available on host");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "clippy-deb-postrm-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pkg = join(dir, "pkg");
+  mkdirSync(join(pkg, "DEBIAN"), { recursive: true });
+  mkdirSync(join(pkg, "usr/bin"), { recursive: true });
+  writeFileSync(join(pkg, "usr/bin/clippy-app"), "stub");
+  writeFileSync(
+    join(pkg, "DEBIAN/control"),
+    "Package: clippy\nVersion: 2.0.0\nArchitecture: amd64\nMaintainer: Clippy\nDescription: test stub\n",
+  );
+  const deb = join(dir, "clippy_2.0.0_amd64.deb");
+  execFileSync("dpkg-deb", ["-b", pkg, deb]);
+
+  const script = fileURLToPath(new URL("./inject-deb-postrm.sh", import.meta.url));
+  execFileSync("bash", [script, deb, "com.clippy.app"]);
+
+  const contents = execFileSync("dpkg-deb", ["-c", deb], { encoding: "utf8" });
+  assert.doesNotMatch(contents, /repacked\.deb/, "repacked.deb must not be archived inside payload");
+  const postrm = execFileSync("dpkg-deb", ["-I", deb, "postrm"], { encoding: "utf8" });
+  assert.match(postrm, /remove\|purge/);
+  assert.match(postrm, /ns_dir="\$share_dir\/com\.clippy\.app"/);
+  assert.match(postrm, /target="\$ns_dir\/models"/);
+  assert.match(postrm, /\[ ! -L "\$target" \]/);
 });

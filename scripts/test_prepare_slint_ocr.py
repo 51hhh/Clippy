@@ -182,6 +182,31 @@ class PrepareSlintOcrTests(unittest.TestCase):
                     with mock.patch.object(prepare_slint_ocr, "MODEL_PINS", temp_pins):
                         prepare_slint_ocr.verify_bundle(bundle)
 
+    def test_smoke_test_requires_runtime_init_before_missing_model_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "ocr"
+            bundle.mkdir()
+            (bundle / "clippy-ocr-worker").write_bytes(b"worker")
+
+            def encode_reply(payload):
+                raw = json.dumps(payload).encode("utf-8")
+                return len(raw).to_bytes(4, "little") + raw
+
+            ok_reply = encode_reply({
+                "id": 1,
+                "result": {"Err": "Cannot read OCR model document-orientation.onnx: No such file"},
+            })
+            with mock.patch.object(prepare_slint_ocr, "run", return_value=mock.Mock(stdout=ok_reply)):
+                prepare_slint_ocr.smoke_test(bundle, "clippy-ocr-worker")
+
+            bad_reply = encode_reply({
+                "id": 1,
+                "result": {"Err": "Failed to load libonnxruntime.so"},
+            })
+            with mock.patch.object(prepare_slint_ocr, "run", return_value=mock.Mock(stdout=bad_reply)):
+                with self.assertRaises(ValueError):
+                    prepare_slint_ocr.smoke_test(bundle, "clippy-ocr-worker")
+
 
 if __name__ == "__main__":
     unittest.main()

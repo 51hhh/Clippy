@@ -8,11 +8,12 @@ use super::super::types::{
     ProviderCredentials, ProviderTranslation, TranslationError, TranslationRequest,
 };
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{LazyLock, Mutex};
 
+const MAX_WORKER_REPLY_BYTES: u64 = 4 * 1024 * 1024;
 const WORKER_BINARY: &str = if cfg!(windows) {
     "clippy-translate-worker.exe"
 } else {
@@ -107,12 +108,15 @@ impl WorkerProcess {
             .map_err(|_| TranslationError::Network)?;
 
         let mut line = String::new();
-        let read = self
-            .stdout
+        let read = (&mut self.stdout)
+            .take(MAX_WORKER_REPLY_BYTES + 1)
             .read_line(&mut line)
             .map_err(|_| TranslationError::Network)?;
         if read == 0 {
             return Err(TranslationError::Network);
+        }
+        if (read as u64) > MAX_WORKER_REPLY_BYTES {
+            return Err(TranslationError::InvalidResponse);
         }
         let reply: WorkerReply =
             serde_json::from_str(&line).map_err(|_| TranslationError::InvalidResponse)?;
@@ -205,6 +209,12 @@ impl ProviderClient for LocalOfflineProvider {
                         stale.shutdown();
                     }
                 }
+                Err(TranslationError::InvalidResponse) => {
+                    if let Some(broken) = guard.take() {
+                        broken.shutdown();
+                    }
+                    return Err(TranslationError::InvalidResponse);
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -220,7 +230,12 @@ fn resolve_pair(
     let source = match request.source() {
         Some(explicit) => normalize_supported_language(explicit)
             .ok_or(TranslationError::UnsupportedLanguagePair)?,
-        None => infer_source_language(target),
+        None => match crate::direction::detect_script_language(&request.text) {
+            Some("zh") => "zh",
+            // 明确检测到非中英脚本（如日语假名、韩文、俄文、阿拉伯文）时返回不支持，便于回退第二引擎。
+            Some(_) => return Err(TranslationError::UnsupportedLanguagePair),
+            None => infer_source_language(target),
+        },
     };
     if source == target {
         return Err(TranslationError::UnsupportedLanguagePair);
@@ -347,6 +362,32 @@ mod tests {
         );
         assert_eq!(
             resolve_pair(&french),
+            Err(TranslationError::UnsupportedLanguagePair)
+        );
+
+        let japanese = TranslationRequest::with_options(
+            "こんにちは世界".into(),
+            "auto".into(),
+            "zh".into(),
+            TranslationProvider::LocalOffline,
+            ProviderOptions::default(),
+            5,
+        );
+        assert_eq!(
+            resolve_pair(&japanese),
+            Err(TranslationError::UnsupportedLanguagePair)
+        );
+
+        let zh_to_same = TranslationRequest::with_options(
+            "你好，世界".into(),
+            "auto".into(),
+            "zh-CN".into(),
+            TranslationProvider::LocalOffline,
+            ProviderOptions::default(),
+            6,
+        );
+        assert_eq!(
+            resolve_pair(&zh_to_same),
             Err(TranslationError::UnsupportedLanguagePair)
         );
     }
