@@ -1,6 +1,8 @@
 """Unit tests for scripts/prepare-slint-ocr.py cache & macOS ORT recovery."""
 
+import hashlib
 import importlib.util
+import json
 import os
 import tempfile
 import unittest
@@ -106,6 +108,79 @@ class PrepareSlintOcrTests(unittest.TestCase):
                 (bundle / "licenses/ONNXRuntime-ThirdPartyNotices.txt").read_text(encoding="utf-8"),
                 "Notices\n",
             )
+
+    def test_verify_bundle_handles_runtime_only_and_with_models_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "ocr"
+            (bundle / "licenses").mkdir(parents=True)
+            system = "linux-x64"
+            worker = bundle / "clippy-ocr-worker"
+            worker.write_bytes(b"worker")
+            (bundle / "libonnxruntime.so").write_bytes(b"ort")
+            (bundle / "libonnxruntime_providers_shared.so").write_bytes(b"shared")
+            for lic in (
+                "ONNXRuntime-LICENSE",
+                "ONNXRuntime-ThirdPartyNotices.txt",
+                "PaddleOCR-Apache-2.0.txt",
+                "PaddleOCR-model-sources.json",
+                "oar-ocr-LICENSE",
+                "ort-LICENSE-APACHE",
+                "ort-LICENSE-MIT",
+                "ort-sys-LICENSE-APACHE",
+                "ort-sys-LICENSE-MIT",
+            ):
+                (bundle / "licenses" / lic).write_text("license\n", encoding="utf-8")
+
+            def write_manifest(models_included):
+                manifest = {
+                    "schema": 1,
+                    "platform": system,
+                    "modelsIncluded": models_included,
+                    "runtime": {"version": prepare_slint_ocr.ORT_VERSION},
+                    "files": prepare_slint_ocr.assets_in(bundle),
+                }
+                (bundle / "OCR-BUNDLE.json").write_text(
+                    json.dumps(manifest), encoding="utf-8"
+                )
+
+            write_manifest(False)
+            with mock.patch.object(prepare_slint_ocr, "host_platform", return_value=system):
+                prepare_slint_ocr.verify_bundle(bundle)
+
+                # runtime-only bundle must reject embedded models
+                (bundle / "models").mkdir()
+                (bundle / "models/pp-ocrv6_small_det.onnx").write_bytes(b"stray")
+                write_manifest(False)
+                with self.assertRaises(ValueError):
+                    prepare_slint_ocr.verify_bundle(bundle)
+
+                # modelsIncluded=true rejects missing/mismatched models
+                write_manifest(True)
+                with self.assertRaises(ValueError):
+                    prepare_slint_ocr.verify_bundle(bundle)
+
+                # with_models succeeds only when pinned digests match
+                pins = json.loads(prepare_slint_ocr.MODEL_PINS.read_text(encoding="utf-8"))
+                fake_pins = [
+                    [name, url, hashlib.sha256(name.encode()).hexdigest()]
+                    for name, url, _ in pins
+                ]
+                for name, _, _ in fake_pins:
+                    (bundle / "models" / name).write_bytes(name.encode())
+                write_manifest(True)
+                with mock.patch.object(
+                    prepare_slint_ocr,
+                    "MODEL_PINS",
+                    bundle / "pins.json",
+                ):
+                    (bundle / "pins.json").write_text(json.dumps(fake_pins), encoding="utf-8")
+                    # pins.json outside assets inventory
+                    temp_pins = Path(tmp) / "pins.json"
+                    temp_pins.write_text(json.dumps(fake_pins), encoding="utf-8")
+                    (bundle / "pins.json").unlink()
+                    write_manifest(True)
+                    with mock.patch.object(prepare_slint_ocr, "MODEL_PINS", temp_pins):
+                        prepare_slint_ocr.verify_bundle(bundle)
 
 
 if __name__ == "__main__":

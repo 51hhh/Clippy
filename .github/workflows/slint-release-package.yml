@@ -89,6 +89,7 @@ jobs:
           workspaces: |
             . -> target
             apps/ocr-worker -> target
+            apps/translate-worker -> target
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -167,6 +168,12 @@ jobs:
         with:
           macos-worker-target: '11.0'
 
+      - id: translate_bundle
+        uses: ./.github/actions/slint-translate-bundle
+        with:
+          macos-worker-target: '11.0'
+          windows-crt-manifest: ${{ steps.ocr_bundle.outputs.windows-crt-manifest }}
+
       - name: Prepare Windows signing
         if: runner.os == 'Windows'
         shell: pwsh
@@ -197,6 +204,11 @@ jobs:
               target/packager/slint-release/Clippy.app
           else
             cargo-packager --config target/packager/Packager.slint-release.toml --formats "$SLINT_PACKAGE_FORMATS"
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            DEB=$(find target/packager/slint-release -maxdepth 1 -name '*.deb' -print -quit)
+            bash scripts/inject-deb-postrm.sh "$DEB" com.clippy.app
+            dpkg-deb -I "$DEB" postrm | grep -F 'models' >/dev/null
           fi
 
       - name: Verify package identity and declared runtime
@@ -241,7 +253,7 @@ jobs:
               cmp apps/slint/package-assets/desktop/Clippy.desktop "$applications/$launcher"
             done
             unsquashfs -o "$VALID_OFFSET" -d "$payload/appimage" "$APPIMAGE" \
-              usr/lib/clippy-app/ocr usr/lib/clippy-app/licenses/Skia.txt \
+              usr/lib/clippy-app/ocr usr/lib/clippy-app/translate usr/lib/clippy-app/licenses/Skia.txt \
               usr/lib/clippy-app/licenses/X11-AppImage-Runtime.txt usr/lib/clippy-app/BUILD-INFO.json
             cmp apps/slint/third-party-licenses/x11-appimage-runtime-notices.txt \
               "$payload/appimage/usr/lib/clippy-app/licenses/X11-AppImage-Runtime.txt"
@@ -252,6 +264,7 @@ jobs:
               OCR="$resources/ocr"
               python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR"
               python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR" --smoke
+              python3 -B scripts/prepare-slint-translate.py --bundle "$resources/translate" --smoke
             done
             dynamic=$(readelf -d "$payload/deb/usr/bin/clippy-app")
             grep -F '[libfreetype.so.6]' <<<"$dynamic" >/dev/null
@@ -265,6 +278,9 @@ jobs:
             codesign --verify --strict "$OCR/clippy-ocr-worker"
             codesign --verify --strict "$OCR/libonnxruntime.dylib"
             python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR" --smoke
+            TRANSLATE="$APP/Contents/Resources/translate"
+            codesign --verify --strict "$TRANSLATE/clippy-translate-worker"
+            python3 -B scripts/prepare-slint-translate.py --bundle "$TRANSLATE" --smoke
             [ "$(plutil -extract CFBundleIdentifier raw -o - "$APP/Contents/Info.plist")" = com.clippy.desktop ]
             [ "$(plutil -extract LSMinimumSystemVersion raw -o - "$APP/Contents/Info.plist")" = "11.0" ]
             [ -n "$(plutil -extract NSScreenCaptureUsageDescription raw -o - "$APP/Contents/Info.plist")" ]

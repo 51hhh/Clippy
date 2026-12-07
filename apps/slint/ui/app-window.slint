@@ -1,8 +1,8 @@
 import { ClipRow, HistoryPane, HistoryScrollRequest } from "history.slint";
 import { ClipPreview, HistoryPreviewPane } from "history-preview.slint";
-import { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, SettingsPane, ShortcutField, TranslationSettings, UpdateView } from "settings.slint";
+import { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, OfflineModelItem, PortalShortcutView, SettingsPane, ShortcutField, TranslationSettings, UpdateView } from "settings.slint";
 import { ClippyTheme, LanguageNames, WindowFrameBorder, WindowHeader } from "components.slint";
-export { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, PortalShortcutView, TranslationSettings, UpdateView, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
+export { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, OfflineModelItem, PortalShortcutView, TranslationSettings, UpdateView, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
 export { CodecOpItem, CodecWindow } from "codec.slint";
 export { EditorWindow } from "editor.slint";
 export { PinnedWindow } from "pins.slint";
@@ -103,6 +103,8 @@ export component AppWindow inherits Window {
     in property <GnomeHelperView> gnome-helper: { title: @tr("Checking helper…") };
     in property <PortalShortcutView> portal-shortcuts;
     in property <OcrStatus> ocr-status;
+    in property <[OfflineModelItem]> offline-models;
+    in property <string> models-dir-path;
     in property <TranslationSettings> translation-settings;
     in property <[AlternateLanguage]> alternate-languages;
     in property <string> translation-destination;
@@ -157,6 +159,7 @@ export component AppWindow inherits Window {
     callback clear-clipboard-history();
     callback choose-path(FileChoice, string);
     callback refresh-ocr-status();
+    callback model-action(string, string);
     callback check-for-updates();
     callback download-update();
     callback cancel-update-download();
@@ -305,6 +308,8 @@ export component AppWindow inherits Window {
             gnome-helper: root.gnome-helper;
             portal-shortcuts: root.portal-shortcuts;
             ocr-status: root.ocr-status;
+            offline-models: root.offline-models;
+            models-dir-path: root.models-dir-path;
             translation: root.translation-settings;
             alternate-languages: root.alternate-languages;
             provider-index: root.provider-index;
@@ -334,6 +339,7 @@ export component AppWindow inherits Window {
             clear-clipboard-history => { root.clear-clipboard-history(); }
             choose-path(kind, path) => { root.choose-path(kind, path); }
             refresh-ocr-status => { root.refresh-ocr-status(); }
+            model-action(action, model-id) => { root.model-action(action, model-id); }
             check-for-updates => { root.check-for-updates(); }
             download-update => { root.download-update(); }
             cancel-update-download => { root.cancel-update-download(); }

@@ -12,6 +12,7 @@ use clippy_core::{
 use clippy_platform::{
     capabilities::Capabilities,
     identity::{DeploymentIdentity, DistributionChannel},
+    paths::AppPaths,
     session::DesktopSession,
     shortcuts as platform_shortcuts, startup,
 };
@@ -34,6 +35,7 @@ mod diagnostics;
 mod file_dialog;
 #[cfg(target_os = "linux")]
 mod gnome_helper;
+mod models;
 mod ocr_status;
 mod shortcuts;
 pub(super) use ocr_status::OcrChecks;
@@ -60,6 +62,7 @@ struct SettingsUiState {
     export_include_sensitive: bool,
     general_sync_token: i32,
     translation_sync_token: i32,
+    models: models::ModelUiState,
 }
 
 impl Default for SettingsUiState {
@@ -77,6 +80,7 @@ impl Default for SettingsUiState {
             export_include_sensitive: false,
             general_sync_token: 0,
             translation_sync_token: 0,
+            models: models::ModelUiState::default(),
         }
     }
 }
@@ -91,6 +95,12 @@ pub(super) enum Message {
     RefreshOcr(slint::Weak<AppWindow>),
     OcrChecked(slint::Weak<AppWindow>, OcrStatus),
     TesseractInstallFinished(slint::Weak<AppWindow>, std::result::Result<String, String>),
+    ModelProgress(slint::Weak<AppWindow>, String, String),
+    ModelFinished(
+        slint::Weak<AppWindow>,
+        String,
+        std::result::Result<(), String>,
+    ),
     Stats(Result<capabilities::StatsFields>),
     Credentials(usize, Result<String>),
     KeychainChecked(
@@ -253,9 +263,10 @@ pub(super) fn choose_png(app: &mut App) -> Result<()> {
     file_dialog::start(app, FileChoice::OpenImage, "")
 }
 
-pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
+pub(super) fn connect(window: &AppWindow, config: &AppConfig, paths: &AppPaths) {
     init_ui_state(config);
     populate(window, config);
+    models::sync_window(window, paths);
     let destination = config
         .enabled_translation_services()
         .first()
@@ -306,6 +317,13 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
         }
         let owner = window.as_weak();
         window.on_refresh_ocr_status(move || send(Message::RefreshOcr(owner.clone())));
+        window.on_model_action(|action, model_id| {
+            use_app(|app| {
+                if let Err(error) = models::handle_action(app, action.as_str(), model_id.as_str()) {
+                    app.set_settings_error(error.to_string());
+                }
+            })
+        });
     }
     window.on_apply_general(|settings| {
         use_app(|app| {
@@ -521,8 +539,6 @@ fn stash_provider_draft(index: usize, value: &TranslationSettings) {
             entry.enabled = value.enabled;
             entry.endpoint = value.endpoint.to_string();
             entry.model = value.model.to_string();
-            entry.region = value.region.to_string();
-            entry.project = value.project.to_string();
         }
         s.source_draft = Some(value.source.to_string());
         s.target_draft = Some(value.target.to_string());
@@ -607,19 +623,15 @@ fn show_provider_draft(window: &AppWindow, config: &AppConfig, index: i32) -> Re
     });
     let (credentials_status, has_credentials, credentials_checking) =
         keychain_status_text(provider, known);
-    let fallback_enabled = false;
     window.set_translation_settings(TranslationSettings {
         enabled: entry.enabled,
         endpoint: entry.endpoint.into(),
         model: entry.model.into(),
-        project: entry.project.into(),
-        region: entry.region.into(),
         source: source.into(),
         target: target.into(),
         has_credentials,
         credentials_checking,
         credentials_status,
-        fallback_enabled,
         destination_summary: summary.into(),
         sync_token: token,
         credentials_nonce: cred_nonce,
@@ -649,12 +661,10 @@ fn refresh_translation_keychain_view(
     });
     let (credentials_status, has_credentials, credentials_checking) =
         keychain_status_text(provider, known);
-    let fallback_enabled = false;
     let mut current = window.get_translation_settings();
     current.has_credentials = has_credentials;
     current.credentials_checking = credentials_checking;
     current.credentials_status = credentials_status;
-    current.fallback_enabled = fallback_enabled;
     current.destination_summary = summary.into();
     current.credentials_nonce = cred_nonce;
     window.set_translation_settings(current);
@@ -664,6 +674,9 @@ fn start_keychain_check(app: &App, index: i32) {
     let Ok(prov) = provider(index) else {
         return;
     };
+    if !prov.requires_credentials() {
+        return;
+    }
     let Some(window) = &app.window else {
         return;
     };
@@ -1034,8 +1047,6 @@ impl App {
                 entry.enabled = value.enabled;
                 entry.endpoint = value.endpoint.trim().into();
                 entry.model = value.model.trim().into();
-                entry.region = value.region.trim().into();
-                entry.project = value.project.trim().into();
             }
             s.source_draft = Some(source.clone());
             s.target_draft = Some(target.clone());
@@ -1354,6 +1365,7 @@ impl App {
     fn handle_open_settings_refresh(&mut self, owner: slint::Weak<AppWindow>) {
         init_ui_state(&self.config);
         if let Some(window) = owner.upgrade() {
+            models::sync_window(&window, &self.paths);
             let active = window.get_provider_index();
             let _ = show_provider_draft(&window, &self.config, active);
             refresh_shortcut_conflicts(&window);
@@ -1451,6 +1463,12 @@ impl App {
                     }
                     Err(err) => self.set_settings_error(err),
                 }
+            }
+            Message::ModelProgress(owner, model_id, progress_text) => {
+                models::on_progress(self, owner, model_id, progress_text);
+            }
+            Message::ModelFinished(owner, model_id, outcome) => {
+                models::on_finished(self, owner, model_id, outcome);
             }
             Message::FileChosen(kind, window, result) => {
                 file_dialog::completed(self, kind, window, result);
@@ -1587,8 +1605,8 @@ fn validate_and_normalize_services(drafts: &mut [TranslationServiceConfig]) -> R
     for entry in drafts {
         entry.endpoint = entry.endpoint.trim().into();
         entry.model = entry.model.trim().into();
-        entry.region = entry.region.trim().into();
-        entry.project = entry.project.trim().into();
+        entry.region.clear();
+        entry.project.clear();
         let prov = entry
             .provider
             .parse::<TranslationProvider>()

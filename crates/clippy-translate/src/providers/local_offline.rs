@@ -263,7 +263,10 @@ fn resolve_worker_path(explicit: Option<&Path>) -> Option<PathBuf> {
 
     let exe = std::env::current_exe().ok()?;
     let bin_dir = exe.parent()?;
-    let mut candidates = vec![bin_dir.join(WORKER_BINARY)];
+    let mut candidates = vec![
+        bin_dir.join(WORKER_BINARY),
+        bin_dir.join("translate").join(WORKER_BINARY),
+    ];
     if bin_dir.file_name().is_some_and(|name| name == "deps") {
         if let Some(target_profile_dir) = bin_dir.parent() {
             candidates.push(target_profile_dir.join(WORKER_BINARY));
@@ -272,10 +275,23 @@ fn resolve_worker_path(explicit: Option<&Path>) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     if let (Some(prefix), Some(name)) = (bin_dir.parent(), exe.file_name()) {
         candidates.push(prefix.join("lib").join(name).join(WORKER_BINARY));
+        candidates.push(
+            prefix
+                .join("lib")
+                .join(name)
+                .join("translate")
+                .join(WORKER_BINARY),
+        );
     }
     #[cfg(target_os = "macos")]
     if let Some(contents) = bin_dir.parent() {
         candidates.push(contents.join("Resources").join(WORKER_BINARY));
+        candidates.push(
+            contents
+                .join("Resources")
+                .join("translate")
+                .join(WORKER_BINARY),
+        );
     }
 
     candidates.into_iter().find(|path| path.is_file())

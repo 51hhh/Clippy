@@ -213,6 +213,9 @@ run_slint_segment() {
   run_step "OCR worker fmt --check" cargo fmt --manifest-path apps/ocr-worker/Cargo.toml -- --check
   run_step "OCR worker clippy" cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
   run_step "OCR worker test" cargo test --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
+  run_step "Translate worker fmt --check" cargo fmt --manifest-path apps/translate-worker/Cargo.toml -- --check
+  run_step "Translate worker clippy" cargo clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
+  run_step "Translate worker test" cargo test --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target
   run_step "Slint release contract tests" node --test scripts/slint-release.test.mjs
   run_step "Recording codec supply chain" node scripts/verify-recording-codec-supply-chain.mjs
   run_step "Windows WGC 光标补丁" node scripts/verify-xcap-patch.mjs

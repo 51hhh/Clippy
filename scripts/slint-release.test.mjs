@@ -273,6 +273,15 @@ test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks 
   for (const [label, text] of [["build.yml", build], ["ci-local.sh", ciLocal], ["ci-windows.ps1", ciWindows]]) {
     assert.match(text, /-p clippy-ocr-protocol\b/, `${label} must check clippy-ocr-protocol`);
     assert.match(text, /apps\/ocr-worker\/Cargo\.toml/, `${label} must check apps/ocr-worker`);
+    assert.match(text, /apps\/translate-worker\/Cargo\.toml/, `${label} must check apps/translate-worker`);
+  }
+  assert.match(releaseWorker, /scripts\/inject-deb-postrm\.sh/, "slint-release-package.yml must inject .deb postrm");
+  assert.match(nativeQa, /scripts\/inject-deb-postrm\.sh/, "native-qa.yml must inject .deb postrm");
+  assert.match(releaseWorker, /slint-translate-bundle/, "slint-release-package.yml must stage translate worker");
+  assert.match(nativeQa, /slint-translate-bundle/, "native-qa.yml must stage translate worker");
+  for (const name of ["Packager.toml", "Packager.qa.toml"]) {
+    const packager = readRepoText(`../apps/slint/${name}`);
+    assert.match(packager, /target = "translate"/, `${name} must bundle translate worker resource`);
   }
   assert.match(build, /timeout-minutes:\s*45/);
   assert.match(build, /packaged_paddle_rejects_models_changed_before_lazy_loading/);

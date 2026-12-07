@@ -4,6 +4,9 @@ inputs:
   macos-worker-target:
     description: Ceiling for the worker deployment target in this package
     default: '11.0'
+  with-models:
+    description: Include PP-OCRv6 models inside the staged OCR bundle (used only by CI fixture tests)
+    default: 'false'
 outputs:
   windows-crt-config:
     description: Path to staged Windows CRT packager resource config
@@ -35,13 +38,18 @@ runs:
       env:
         OCR_CRT_MANIFEST: ${{ steps.crt.outputs.runtime_manifest }}
         OCR_MACOS_WORKER_TARGET: ${{ inputs.macos-worker-target }}
+        OCR_WITH_MODELS: ${{ inputs.with-models }}
       run: |
         cargo build --locked --release --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
         rm -rf target/packager/slint-ocr
+        extra_args=()
+        if [ "$OCR_WITH_MODELS" = true ]; then
+          extra_args+=(--with-models)
+        fi
         if [ "$RUNNER_OS" = Windows ]; then
           python -B scripts/prepare-slint-ocr.py --worker target/release/clippy-ocr-worker.exe \
-            --windows-crt "$OCR_CRT_MANIFEST"
+            --windows-crt "$OCR_CRT_MANIFEST" "${extra_args[@]}"
         else
           python3 -B scripts/prepare-slint-ocr.py --worker target/release/clippy-ocr-worker \
-            --macos-worker-target "$OCR_MACOS_WORKER_TARGET"
+            --macos-worker-target "$OCR_MACOS_WORKER_TARGET" "${extra_args[@]}"
         fi

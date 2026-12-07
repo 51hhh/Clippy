@@ -10,7 +10,10 @@ use clippy_storage::NewTranslation;
 use clippy_translate::{
     direction::resolve_direction,
     secrets, shutdown_offline_worker,
-    types::{ProviderOptions, TranslationProvider, TranslationRequest, TranslationResult},
+    types::{
+        ProviderCredentials, ProviderOptions, TranslationError, TranslationProvider,
+        TranslationRequest, TranslationResult,
+    },
     TranslationService,
 };
 use clippy_vision::{code_detection, NativeOcr, StructuredOcr};
@@ -541,7 +544,7 @@ impl App {
                         .source
                         .to_string(),
                 };
-                let request = translation_request(
+                let requests = translation_requests(
                     &self.config,
                     &self.paths.translate_models_dir,
                     text.clone(),
@@ -552,7 +555,7 @@ impl App {
                 thread::Builder::new()
                     .name("clippy-image-translation".into())
                     .spawn(move || {
-                        let result = translate(request, &namespace, &cancel);
+                        let result = translate(requests, &namespace, &cancel);
                         send(Message::Translated(id, selection, text, result));
                     })?;
                 self.vision.translation_running = true;
@@ -628,50 +631,96 @@ pub(super) fn recognize(
         .map_err(anyhow::Error::msg)
 }
 
-pub(super) fn translation_request(
+pub(super) fn translation_requests(
     config: &AppConfig,
     translate_models_dir: &Path,
     text: String,
-) -> Result<TranslationRequest> {
+) -> Result<Vec<TranslationRequest>> {
     if is_sensitive_text(&text) {
         anyhow::bail!(tr("Sensitive text cannot be sent to a translation provider").to_owned());
     }
-    let service = config
-        .enabled_translation_services()
-        .into_iter()
-        .next()
-        .context(tr("Enable a translation provider in Settings").to_owned())?;
-    let provider = service.provider.parse::<TranslationProvider>()?;
+    let services = config.enabled_translation_services();
+    anyhow::ensure!(
+        !services.is_empty(),
+        "{}",
+        tr("Enable a translation provider in Settings")
+    );
     let languages = resolve_direction(config, &text, None, None);
     let models_dir = std::env::var_os("CLIPPY_QA_TRANSLATE_MODELS_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| translate_models_dir.to_path_buf());
-    Ok(TranslationRequest::with_options(
-        text,
-        languages.source,
-        languages.target,
-        provider,
-        ProviderOptions {
-            endpoint: service.endpoint.clone(),
-            model: Some(service.model.clone()),
-            models_dir: Some(models_dir),
-            worker_path: None,
-        },
-        0,
-    ))
+
+    let mut requests = Vec::with_capacity(services.len());
+    for service in services {
+        let provider = service.provider.parse::<TranslationProvider>()?;
+        requests.push(TranslationRequest::with_options(
+            text.clone(),
+            languages.source.clone(),
+            languages.target.clone(),
+            provider,
+            ProviderOptions {
+                endpoint: service.endpoint.clone(),
+                model: Some(service.model.clone()),
+                models_dir: Some(models_dir.clone()),
+                worker_path: None,
+            },
+            0,
+        ));
+    }
+    Ok(requests)
 }
 
 pub(super) fn translate(
-    request: TranslationRequest,
+    requests: Vec<TranslationRequest>,
     namespace: &str,
     cancelled: &AtomicBool,
 ) -> Result<TranslationResult> {
-    let credentials = secrets::get_credentials_in(namespace, request.provider)?;
-    if cancelled.load(Ordering::Acquire) {
-        return Err(anyhow!(tr("Translation cancelled").to_owned()));
+    let service = TranslationService::new();
+    translate_with_runner(requests, cancelled, |request| {
+        let credentials = if request.provider == TranslationProvider::LocalOffline {
+            ProviderCredentials::default()
+        } else {
+            secrets::get_credentials_in(namespace, request.provider)?
+        };
+        service.translate(request, credentials)
+    })
+}
+
+fn translate_with_runner<F>(
+    requests: Vec<TranslationRequest>,
+    cancelled: &AtomicBool,
+    mut run: F,
+) -> Result<TranslationResult>
+where
+    F: FnMut(TranslationRequest) -> std::result::Result<TranslationResult, TranslationError>,
+{
+    let total = requests.len();
+    let mut last_error: Option<anyhow::Error> = None;
+    for (index, request) in requests.into_iter().enumerate() {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(anyhow!(tr("Translation cancelled").to_owned()));
+        }
+        match run(request) {
+            Ok(result) => return Ok(result),
+            Err(error) => {
+                let stop_immediately = matches!(
+                    error,
+                    TranslationError::EmptyInput
+                        | TranslationError::InputTooLarge
+                        | TranslationError::SensitiveContent
+                        | TranslationError::StaleRequest { .. }
+                );
+                let formatted = anyhow::Error::new(error);
+                if stop_immediately || index + 1 == total {
+                    return Err(formatted);
+                }
+                last_error = Some(formatted);
+            }
+        }
     }
-    Ok(TranslationService::new().translate(request, credentials)?)
+    Err(last_error
+        .unwrap_or_else(|| anyhow!(tr("Enable a translation provider in Settings").to_owned())))
 }
 
 #[cfg(test)]
@@ -699,12 +748,53 @@ mod tests {
 
     #[test]
     fn sensitive_image_text_is_rejected_before_credentials_or_http() {
-        let result = translation_request(
+        let result = translation_requests(
             &AppConfig::default(),
             Path::new("/tmp"),
             "password: hunter2".into(),
         );
         assert!(matches!(result, Err(error) if error.to_string().contains("Sensitive")));
+    }
+
+    #[test]
+    fn two_engine_fallback_tries_secondary_after_offline_gap_only() {
+        let mut config = AppConfig::default();
+        for service in &mut config.translation_services {
+            service.enabled = true;
+            if service.provider == "openai_compatible" {
+                service.endpoint = "https://api.example.test/v1".into();
+            }
+        }
+        let requests =
+            translation_requests(&config, Path::new("/tmp"), "Bonjour le monde".into()).unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].provider, TranslationProvider::LocalOffline);
+        assert_eq!(requests[1].provider, TranslationProvider::OpenAiCompatible);
+
+        let cancel = AtomicBool::new(false);
+        let result = translate_with_runner(requests.clone(), &cancel, |req| match req.provider {
+            TranslationProvider::LocalOffline => Err(TranslationError::UnsupportedLanguagePair),
+            TranslationProvider::OpenAiCompatible => Ok(TranslationResult {
+                request_id: 1,
+                provider: TranslationProvider::OpenAiCompatible,
+                translated_text: "你好世界".into(),
+                detected_source_language: Some("fr".into()),
+                target_language: "zh".into(),
+            }),
+        })
+        .unwrap();
+        assert_eq!(result.provider, TranslationProvider::OpenAiCompatible);
+        assert_eq!(result.translated_text, "你好世界");
+
+        // 输入本身的致命错误直接返回，不再重试第二引擎。
+        let mut calls = 0;
+        let error = translate_with_runner(requests, &cancel, |_| {
+            calls += 1;
+            Err(TranslationError::InputTooLarge)
+        })
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert!(error.to_string().contains("too large"));
     }
 
     #[test]

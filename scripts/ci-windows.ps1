@@ -236,6 +236,9 @@ if ($runSlint) {
     Invoke-Check 'OCR worker format' $repository { & cargo.exe fmt --manifest-path apps/ocr-worker/Cargo.toml -- --check }
     Invoke-Check 'OCR worker clippy' $repository { & cargo.exe clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings }
     Invoke-Check 'OCR worker tests' $repository { & cargo.exe test --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target }
+    Invoke-Check 'Translate worker format' $repository { & cargo.exe fmt --manifest-path apps/translate-worker/Cargo.toml -- --check }
+    Invoke-Check 'Translate worker clippy' $repository { & cargo.exe clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings }
+    Invoke-Check 'Translate worker tests' $repository { & cargo.exe test --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target }
     Invoke-Check 'Slint release contract tests' $repository { & node.exe --test scripts/slint-release.test.mjs }
     Invoke-Check 'Recording codec supply chain' $repository { & node.exe scripts/verify-recording-codec-supply-chain.mjs }
     Invoke-Check 'Vendored xcap patch' $repository { & node.exe scripts/verify-xcap-patch.mjs }

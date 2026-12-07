@@ -1027,7 +1027,7 @@ impl App {
         window.set_action_status(tr(self.action_status.as_str()).into());
         window.set_shortcut_status(self.shortcut_status.clone().into());
         window.set_settings_error(Default::default());
-        settings::connect(&window, &self.config);
+        settings::connect(&window, &self.config, &self.paths);
         if settings {
             settings::show(&window, self.identity);
             self.update.show(&window, self.identity);

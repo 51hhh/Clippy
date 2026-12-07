@@ -443,7 +443,7 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         if action == 0 {
-            let request = vision::translation_request(
+            let requests = vision::translation_requests(
                 &self.config,
                 &self.paths.translate_models_dir,
                 source.clone(),
@@ -455,7 +455,7 @@ impl App {
                 .name("clippy-text-translation".into())
                 .spawn(move || {
                     let result =
-                        vision::translate(request, &namespace, &worker_cancel).map(|result| {
+                        vision::translate(requests, &namespace, &worker_cancel).map(|result| {
                             let text = result.translated_text.clone();
                             if !worker_cancel.load(Ordering::Acquire) {
                                 let _ = database.execute(

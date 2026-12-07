@@ -123,12 +123,24 @@ def run(*args, **kwargs):
 def smoke_test(bundle, executable):
     width, height = 192, 64
     image = struct.pack("<4sQII", b"OCR1", 1, width, height) + b"\xff" * (width * height * 4)
-    process = run(str(bundle / executable), str(bundle), input=image, capture_output=True, timeout=60,
-                  env={**os.environ, "ORT_DISABLE_TELEMETRY": "1"})
+    has_models = (bundle / "models").is_dir() and any((bundle / "models").iterdir())
+    if has_models:
+        process = run(str(bundle / executable), str(bundle), input=image, capture_output=True, timeout=60,
+                      env={**os.environ, "ORT_DISABLE_TELEMETRY": "1"})
+        (size,) = struct.unpack_from("<I", process.stdout)
+        empty = {"lines": [], "document_orientation": None}
+        if size != len(process.stdout) - 4 or json.loads(process.stdout[4:]) != {"id": 1, "result": {"Ok": empty}}:
+            raise ValueError(f"OCR bundle did not initialize or handle an empty image: {process.stdout[4:]!r}")
+        return
+
+    with tempfile.TemporaryDirectory() as empty_models:
+        process = run(str(bundle / executable), str(bundle), "--models-dir", empty_models,
+                      input=image, capture_output=True, timeout=60,
+                      env={**os.environ, "ORT_DISABLE_TELEMETRY": "1"})
     (size,) = struct.unpack_from("<I", process.stdout)
-    empty = {"lines": [], "document_orientation": None, "edge_labels": None}
-    if size != len(process.stdout) - 4 or json.loads(process.stdout[4:]) != {"id": 1, "result": {"Ok": empty}}:
-        raise ValueError(f"OCR bundle did not initialize or handle an empty image: {process.stdout[4:]!r}")
+    payload = json.loads(process.stdout[4:])
+    if size != len(process.stdout) - 4 or payload.get("id") != 1 or "Err" not in payload.get("result", {}):
+        raise ValueError(f"Runtime-only OCR bundle failed worker protocol smoke check: {process.stdout[4:]!r}")
 
 
 def verify_macos_binary(path, arch, maximum):
@@ -314,9 +326,14 @@ def verify_bundle(bundle):
                     for license_file in files)
     if not required <= staged.keys():
         raise ValueError("OCR bundle is missing a worker, runtime library or license")
-    for name, _, expected in json.loads(MODEL_PINS.read_text(encoding="utf-8")):
-        if staged.get("models/" + name) != expected:
-            raise ValueError(f"OCR bundle model mismatch: {name}")
+    models_included = bool(info.get("modelsIncluded", False))
+    present_models = [name for name in staged if name.startswith("models/")]
+    if models_included:
+        for name, _, expected in json.loads(MODEL_PINS.read_text(encoding="utf-8")):
+            if staged.get("models/" + name) != expected:
+                raise ValueError(f"OCR bundle model mismatch: {name}")
+    elif present_models:
+        raise ValueError(f"Runtime-only OCR bundle must not embed models: {', '.join(present_models)}")
 
 
 def worker_name(system):
@@ -341,11 +358,12 @@ def prepare(args):
     executable = worker_name(system)
     with tempfile.TemporaryDirectory(dir=bundle.parent) as temporary:
         stage = Path(temporary) / "staged"
-        (stage / "models").mkdir(parents=True)
         (stage / "licenses").mkdir()
         shutil.copy2(args.worker, stage / executable)
-        for name, url, checksum in json.loads(MODEL_PINS.read_text(encoding="utf-8")):
-            shutil.copyfile(fetch(cache, url, checksum), stage / "models" / name)
+        if args.with_models:
+            (stage / "models").mkdir(parents=True)
+            for name, url, checksum in json.loads(MODEL_PINS.read_text(encoding="utf-8")):
+                shutil.copyfile(fetch(cache, url, checksum), stage / "models" / name)
         shutil.copyfile(fetch(cache, *PADDLE_LICENSE), stage / "licenses/PaddleOCR-Apache-2.0.txt")
         shutil.copyfile(MODEL_PINS, stage / "licenses/PaddleOCR-model-sources.json")
         stage_rust_ocr_licenses(stage, system)
@@ -359,8 +377,8 @@ def prepare(args):
             maximum = tuple(map(int, args.macos_worker_target.split(".")))
             verify_macos_binary(stage / executable, arch, maximum)
         smoke_test(stage, executable)
-        info = {"schema": 1, "platform": system, "runtime": {"version": ORT_VERSION, **runtime},
-                "files": assets_in(stage)}
+        info = {"schema": 1, "platform": system, "modelsIncluded": bool(args.with_models),
+                "runtime": {"version": ORT_VERSION, **runtime}, "files": assets_in(stage)}
         (stage / "OCR-BUNDLE.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
         verify_bundle(stage)
         previous = Path(temporary) / "previous"
@@ -384,6 +402,7 @@ def main():
     parser.add_argument("--cache", type=Path, default=default_cache_dir())
     parser.add_argument("--windows-crt", type=Path)
     parser.add_argument("--macos-worker-target", default="11.0", choices=("11.0", "12.3"))
+    parser.add_argument("--with-models", action="store_true", help="embed PP-OCRv6 models inside the staged bundle (CI fixture mode)")
     parser.add_argument("--smoke", action="store_true", help="run the worker in an extracted or signed installer payload")
     args = parser.parse_args()
     if args.worker is not None:

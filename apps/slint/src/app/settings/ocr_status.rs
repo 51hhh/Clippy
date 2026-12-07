@@ -366,6 +366,7 @@ fn check(target: Target) -> OcrStatus {
                         s.enhanced_state = tr("Not downloaded").into();
                         s.config_source = tr("Offline models").into();
                         s.models_summary = native.models_dir().display().to_string().into();
+                        s.can_download_models = true;
                         s
                     }
                     Err(error) => {
@@ -378,6 +379,7 @@ fn check(target: Target) -> OcrStatus {
                         s.enhanced_state = tr("Invalid").into();
                         s.config_source = tr("Offline models").into();
                         s.models_summary = native.models_dir().display().to_string().into();
+                        s.can_download_models = true;
                         s
                     }
                 },

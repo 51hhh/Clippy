@@ -15,8 +15,9 @@ TMPDIR=/tmp ./scripts/ci-local.sh          # 本地完整门禁（core + Slint�
 ./scripts/ci-windows.ps1 -RecordingQa      # 追加 legacy Windows 录屏 QA feature 门禁
 cargo clippy --locked -p clippy-slint --all-targets -- -D warnings # Slint 应用 Lint
 cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings # OCR worker Lint
+cargo clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings # 翻译 worker Lint
 node --test scripts/slint-release.test.mjs # 发布契约与跨平台脚本测试
-python3 -B -m unittest discover -s scripts -p 'test_*.py' -v # OCR 打包脚本单元测试
+python3 -B -m unittest discover -s scripts -p 'test_*.py' -v # OCR 与翻译打包脚本单元测试
 cargo tauri dev                            # legacy v0.1.x 热重载开发
 cd apps/legacy-tauri/frontend && npx vitest run # legacy 前端 & 共享脚本 Vitest
 ```
@@ -25,7 +26,8 @@ cd apps/legacy-tauri/frontend && npx vitest run # legacy 前端 & 共享脚本 V
 | 层 | 路径 | 说明 |
 |----|------|------|
 | Slint 应用 | `apps/slint/` | Slint 1.19.0 原生 UI，v2.0.0 及以上主产品入口 |
-| OCR Worker | `apps/ocr-worker/` | 独立 `edition = 2024` workspace；按需动态加载 ONNX Runtime 执行 PP-OCRv6 识别 |
+| OCR Worker | `apps/ocr-worker/` | 独立 `edition = 2024` workspace；按需动态加载 ONNX Runtime 执行 PP-OCRv6 识别（模型运行时按需下载） |
+| Translate Worker | `apps/translate-worker/` | 独立 `edition = 2024` workspace；基于 `ct2rs`（CTranslate2）加载按需下载的 Argos `en↔zh` 模型执行本地离线翻译 |
 | 共享领域 | `crates/clippy-core/` | UI 无关模型、配置与业务协议 |
 | 平台层 | `crates/clippy-platform/` | 部署身份、兼容旧版数据路径、截图/自动粘贴/自动滚动/热键多平台分发与私有文件 |
 | 存储层 | `crates/clippy-storage/` | SQLite + FTS5、迁移、真实偏移分页搜索与有界专用工作线程 |
