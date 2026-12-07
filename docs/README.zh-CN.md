@@ -99,13 +99,28 @@ Windows 请安装当前 Tesseract 5 构建后重启 Clippy。Clippy 依次探测
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
 
-### 3 步零配置部署并接入 Clippy
-1. **一键部署**：点击上方 **Deploy to Cloudflare**（或命令行：`cd workers/cf-translate && npx wrangler deploy`），直接点击 **Deploy**（全程无需填密钥、环境变量或锁定模型）。
-2. **领取一行随机地址**：部署后首次打开 Worker 首页（`https://clippy-translate.<你的子域>.workers.dev/`），内置 SQLite Durable Object 会自动生成并展示一次唯一连接地址 `.../s/clippy_.../v1`，复制保存即可。
-3. **填入 Clippy 并随时切模型**：打开 **设置 → Translation → OpenAI-compatible**：
-   - **Endpoint**：直接粘贴那一行随机连接地址（无需单独填写 System keychain API Key）
-   - **Model**：可点击推荐卡片在 Clippy 内随时切换 `gemma4` / `glm` / `sealion` / `qwen` / `gemma4-deep` / `mistral`（或手填任意 `@cf/...` 模型）
-   - **Alternate Languages**：按顺位勾选目标语言优先级（例如 `1: zh`, `2: en`），即可自动识别源语并双向互转（英文自动翻中文、中文自动翻英文，日/法/韩等语种自动翻第一顺位语言）。
+### 从现有仓库创建个人 Worker 并接入 Clippy
+
+> 完整图文/运维细节见 [workers/cf-translate/README.md](../workers/cf-translate/README.md)。
+
+1. **创建你的 Worker（三选一）**：
+   - **方式 A · 从仓库导入（最推荐）**：先 Fork 本仓库 → 登录 Cloudflare Dashboard → **Workers & Pages → Create → Workers → Import a repository** → Production branch 选 `main`，**Root directory** 填 `workers/cf-translate`，Build command 留空，Deploy command 填 `npx wrangler deploy`，环境变量/密钥全部留空 → **Save and Deploy**。
+   - **方式 B · 一键 Deploy 按钮**：点击上方 **Deploy to Cloudflare**（无需填环境变量或锁定模型；若遇浏览器端 GitHub 限流提示 URL 无效，改用方式 A）。
+   - **方式 C · 命令行**：执行 `cd workers/cf-translate && npx wrangler login && npx wrangler deploy`。
+2. **领取一行随机连接地址（重要注意事项）**：
+   - 部署后在浏览器**首次**打开 Worker 根地址（`https://clippy-translate.<你的子域>.workers.dev/`），内置 SQLite Durable Object 会生成形如 `.../s/clippy_.../v1` 的随机地址。
+   - ⚠️ **地址只在首次访问时展示一次**（服务端仅存 SHA-256 哈希，刷新即永久隐藏，**请当场复制保存**）。
+   - 后续仓库同步或自动重部署**不会**刷新该地址，原有随机链接可持续使用。
+   - **如何在 Cloudflare 中重置地址**：
+     - 保留旧链接：发送 `curl -X POST https://<你的域名>/s/<旧token>/rotate` 立即轮换。
+     - 已丢失旧链接（最推荐，保留自定义域名）：Cloudflare Dashboard → Worker → **Settings → Variables and Secrets → Add** 新增/修改明文变量 **`TOKEN_EPOCH`**（例如 `2`）→ **Save and Deploy** → 重新打开根路径 `/` 一次即可领取新地址。
+     - 彻底重置：在 Dashboard → **Settings → Delete** 删除 Worker 后重新创建（需重新绑定域名）。
+3. **绑定自定义域名（实现国内直连访问）**：
+   - `*.workers.dev` 在国内通常无法直接访问。将域名托管在 Cloudflare DNS 后，进入 Worker → **Settings → Domains & Routes → Add → Custom Domain** 绑定子域名（如 `translate.yourdomain.com`）。
+   - 等待 1–2 分钟自动生成 DNS 与 SSL 证书后，把链接前缀改成自定义域名即可国内直连（路径中的 `/s/clippy_.../v1` 令牌**不用变**）：`https://translate.yourdomain.com/s/clippy_.../v1`。
+4. **在 Clippy 设置页配置链接与「默认本地、二次点击云端」体验**：
+   - 打开 **Clippy 设置 → Translation**：在 **Provider** 选择 **OpenAI-compatible（兼容 OpenAI）**，在 **Endpoint** 粘贴随机连接地址（API Key 留空），点击 **Test & Fetch Models**，从 6 张实测推荐卡片（默认 `gemma4` / 额度王 `glm` / 极速 `sealion` / 专业 `qwen` / 文学 `gemma4-deep` / 欧语 `mistral`）中按需切换，设置 **Alternate Languages**（如 `1: zh`, `2: en`），开启 **Enable** 并保存。
+   - 若同时启用 **Local Offline (CTranslate2)** 与 **OpenAI-compatible**，Clippy 在**剪贴板侧边预览**（文本与图片 OCR + `Ctrl+Enter`）、**文本工具箱**与**图片 OCR 识字窗口**均**默认优先本地翻译**；完成后按钮切换为 **使用云端翻译（Use Cloud / Cloud Translate）**，再点一次即可立刻调用云端 AI 精译。
 
 ### 实测推荐模型与适用场景
 

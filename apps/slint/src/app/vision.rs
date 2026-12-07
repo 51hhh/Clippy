@@ -10,7 +10,7 @@ use clippy_storage::NewTranslation;
 use clippy_translate::{
     direction::resolve_direction,
     secrets,
-    service::endpoint_allows_anonymous_auth,
+    service::{endpoint_allows_anonymous_auth, is_embedded_token_endpoint},
     shutdown_offline_worker,
     types::{
         ProviderCredentials, ProviderOptions, TranslationError, TranslationProvider,
@@ -49,10 +49,16 @@ pub(super) enum Message {
     Close,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Selection {
     Line(i32),
     Paragraph(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TranslationAttempt {
+    Default,
+    CloudOnly,
 }
 
 impl Selection {
@@ -142,6 +148,14 @@ impl Vision {
         }
     }
 
+    pub(super) fn sync_translation_config(&self, config: &AppConfig) {
+        if let Some(view) = &self.window {
+            view.window
+                .set_service(settings::format_translation_destination(config).into());
+            view.sync_cloud_retranslate(has_cloud_translation(config));
+        }
+    }
+
     pub(super) fn reset_ocr_worker(&self) {
         if let Some(native) = &self.native {
             native.reset_worker();
@@ -189,12 +203,15 @@ struct View {
     lines: HashMap<i32, (i32, String)>,
     boxes: Vec<TextBox>,
     paragraphs: Vec<TextParagraph>,
+    translated_providers: HashMap<Selection, TranslationProvider>,
     cancelled: Arc<AtomicBool>,
 }
 
 impl Drop for View {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        self.translated_providers.clear();
+        self.window.set_can_cloud_retranslate(false);
         self.window.set_picture(slint::Image::default());
         self.window.set_boxes(ModelRc::default());
         self.window.set_paragraphs(ModelRc::default());
@@ -220,9 +237,7 @@ impl View {
         window.set_scan_mode(matches!(mode, Mode::Scan));
         window.set_busy(true);
         window.set_status(tr("Reading image…").into());
-        if let Some(service) = config.enabled_translation_services().first() {
-            window.set_service(service.provider.clone().into());
-        }
+        window.set_service(settings::format_translation_destination(config).into());
         window.on_select_line(|line| send(Message::SelectLine(line)));
         window.on_select_paragraph(|paragraph| send(Message::SelectParagraph(paragraph)));
         window.on_select_code(move |code| send(Message::SelectCode(id, code)));
@@ -241,8 +256,18 @@ impl View {
             lines: HashMap::new(),
             boxes: Vec::new(),
             paragraphs: Vec::new(),
+            translated_providers: HashMap::new(),
             cancelled: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    fn sync_cloud_retranslate(&self, has_cloud: bool) {
+        let can_cloud = has_cloud
+            && self.selection().is_some_and(|selection| {
+                self.translated_providers.get(&selection)
+                    == Some(&TranslationProvider::LocalOffline)
+            });
+        self.window.set_can_cloud_retranslate(can_cloud);
     }
 
     fn display(&mut self, result: Recognition) {
@@ -488,6 +513,7 @@ impl App {
             Message::Recognized(id, result) if view.id == id => {
                 view.window.set_busy(false);
                 view.display(result?);
+                view.sync_cloud_retranslate(has_cloud_translation(&self.config));
                 crate::memory::reclaim_unused();
             }
             Message::SelectLine(line) => {
@@ -495,6 +521,7 @@ impl App {
                     view.window.set_selected_line(line);
                     view.window.set_selected_paragraph(*paragraph);
                     view.window.set_current_text(text.clone().into());
+                    view.sync_cloud_retranslate(has_cloud_translation(&self.config));
                 }
             }
             Message::SelectParagraph(id) => {
@@ -508,6 +535,7 @@ impl App {
                         } else {
                             paragraph.translated.clone()
                         });
+                    view.sync_cloud_retranslate(has_cloud_translation(&self.config));
                 }
             }
             Message::SelectCode(id, code) if view.id == id => {
@@ -552,11 +580,21 @@ impl App {
                         .source
                         .to_string(),
                 };
+                let has_cloud = has_cloud_translation(&self.config);
+                let attempt = if has_cloud
+                    && view.translated_providers.get(&selection)
+                        == Some(&TranslationProvider::LocalOffline)
+                {
+                    TranslationAttempt::CloudOnly
+                } else {
+                    TranslationAttempt::Default
+                };
                 let requests = translation_requests(
                     &self.config,
                     self.identity.channel,
                     &self.paths.translate_models_dir,
                     text.clone(),
+                    attempt,
                 )?;
                 let id = view.id;
                 let cancel = view.cancelled.clone();
@@ -569,21 +607,35 @@ impl App {
                     })?;
                 self.vision.translation_running = true;
                 view.window.set_busy(true);
+                let status_template = if attempt == TranslationAttempt::CloudOnly {
+                    "Cloud translating the selected {0}…"
+                } else {
+                    "Translating the selected {0}…"
+                };
                 view.window.set_status(
-                    crate::locale::message(
-                        "Translating the selected {0}…",
-                        &[&tr(selection.name())],
-                    )
-                    .into(),
+                    crate::locale::message(status_template, &[&tr(selection.name())]).into(),
                 );
             }
             Message::Translated(id, selection, source, result) if view.id == id => {
                 view.window.set_busy(false);
                 let result = result?;
+                let has_cloud = has_cloud_translation(&self.config);
+                view.translated_providers.insert(selection, result.provider);
                 view.remember_translation(selection, &result.translated_text);
-                view.window.set_status(
-                    crate::locale::message("Translated {0}", &[&tr(selection.name())]).into(),
-                );
+                view.sync_cloud_retranslate(has_cloud);
+                let status = if result.provider == TranslationProvider::LocalOffline && has_cloud {
+                    crate::locale::message(
+                        "Translated {0} (Local) · Click again for Cloud",
+                        &[&tr(selection.name())],
+                    )
+                } else {
+                    let provider_label = translation_provider_label(result.provider, &self.config);
+                    crate::locale::message(
+                        "Translated {0} ({1})",
+                        &[&tr(selection.name()), &provider_label],
+                    )
+                };
+                view.window.set_status(status.into());
                 self.storage.client().execute(
                     move |db| {
                         db.record_translation(&NewTranslation {
@@ -640,21 +692,86 @@ pub(super) fn recognize(
         .map_err(anyhow::Error::msg)
 }
 
+pub(super) fn has_cloud_translation(config: &AppConfig) -> bool {
+    config.translation_services.iter().any(|service| {
+        service.enabled
+            && service.provider == TranslationProvider::OpenAiCompatible.as_str()
+            && !service.endpoint.trim().is_empty()
+    })
+}
+
+pub(super) fn active_cloud_model(config: &AppConfig) -> String {
+    config
+        .translation_services
+        .iter()
+        .find(|service| {
+            service.enabled
+                && service.provider == TranslationProvider::OpenAiCompatible.as_str()
+                && !service.endpoint.trim().is_empty()
+        })
+        .map(|service| {
+            let model = service.model.trim();
+            if !model.is_empty() {
+                model.to_string()
+            } else if is_embedded_token_endpoint(&service.endpoint) {
+                "gemma4".to_string()
+            } else {
+                String::new()
+            }
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn translation_provider_label(
+    provider: TranslationProvider,
+    config: &AppConfig,
+) -> String {
+    match provider {
+        TranslationProvider::LocalOffline => tr("Local Offline").to_string(),
+        TranslationProvider::OpenAiCompatible => {
+            let model = active_cloud_model(config);
+            if model.is_empty() {
+                tr("Cloud").to_string()
+            } else {
+                crate::locale::message("Cloud ({0})", &[&model])
+            }
+        }
+    }
+}
+
 pub(super) fn translation_requests(
     config: &AppConfig,
     channel: DistributionChannel,
     translate_models_dir: &Path,
     text: String,
+    attempt: TranslationAttempt,
 ) -> Result<Vec<TranslationRequest>> {
     if is_sensitive_text(&text) {
         anyhow::bail!(tr("Sensitive text cannot be sent to a translation provider").to_owned());
     }
-    let services = config.enabled_translation_services();
-    anyhow::ensure!(
-        !services.is_empty(),
-        "{}",
-        tr("Enable a translation provider in Settings")
-    );
+    let mut services = config.enabled_translation_services();
+    // 保证无论旧配置数组顺序如何，常规翻译总是本地离线优先、云端兜底。
+    services.sort_by_key(|service| {
+        usize::from(service.provider != TranslationProvider::LocalOffline.as_str())
+    });
+
+    if attempt == TranslationAttempt::CloudOnly {
+        services.retain(|service| {
+            service.provider == TranslationProvider::OpenAiCompatible.as_str()
+                && !service.endpoint.trim().is_empty()
+        });
+        anyhow::ensure!(
+            !services.is_empty(),
+            "{}",
+            tr("Configure and enable OpenAI-compatible in Settings to use cloud translation")
+        );
+    } else {
+        anyhow::ensure!(
+            !services.is_empty(),
+            "{}",
+            tr("Enable a translation provider in Settings")
+        );
+    }
     let languages = resolve_direction(config, &text, None, None);
     let qa_override = (channel == DistributionChannel::Qa)
         .then(|| {
@@ -798,6 +915,7 @@ mod tests {
             DistributionChannel::Production,
             Path::new("/tmp"),
             "password: hunter2".into(),
+            TranslationAttempt::Default,
         );
         assert!(matches!(result, Err(error) if error.to_string().contains("Sensitive")));
     }
@@ -805,6 +923,8 @@ mod tests {
     #[test]
     fn two_engine_fallback_tries_secondary_after_offline_gap_only() {
         let mut config = AppConfig::default();
+        // 刻意将 openai_compatible 放前，验证依然保持本地离线优先、再次点击云端。
+        config.translation_services.reverse();
         for service in &mut config.translation_services {
             service.enabled = true;
             if service.provider == "openai_compatible" {
@@ -816,11 +936,26 @@ mod tests {
             DistributionChannel::Production,
             Path::new("/tmp"),
             "Bonjour le monde".into(),
+            TranslationAttempt::Default,
         )
         .unwrap();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0].provider, TranslationProvider::LocalOffline);
         assert_eq!(requests[1].provider, TranslationProvider::OpenAiCompatible);
+
+        let cloud_only = translation_requests(
+            &config,
+            DistributionChannel::Production,
+            Path::new("/tmp"),
+            "Hello".into(),
+            TranslationAttempt::CloudOnly,
+        )
+        .unwrap();
+        assert_eq!(cloud_only.len(), 1);
+        assert_eq!(
+            cloud_only[0].provider,
+            TranslationProvider::OpenAiCompatible
+        );
 
         let cancel = AtomicBool::new(false);
         let result = translate_with_runner(requests.clone(), &cancel, |req| match req.provider {

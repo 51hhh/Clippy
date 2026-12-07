@@ -2873,3 +2873,54 @@ msgstr "兼容"
 
 msgid "NMT 100"
 msgstr "百语NMT"
+
+msgid "Local Offline → {0}"
+msgstr "本地离线 → {0}"
+
+msgid "Local Offline → Cloud ({0})"
+msgstr "本地离线 → 云端（{0}）"
+
+msgid "Local Offline"
+msgstr "本地离线"
+
+msgid "Cloud"
+msgstr "云端"
+
+msgid "Cloud ({0})"
+msgstr "云端（{0}）"
+
+msgid "Configure and enable OpenAI-compatible in Settings to use cloud translation"
+msgstr "请在设置中配置并启用「兼容 OpenAI」以使用云端翻译"
+
+msgid "Cloud translating the selected {0}…"
+msgstr "正在通过云端翻译选中的{0}…"
+
+msgid "Translated {0} (Local) · Click again for Cloud"
+msgstr "已通过本地翻译{0} · 再点一次可改用云端翻译"
+
+msgid "Translated {0} ({1})"
+msgstr "已翻译{0}（{1}）"
+
+msgid "Use Cloud"
+msgstr "使用云端翻译"
+
+msgid "Local translation ready. Click again (or press Ctrl+Enter) to re-translate with Cloud."
+msgstr "已完成本地翻译；再点一次按钮（或按 Ctrl+Enter）可改用云端重新翻译。"
+
+msgid "Translated locally. Click Use Cloud (or Ctrl+Enter) for Cloud AI."
+msgstr "已完成本地翻译；再点击「使用云端翻译」（或按 Ctrl+Enter）可改用云端 AI。"
+
+msgid "Translated with {0}"
+msgstr "已完成翻译（{0}）"
+
+msgid "Cloud Translate Line"
+msgstr "云端翻译当前行"
+
+msgid "Cloud Translate Paragraph"
+msgstr "云端翻译当前段"
+
+msgid "Runs locally on your device via CTranslate2 (English ↔ Chinese). Switch Provider to OpenAI-compatible to add your Cloudflare Worker link; when both are enabled, Clippy translates locally first and lets you click again to use Cloud."
+msgstr "在本机通过 CTranslate2 离线运行（支持中英互译）；在上方「服务商」切换为「兼容 OpenAI」即可填入 Cloudflare Worker 随机链接。同时启用两者时，Clippy 默认先用本地翻译，再次点击即可切换云端。"
+
+msgid "Only text you explicitly translate is sent to the active provider endpoint. With both engines enabled, the first click runs locally and clicking again invokes Cloud AI."
+msgstr "只有你主动点击翻译的文本才会发送到当前启用的服务。同时启用双引擎时，首次点击优先本地离线翻译，再次点击可调用云端 AI 重译。"

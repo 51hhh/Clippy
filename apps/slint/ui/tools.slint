@@ -17,6 +17,8 @@ export component ToolsWindow inherits ClippyWindow {
     in property <int> suggested-action: -1;
     in property <string> suggested-label;
     in property <int> reverse-action: -1;
+    in property <bool> can-cloud-retranslate;
+    in property <string> translation-provider;
     in-out property <int> action-index;
     callback run-action(int, string);
     callback copy-text(string);
@@ -165,7 +167,13 @@ export component ToolsWindow inherits ClippyWindow {
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 6px;
-                Text { text: root.action-index == 0 ? @tr("Translation") : @tr("Result"); color: ClippyTheme.foreground; font-weight: 600; }
+                Text {
+                    text: root.action-index != 0 ? @tr("Result")
+                        : root.translation-provider != "" ? @tr("Translation") + " · " + root.translation-provider
+                        : @tr("Translation");
+                    color: ClippyTheme.foreground;
+                    font-weight: 600;
+                }
                 if root.result-fields.length > 0: ScrollView {
                     vertical-stretch: 1;
                     VerticalLayout {
@@ -268,7 +276,9 @@ export component ToolsWindow inherits ClippyWindow {
                 }
             }
             SurfaceButton {
-                label: root.action-index == 0 ? @tr("Translate") : @tr("Run");
+                label: root.action-index != 0 ? @tr("Run")
+                    : root.can-cloud-retranslate ? @tr("Use Cloud")
+                    : @tr("Translate");
                 primary: true;
                 enabled: !root.busy && !root.source.is-empty;
                 clicked => { root.run-action(root.action-index, root.source); }

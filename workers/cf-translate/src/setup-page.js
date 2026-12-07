@@ -52,7 +52,7 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
       将其粘贴到 <strong>Clippy 设置 → Translation → OpenAI-compatible → Endpoint</strong> 即可使用（无需单独填写 API Key），模型可随时在 Clippy 中自由切换。
     </p>
     <p style="margin: 8px 0 0; opacity: .78; font-size: .92em;">
-      若忘记该地址或怀疑泄露：对原地址前缀发送 <code>POST .../rotate</code> 可立即轮换；或在 Cloudflare Dashboard → Workers → Settings → Durable Objects 中清空 <code>GatewayState</code> 后刷新本页即可重新生成。
+      若忘记该地址或怀疑泄露：对原地址前缀发送 <code>POST .../rotate</code> 可立即轮换；若已丢失原链接，可在 Cloudflare Dashboard → Worker → Settings → Variables and Secrets 新增或修改明文变量 <code>TOKEN_EPOCH</code>（如 <code>2</code>，保留已绑定的自定义域名）后重新访问本页领取新地址，或在 Dashboard 删除重建 Worker。
     </p>
   </div>`;
 

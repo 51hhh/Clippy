@@ -1493,7 +1493,7 @@ export component SettingsPane inherits Rectangle {
                                 SettingRowDivider { }
 
                                 if root.active-provider-draft == 0: SettingHint {
-                                    text: @tr("Runs locally on your device via CTranslate2 (English ↔ Chinese). Download language packs below; no API key required.");
+                                    text: @tr("Runs locally on your device via CTranslate2 (English ↔ Chinese). Switch Provider to OpenAI-compatible to add your Cloudflare Worker link; when both are enabled, Clippy translates locally first and lets you click again to use Cloud.");
                                 }
 
                                 if root.active-provider-draft == 1: VerticalLayout {
@@ -1737,7 +1737,7 @@ export component SettingsPane inherits Rectangle {
                                             wrap: word-wrap;
                                         }
                                         SettingHint {
-                                            text: @tr("Only text you explicitly translate is sent to the active provider endpoint.");
+                                            text: @tr("Only text you explicitly translate is sent to the active provider endpoint. With both engines enabled, the first click runs locally and clicking again invokes Cloud AI.");
                                         }
                                     }
                                     FormButton {

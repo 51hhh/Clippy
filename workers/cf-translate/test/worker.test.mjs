@@ -19,22 +19,30 @@ function createMemoryCache() {
 }
 
 function createMemoryGatewayState() {
-  const map = new Map();
-  const storage = {
-    async get(key) {
-      return map.get(key);
-    },
-    async put(key, value) {
-      map.set(key, value);
-    },
+  const instances = new Map();
+  const instanceMap = (id) => {
+    const key = String(id || "clippy-gateway-default");
+    if (!instances.has(key)) {
+      instances.set(key, new Map());
+    }
+    return instances.get(key);
   };
-  const handler = createGatewayStateHandler(storage);
   return {
-    storage: map,
+    storage: instanceMap("clippy-gateway-default"),
     idFromName(name) {
       return name;
     },
-    get() {
+    get(id) {
+      const map = instanceMap(id);
+      const storage = {
+        async get(key) {
+          return map.get(key);
+        },
+        async put(key, value) {
+          map.set(key, value);
+        },
+      };
+      const handler = createGatewayStateHandler(storage);
       return {
         fetch(input, init) {
           const req = input instanceof Request ? input : new Request(input, init);
@@ -395,4 +403,33 @@ test("POST /v1/chat/completions rewrites system prompt on priority swap, sets ma
   const json = await res.json();
   assert.equal(json.choices[0].message.content, "Hello, world!");
   assert.equal(cleanTranslatedOutput("<thought>plan</thought>\nHello"), "Hello");
+});
+
+test("changing TOKEN_EPOCH issues a fresh one-time URL without breaking custom domain binding", async () => {
+  const state = createMemoryGatewayState();
+  const envV1 = baseEnv({ GATEWAY_STATE: state });
+  const firstHtml = await (await handleRequest(new Request("https://translate.example.com/"), envV1)).text();
+  const tokenV1 = firstHtml.match(/(clippy_[a-f0-9]{48})/)[1];
+
+  const v1Models = await handleRequest(new Request(`https://translate.example.com/s/${tokenV1}/v1/models`), envV1);
+  assert.equal(v1Models.status, 200);
+
+  const envV2 = baseEnv({ GATEWAY_STATE: state, TOKEN_EPOCH: "2" });
+  const uninitializedV1 = await handleRequest(
+    new Request(`https://translate.example.com/s/${tokenV1}/v1/models`),
+    envV2
+  );
+  assert.equal(uninitializedV1.status, 503);
+
+  const secondHtml = await (await handleRequest(new Request("https://translate.example.com/"), envV2)).text();
+  const matchV2 = secondHtml.match(/(clippy_[a-f0-9]{48})/);
+  assert.ok(matchV2, "expected fresh one-time token after changing TOKEN_EPOCH");
+  const tokenV2 = matchV2[1];
+  assert.notEqual(tokenV2, tokenV1);
+
+  const staleV1 = await handleRequest(new Request(`https://translate.example.com/s/${tokenV1}/v1/models`), envV2);
+  assert.equal(staleV1.status, 401);
+
+  const v2Models = await handleRequest(new Request(`https://translate.example.com/s/${tokenV2}/v1/models`), envV2);
+  assert.equal(v2Models.status, 200);
 });

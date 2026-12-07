@@ -8,7 +8,7 @@ use clippy_core::{
 use clippy_storage::{
     BoundedImageData, BoundedImageSnapshot, NewTranslation, StorageEngine, StorageError,
 };
-use clippy_translate::types::TranslationResult;
+use clippy_translate::types::{TranslationProvider, TranslationResult};
 use image::{DynamicImage, ImageError, ImageFormat, ImageReader, RgbaImage};
 use slint::{ComponentHandle, LogicalSize, Model};
 use std::{
@@ -50,6 +50,8 @@ pub(super) struct Preview {
     ocr: Option<Arc<AtomicBool>>,
     pending_ocr: Option<(Request, Arc<RgbaImage>)>,
     translation: Option<Arc<AtomicBool>>,
+    last_translated_source: Option<String>,
+    last_translated_provider: Option<TranslationProvider>,
 }
 
 impl Preview {
@@ -59,6 +61,8 @@ impl Preview {
         }
         self.generation += 1;
         self.pending_ocr = None;
+        self.last_translated_source = None;
+        self.last_translated_provider = None;
         if let Some(cancel) = &self.ocr {
             cancel.store(true, Ordering::Release);
         }
@@ -70,6 +74,17 @@ impl Preview {
             generation: self.generation,
         });
         true
+    }
+
+    pub(super) fn attempt_for(&self, source: &str, has_cloud: bool) -> vision::TranslationAttempt {
+        if has_cloud
+            && self.last_translated_provider == Some(TranslationProvider::LocalOffline)
+            && self.last_translated_source.as_deref() == Some(source)
+        {
+            vision::TranslationAttempt::CloudOnly
+        } else {
+            vision::TranslationAttempt::Default
+        }
     }
 
     fn begin(&mut self) -> Option<Request> {
@@ -217,9 +232,13 @@ impl App {
             Message::Recognized(request, result) => {
                 self.preview.ocr = None;
                 if self.preview.selected == Some(request) {
+                    self.preview.last_translated_source = None;
+                    self.preview.last_translated_provider = None;
                     if let Some(window) = self.window.as_ref() {
                         let mut preview = window.get_preview();
                         preview.ocr_busy = false;
+                        preview.translation_provider = Default::default();
+                        preview.can_cloud_retranslate = false;
                         match result {
                             Ok(text) => {
                                 preview.recognized = truncate_preview(&text, MAX_TEXT_CHARS).into();
@@ -249,6 +268,13 @@ impl App {
                 self.preview.translation.take();
                 match result {
                     Ok(translation) => {
+                        let has_cloud = vision::has_cloud_translation(&self.config);
+                        let can_cloud =
+                            has_cloud && translation.provider == TranslationProvider::LocalOffline;
+                        let provider_label =
+                            vision::translation_provider_label(translation.provider, &self.config);
+                        self.preview.last_translated_source = Some(source.clone());
+                        self.preview.last_translated_provider = Some(translation.provider);
                         let window = self.window.as_ref().expect("翻译结果对应已打开的侧栏");
                         let mut preview = window.get_preview();
                         let display =
@@ -256,6 +282,9 @@ impl App {
                         preview.translated_styled =
                             preview_document::plain_styled(&display).unwrap_or_default();
                         preview.translated = display.into();
+                        preview.translation_provider = provider_label.into();
+                        preview.can_cloud_retranslate = can_cloud;
+                        preview.translation_note = Default::default();
                         preview.translation_busy = false;
                         window.set_preview(preview);
                         let _ = self.storage.client().execute(
@@ -399,11 +428,15 @@ impl App {
         if self.preview.translation.is_some() {
             return Ok(());
         }
+        let attempt = self
+            .preview
+            .attempt_for(&source, vision::has_cloud_translation(&self.config));
         let translations = vision::translation_requests(
             &self.config,
             self.identity.channel,
             &self.paths.translate_models_dir,
             source.clone(),
+            attempt,
         )?;
         let namespace = settings::namespace(self.identity);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -632,5 +665,41 @@ mod tests {
         let model = prepare(protected, None, false, None).into_model(9);
         assert!(model.protected);
         assert!(model.content.is_empty());
+    }
+
+    #[test]
+    fn preview_second_click_uses_cloud_only_for_same_local_source() {
+        let mut preview = Preview::default();
+        assert_eq!(
+            preview.attempt_for("hello", true),
+            vision::TranslationAttempt::Default
+        );
+
+        preview.last_translated_source = Some("hello".into());
+        preview.last_translated_provider = Some(TranslationProvider::LocalOffline);
+        assert_eq!(
+            preview.attempt_for("hello", true),
+            vision::TranslationAttempt::CloudOnly
+        );
+        assert_eq!(
+            preview.attempt_for("hello", false),
+            vision::TranslationAttempt::Default
+        );
+        assert_eq!(
+            preview.attempt_for("other", true),
+            vision::TranslationAttempt::Default
+        );
+
+        preview.last_translated_provider = Some(TranslationProvider::OpenAiCompatible);
+        assert_eq!(
+            preview.attempt_for("hello", true),
+            vision::TranslationAttempt::Default
+        );
+
+        assert!(preview.select(Some(42)));
+        assert_eq!(
+            preview.attempt_for("hello", true),
+            vision::TranslationAttempt::Default
+        );
     }
 }
