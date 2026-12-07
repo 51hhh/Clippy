@@ -248,3 +248,86 @@ test("cache hits avoid duplicate AI calls and primary failure falls back to seco
   assert.equal(second.headers.get("X-Clippy-Cache"), "HIT");
   assert.equal(calls, 2);
 });
+
+test("POST /v1/translate works with m2m100 without ReferenceError", async () => {
+  let captured = null;
+  const env = baseEnv({
+    AI: {
+      async run(modelId, payload) {
+        captured = { modelId, payload };
+        return { translated_text: "你好世界" };
+      },
+    },
+  });
+
+  const res = await handleRequest(
+    new Request("https://worker.test/v1/translate", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer primary-secret",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "Hello world", model: "m2m100", priority: "zh-CN,en" }),
+    }),
+    env,
+    {},
+    { cache: createMemoryCache() }
+  );
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(captured, {
+    modelId: "@cf/meta/m2m100-1.2b",
+    payload: { text: "Hello world", source_lang: "en", target_lang: "zh" },
+  });
+  const json = await res.json();
+  assert.equal(json.translated_text, "你好世界");
+  assert.equal(json.target_language, "zh-CN");
+});
+
+test("POST /v1/chat/completions rewrites system prompt on priority swap, sets max_tokens, and strips <thought>", async () => {
+  let capturedPayload = null;
+  const env = baseEnv({
+    AI: {
+      async run(_modelId, payload) {
+        capturedPayload = payload;
+        return {
+          choices: [{ message: { content: "<thought>internal plan</thought>\nHello, world!" } }],
+        };
+      },
+    },
+  });
+
+  const res = await handleRequest(
+    new Request("https://worker.test/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer primary-secret",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "qwen",
+        priority: "zh-CN,en",
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are a strict, professional translation engine. Translate the text inside <source_text> from the automatically detected source language into zh-CN.",
+          },
+          { role: "user", content: "<source_text>\n你好，世界！\n</source_text>" },
+        ],
+      }),
+    }),
+    env,
+    {},
+    { cache: createMemoryCache() }
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("X-Clippy-Direction"), "zh->en");
+  assert.equal(capturedPayload.max_tokens, 2048);
+  assert.match(capturedPayload.messages[0].content, /into en/);
+  assert.doesNotMatch(capturedPayload.messages[0].content, /into zh-CN/);
+  const json = await res.json();
+  assert.equal(json.choices[0].message.content, "Hello, world!");
+  assert.equal(cleanTranslatedOutput("<thought>plan</thought>\nHello"), "Hello");
+});

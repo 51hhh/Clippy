@@ -1,5 +1,6 @@
-import { resolveDirection } from "./language.js";
+import { resolveDirection, toM2m100Lang } from "./language.js";
 import {
+  DEFAULT_MAX_TOKENS,
   MODEL_CATALOG,
   buildTranslationMessages,
   cleanTranslatedOutput,
@@ -277,11 +278,13 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
     }
 
     const priority = body?.priority ?? headerPriority;
+    const maxTokens = body?.max_tokens;
     const prepared = prepareMessagesForModel({
       messages: body.messages,
       modelSpec,
       priority,
       defaultPriority: env?.LANGUAGE_PRIORITY,
+      maxTokens,
     });
 
     if (!prepared.sourceText.trim()) {
@@ -305,6 +308,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
           modelSpec: fbSpec,
           priority,
           defaultPriority: env?.LANGUAGE_PRIORITY,
+          maxTokens,
         }),
     });
 
@@ -367,7 +371,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
         return {
           aiPayload: {
             text,
-            source_lang: spec.type === "nmt" ? toM2m100(src) : src,
+            source_lang: toM2m100(src),
             target_lang: toM2m100(direction.target),
           },
         };
@@ -381,6 +385,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
             disableThinking: spec.disableThinking,
           }),
           temperature: 0,
+          max_tokens: DEFAULT_MAX_TOKENS,
         },
       };
     };

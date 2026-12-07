@@ -27,19 +27,13 @@
 ```bash
 cd workers/cf-translate
 
-# 1. 登录并部署 Worker（无需安装额外依赖）
+# 1. 登录并在首次部署时同步写入 API_KEY（避免 secrets.required 首次部署校验拦截）
 npx wrangler login
-npx wrangler deploy
-
-# 2. 写入访问鉴权密钥（必填，否则 /v1/* 接口默认 Fail-Closed 返回 503）
-npx wrangler secret put API_KEY
+printf 'API_KEY="换成你的高强度密钥"\n' > .dev.vars
+npx wrangler deploy --secrets-file .dev.vars
 ```
 
-本地调试可使用 `.dev.vars`：
-```env
-API_KEY="local-dev-key"
-```
-然后执行 `npm run dev` 启动本地调试服务。
+`.dev.vars` 已被 `.gitignore` 忽略，本地调试同样会自动读取；执行 `npm run dev` 即可启动本地调试服务。
 
 ---
 

@@ -100,7 +100,7 @@ Windows 请安装当前 Tesseract 5 构建后重启 Clippy。Clippy 依次探测
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
 
 ### 3 步部署并接入 Clippy
-1. **一键部署**：点击上方 **Deploy to Cloudflare**（或本地执行 `cd workers/cf-translate && npx wrangler deploy && npx wrangler secret put API_KEY`），在向导中填入自定义的访问密钥 `API_KEY`。
+1. **一键部署**：点击上方 **Deploy to Cloudflare**（或命令行：`cd workers/cf-translate && printf 'API_KEY="你的密钥"\n' > .dev.vars && npx wrangler deploy --secrets-file .dev.vars`），在向导中填入自定义的访问密钥 `API_KEY`。
 2. **获取地址**：部署完成后访问生成的 `https://clippy-translate.<你的子域>.workers.dev/`，首页会直接显示可复制的 `/v1` 连接地址并支持在线调试。
 3. **填入 Clippy**：打开 **设置 → Translation → OpenAI-compatible**：
    - **Endpoint**：粘贴 `https://clippy-translate.<你的子域>.workers.dev/v1`

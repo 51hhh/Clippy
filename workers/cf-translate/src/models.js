@@ -1,4 +1,14 @@
-import { explicitLanguage, resolveDirection, toM2m100Lang } from "./language.js";
+import { explicitLanguage, resolveDirection, sameLanguage, toM2m100Lang } from "./language.js";
+
+export const DEFAULT_MAX_TOKENS = 2048;
+
+export function resolveMaxTokens(value) {
+  const parsed = Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return DEFAULT_MAX_TOKENS;
+  }
+  return Math.min(parsed, 4096);
+}
 
 export const MODEL_CATALOG = [
   {
@@ -127,9 +137,11 @@ export function unwrapSourceTextTag(text) {
 
 export function cleanTranslatedOutput(raw) {
   let text = String(raw ?? "");
-  // 剥离 Qwen3 / R1 类模型的完整 <think>...</think> 区块，以及未闭合的半截 <think> 兜底。
+  // 剥离 Qwen3 / R1 / Gemma4 类模型的完整思考区块，以及未闭合的半截标签兜底。
   text = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
   text = text.replace(/<think>[\s\S]*$/gi, "");
+  text = text.replace(/<thought>[\s\S]*?<\/thought>/gi, "");
+  text = text.replace(/<thought>[\s\S]*$/gi, "");
   text = text.replace(/^\s*<source_text>\s*|\s*<\/source_text>\s*$/gi, "");
   return text.trim();
 }
@@ -161,7 +173,7 @@ export function extractAiText(result) {
 /**
  * 把 OpenAI Chat Completions 的 messages 归一到翻译方向、原文和 LLM/NMT 载荷。
  */
-export function prepareMessagesForModel({ messages, modelSpec, priority, defaultPriority }) {
+export function prepareMessagesForModel({ messages, modelSpec, priority, defaultPriority, maxTokens }) {
   const list = Array.isArray(messages) ? messages : [];
   const lastUserIndex = list.findLastIndex((msg) => msg?.role === "user");
   const rawUserContent = lastUserIndex >= 0 ? String(list[lastUserIndex].content ?? "") : "";
@@ -195,9 +207,13 @@ export function prepareMessagesForModel({ messages, modelSpec, priority, default
     };
   }
 
-  // 若调用方本身未带 system 提示词（例如通用 OpenAI 客户端直接发一句正文），或启用 Qwen3 需要抑制思考，均做规范化适配。
+  const targetWasSwapped = Boolean(
+    parsedHint.target && !sameLanguage(parsedHint.target, direction.target)
+  );
+
+  // 若调用方未带 system 提示词，或优先级换向改变了目标语，则按真实目标语重建规范化翻译提示词。
   const normalizedMessages =
-    systemText.trim().length > 0
+    systemText.trim().length > 0 && !targetWasSwapped
       ? list.map((msg, idx) => {
           if (idx === 0 && msg.role === "system" && modelSpec.disableThinking && !String(msg.content).includes("/no_think")) {
             return { ...msg, content: `${msg.content}\n/no_think` };
@@ -206,7 +222,7 @@ export function prepareMessagesForModel({ messages, modelSpec, priority, default
         })
       : buildTranslationMessages({
           text: sourceText,
-          source: direction.source,
+          source: direction.detectedSource ?? direction.source,
           target: direction.target,
           disableThinking: modelSpec.disableThinking,
         });
@@ -217,6 +233,7 @@ export function prepareMessagesForModel({ messages, modelSpec, priority, default
     aiPayload: {
       messages: normalizedMessages,
       temperature: 0,
+      max_tokens: resolveMaxTokens(maxTokens),
     },
   };
 }

@@ -15,6 +15,7 @@
 
 import { resolveDirection, toM2m100Lang } from "../src/language.js";
 import {
+  DEFAULT_MAX_TOKENS,
   MODEL_CATALOG,
   buildTranslationMessages,
   cleanTranslatedOutput,
@@ -62,6 +63,14 @@ function parseSelectedModels() {
     .filter(Boolean);
 }
 
+function parseJsonOrThrow(rawBody, status, prefix) {
+  try {
+    return JSON.parse(rawBody);
+  } catch {
+    throw new Error(`${prefix} ${status}: ${rawBody.slice(0, 160)}`);
+  }
+}
+
 async function callViaWorker({ workerUrl, apiKey, modelAlias, text, priority }) {
   const endpoint = `${workerUrl.replace(/\/$/, "")}/v1/translate`;
   const started = performance.now();
@@ -74,7 +83,8 @@ async function callViaWorker({ workerUrl, apiKey, modelAlias, text, priority }) 
     body: JSON.stringify({ text, model: modelAlias, priority }),
   });
   const elapsedMs = Math.round(performance.now() - started);
-  const data = await res.json();
+  const rawBody = await res.text();
+  const data = parseJsonOrThrow(rawBody, res.status, "HTTP");
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}: ${JSON.stringify(data)}`);
   }
@@ -82,7 +92,7 @@ async function callViaWorker({ workerUrl, apiKey, modelAlias, text, priority }) 
     output: data.translated_text,
     direction: `${data.detected_source_language ?? "auto"} -> ${data.target_language}`,
     elapsedMs,
-    leakedThink: /<think>/i.test(data.translated_text),
+    leakedThink: /<(?:think|thought)>/i.test(data.translated_text),
   };
 }
 
@@ -103,6 +113,7 @@ async function callDirectCloudflare({ accountId, apiToken, modelSpec, text, prio
             disableThinking: modelSpec.disableThinking,
           }),
           temperature: 0,
+          max_tokens: DEFAULT_MAX_TOKENS,
         };
 
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${modelSpec.id}`;
@@ -116,17 +127,17 @@ async function callDirectCloudflare({ accountId, apiToken, modelSpec, text, prio
     body: JSON.stringify(payload),
   });
   const elapsedMs = Math.round(performance.now() - started);
-  const json = await res.json();
+  const rawBody = await res.text();
+  const json = parseJsonOrThrow(rawBody, res.status, "CF HTTP");
   if (!res.ok || json?.success === false) {
     throw new Error(`CF HTTP ${res.status}: ${JSON.stringify(json?.errors ?? json)}`);
   }
-  const rawText = extractAiText(json.result);
-  const leakedThink = /<think>/i.test(rawText) && !cleanTranslatedOutput(rawText);
+  const cleaned = cleanTranslatedOutput(extractAiText(json.result));
   return {
-    output: cleanTranslatedOutput(rawText),
+    output: cleaned,
     direction: `${direction.detectedSource ?? "auto"} -> ${direction.target}`,
     elapsedMs,
-    leakedThink: /<think>/i.test(cleanTranslatedOutput(rawText)),
+    leakedThink: /<(?:think|thought)>/i.test(cleaned),
   };
 }
 
