@@ -1,8 +1,8 @@
 use super::{send, App, AppWindow, Message, OcrStatus};
 use crate::locale::{message, tr};
 use clippy_vision::{
-    health_status, invalidate_executable_cache, uses_enhanced_configuration, NativeOcr,
-    OcrHealthStatus, NATIVE_OCR_ENGINE_ID,
+    health_status, invalidate_executable_cache, NativeOcr, OcrHealthStatus, MISSING_MODELS_MESSAGE,
+    NATIVE_OCR_ENGINE_ID,
 };
 use slint::Weak;
 #[cfg(target_os = "linux")]
@@ -25,8 +25,6 @@ enum Target {
         unsaved: bool,
     },
     System {
-        manifest: String,
-        bundled: bool,
         unsaved: bool,
     },
 }
@@ -43,45 +41,27 @@ pub(super) fn refresh_for_candidate(
     let Some(window) = owner.upgrade() else {
         return;
     };
-    let (enabled, manifest) = match candidate {
+    let enabled = match candidate {
         Some(raw) => {
-            if let Some(rest) = raw.strip_prefix("1|") {
-                (true, rest.to_string())
-            } else if let Some(rest) = raw.strip_prefix("0|") {
-                (false, rest.to_string())
+            let trimmed = raw.trim();
+            if trimmed == "1" || trimmed.starts_with("1|") {
+                true
+            } else if trimmed == "0" || trimmed.starts_with("0|") {
+                false
             } else {
-                (app.config.ocr_enabled, raw.to_string())
+                app.config.ocr_enabled
             }
         }
-        None => (
-            app.config.ocr_enabled,
-            window.get_ocr_manifest_draft().to_string(),
-        ),
+        None => app.config.ocr_enabled,
     };
-    let unsaved = manifest.trim() != app.config.enhanced_ocr_manifest_path.trim()
-        || enabled != app.config.ocr_enabled;
+    let unsaved = enabled != app.config.ocr_enabled;
 
-    // 只有没有显式或环境增强配置时才优先走随包 PP-OCRv6，避免修改清单草稿后无法验证。
-    let has_manifest_draft = !manifest.trim().is_empty()
-        || (!app.vision.has_qa_override() && uses_enhanced_configuration());
     let target = if !enabled {
         Target::Disabled
-    } else if !has_manifest_draft {
-        if let Some(native) = app.vision.native_engine() {
-            Target::Bundled { native, unsaved }
-        } else {
-            Target::System {
-                manifest,
-                bundled: app.vision.native.is_some(),
-                unsaved,
-            }
-        }
+    } else if let Some(native) = app.vision.native_engine() {
+        Target::Bundled { native, unsaved }
     } else {
-        Target::System {
-            manifest,
-            bundled: app.vision.native.is_some(),
-            unsaved,
-        }
+        Target::System { unsaved }
     };
 
     if matches!(target, Target::Disabled) {
@@ -353,58 +333,68 @@ fn check(target: Target) -> OcrStatus {
     match target {
         Target::Disabled => unreachable!("停用状态不启动探测线程"),
         Target::Bundled { native, unsaved } => {
-            let mut out = match native.check_assets() {
-                Ok(()) => status_base(
-                    true,
-                    1,
-                    "Bundled PP-OCRv6",
-                    "Worker and runtime files found. Model checksums match.",
-                ),
-                Err(error) => status_base(
-                    false,
-                    3,
-                    "Bundled OCR needs repair",
-                    message(
-                        "{0}. Reinstall Clippy to restore the bundled files.",
-                        &[&error],
-                    ),
-                ),
-            };
-            out.engine = tr("Bundled PP-OCRv6").into();
-            out.pipeline = NATIVE_OCR_ENGINE_ID.into();
-            out.enhanced_state = if out.available {
-                match native.check_edge_assets() {
-                    Ok(true) => tr("Ready"),
-                    Ok(false) => tr("Not configured"),
-                    Err(error) => {
-                        out.tone = 2;
-                        out.fallback_detail = error.into();
-                        tr("Invalid")
-                    }
+            let mut out = match native.check_runtime() {
+                Err(error) => {
+                    let mut s = status_base(
+                        false,
+                        3,
+                        "Bundled OCR needs repair",
+                        message(
+                            "{0}. Reinstall Clippy to restore the bundled files.",
+                            &[&error],
+                        ),
+                    );
+                    s.enhanced_state = tr("Invalid").into();
+                    s.config_source = tr("Bundled").into();
+                    s
                 }
-            } else {
-                tr("Invalid")
-            }
-            .into();
-            out.config_source = if out.available {
-                tr("Local EdgeGNN")
-            } else {
-                tr("Bundled")
-            }
-            .into();
+                Ok(()) => match native.check_models() {
+                    Ok(()) => {
+                        let mut s = status_base(
+                            true,
+                            1,
+                            "PP-OCRv6",
+                            "Runtime ready and offline PP-OCRv6 model checksums match.",
+                        );
+                        s.enhanced_state = tr("Ready").into();
+                        s.config_source = tr("Offline models").into();
+                        s.models_summary = native.models_dir().display().to_string().into();
+                        s
+                    }
+                    Err(error) if error == MISSING_MODELS_MESSAGE => {
+                        let mut s = status_base(false, 2, "PP-OCRv6 models missing", error);
+                        s.enhanced_state = tr("Not downloaded").into();
+                        s.config_source = tr("Offline models").into();
+                        s.models_summary = native.models_dir().display().to_string().into();
+                        s.can_download_models = true;
+                        s
+                    }
+                    Err(error) => {
+                        let mut s = status_base(
+                            false,
+                            3,
+                            "PP-OCRv6 models need repair",
+                            message("{0}. Re-download the offline OCR models.", &[&error]),
+                        );
+                        s.enhanced_state = tr("Invalid").into();
+                        s.config_source = tr("Offline models").into();
+                        s.models_summary = native.models_dir().display().to_string().into();
+                        s.can_download_models = true;
+                        s
+                    }
+                },
+            };
+            out.engine = tr("PP-OCRv6").into();
+            out.pipeline = NATIVE_OCR_ENGINE_ID.into();
             if unsaved {
                 out.unsaved_hint = tr("Save to apply the OCR changes.").into();
             }
             out
         }
-        Target::System {
-            manifest,
-            bundled,
-            unsaved,
-        } => {
+        Target::System { unsaved } => {
             invalidate_executable_cache();
-            let health = health_status(&manifest);
-            format_health_status(&health, bundled, unsaved)
+            let health = health_status("");
+            format_health_status(&health, false, unsaved)
         }
     }
 }

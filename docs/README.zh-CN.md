@@ -61,7 +61,7 @@ Clippy v2.0.0 采用原生 **Slint 1.19.0 + Rust** 构建（不再依赖 WebView
 - **自动粘贴** — X11 恢复原目标窗口；Wayland 复用 RemoteDesktop Portal 持久会话，不可用时安全回退为仅复制
 - **截图工作流** — 多显示器冻结选区、窗口命中、移动/缩放，可直接复制/保存/Pin/编辑；本地 OCR 后仅发送文字翻译
 - **Pin 与图片编辑** — 文本、图片、截图统一贴图控件，支持对象标注、模糊/马赛克、撤销重做和图像调整；根图与累计操作由本机数据库管理，文件和剪贴板只输出当前扁平 PNG。同一像素再次进入 Clippy 可恢复对应版本，旧版自包含工程 PNG 仍可导入
-- **翻译集成** — LibreTranslate-compatible/OpenAI-compatible 服务、Secret Service 密钥、超时重试和敏感内容保护
+- **翻译集成** — 双引擎设计：本地离线 **CTranslate2**（按需下载 `en ↔ zh` Argos 模型）+ **OpenAI-compatible** 在线/自托管接口（兼容主流云端 API、本地 Ollama 与仓库内置 [Cloudflare Workers AI 网关](../workers/cf-translate/README.md)），支持语言自动识别与按优先级自动互转、系统钥匙串密钥、超时重试与敏感文本拦截
 - **6 款主题** — 亚麻、石墨、极地、晒纸、玫瑰、深夜
 - **收藏夹** — 置顶重要条目，不受历史清理影响
 - **自动更新** — 内置更新器，从 GitHub Releases 获取新版本
@@ -79,7 +79,7 @@ sudo dpkg -i clippy_*.deb
 chmod +x Clippy_*.AppImage && ./Clippy_*.AppImage
 ```
 
-**v2.0.0 Slint 安装包离线 OCR：** 安装包内置 PP-OCRv6 Small 检测/识别、PP-LCNet 行方向与按需整图方向模型，无需安装 Python 或 Tesseract；可选 EdgeGNN 段落分割见 [Slint 使用说明](../apps/slint/README.md)。
+**v2.0.0 Slint 安装包离线 OCR：** 安装包内置 `clippy-ocr-worker` 与 ONNX Runtime CPU 运行时；首次使用可在设置页按需下载约 38 MB 的 PP-OCRv6 模型包到固定用户目录（覆盖升级保留、卸载自动清理），无需安装 Python 或 Tesseract。详见 [Slint 使用说明](../apps/slint/README.md)。
 
 **v0.1.x 及无随包模型的源码构建 OCR：** 图片文字识别使用 Tesseract 5。“一键安装”仅在 Linux 展示；其他平台会显示对应的手动安装命令：
 
@@ -92,6 +92,40 @@ brew install tesseract
 ```
 
 Windows 请安装当前 Tesseract 5 构建后重启 Clippy。Clippy 依次探测 `CLIPPY_TESSERACT_PATH`、未来随包 sidecar、进程 `PATH` 和 Linux/macOS/Windows 常见安装位置；未找到时其他功能仍正常工作，仅 OCR 不可用。
+
+## 自部署 Cloudflare Workers AI 免费翻译网关
+
+如果你想零成本接入高质量多语种 AI 翻译，可直接使用仓库 [`workers/cf-translate/`](../workers/cf-translate/README.md) 部署专属的 OpenAI 兼容网关，充分利用 Cloudflare Workers AI **每天免费 10,000 Neurons** 额度（按 `qwen` 估算约 **1,800 次/天**，叠加 24 小时 Edge Cache 重复原文零消耗）：
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
+
+### 3 步部署并接入 Clippy
+1. **一键部署**：点击上方 **Deploy to Cloudflare**（或命令行：`cd workers/cf-translate && npx wrangler deploy && npx wrangler secret put API_KEY`），并在向导中填入自定义的访问密钥 `API_KEY`（通过 `.dev.vars.example` 自动提示）。
+2. **获取地址**：部署完成后访问生成的 `https://clippy-translate.<你的子域>.workers.dev/`，首页会直接显示可复制的 `/v1` 连接地址并支持在线调试。
+3. **填入 Clippy**：打开 **设置 → Translation → OpenAI-compatible**：
+   - **Endpoint**：粘贴 `https://clippy-translate.<你的子域>.workers.dev/v1`
+   - **Model**：填 `auto`（默认使用 `qwen`），也可随时切换为 `fast` / `gemma` / `gemma4` / `mistral` / `m2m100`
+   - **API Key**：填入 `API_KEY` → **Store credentials**
+   - **Alternate Languages**：按顺位勾选目标语言优先级（例如 `1: zh`, `2: en`），即可自动识别源语并双向互转（英文自动翻中文、中文自动翻英文，日/法/韩等语种自动翻第一顺位语言）。
+
+### 支持模型别名与实测对比
+
+| 别名（`Model` 填此项） | Workers AI 模型 ID | 适用场景 |
+|---|---|---|
+| `auto` / `qwen` | `@cf/qwen/qwen3-30b-a3b-fp8` | **默认主力**：3B 激活 MoE，中英日及代码/Markdown 保真极高，自动抑制 `<think>` |
+| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | 极速快译，适合短句与欧美语种 |
+| `gemma` / `quality` | `@cf/google/gemma-3-12b-it` | 多语种润色与复杂长句 |
+| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | 旗舰开放多语种大模型 |
+| `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | 欧洲语种与超长上下文 |
+| `m2m100` | `@cf/meta/m2m100-1.2b` | 100 语种专用 seq2seq 翻译模型 |
+
+可用仓库自带的评测脚本实测各模型耗时、代码/URL 保真与译文对比：
+```bash
+cd workers/cf-translate
+CLOUDFLARE_ACCOUNT_ID="你的AccountID" CLOUDFLARE_API_TOKEN="你的Token" npm run bench
+# 或直接评测已部署好的 Worker：
+WORKER_URL="https://clippy-translate.<你的子域>.workers.dev" WORKER_API_KEY="你的API_KEY" npm run bench
+```
 
 ## 从源码构建
 

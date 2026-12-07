@@ -1,80 +1,41 @@
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use thiserror::Error;
 
 /// 翻译服务类型。字符串值是稳定的 IPC/config 合同，不能随意更改。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TranslationProvider {
-    #[serde(rename = "libretranslate")]
-    LibreTranslate,
+    #[serde(rename = "local_offline")]
+    LocalOffline,
     #[serde(rename = "openai_compatible")]
     OpenAiCompatible,
-    #[serde(rename = "deepl")]
-    DeepL,
-    #[serde(rename = "google")]
-    Google,
-    #[serde(rename = "bing")]
-    Bing,
-    #[serde(rename = "youdao")]
-    Youdao,
 }
 
 impl TranslationProvider {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::LibreTranslate => "libretranslate",
+            Self::LocalOffline => "local_offline",
             Self::OpenAiCompatible => "openai_compatible",
-            Self::DeepL => "deepl",
-            Self::Google => "google",
-            Self::Bing => "bing",
-            Self::Youdao => "youdao",
         }
     }
 
-    /// 全部服务，顺序即设置页与结果卡的默认展示顺序。
-    pub fn all() -> [Self; 6] {
-        [
-            Self::LibreTranslate,
-            Self::OpenAiCompatible,
-            Self::DeepL,
-            Self::Google,
-            Self::Bing,
-            Self::Youdao,
-        ]
+    /// 全部服务，顺序即设置页与默认优先顺序。
+    pub fn all() -> [Self; 2] {
+        [Self::LocalOffline, Self::OpenAiCompatible]
     }
 
-    /// 官方 API 基址。OpenAI-compatible 没有通用默认值，必须由用户填写。
+    /// 官方 API 基址。OpenAI-compatible 由用户在设置中配置，本地离线模型不走 HTTP。
     pub fn default_endpoint(self) -> &'static str {
-        match self {
-            Self::LibreTranslate => "https://libretranslate.com",
-            Self::OpenAiCompatible => "",
-            // DeepL 免费版与 Pro 版是不同主机，默认取免费版，Pro 用户改 endpoint。
-            Self::DeepL => "https://api-free.deepl.com",
-            Self::Google => "https://translation.googleapis.com",
-            Self::Bing => "https://api.cognitive.microsofttranslator.com",
-            Self::Youdao => "https://openapi.youdao.com",
-        }
+        ""
     }
 
-    /// 未配置凭据时回退的非官方 web 端点，空串表示该服务没有回退路径。
-    /// 走这条路径的代价见 docs/reference-project-guidance.md。
-    pub fn default_web_endpoint(self) -> &'static str {
-        match self {
-            Self::LibreTranslate | Self::OpenAiCompatible => "",
-            Self::DeepL => "https://www2.deepl.com",
-            Self::Google => "https://translate.googleapis.com",
-            Self::Bing => "https://cn.bing.com",
-            Self::Youdao => "https://dict.youdao.com",
-        }
-    }
-
-    /// 该服务是否还需要第二个凭据字段（有道官方 API 要 appKey + appSecret）。
+    /// 该服务是否需要第二个凭据字段。当前两个引擎都不使用双字段凭据。
     pub fn requires_api_secret(self) -> bool {
-        matches!(self, Self::Youdao)
+        false
     }
 
-    /// 没有凭据时是否完全不可用。LibreTranslate 公共实例允许匿名调用，
-    /// DeepL/Google/Bing/有道 有 web 回退，只有 OpenAI-compatible 必须有密钥。
+    /// 没有凭据时是否不可用（仅用于 UI 提示；回环地址本地模型允许无密钥直连）。
     pub fn requires_credentials(self) -> bool {
         matches!(self, Self::OpenAiCompatible)
     }
@@ -85,7 +46,6 @@ impl std::str::FromStr for TranslationProvider {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let normalized = value.trim().to_ascii_lowercase();
-        // 规范名统一走 all()，新增服务不必在这里再登记一遍；下面只列历史别名。
         if let Some(provider) = Self::all()
             .into_iter()
             .find(|provider| provider.as_str() == normalized)
@@ -93,25 +53,20 @@ impl std::str::FromStr for TranslationProvider {
             return Ok(provider);
         }
         match normalized.as_str() {
-            "libre_translate" => Ok(Self::LibreTranslate),
-            "openai-compatible" => Ok(Self::OpenAiCompatible),
-            "microsoft" => Ok(Self::Bing),
+            "local-offline" | "offline" => Ok(Self::LocalOffline),
+            "openai-compatible" | "openai" => Ok(Self::OpenAiCompatible),
             other => Err(TranslationError::UnsupportedProvider(other.to_string())),
         }
     }
 }
 
-/// 单个服务的可配置参数。空字符串/None 表示“用 provider 默认值”，
-/// 这样新增服务不需要用户先去设置页填一遍端点。
+/// 单个服务的可配置参数。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProviderOptions {
     pub endpoint: String,
-    pub web_endpoint: String,
     pub model: Option<String>,
-    /// Azure 资源区域，仅 Bing 官方 API 使用。
-    pub region: Option<String>,
-    /// GCP 项目 ID，仅 Google Cloud v3 使用。
-    pub project: Option<String>,
+    pub models_dir: Option<PathBuf>,
+    pub worker_path: Option<PathBuf>,
 }
 
 /// 单个服务的凭据。刻意不实现 Debug/Serialize，避免密钥进日志或跨 IPC。
@@ -145,8 +100,6 @@ impl ProviderCredentials {
         self.api_key.is_none() && self.api_secret.is_none()
     }
 
-    /// 官方 API 所需的凭据是否齐全；缺一半时不能静默降级成 web 路径，
-    /// 否则用户以为自己填了密钥、实际请求却发去了非官方端点。
     pub fn complete_for(&self, provider: TranslationProvider) -> bool {
         self.api_key.is_some() && (!provider.requires_api_secret() || self.api_secret.is_some())
     }
@@ -182,21 +135,10 @@ impl TranslationRequest {
         }
     }
 
-    /// 官方 API 基址，配置为空时回落到 provider 默认值。
     pub fn endpoint(&self) -> &str {
         let configured = self.options.endpoint.trim_end_matches('/');
         if configured.is_empty() {
             self.provider.default_endpoint()
-        } else {
-            configured
-        }
-    }
-
-    /// 非官方 web 基址，配置为空时回落到 provider 默认值。
-    pub fn web_endpoint(&self) -> &str {
-        let configured = self.options.web_endpoint.trim_end_matches('/');
-        if configured.is_empty() {
-            self.provider.default_web_endpoint()
         } else {
             configured
         }
@@ -208,14 +150,6 @@ impl TranslationRequest {
             .as_deref()
             .map(str::trim)
             .filter(|model| !model.is_empty())
-    }
-
-    pub fn region(&self) -> Option<&str> {
-        Self::non_empty(self.options.region.as_deref())
-    }
-
-    pub fn project(&self) -> Option<&str> {
-        Self::non_empty(self.options.project.as_deref())
     }
 
     /// 源语言为空或 auto 时返回 None，交给服务自行检测。
@@ -236,13 +170,11 @@ pub struct TranslationResult {
     pub provider: TranslationProvider,
     pub translated_text: String,
     pub detected_source_language: Option<String>,
-    /// 本次实际使用的目标语言。自动换向后它可能与设置里的目标语言不同，
-    /// 界面必须按这个值展示，否则会说成译成了另一门语言。
+    /// 本次实际使用的目标语言。自动换向后它可能与设置里的目标语言不同。
     pub target_language: String,
 }
 
-/// 并行翻译里单个服务的结果。一个服务失败不该让整批请求失败，
-/// 因此失败同样作为数据返回，前端可以只重试这一个服务。
+/// 单个服务的结果。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ServiceTranslation {
@@ -250,12 +182,10 @@ pub enum ServiceTranslation {
         provider: TranslationProvider,
         translated_text: String,
         detected_source_language: Option<String>,
-        /// 实际使用的目标语言，可能因自动换向与设置里的目标语言不同。
         target_language: String,
     },
     Error {
         provider: TranslationProvider,
-        /// `TranslationError::code()` 的稳定值，前端据此选择本地化文案。
         code: String,
     },
 }
@@ -321,6 +251,10 @@ pub enum TranslationError {
     UnsupportedProvider(String),
     #[error("No translation service is enabled")]
     NoServiceEnabled,
+    #[error("Offline translation model is not installed")]
+    ModelNotInstalled,
+    #[error("This language pair is not supported by the offline translation model")]
+    UnsupportedLanguagePair,
     #[error("Translation request timed out")]
     Timeout,
     #[error("Translation network request failed")]
@@ -372,6 +306,10 @@ impl TranslationError {
             Self::InvalidEndpoint => "Invalid translation endpoint",
             Self::UnsupportedProvider(_) => "Unsupported translation provider",
             Self::NoServiceEnabled => "No translation service is enabled",
+            Self::ModelNotInstalled => "Offline translation model is not installed",
+            Self::UnsupportedLanguagePair => {
+                "This language pair is not supported by the offline translation model"
+            }
             Self::Timeout => "Translation request timed out",
             Self::Network => "Translation network request failed",
             Self::HttpStatus { .. } => "Translation service rejected the request",
@@ -402,6 +340,8 @@ impl TranslationError {
             Self::InvalidEndpoint => "invalid_endpoint",
             Self::UnsupportedProvider(_) => "unsupported_provider",
             Self::NoServiceEnabled => "no_service_enabled",
+            Self::ModelNotInstalled => "model_not_installed",
+            Self::UnsupportedLanguagePair => "unsupported_language_pair",
             Self::Timeout => "timeout",
             Self::Network => "network",
             Self::HttpStatus { .. } => "http_status",
@@ -425,10 +365,10 @@ mod tests {
     #[test]
     fn service_translation_serializes_as_a_tagged_union() {
         let ok = ServiceTranslation::from_result(
-            TranslationProvider::DeepL,
+            TranslationProvider::LocalOffline,
             Ok(TranslationResult {
                 request_id: 7,
-                provider: TranslationProvider::DeepL,
+                provider: TranslationProvider::LocalOffline,
                 translated_text: "你好".to_string(),
                 detected_source_language: Some("en".to_string()),
                 target_language: "zh".to_string(),
@@ -438,23 +378,22 @@ mod tests {
             serde_json::to_value(&ok).unwrap(),
             serde_json::json!({
                 "status": "ok",
-                "provider": "deepl",
+                "provider": "local_offline",
                 "translated_text": "你好",
                 "detected_source_language": "en",
                 "target_language": "zh",
             })
         );
 
-        // 失败只带稳定错误码，绝不把内部消息或上下文交给前端。
         let failed = ServiceTranslation::from_result(
-            TranslationProvider::Youdao,
+            TranslationProvider::OpenAiCompatible,
             Err(TranslationError::HttpStatus { status: 503 }),
         );
         assert_eq!(
             serde_json::to_value(&failed).unwrap(),
             serde_json::json!({
                 "status": "error",
-                "provider": "youdao",
+                "provider": "openai_compatible",
                 "code": "http_status",
             })
         );
@@ -462,14 +401,7 @@ mod tests {
 
     #[test]
     fn provider_values_are_stable() {
-        let expected = [
-            "libretranslate",
-            "openai_compatible",
-            "deepl",
-            "google",
-            "bing",
-            "youdao",
-        ];
+        let expected = ["local_offline", "openai_compatible"];
         let actual: Vec<&str> = TranslationProvider::all()
             .into_iter()
             .map(TranslationProvider::as_str)
@@ -484,81 +416,58 @@ mod tests {
                 serde_json::json!(value)
             );
         }
+        assert_eq!(
+            TranslationProvider::from_str("local-offline").unwrap(),
+            TranslationProvider::LocalOffline
+        );
+        assert_eq!(
+            TranslationProvider::from_str("openai-compatible").unwrap(),
+            TranslationProvider::OpenAiCompatible
+        );
     }
 
     #[test]
-    fn provider_defaults_cover_official_and_web_paths() {
-        for provider in TranslationProvider::all() {
-            if provider != TranslationProvider::OpenAiCompatible {
-                assert!(
-                    provider.default_endpoint().starts_with("https://"),
-                    "{} 缺少官方端点",
-                    provider.as_str()
-                );
-            }
-        }
-
-        // 只有这四个服务有非官方 web 回退；Libre/OpenAI 没有，必须保持空串。
-        for provider in [
-            TranslationProvider::DeepL,
-            TranslationProvider::Google,
-            TranslationProvider::Bing,
-            TranslationProvider::Youdao,
-        ] {
-            assert!(provider.default_web_endpoint().starts_with("https://"));
-        }
-        assert!(TranslationProvider::LibreTranslate
-            .default_web_endpoint()
-            .is_empty());
-        assert!(TranslationProvider::OpenAiCompatible
-            .default_web_endpoint()
-            .is_empty());
+    fn provider_credential_requirements_match_two_engine_model() {
+        assert!(!TranslationProvider::LocalOffline.requires_credentials());
         assert!(TranslationProvider::OpenAiCompatible.requires_credentials());
-        assert!(!TranslationProvider::DeepL.requires_credentials());
+        assert!(!TranslationProvider::LocalOffline.requires_api_secret());
+        assert!(!TranslationProvider::OpenAiCompatible.requires_api_secret());
     }
 
     #[test]
-    fn request_falls_back_to_provider_defaults() {
+    fn request_normalizes_options_and_source() {
         let request = TranslationRequest::with_options(
             "Hello".to_string(),
             "auto".to_string(),
-            "zh-Hans".to_string(),
-            TranslationProvider::DeepL,
-            ProviderOptions::default(),
-            1,
-        );
-        assert_eq!(request.endpoint(), "https://api-free.deepl.com");
-        assert_eq!(request.web_endpoint(), "https://www2.deepl.com");
-        assert_eq!(request.source(), None);
-        assert_eq!(request.model(), None);
-
-        let overridden = TranslationRequest::with_options(
-            "Hello".to_string(),
-            " en ".to_string(),
-            "zh-Hans".to_string(),
-            TranslationProvider::DeepL,
+            "zh".to_string(),
+            TranslationProvider::OpenAiCompatible,
             ProviderOptions {
-                endpoint: "https://api.deepl.com/".to_string(),
+                endpoint: "https://api.example.com/v1/".to_string(),
                 model: Some("  ".to_string()),
                 ..ProviderOptions::default()
             },
             1,
         );
-        assert_eq!(overridden.endpoint(), "https://api.deepl.com");
-        assert_eq!(overridden.source(), Some("en"));
-        assert_eq!(overridden.model(), None);
+        assert_eq!(request.endpoint(), "https://api.example.com/v1");
+        assert_eq!(request.source(), None);
+        assert_eq!(request.model(), None);
+
+        let explicit = TranslationRequest::with_options(
+            "Hello".to_string(),
+            " en ".to_string(),
+            "zh".to_string(),
+            TranslationProvider::LocalOffline,
+            ProviderOptions::default(),
+            2,
+        );
+        assert_eq!(explicit.source(), Some("en"));
+        assert_eq!(explicit.endpoint(), "");
     }
 
     #[test]
-    fn credentials_require_every_field_the_provider_needs() {
-        let key_only = ProviderCredentials::new(Some("app-key".to_string()), None);
-        assert!(key_only.complete_for(TranslationProvider::DeepL));
-        // 有道官方 API 只有 appKey 时不完整，不能悄悄降级成非官方端点。
-        assert!(!key_only.complete_for(TranslationProvider::Youdao));
-
-        let pair =
-            ProviderCredentials::new(Some("app-key".to_string()), Some("app-secret".to_string()));
-        assert!(pair.complete_for(TranslationProvider::Youdao));
+    fn credentials_complete_with_non_empty_key() {
+        let key_only = ProviderCredentials::new(Some("sk-test".to_string()), None);
+        assert!(key_only.complete_for(TranslationProvider::OpenAiCompatible));
 
         let blank = ProviderCredentials::new(Some("  ".to_string()), Some(String::new()));
         assert!(blank.is_empty());
@@ -572,6 +481,7 @@ mod tests {
         assert!(TranslationError::Timeout.retryable());
         assert!(TranslationError::HttpStatus { status: 503 }.retryable());
         assert!(!TranslationError::HttpStatus { status: 401 }.retryable());
+        assert!(!TranslationError::ModelNotInstalled.retryable());
         assert!(!TranslationError::InvalidResponse.retryable());
     }
 
@@ -584,29 +494,13 @@ mod tests {
         );
         assert!(!unsupported.ipc_message().contains("private-provider"));
 
-        let stale = TranslationError::StaleRequest {
-            request_id: 41,
-            latest_request_id: 42,
-        };
         assert_eq!(
-            stale.ipc_message(),
-            "translation.stale_request: A newer translation request is active"
-        );
-        assert!(!stale.ipc_message().contains("41"));
-
-        assert_eq!(
-            TranslationError::CaptureUnavailable.ipc_message(),
-            "translation.capture_unavailable: The capture selection is unavailable"
-        );
-
-        // 前端要能把“接口失效”和“配置错误”分开提示，两者不能共用一个错误码。
-        assert_eq!(
-            TranslationError::ProviderEndpointBroken.ipc_message(),
-            "translation.provider_endpoint_broken: The translation service endpoint no longer works"
+            TranslationError::ModelNotInstalled.ipc_message(),
+            "translation.model_not_installed: Offline translation model is not installed"
         );
         assert_eq!(
-            TranslationError::IncompleteCredentials.ipc_message(),
-            "translation.incomplete_credentials: The translation service credentials are incomplete"
+            TranslationError::UnsupportedLanguagePair.ipc_message(),
+            "translation.unsupported_language_pair: This language pair is not supported by the offline translation model"
         );
     }
 }

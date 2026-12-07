@@ -1,7 +1,4 @@
-use super::providers::{
-    BingProvider, DeepLProvider, GoogleProvider, LibreTranslateProvider, OpenAiCompatibleProvider,
-    YoudaoProvider,
-};
+use super::providers::{LocalOfflineProvider, OpenAiCompatibleProvider};
 use super::types::{
     ProviderCredentials, ProviderTranslation, TranslationError, TranslationProvider,
     TranslationRequest, TranslationResult,
@@ -11,7 +8,6 @@ use url::{Host, Url};
 
 const MAX_INPUT_BYTES: usize = 1_048_576;
 
-/// Provider HTTP 适配器。实现不得记录请求文本或凭据。
 pub(crate) trait ProviderClient {
     fn translate(
         &self,
@@ -42,7 +38,7 @@ impl TranslationService {
         self.latest_request_id.fetch_add(1, Ordering::AcqRel) + 1
     }
 
-    /// 将外部 request-id 提升为当前序列，供重试页面保持自己的 ID。
+    /// 将外部 request-id 提升为当前序列，供重试保持自己的 ID。
     pub fn register_request_id(&self, request_id: u64) -> u64 {
         if request_id == 0 {
             return self.next_request_id();
@@ -111,15 +107,15 @@ impl TranslationService {
     }
 }
 
-/// provider 到实现的唯一映射，新增服务只需在此登记一次。
+pub fn shutdown_offline_worker() {
+    super::providers::local_offline::shutdown_worker();
+}
+
+/// provider 到实现的唯一映射。
 fn provider_client(provider: TranslationProvider) -> &'static dyn ProviderClient {
     match provider {
-        TranslationProvider::LibreTranslate => &LibreTranslateProvider,
+        TranslationProvider::LocalOffline => &LocalOfflineProvider,
         TranslationProvider::OpenAiCompatible => &OpenAiCompatibleProvider,
-        TranslationProvider::DeepL => &DeepLProvider,
-        TranslationProvider::Google => &GoogleProvider,
-        TranslationProvider::Bing => &BingProvider,
-        TranslationProvider::Youdao => &YoudaoProvider,
     }
 }
 
@@ -130,11 +126,8 @@ fn validate_request(request: &TranslationRequest) -> Result<(), TranslationError
     if request.text.len() > MAX_INPUT_BYTES {
         return Err(TranslationError::InputTooLarge);
     }
-    validate_endpoint(request.endpoint())?;
-    // web 回退端点同样会收到用户文本，不能因为“只是回退路径”就跳过白名单。
-    let web_endpoint = request.web_endpoint();
-    if !web_endpoint.is_empty() {
-        validate_endpoint(web_endpoint)?;
+    if request.provider != TranslationProvider::LocalOffline {
+        validate_endpoint(request.endpoint())?;
     }
     Ok(())
 }
@@ -164,6 +157,22 @@ pub fn validate_endpoint(endpoint: &str) -> Result<(), TranslationError> {
     }
 }
 
+/// 判断端点是否为本机回环明文 HTTP（如 Ollama），用于决定是否允许无系统钥匙串凭据直连。
+pub fn is_loopback_http(endpoint: &str) -> bool {
+    let Ok(parsed) = Url::parse(endpoint.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "http" {
+        return false;
+    }
+    match parsed.host() {
+        Some(Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 pub(super) fn append_endpoint_path(endpoint: &str, path: &str) -> String {
     let base = endpoint.trim_end_matches('/');
     if base.ends_with(path) {
@@ -185,9 +194,9 @@ mod tests {
             "Hello".to_string(),
             "auto".to_string(),
             "zh-CN".to_string(),
-            TranslationProvider::LibreTranslate,
+            TranslationProvider::OpenAiCompatible,
             ProviderOptions {
-                endpoint: "https://example.test".to_string(),
+                endpoint: "https://example.test/v1".to_string(),
                 model: None,
                 ..ProviderOptions::default()
             },
@@ -215,9 +224,9 @@ mod tests {
 
     #[test]
     fn endpoint_policy_accepts_https_and_local_http_only() {
-        assert!(validate_endpoint("https://libretranslate.com").is_ok());
-        assert!(validate_endpoint("http://localhost:5000").is_ok());
-        assert!(validate_endpoint("http://127.0.0.1:5000/v1").is_ok());
+        assert!(validate_endpoint("https://api.openai.com/v1").is_ok());
+        assert!(validate_endpoint("http://localhost:11434/v1").is_ok());
+        assert!(validate_endpoint("http://127.0.0.1:11434/v1").is_ok());
         assert!(validate_endpoint("http://127.42.0.9:5000/v1").is_ok());
         assert!(validate_endpoint("http://[::1]:5000").is_ok());
         assert!(validate_endpoint("http://translate.example").is_err());
@@ -230,55 +239,30 @@ mod tests {
     }
 
     #[test]
-    fn every_provider_default_endpoint_passes_the_policy() {
-        for provider in TranslationProvider::all() {
-            let endpoint = provider.default_endpoint();
-            if !endpoint.is_empty() {
-                assert!(
-                    validate_endpoint(endpoint).is_ok(),
-                    "{} 的官方默认端点不符合端点策略",
-                    provider.as_str()
-                );
-            }
-            let web_endpoint = provider.default_web_endpoint();
-            if !web_endpoint.is_empty() {
-                assert!(
-                    validate_endpoint(web_endpoint).is_ok(),
-                    "{} 的 web 默认端点不符合端点策略",
-                    provider.as_str()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn web_fallback_endpoint_is_validated_like_the_official_one() {
+    fn local_offline_requests_do_not_require_an_http_endpoint() {
         let request = TranslationRequest::with_options(
             "Hello".to_string(),
-            "auto".to_string(),
-            "zh-Hans".to_string(),
-            TranslationProvider::DeepL,
-            ProviderOptions {
-                web_endpoint: "http://deepl.example".to_string(),
-                ..ProviderOptions::default()
-            },
+            "en".to_string(),
+            "zh".to_string(),
+            TranslationProvider::LocalOffline,
+            ProviderOptions::default(),
             1,
         );
-        assert_eq!(
-            validate_request(&request),
-            Err(TranslationError::InvalidEndpoint)
-        );
+        assert!(validate_request(&request).is_ok());
     }
 
     #[test]
     fn endpoint_path_is_appended_once() {
         assert_eq!(
-            append_endpoint_path("https://example.test", "/translate"),
-            "https://example.test/translate"
+            append_endpoint_path("https://example.test/v1", "/chat/completions"),
+            "https://example.test/v1/chat/completions"
         );
         assert_eq!(
-            append_endpoint_path("https://example.test/translate", "/translate"),
-            "https://example.test/translate"
+            append_endpoint_path(
+                "https://example.test/v1/chat/completions",
+                "/chat/completions"
+            ),
+            "https://example.test/v1/chat/completions"
         );
     }
 
@@ -316,43 +300,6 @@ mod tests {
     }
 
     #[test]
-    fn libre_provider_completes_a_loopback_http_request() {
-        let server = MockServer::json_once(serde_json::json!({
-            "translatedText": "你好",
-            "detectedLanguage": { "language": "en" }
-        }));
-        let service = TranslationService::new();
-        let request = TranslationRequest::with_options(
-            "Hello".to_string(),
-            "auto".to_string(),
-            "zh-CN".to_string(),
-            TranslationProvider::LibreTranslate,
-            ProviderOptions {
-                endpoint: server.base_url.clone(),
-                model: None,
-                ..ProviderOptions::default()
-            },
-            1,
-        );
-
-        let result = service
-            .translate(
-                request,
-                ProviderCredentials::new(Some("local-test-key".to_string()), None),
-            )
-            .unwrap();
-        let captured = server.recv();
-        server.finish();
-
-        assert_eq!(captured.method(), "POST");
-        assert_eq!(captured.target(), "/translate");
-        assert_eq!(captured.json()["q"], "Hello");
-        assert_eq!(captured.json()["api_key"], "local-test-key");
-        assert_eq!(result.translated_text, "你好");
-        assert_eq!(result.detected_source_language.as_deref(), Some("en"));
-    }
-
-    #[test]
     fn openai_provider_sends_bearer_auth_over_loopback_http() {
         let server = MockServer::json_once(serde_json::json!({
             "choices": [{ "message": { "content": "Bonjour" } }]
@@ -386,7 +333,10 @@ mod tests {
             Some("Bearer local-secret")
         );
         assert_eq!(captured.json()["model"], "local-model");
-        assert_eq!(captured.json()["messages"][1]["content"], "Hello");
+        assert_eq!(
+            captured.json()["messages"][1]["content"],
+            "<source_text>\nHello\n</source_text>"
+        );
         assert_eq!(result.translated_text, "Bonjour");
     }
 }

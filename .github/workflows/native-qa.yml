@@ -497,15 +497,36 @@ jobs:
         with:
           prefix-key: v1-rust
           key: qa-slint-linux-x64${{ inputs.linux_renderer_ab && '-renderer-ab' || '' }}
-          workspaces: . -> target
+          workspaces: |
+            . -> target
+            apps/ocr-worker -> target
+            apps/translate-worker -> target
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
 
+      - name: Cache pinned cargo-packager
+        id: packager_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cargo-packager-0.11.8
+          key: cargo-packager-0.11.8-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install pinned cargo-packager
-        run: cargo install cargo-packager --version 0.11.8 --locked
+        shell: bash
+        env:
+          PACKAGER_ROOT: ${{ runner.temp }}/cargo-packager-0.11.8
+        run: |
+          if [ "${{ steps.packager_cache.outputs.cache-hit }}" != "true" ]; then
+            cargo install cargo-packager --version 0.11.8 --locked --root "$PACKAGER_ROOT"
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            printf '%s\\bin\n' "$PACKAGER_ROOT" >> "$GITHUB_PATH"
+          else
+            printf '%s/bin\n' "$PACKAGER_ROOT" >> "$GITHUB_PATH"
+          fi
 
       - name: Prepare verified Skia Software archive
         run: bash scripts/prepare-slint-skia.sh "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -534,6 +555,8 @@ jobs:
 
       - uses: ./.github/actions/slint-ocr-bundle
 
+      - uses: ./.github/actions/slint-translate-bundle
+
       - name: Prepare verified AppImage runtime
         run: bash scripts/prepare-slint-appimage-runtime.sh "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
@@ -546,6 +569,9 @@ jobs:
           cargo-packager \
             --config apps/slint/Packager.qa.toml \
             --formats deb,appimage
+          DEB=$(find target/packager/slint-qa -maxdepth 1 -type f -name 'clippy-slint-qa_*_amd64.deb' -print -quit)
+          bash scripts/inject-deb-postrm.sh "$DEB" com.clippy.qa.slint
+          dpkg-deb -I "$DEB" postrm | grep -F 'models' >/dev/null
 
       - name: Verify Slint Linux QA bundles
         run: |
@@ -591,7 +617,8 @@ jobs:
           trap 'rm -rf -- "$payload"' EXIT
           dpkg-deb -x "$DEB" "$payload/deb"
           unsquashfs -o "$VALID_OFFSET" -d "$payload/appimage" "$APPIMAGE" \
-            usr/lib/clippy-slint-qa/ocr usr/lib/clippy-slint-qa/licenses/Skia.txt \
+            usr/lib/clippy-slint-qa/ocr usr/lib/clippy-slint-qa/translate \
+            usr/lib/clippy-slint-qa/licenses/Skia.txt \
             usr/lib/clippy-slint-qa/licenses/X11-AppImage-Runtime.txt
           cmp apps/slint/third-party-licenses/x11-appimage-runtime-notices.txt \
             "$payload/appimage/usr/lib/clippy-slint-qa/licenses/X11-AppImage-Runtime.txt"
@@ -599,6 +626,7 @@ jobs:
             OCR="$payload/$format/usr/lib/clippy-slint-qa/ocr"
             python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR"
             python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR" --smoke
+            python3 -B scripts/prepare-slint-translate.py --bundle "$payload/$format/usr/lib/clippy-slint-qa/translate" --smoke
             cmp target/packager/slint-skia/LICENSE-Skia.txt "$payload/$format/usr/lib/clippy-slint-qa/licenses/Skia.txt"
           done
 
@@ -672,15 +700,36 @@ jobs:
           prefix-key: v2-slint-rust
           cache-targets: false
           key: qa-slint-windows-x64
-          workspaces: . -> target
+          workspaces: |
+            . -> target
+            apps/ocr-worker -> target
+            apps/translate-worker -> target
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
 
+      - name: Cache pinned cargo-packager
+        id: packager_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cargo-packager-0.11.8
+          key: cargo-packager-0.11.8-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install pinned cargo-packager
-        run: cargo install cargo-packager --version 0.11.8 --locked
+        shell: bash
+        env:
+          PACKAGER_ROOT: ${{ runner.temp }}/cargo-packager-0.11.8
+        run: |
+          if [ "${{ steps.packager_cache.outputs.cache-hit }}" != "true" ]; then
+            cargo install cargo-packager --version 0.11.8 --locked --root "$PACKAGER_ROOT"
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            printf '%s\\bin\n' "$PACKAGER_ROOT" >> "$GITHUB_PATH"
+          else
+            printf '%s/bin\n' "$PACKAGER_ROOT" >> "$GITHUB_PATH"
+          fi
 
       - name: Test Slint QA host
         run: >-
@@ -694,6 +743,10 @@ jobs:
 
       - id: ocr_bundle
         uses: ./.github/actions/slint-ocr-bundle
+
+      - uses: ./.github/actions/slint-translate-bundle
+        with:
+          windows-crt-manifest: ${{ steps.ocr_bundle.outputs.windows-crt-manifest }}
 
       - name: Build Slint Windows QA bundles
         shell: pwsh

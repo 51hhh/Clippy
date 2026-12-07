@@ -6,8 +6,8 @@ use super::{
     OcrLine, OcrParagraph, OcrPipeline, StructuredOcr, StructuredResult,
 };
 use clippy_ocr_protocol::{
-    bundle, rgba_bytes, validate_recognition, Recognition, Reply, Request, Rotation,
-    EDGE_FEATURE_SCHEMA, ENGINE_ID, MAX_REPLY_BYTES, WORKER_NAME,
+    bundle, rgba_bytes, validate_recognition, Recognition, Reply, Request, Rotation, ENGINE_ID,
+    MAX_REPLY_BYTES, WORKER_NAME,
 };
 use image::RgbaImage;
 use sha2::{Digest, Sha256};
@@ -30,10 +30,12 @@ use tokio::{
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const CANCELLATION_POLL: Duration = Duration::from_millis(20);
+pub const MISSING_MODELS_MESSAGE: &str =
+    "Offline OCR models are not installed. Download them in Settings.";
 
 pub struct NativeOcr {
     bundle: PathBuf,
-    edge_manifest: Option<PathBuf>,
+    models_dir: PathBuf,
     instance: u64,
     state: Mutex<State>,
 }
@@ -57,22 +59,21 @@ struct Job {
 }
 
 impl NativeOcr {
-    pub fn new(bundle: PathBuf) -> Self {
+    pub fn new(bundle: PathBuf, models_dir: PathBuf) -> Self {
         static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
         Self {
             bundle,
-            edge_manifest: None,
+            models_dir,
             instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
             state: Mutex::new(State::Idle),
         }
     }
 
-    pub fn with_local_edge(mut self, data_dir: &Path) -> Self {
-        self.edge_manifest = Some(data_dir.join(bundle::EDGE_MANIFEST));
-        self
+    pub fn models_dir(&self) -> &Path {
+        &self.models_dir
     }
 
-    pub fn check_assets(&self) -> Result<(), String> {
+    pub fn check_runtime(&self) -> Result<(), String> {
         if !self.bundle.is_absolute() {
             return Err("OCR bundle directory must be absolute".into());
         }
@@ -83,14 +84,22 @@ impl NativeOcr {
                 return Err(format!("Expected a non-empty OCR file: {name}"));
             }
         }
-        bundle::verify_models(&self.bundle.join("models"))
+        Ok(())
     }
 
-    pub fn check_edge_assets(&self) -> Result<bool, String> {
-        match &self.edge_manifest {
-            Some(manifest) => bundle::verify_edge_model(manifest),
-            None => Ok(false),
+    pub fn check_models(&self) -> Result<(), String> {
+        if !self.models_dir.is_absolute() {
+            return Err("OCR models directory must be absolute".into());
         }
+        if !model_files_present(&self.models_dir) {
+            return Err(MISSING_MODELS_MESSAGE.into());
+        }
+        bundle::verify_models(&self.models_dir)
+    }
+
+    pub fn check_assets(&self) -> Result<(), String> {
+        self.check_runtime()?;
+        self.check_models()
     }
 
     pub async fn recognize(
@@ -102,15 +111,17 @@ impl NativeOcr {
         if cancelled.load(Ordering::Acquire) {
             return Err("OCR 请求已取消".into());
         }
+        if !model_files_present(&self.models_dir) {
+            return Err(MISSING_MODELS_MESSAGE.into());
+        }
         let preparation = prepare_permit()?;
         let input = Arc::clone(&image);
         let instance = self.instance;
-        let edge_manifest = self.edge_manifest.clone();
+        let models_tag = models_cache_tag(&self.models_dir);
         let key = tokio::task::spawn_blocking(move || {
             let _preparation = preparation;
-            let edge_tag = edge_cache_tag(edge_manifest.as_deref());
             format!(
-                "{ENGINE_ID}:{instance}:{}x{}:{:x}:edge={edge_tag}",
+                "{ENGINE_ID}:{instance}:{}x{}:{:x}:models={models_tag}",
                 input.width(),
                 input.height(),
                 Sha256::digest(input.as_raw()),
@@ -151,6 +162,12 @@ impl NativeOcr {
         if !self.bundle.is_absolute() {
             return Err("OCR bundle directory must be absolute".into());
         }
+        if !self.models_dir.is_absolute() {
+            return Err("OCR models directory must be absolute".into());
+        }
+        if !model_files_present(&self.models_dir) {
+            return Err(MISSING_MODELS_MESSAGE.into());
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -158,17 +175,10 @@ impl NativeOcr {
         let (requests, receiver) = mpsc::channel(1);
         let (stop, stopped) = oneshot::channel();
         let bundle = self.bundle.clone();
-        let edge_manifest = self.edge_manifest.clone();
+        let models_dir = self.models_dir.clone();
         let thread = thread::Builder::new()
             .name("clippy-ocr-supervisor".into())
-            .spawn(move || {
-                runtime.block_on(supervise(
-                    &bundle,
-                    edge_manifest.as_deref(),
-                    receiver,
-                    stopped,
-                ))
-            })
+            .spawn(move || runtime.block_on(supervise(&bundle, &models_dir, receiver, stopped)))
             .map_err(|error| format!("启动 OCR 监督线程失败: {error}"))?;
         *state = State::Running(Supervisor {
             requests: requests.clone(),
@@ -176,6 +186,25 @@ impl NativeOcr {
             thread,
         });
         Ok(requests)
+    }
+
+    /// 停止当前运行中的 OCR 监督线程与子进程，同时保留状态为 `Idle` 以便后续再次按需拉起。
+    pub fn reset_worker(&self) {
+        let supervisor = {
+            let mut guard = self.state.lock().expect("OCR 监督状态锁被污染");
+            if matches!(&*guard, State::Running(_)) {
+                match std::mem::replace(&mut *guard, State::Idle) {
+                    State::Running(supervisor) => Some(supervisor),
+                    _ => unreachable!(),
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(supervisor) = supervisor {
+            let _ = supervisor.stop.send(());
+            let _ = supervisor.thread.join();
+        }
     }
 
     pub fn shutdown(&self) {
@@ -196,9 +225,28 @@ impl Drop for NativeOcr {
     }
 }
 
+fn model_files_present(models_dir: &Path) -> bool {
+    bundle::model_pins().into_iter().all(|pin| {
+        std::fs::metadata(models_dir.join(pin.name))
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+    })
+}
+
+fn models_cache_tag(models_dir: &Path) -> String {
+    let Ok(metadata) = std::fs::metadata(models_dir.join(bundle::DOCUMENT_ORIENTATION)) else {
+        return "missing".into();
+    };
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |duration| duration.as_nanos());
+    format!("{}:{modified}", metadata.len())
+}
+
 async fn supervise(
     bundle: &Path,
-    edge_manifest: Option<&Path>,
+    models_dir: &Path,
     mut requests: mpsc::Receiver<Job>,
     mut stopped: oneshot::Receiver<()>,
 ) {
@@ -228,7 +276,7 @@ async fn supervise(
             _ = no_consumers(&job.key) => Err("OCR 请求已取消".into()),
             result = tokio::time::timeout(
                 RECOGNITION_TIMEOUT,
-                recognize_in_worker(bundle, edge_manifest, &mut worker, id, &job.image),
+                recognize_in_worker(bundle, models_dir, &mut worker, id, &job.image),
             ) => result.unwrap_or_else(|_| Err("OCR 识别超时".into())),
         };
         if result.is_err() {
@@ -255,13 +303,13 @@ async fn reap(worker: &mut Option<Session>) {
 
 async fn recognize_in_worker(
     bundle: &Path,
-    edge_manifest: Option<&Path>,
+    models_dir: &Path,
     worker: &mut Option<Session>,
     id: u64,
     image: &RgbaImage,
 ) -> StructuredResult {
     if worker.is_none() {
-        *worker = Some(Session::spawn(bundle, edge_manifest)?);
+        *worker = Some(Session::spawn(bundle, models_dir)?);
     }
     let request = Request {
         id,
@@ -283,12 +331,9 @@ struct Session {
 }
 
 impl Session {
-    fn spawn(bundle: &Path, edge_manifest: Option<&Path>) -> Result<Self, String> {
+    fn spawn(bundle: &Path, models_dir: &Path) -> Result<Self, String> {
         let mut command = Command::new(bundle.join(WORKER_NAME));
-        command.arg(bundle);
-        if let Some(manifest) = edge_manifest {
-            command.arg(manifest);
-        }
+        command.arg(bundle).arg("--models-dir").arg(models_dir);
         command
             .env("ORT_DISABLE_TELEMETRY", "1")
             .stdin(Stdio::piped())
@@ -343,7 +388,7 @@ async fn read_reply(output: &mut ChildStdout) -> io::Result<Reply> {
 }
 
 fn structured(request: Request, result: Recognition) -> StructuredOcr {
-    let groups = group_lines(&result.lines, result.edge_labels.as_deref());
+    let groups = group_lines(&result.lines);
     let rotation = result.document_orientation.unwrap_or(Rotation::Upright);
     let count = result.lines.len();
     let mut source: Vec<_> = result.lines.into_iter().map(Some).collect();
@@ -384,7 +429,6 @@ fn structured(request: Request, result: Recognition) -> StructuredOcr {
             reading_order: paragraph_id,
         });
     }
-    let edge_executed = result.edge_labels.is_some();
     StructuredOcr {
         width: request.width,
         height: request.height,
@@ -392,13 +436,9 @@ fn structured(request: Request, result: Recognition) -> StructuredOcr {
         lines,
         paragraphs,
         pipeline: OcrPipeline {
-            id: if edge_executed {
-                format!("{ENGINE_ID}+edgegnn")
-            } else {
-                ENGINE_ID.into()
-            },
+            id: ENGINE_ID.into(),
             engine: ENGINE_ID.into(),
-            feature_schema: edge_executed.then(|| EDGE_FEATURE_SCHEMA.into()),
+            feature_schema: None,
             layout_executed: count > 1,
             layout_reason: match count {
                 0 => Some("no_text".into()),
@@ -406,25 +446,7 @@ fn structured(request: Request, result: Recognition) -> StructuredOcr {
                 _ => None,
             },
         },
-        fallback_reason: result.edge_warning,
-    }
-}
-
-fn edge_cache_tag(manifest: Option<&Path>) -> String {
-    let Some(path) = manifest else {
-        return "none".into();
-    };
-    match std::fs::metadata(path) {
-        Ok(metadata) => {
-            let modified = metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |duration| duration.as_nanos());
-            format!("{}:{modified}", metadata.len())
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => "none".into(),
-        Err(_) => "err".into(),
+        fallback_reason: None,
     }
 }
 
@@ -438,6 +460,12 @@ mod tests {
         PathBuf::from(std::env::var_os("CLIPPY_NATIVE_OCR_TEST_BUNDLE").unwrap())
     }
 
+    fn test_models_dir() -> PathBuf {
+        std::env::var_os("CLIPPY_NATIVE_OCR_TEST_MODELS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| test_bundle().join("models"))
+    }
+
     fn fixture(name: &str) -> RgbaImage {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         image::open(
@@ -449,9 +477,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn missing_models_report_actionable_error_before_spawning_worker() {
+        let bundle = tempfile::tempdir().unwrap();
+        let models = tempfile::tempdir().unwrap();
+        let engine = Arc::new(NativeOcr::new(
+            bundle.path().to_path_buf(),
+            models.path().to_path_buf(),
+        ));
+        assert_eq!(engine.check_models().unwrap_err(), MISSING_MODELS_MESSAGE);
+        let image = Arc::new(RgbaImage::from_pixel(64, 32, image::Rgba([255; 4])));
+        let result = engine
+            .recognize(image, Arc::new(AtomicBool::new(false)))
+            .await;
+        assert_eq!(result.unwrap_err(), MISSING_MODELS_MESSAGE);
+    }
+
+    #[test]
+    fn reset_worker_leaves_engine_recoverable_unlike_shutdown() {
+        let engine = NativeOcr::new(PathBuf::from("/bundle"), PathBuf::from("/models"));
+        engine.reset_worker();
+        assert!(matches!(*engine.state.lock().unwrap(), State::Idle));
+
+        // 已有缺失模型的错误路径应按模型缺失返回，而非变成永久 Stopped。
+        assert_eq!(
+            engine.sender().err().as_deref(),
+            Some(MISSING_MODELS_MESSAGE)
+        );
+
+        engine.shutdown();
+        assert!(matches!(*engine.state.lock().unwrap(), State::Stopped));
+        assert_eq!(engine.sender().err().as_deref(), Some("OCR 监督线程已关闭"));
+    }
+
+    #[tokio::test]
     #[ignore = "需要真实 OCR 资源包，设置 CLIPPY_NATIVE_OCR_TEST_BUNDLE"]
     async fn packaged_paddle_corrects_document_orientation_and_keeps_source_boxes() {
-        let mut worker = Session::spawn(&test_bundle(), None).unwrap();
+        let mut worker = Session::spawn(&test_bundle(), &test_models_dir()).unwrap();
         let upright = fixture("ui-stress-v1/images/dark-settings.png");
         let (w, h) = (f64::from(upright.width()), f64::from(upright.height()));
         let mut baseline = None::<StructuredOcr>;
@@ -476,7 +537,6 @@ mod tests {
                 start.elapsed().as_millis()
             );
             assert_eq!(recognized.document_orientation, orientation);
-            assert!(recognized.edge_labels.is_none());
             let result = structured(request, recognized);
             assert_eq!(result.pipeline.engine, ENGINE_ID);
             assert!(result.fallback_reason.is_none());
@@ -509,118 +569,18 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "需要真实 OCR 资源包及本机 EdgeGNN 清单，设置 CLIPPY_NATIVE_OCR_TEST_BUNDLE 和 CLIPPY_NATIVE_OCR_TEST_EDGE_DATA"]
-    async fn packaged_paddle_reports_edge_only_after_inference() {
-        let bundle = test_bundle();
-        let local = PathBuf::from(std::env::var_os("CLIPPY_NATIVE_OCR_TEST_EDGE_DATA").unwrap());
-        let no_edge = tempfile::tempdir().unwrap();
-        let base = Arc::new(NativeOcr::new(bundle.clone()).with_local_edge(no_edge.path()));
-        let edge = Arc::new(NativeOcr::new(bundle).with_local_edge(&local));
-        edge.check_assets().unwrap();
-        assert!(edge.check_edge_assets().unwrap());
-        assert!(!base.check_edge_assets().unwrap());
-        let recognize = |engine: &Arc<NativeOcr>, image: Arc<_>| {
-            Arc::clone(engine).recognize(image, Arc::new(AtomicBool::new(false)))
-        };
-        for name in ["settings-dark", "long-document", "invoice-table"] {
-            let fixture = Arc::new(fixture(&format!("browser-ui-v1/images/{name}.png")));
-            let plain = recognize(&base, Arc::clone(&fixture)).await.unwrap();
-            let enhanced = recognize(&edge, fixture).await.unwrap();
-            assert_eq!(plain.pipeline.feature_schema, None);
-            assert_eq!(
-                enhanced.pipeline.feature_schema.as_deref(),
-                Some(EDGE_FEATURE_SCHEMA)
-            );
-            assert_eq!(enhanced.pipeline.id, format!("{ENGINE_ID}+edgegnn"));
-            assert_eq!(enhanced.pipeline.engine, ENGINE_ID);
-            assert!(enhanced.fallback_reason.is_none());
-            assert!(plain
-                .lines
-                .iter()
-                .map(|line| (&line.text, &line.quad))
-                .eq(enhanced.lines.iter().map(|line| (&line.text, &line.quad))));
-            println!(
-                "{name}: {} lines, {} → {} paragraphs",
-                plain.lines.len(),
-                plain.paragraphs.len(),
-                enhanced.paragraphs.len()
-            );
-        }
-        let blank = Arc::new(RgbaImage::from_pixel(192, 64, image::Rgba([255; 4])));
-        let line = Arc::new(fixture("orientation-v1/images/line-90.png"));
-        for (image, count) in [(blank, 0), (line, 1)] {
-            let result = recognize(&edge, image).await.unwrap();
-            assert_eq!(result.lines.len(), count);
-            assert_eq!(result.pipeline.id, ENGINE_ID);
-            assert_eq!(result.pipeline.feature_schema, None);
-        }
-    }
-
-    #[tokio::test]
-    #[ignore = "需要真实 OCR 资源包，设置 CLIPPY_NATIVE_OCR_TEST_BUNDLE"]
-    async fn packaged_paddle_preserves_text_when_edge_fails() {
-        use std::fs;
-
-        let bundle = test_bundle();
-        let data = tempfile::tempdir().unwrap();
-        let manifest = data.path().join(bundle::EDGE_MANIFEST);
-        let other_model = bundle.join("models").join(bundle::LINE_ORIENTATION);
-        let digest = format!("{:x}", Sha256::digest(fs::read(&other_model).unwrap()));
-        let page = Arc::new(fixture("ui-stress-v1/images/dark-settings.png"));
-        let cancel = Arc::new(AtomicBool::new(false));
-        let base = Arc::new(NativeOcr::new(bundle.clone()).with_local_edge(data.path()))
-            .recognize(Arc::clone(&page), Arc::clone(&cancel))
-            .await
-            .unwrap();
-        assert!(base.lines.len() >= 3);
-
-        for (config, reason) in [
-            ("{".into(), "Invalid EdgeGNN manifest"),
-            (
-                serde_json::json!({"path": data.path().join("moved.onnx"), "sha256": digest})
-                    .to_string(),
-                "Cannot read the EdgeGNN model",
-            ),
-            (
-                serde_json::json!({"path": other_model, "sha256": "0".repeat(64)}).to_string(),
-                "EdgeGNN model checksum mismatch",
-            ),
-            (
-                serde_json::json!({"path": other_model, "sha256": digest}).to_string(),
-                "Invalid input name",
-            ),
-        ] {
-            fs::write(&manifest, config).unwrap();
-            let engine = Arc::new(NativeOcr::new(bundle.clone()).with_local_edge(data.path()));
-            engine.check_assets().unwrap();
-            let result = engine
-                .recognize(Arc::clone(&page), Arc::clone(&cancel))
-                .await
-                .unwrap();
-            assert_eq!(result.text, base.text);
-            assert_eq!(result.pipeline.id, ENGINE_ID);
-            assert_eq!(result.pipeline.feature_schema, None);
-            assert!(result.fallback_reason.unwrap().contains(reason));
-            assert!(result
-                .lines
-                .iter()
-                .map(|line| (&line.text, &line.quad))
-                .eq(base.lines.iter().map(|line| (&line.text, &line.quad))));
-        }
-    }
-
-    #[tokio::test]
     #[ignore = "需要真实 OCR 资源包，设置 CLIPPY_NATIVE_OCR_TEST_BUNDLE"]
     async fn packaged_paddle_rejects_models_changed_before_lazy_loading() {
         use std::fs;
 
         let original = test_bundle();
+        let original_models = test_models_dir();
         let data = tempfile::tempdir().unwrap();
         let models = data.path().join("models");
         fs::create_dir(&models).unwrap();
         for (source, target) in [
             (original.clone(), data.path().to_path_buf()),
-            (original.join("models"), models.clone()),
+            (original_models.clone(), models.clone()),
         ] {
             for file in fs::read_dir(source).unwrap() {
                 let file = file.unwrap();
@@ -630,16 +590,7 @@ mod tests {
             }
         }
         let model = models.join(bundle::DOCUMENT_ORIENTATION);
-        let edge = data.path().join("edge.onnx");
-        fs::copy(&model, &edge).unwrap();
-        let digest = format!("{:x}", Sha256::digest(fs::read(&edge).unwrap()));
-        let manifest = data.path().join(bundle::EDGE_MANIFEST);
-        fs::write(
-            &manifest,
-            serde_json::json!({"path": edge, "sha256": digest}).to_string(),
-        )
-        .unwrap();
-        let mut worker = Session::spawn(data.path(), Some(&manifest)).unwrap();
+        let mut worker = Session::spawn(data.path(), &models).unwrap();
         let line = fixture("orientation-v1/images/line-90.png");
         let page = fixture("ui-stress-v1/images/dark-settings.png");
         let rotated = imageops::rotate90(&page);
@@ -653,9 +604,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(first.lines.len(), 1);
-        assert!(first.edge_warning.is_none());
         let other = models.join(bundle::LINE_ORIENTATION);
-        fs::copy(&other, &edge).unwrap();
         fs::copy(other, &model).unwrap();
 
         let result = worker
@@ -663,22 +612,13 @@ mod tests {
             .await
             .unwrap();
         assert!(result.lines.len() >= 3);
-        assert!(result.edge_labels.is_none());
-        assert_eq!(
-            result.edge_warning.as_deref(),
-            Some("EdgeGNN model checksum mismatch")
-        );
         let changed = worker.recognize(input(3, &rotated), rotated.as_raw()).await;
         assert_eq!(
             changed.err().as_deref(),
             Some("OCR model checksum mismatch: document-orientation.onnx")
         );
 
-        fs::copy(
-            original.join("models").join(bundle::DOCUMENT_ORIENTATION),
-            model,
-        )
-        .unwrap();
+        fs::copy(original_models.join(bundle::DOCUMENT_ORIENTATION), model).unwrap();
         let recovered = worker
             .recognize(input(4, &rotated), rotated.as_raw())
             .await

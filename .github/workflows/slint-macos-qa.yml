@@ -42,15 +42,32 @@ jobs:
         with:
           prefix-key: v1-rust
           key: qa-slint-macos-${{ inputs.asset_arch }}
-          workspaces: . -> target
+          workspaces: |
+            . -> target
+            apps/ocr-worker -> target
+            apps/translate-worker -> target
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
 
+      - name: Cache pinned cargo-packager
+        id: packager_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cargo-packager-0.11.8
+          key: cargo-packager-0.11.8-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install pinned cargo-packager
-        run: cargo install cargo-packager --version 0.11.8 --locked
+        shell: bash
+        env:
+          PACKAGER_ROOT: ${{ runner.temp }}/cargo-packager-0.11.8
+        run: |
+          if [ "${{ steps.packager_cache.outputs.cache-hit }}" != "true" ]; then
+            cargo install cargo-packager --version 0.11.8 --locked --root "$PACKAGER_ROOT"
+          fi
+          printf '%s/bin\n' "$PACKAGER_ROOT" >> "$GITHUB_PATH"
 
       - name: Test signed macOS application update and rollback
         run: cargo test --locked -p clippy-update macos::tests::installed_app_update_and_rollback -- --ignored --nocapture
@@ -85,6 +102,10 @@ jobs:
 
       - uses: ./.github/actions/slint-ocr-bundle
         if: inputs.asset_arch == 'aarch64'
+        with:
+          macos-worker-target: '12.3'
+
+      - uses: ./.github/actions/slint-translate-bundle
         with:
           macos-worker-target: '12.3'
 
@@ -128,6 +149,9 @@ jobs:
           codesign --verify --strict "$OCR/clippy-ocr-worker"
           codesign --verify --strict "$OCR/libonnxruntime.dylib"
           python3 -B scripts/prepare-slint-ocr.py --bundle "$OCR" --smoke
+          TRANSLATE="$APP/Contents/Resources/translate"
+          codesign --verify --strict "$TRANSLATE/clippy-translate-worker"
+          python3 -B scripts/prepare-slint-translate.py --bundle "$TRANSLATE" --smoke
 
           mkdir -p qa-slint-artifacts
           cp "$DMG" qa-slint-artifacts/

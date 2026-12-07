@@ -1,9 +1,11 @@
 import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { buildQaBuildInfo, parseArguments } from "./qa-build-info.mjs";
 import { formatGitHubOutput, resolveReleaseBackend } from "./resolve-release-backend.mjs";
 import { artifactName, buildUpdaterManifest, SLINT_UPDATER_PLATFORMS, UPDATER_PLATFORMS } from "./generate-updater-manifest.mjs";
@@ -54,6 +56,9 @@ test("Slint drafts require the legacy updater names and matching installer diges
   writeFileSync(linuxInfo, JSON.stringify({ ...JSON.parse(originalInfo), renderer: "femtovg" }));
   await assert.rejects(verifyReleaseAssets(directory, version, commit), /provenance mismatch for linux-x64/);
   writeFileSync(linuxInfo, originalInfo);
+  writeFileSync(join(directory, "ocr-bundle.tar.gz"), "stray intermediate bundle");
+  await assert.rejects(verifyReleaseAssets(directory, version, commit), /Unexpected release asset/);
+  rmSync(join(directory, "ocr-bundle.tar.gz"));
   appendFileSync(join(directory, linuxPayload), "changed");
   await assert.rejects(verifyReleaseAssets(directory, version, commit), /Installer digest mismatch/);
 });
@@ -128,7 +133,7 @@ test("Slint QA workflows pass valid playback fields to the metadata builder", ()
 
 test("Slint release builds Linux with Skia Software and native playback", () => {
   const workflow = readRepoText("../.github/workflows/release.yml");
-  const release = workflow.split("\n  build-slint:\n")[1].split("\n  update-slint-release:\n")[0];
+  const release = `${workflow.split("\n  build-slint:\n")[1].split("\n  update-slint-release:\n")[0]}\n${readRepoText("../.github/workflows/slint-release-package.yml")}`;
   const manifest = readRepoText("../apps/slint/Cargo.toml");
   const packager = readRepoText("../apps/slint/Packager.toml");
   assert.match(release, /build_args=\(--features recording-playback-native\)/);
@@ -238,21 +243,31 @@ test("appendWindowsCrtResources injects verified DLLs and rejects unknown or inc
 
 test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks and OCR crates", () => {
   const release = readRepoText("../.github/workflows/release.yml");
+  const releaseWorker = readRepoText("../.github/workflows/slint-release-package.yml");
+  const ocrBundleAction = readRepoText("../.github/actions/slint-ocr-bundle/action.yml");
   const build = readRepoText("../.github/workflows/build.yml");
   const nativeQa = readRepoText("../.github/workflows/native-qa.yml");
   const ciLocal = readRepoText("../scripts/ci-local.sh");
   const ciWindows = readRepoText("../scripts/ci-windows.ps1");
 
-  assert.doesNotMatch(release, />\s*slint-dependencies\.txt\b/);
+  assert.doesNotMatch(release, /slint-release-ocr-/);
   assert.match(release, /\n  prepare-slint-intel-ocr:\n[\s\S]*macos-worker-target:\s*'11\.0'/);
-  assert.match(release, /cache-targets:\s*\$\{\{\s*runner\.os != 'Windows'\s*\}\}/);
-  assert.match(release, /libxkbcommon-x11\.so\.0 libXcursor\.so\.1 libXi\.so\.6 libXrender\.so\.1/);
-  assert.match(release, /SLINT_WINDOWS_CRT_CONFIG:/);
-  assert.match(release, /verify-slint-ocr-msi\.ps1[\s\S]*-RuntimeManifest/);
-  assert.match(release, /update-slint-release:[\s\S]*needs:\s*\[check-version,\s*release-preflight,\s*build-slint\]/);
+  assert.match(release, /name:\s*slint-ocr-stage-macos-x64-\$\{\{\s*github\.sha\s*\}\}/);
+  assert.match(release, /\n  build-slint:\n[\s\S]*?\n    needs:\s*\[check-version,\s*release-preflight\]\n/);
+  assert.match(release, /\n  build-slint-macos-intel:\n[\s\S]*?\n    needs:\s*\[check-version,\s*release-preflight,\s*prepare-slint-intel-ocr\]\n/);
+  assert.match(release, /update-slint-release:[\s\S]*needs:\s*\[check-version,\s*release-preflight,\s*build-slint,\s*build-slint-macos-intel\]/);
   assert.match(release, /_x64-setup\.exe\)/);
   assert.match(release, /_macos-aarch64\.dmg\)/);
   assert.match(release, /SmartScreen/);
+
+  assert.doesNotMatch(releaseWorker, />\s*slint-dependencies\.txt\b/);
+  assert.match(releaseWorker, /cache-targets:\s*\$\{\{\s*runner\.os != 'Windows'\s*\}\}/);
+  assert.match(releaseWorker, /libxkbcommon-x11\.so\.0 libXcursor\.so\.1 libXi\.so\.6 libXrender\.so\.1/);
+  assert.match(releaseWorker, /SLINT_WINDOWS_CRT_CONFIG:/);
+  assert.match(releaseWorker, /verify-slint-ocr-msi\.ps1[\s\S]*-RuntimeManifest/);
+  assert.match(releaseWorker, /name:\s*slint-ocr-stage-macos-x64-\$\{\{\s*github\.sha\s*\}\}/);
+  assert.match(releaseWorker, /uses:\s*actions\/cache@[0-9a-f]{40}/);
+  assert.match(ocrBundleAction, /clippy-slint-ocr-cache\/ort-prebuilt-/);
 
   assert.match(nativeQa, /prepare-qa-windows/);
   assert.match(nativeQa, /verify-slint-ocr-msi\.ps1[\s\S]*-RuntimeManifest/);
@@ -260,9 +275,33 @@ test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks 
   for (const [label, text] of [["build.yml", build], ["ci-local.sh", ciLocal], ["ci-windows.ps1", ciWindows]]) {
     assert.match(text, /-p clippy-ocr-protocol\b/, `${label} must check clippy-ocr-protocol`);
     assert.match(text, /apps\/ocr-worker\/Cargo\.toml/, `${label} must check apps/ocr-worker`);
+    assert.match(text, /apps\/translate-worker\/Cargo\.toml/, `${label} must check apps/translate-worker`);
   }
+  assert.match(releaseWorker, /scripts\/inject-deb-postrm\.sh/, "slint-release-package.yml must inject .deb postrm");
+  assert.match(nativeQa, /scripts\/inject-deb-postrm\.sh/, "native-qa.yml must inject .deb postrm");
+  assert.match(releaseWorker, /slint-translate-bundle/, "slint-release-package.yml must stage translate worker");
+  assert.match(nativeQa, /slint-translate-bundle/, "native-qa.yml must stage translate worker");
+  const verifyMsi = readRepoText("./verify-slint-ocr-msi.ps1");
+  assert.match(verifyMsi, /prepare-slint-translate\.py/, "verify-slint-ocr-msi.ps1 must smoke test translate bundle");
+  assert.match(verifyMsi, /verify-slint-translate-pe\.mjs/, "verify-slint-ocr-msi.ps1 must verify translate PE CRT closure");
+  const wixMain = readRepoText("../apps/slint/package-assets/windows/wix-main.wxs");
+  assert.match(wixMain, /Id="RemoveClippyModels"[^>]*DllEntry="WixQuietExec"[\s\S]*Execute="commit"/, "MSI uninstall model cleanup must commit quietly");
+  assert.doesNotMatch(wixMain, /Id="RemoveClippyModels"[\s\S]*Execute="immediate"/, "MSI uninstall model cleanup must not run immediate");
+  for (const name of ["Packager.toml", "Packager.qa.toml"]) {
+    const packager = readRepoText(`../apps/slint/${name}`);
+    assert.match(packager, /target = "translate"/, `${name} must bundle translate worker resource`);
+    assert.match(packager, /translate-worker-licenses\.md/, `${name} must bundle translate worker third-party licenses`);
+  }
+  const translateCargo = readRepoText("../apps/translate-worker/Cargo.toml");
+  assert.match(translateCargo, /sentencepiece\s*=\s*\{[^}]*"static"/, "translate-worker must statically link sentencepiece");
+  const translateCargoConfig = readRepoText("../apps/translate-worker/.cargo/config.toml");
+  assert.match(translateCargoConfig, /target-feature=\+crt-static/, "translate-worker must enable +crt-static on Windows MSVC");
   assert.match(build, /timeout-minutes:\s*45/);
   assert.match(build, /packaged_paddle_rejects_models_changed_before_lazy_loading/);
+  assert.match(build, /Slint Linux Skia Software clippy/);
+  assert.match(build, /Slint macOS native playback clippy/);
+  assert.match(build, /verify-xcap-patch\.mjs/);
+  assert.match(build, /tests\/windows-qa-runtime\.test\.js/);
 });
 
 test("v2.0.0 release contracts align manifests, installer ordering and backend routing", () => {
@@ -331,4 +370,36 @@ test("Linux AppImage runtime script pre-stages AppRun-x86_64 with mode 0755", ()
   assert.match(script, /f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f/);
   assert.match(script, /\/AppRun-x86_64/);
   assert.match(script, /0755/);
+});
+
+test("inject-deb-postrm.sh repacks cleanly without embedding repacked.deb and guards symlinks", (t) => {
+  try {
+    execFileSync("dpkg-deb", ["--version"], { stdio: "ignore" });
+  } catch {
+    t.skip("dpkg-deb not available on host");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "clippy-deb-postrm-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pkg = join(dir, "pkg");
+  mkdirSync(join(pkg, "DEBIAN"), { recursive: true });
+  mkdirSync(join(pkg, "usr/bin"), { recursive: true });
+  writeFileSync(join(pkg, "usr/bin/clippy-app"), "stub");
+  writeFileSync(
+    join(pkg, "DEBIAN/control"),
+    "Package: clippy\nVersion: 2.0.0\nArchitecture: amd64\nMaintainer: Clippy\nDescription: test stub\n",
+  );
+  const deb = join(dir, "clippy_2.0.0_amd64.deb");
+  execFileSync("dpkg-deb", ["-b", pkg, deb]);
+
+  const script = fileURLToPath(new URL("./inject-deb-postrm.sh", import.meta.url));
+  execFileSync("bash", [script, deb, "com.clippy.app"]);
+
+  const contents = execFileSync("dpkg-deb", ["-c", deb], { encoding: "utf8" });
+  assert.doesNotMatch(contents, /repacked\.deb/, "repacked.deb must not be archived inside payload");
+  const postrm = execFileSync("dpkg-deb", ["-I", deb, "postrm"], { encoding: "utf8" });
+  assert.match(postrm, /remove\|purge/);
+  assert.match(postrm, /ns_dir="\$share_dir\/com\.clippy\.app"/);
+  assert.match(postrm, /target="\$ns_dir\/models"/);
+  assert.match(postrm, /\[ ! -L "\$target" \]/);
 });

@@ -15,7 +15,7 @@ mod tesseract;
 
 pub use clippy_ocr_protocol::ENGINE_ID as NATIVE_OCR_ENGINE_ID;
 pub use enhanced::OcrHealthStatus;
-pub use native::NativeOcr;
+pub use native::{NativeOcr, MISSING_MODELS_MESSAGE};
 pub use protocol::{OcrLine, OcrParagraph, OcrPipeline, StructuredOcr};
 use runtime::ocr_runtime;
 

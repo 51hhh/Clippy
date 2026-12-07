@@ -1,0 +1,27 @@
+name: Prepare Slint offline translation worker
+description: Build and stage the platform-specific CTranslate2 worker without bundled models
+inputs:
+  macos-worker-target:
+    description: Ceiling for the worker deployment target in this package
+    default: '11.0'
+  windows-crt-manifest:
+    description: Optional Windows CRT provenance manifest from slint-ocr-bundle
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Build and smoke test offline translate worker
+      shell: bash
+      env:
+        TRANSLATE_CRT_MANIFEST: ${{ inputs.windows-crt-manifest }}
+        TRANSLATE_MACOS_WORKER_TARGET: ${{ inputs.macos-worker-target }}
+      run: |
+        cargo build --locked --release --manifest-path apps/translate-worker/Cargo.toml --target-dir target
+        rm -rf target/packager/slint-translate
+        if [ "$RUNNER_OS" = Windows ]; then
+          python -B scripts/prepare-slint-translate.py --worker target/release/clippy-translate-worker.exe \
+            --windows-crt "$TRANSLATE_CRT_MANIFEST"
+        else
+          python3 -B scripts/prepare-slint-translate.py --worker target/release/clippy-translate-worker \
+            --macos-worker-target "$TRANSLATE_MACOS_WORKER_TARGET"
+        fi

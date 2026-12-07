@@ -2,6 +2,24 @@
 
 ## 未发布
 
+- **移除 EdgeGNN 并解耦 PP-OCRv6 离线模型包**：
+  - 删除私有闭源的 EdgeGNN 排版分支、`edge_labels` / `edge_warning` 协议字段及设置页清单入口。
+  - 安装包不再预置约 38 MB 的 PP-OCRv6 模型文件（保留 `clippy-ocr-worker` 与 ONNX Runtime CPU 运行库）；`prepare-slint-ocr.py` 与 `.github/actions/slint-ocr-bundle` 默认切换为 `runtime-only`，仅 Ubuntu `build.yml` 保留按需 `--with-models` 真模型回归。
+  - 离线 OCR 模型改为按需流式下载、校验 SHA-256 并存放于固定用户模型目录（`~/.local/share/<app-id>/models/ocr`、`%APPDATA%\<app-id>\models\ocr`、`~/Library/Application Support/<app-id>/models/ocr`）。
+- **精简翻译引擎为 CTranslate2 离线 + OpenAI-compatible 双引擎**：
+  - 删除 `libretranslate`、`deepl`、`google`、`bing`、`youdao` 翻译接口与非官方网页抓取回退逻辑。
+  - 新增独立 `apps/translate-worker/`（基于 `ct2rs` + `sentencepiece`、`ruy`/`accelerate` 后端，定制 `ArgosTokenizer` 与 60s 空闲自退），以纯二进制形式打包随附，首次使用按需下载并校验 Argos `en-zh` / `zh-en` 模型包到 `<data_dir>/models/translate`。
+  - OpenAI-compatible 支持系统钥匙串密钥或本地回环 HTTP 无密钥直连（如 Ollama），升级防注入提示词、`30s` 超时与 `<think>` 标签兜底清理，启用双引擎时支持按优先顺序自动回退。
+  - 新增独立一键部署的 [Cloudflare Workers AI OpenAI 兼容翻译网关](workers/cf-translate/README.md)，内置语言自动识别、优先级自动互转、模型白名单/别名路由（`qwen` / `fast` / `gemma` / `gemma4` / `mistral` / `m2m100`）、Edge Cache 缓存及多模型实测对比脚本；同步升级 Clippy 本地 `resolve_direction`，使已配置 `preferred_languages` 时严格按顺位自动互转。
+  - 配置文件版本升至 `v3`，自动从 `v1`/`v2` 迁移并保留已配置的 `openai_compatible` 端点与模型。
+- **离线模型管理与跨平台升级保留 / 卸载清理**：
+  - Slint 设置页新增「Offline Models」管理卡片与 Screenshot 页快速下载入口，支持下载进度、取消、删除与一键清理全部已下载模型；应用亦支持 `--clean-models` CLI 参数。
+  - Linux `.deb`（注入 `DEBIAN/postrm`）、Windows MSI（WiX `CustomAction`）与 Windows NSIS（定制 `Section Uninstall`）实现覆盖升级时无感保留模型目录、彻底卸载时自动清理 `models/` 而不误删历史数据库与配置；macOS 与 AppImage 通过设置页按钮及 `--clean-models` 提供人工/脚本清理入口。
+- **验证覆盖与已知边界**：
+  - 本机 Linux x86_64 已验证 `cargo fmt`、`clippy -- -D warnings`、Rust 单元测试、Python 脚本单测、Node 发布契约测试、X11 Slint UI 回归、`apps/translate-worker` 真实 `en-zh`/`zh-en` 模型推理实测，以及 5 项共享脚本 Vitest 契约测试（具体通过计数见完成检查结果）。
+  - **未在本机实测边界**：Windows（MSI WiX CustomAction / NSIS `/P` 升级判定 / CRT 闭合）与 macOS（Apple Silicon & Intel `Accelerate` 后端、`codesign` 与 11.0/12.3 部署目标）原生长流程打包、`.deb` `postrm` 真机 `apt purge`/`upgrade` 生命周期演练、远端 Cloudflare Workers AI 实机 GPU 推理对比（待用户使用 `workers/cf-translate/scripts/benchmark-models.mjs` 实测）及远端三平台同 SHA CI 均未在当前宿主实机验证。
+  - 说明：冻结维护线 `apps/legacy-tauri/` 未纳入此次精简改造（每日 CI 默认不构建 legacy）。
+
 ## v2.0.0
 
 ### 核心亮点

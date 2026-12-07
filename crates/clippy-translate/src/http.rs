@@ -1,7 +1,7 @@
 //! 翻译服务共用的阻塞 HTTP 层。
 //!
 //! 所有 provider 都必须经过这里，好处是超时、重定向、响应上限和重试策略只有一处实现：
-//! 15 秒全局超时、禁止重定向（避免密钥被跟到第三方主机）、1 MB 响应上限，
+//! 30 秒全局超时、禁止重定向（避免密钥被跟到第三方主机）、1 MB 响应上限，
 //! 网络错误与 5xx 只重试一次。实现不得记录请求文本或凭据。
 
 use super::types::TranslationError;
@@ -11,13 +11,12 @@ use std::time::Duration;
 pub(crate) const MAX_RESPONSE_BYTES: usize = 1_048_576;
 /// 出错时只读这么多正文用于归类，避免把错误页整页拉进内存。
 const ERROR_BODY_PEEK_BYTES: usize = 4096;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// 请求体形态。web 回退路径大量使用表单编码，所以它和 JSON 一样是一等公民。
+/// 请求体形态。
 enum RequestBody {
     Empty,
     Json(String),
-    Form(String),
 }
 
 /// 单次 HTTP 请求。构造器只负责拼装，真正发送在 `send_json`/`send_text`。
@@ -76,27 +75,9 @@ impl HttpRequest {
         self
     }
 
-    /// 已经序列化好的 JSON。DeepL 的 web 端点会按字节检查 payload 排版，
-    /// 交给 `serde_json` 重新序列化会破坏它期望的形状。
-    pub(super) fn raw_json(mut self, body: String) -> Self {
-        self.body = RequestBody::Json(body);
-        self
-    }
-
-    pub(super) fn form(mut self, fields: &[(&str, &str)]) -> Self {
-        self.body = RequestBody::Form(encode_form(fields));
-        self
-    }
-
     pub(super) fn send_json(self) -> Result<Value, TranslationError> {
         let body = self.send()?;
         decode_json_body(&body)
-    }
-
-    /// 用于响应不是 JSON 的路径（web 页面 HTML、有道 web 的密文）。
-    pub(super) fn send_text(self) -> Result<String, TranslationError> {
-        let body = self.send()?;
-        decode_text_body(body)
     }
 
     /// 用于响应是二进制的路径（dictvoice 音频）。空响应按无效响应处理，
@@ -133,9 +114,6 @@ impl HttpRequest {
         match &self.body {
             RequestBody::Empty => {}
             RequestBody::Json(_) => headers.push(("Content-Type", "application/json")),
-            RequestBody::Form(_) => {
-                headers.push(("Content-Type", "application/x-www-form-urlencoded"))
-            }
         }
         headers.extend(
             self.headers
@@ -154,9 +132,7 @@ impl HttpRequest {
             }
             match &self.body {
                 RequestBody::Empty => request.send_empty(),
-                RequestBody::Json(payload) | RequestBody::Form(payload) => {
-                    request.send(payload.as_str())
-                }
+                RequestBody::Json(payload) => request.send(payload.as_str()),
             }
         } else {
             let mut request = agent.get(&self.url);
@@ -279,13 +255,6 @@ fn decode_json_body(body: &[u8]) -> Result<Value, TranslationError> {
     serde_json::from_slice(body).map_err(|_| TranslationError::InvalidResponse)
 }
 
-fn decode_text_body(body: Vec<u8>) -> Result<String, TranslationError> {
-    if body.len() > MAX_RESPONSE_BYTES {
-        return Err(TranslationError::ResponseTooLarge);
-    }
-    String::from_utf8(body).map_err(|_| TranslationError::InvalidResponse)
-}
-
 fn retry_once<T>(
     mut operation: impl FnMut() -> Result<T, TranslationError>,
 ) -> Result<T, TranslationError> {
@@ -404,10 +373,6 @@ mod tests {
             decode_json_body(&oversized),
             Err(TranslationError::ResponseTooLarge)
         );
-        assert_eq!(
-            decode_text_body(oversized),
-            Err(TranslationError::ResponseTooLarge)
-        );
     }
 
     #[test]
@@ -485,14 +450,5 @@ mod tests {
         server.finish();
 
         assert_eq!(result, Err(TranslationError::RateLimited));
-    }
-
-    #[test]
-    fn text_bodies_reject_invalid_utf8() {
-        assert_eq!(
-            decode_text_body(vec![0xff, 0xfe]),
-            Err(TranslationError::InvalidResponse)
-        );
-        assert_eq!(decode_text_body(b"<html>".to_vec()).unwrap(), "<html>");
     }
 }

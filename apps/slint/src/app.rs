@@ -118,7 +118,6 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     if identity.channel == DistributionChannel::Production {
         upgrade::backup_existing(&paths)?;
     }
-    clippy_vision::set_manifest_setting(&config.enhanced_ocr_manifest_path);
     let storage = if config.storage_mode == "memory" {
         StorageRuntime::in_memory()?
     } else {
@@ -156,7 +155,7 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     } else {
         ""
     };
-    let vision = vision::Vision::new(identity.channel, &paths.data_dir);
+    let vision = vision::Vision::new(identity.channel, &paths.ocr_models_dir);
     APP.with(|app| {
         app.replace(Some(App {
             identity,
@@ -1028,7 +1027,7 @@ impl App {
         window.set_action_status(tr(self.action_status.as_str()).into());
         window.set_shortcut_status(self.shortcut_status.clone().into());
         window.set_settings_error(Default::default());
-        settings::connect(&window, &self.config);
+        settings::connect(&window, &self.config, &self.paths);
         if settings {
             settings::show(&window, self.identity);
             self.update.show(&window, self.identity);

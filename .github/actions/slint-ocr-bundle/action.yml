@@ -4,6 +4,9 @@ inputs:
   macos-worker-target:
     description: Ceiling for the worker deployment target in this package
     default: '11.0'
+  with-models:
+    description: Include PP-OCRv6 models inside the staged OCR bundle (used only by CI fixture tests)
+    default: 'false'
 outputs:
   windows-crt-config:
     description: Path to staged Windows CRT packager resource config
@@ -23,18 +26,30 @@ runs:
       shell: pwsh
       run: ./scripts/prepare-windows-qa-runtime.ps1 -OutputDirectory target/packager/slint-ocr-crt
 
+    - name: Cache verified macOS ONNX Runtime build
+      if: runner.os == 'macOS'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/clippy-slint-ocr-cache/ort-prebuilt-058787ceead760166e3c50a0a4cba8a833a6f53f-${{ runner.arch == 'ARM64' && 'arm64' || 'x86_64' }}-macos11.0
+        key: slint-ort-058787ceead760166e3c50a0a4cba8a833a6f53f-${{ runner.arch }}-macos11.0
+
     - name: Build and smoke test offline OCR
       shell: bash
       env:
         OCR_CRT_MANIFEST: ${{ steps.crt.outputs.runtime_manifest }}
         OCR_MACOS_WORKER_TARGET: ${{ inputs.macos-worker-target }}
+        OCR_WITH_MODELS: ${{ inputs.with-models }}
       run: |
         cargo build --locked --release --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
         rm -rf target/packager/slint-ocr
+        extra_args=()
+        if [ "$OCR_WITH_MODELS" = true ]; then
+          extra_args+=(--with-models)
+        fi
         if [ "$RUNNER_OS" = Windows ]; then
           python -B scripts/prepare-slint-ocr.py --worker target/release/clippy-ocr-worker.exe \
-            --windows-crt "$OCR_CRT_MANIFEST"
+            --windows-crt "$OCR_CRT_MANIFEST" "${extra_args[@]}"
         else
           python3 -B scripts/prepare-slint-ocr.py --worker target/release/clippy-ocr-worker \
-            --macos-worker-target "$OCR_MACOS_WORKER_TARGET"
+            --macos-worker-target "$OCR_MACOS_WORKER_TARGET" "${extra_args[@]}"
         fi

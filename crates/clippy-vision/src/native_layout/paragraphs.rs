@@ -6,7 +6,6 @@ pub(super) fn refine(
     lines: &[Line],
     boxes: &[Bounds],
     height: f64,
-    edge: Option<&[usize]>,
 ) -> Vec<Vec<usize>> {
     let mut paragraphs = Vec::with_capacity(groups.len());
     for group in groups {
@@ -17,21 +16,7 @@ pub(super) fn refine(
                 let below = group[i];
                 let before = i.checked_sub(2).map(|index| &boxes[group[index]]);
                 let after = group.get(i + 1).map(|&index| &boxes[index]);
-                let edge_split = edge.is_some_and(|labels| {
-                    i >= 2
-                        && i + 1 < group.len()
-                        && labels[above] != labels[below]
-                        && labels[group[i - 2]] == labels[above]
-                        && labels[group[i + 1]] == labels[below]
-                });
-                if split_before(
-                    before,
-                    &boxes[above],
-                    &boxes[below],
-                    after,
-                    height,
-                    edge_split,
-                ) {
+                if split_before(before, &boxes[above], &boxes[below], after, height) {
                     paragraphs.push(group[start..i].to_vec());
                     start = i;
                 }
@@ -52,7 +37,6 @@ fn split_before(
     below: &Bounds,
     after: Option<&Bounds>,
     height: f64,
-    edge_split: bool,
 ) -> bool {
     // 同基线的各格维持按行分组，回到原左边距的文字接续缩进首行。
     if below.min[1] - above.min[1] <= 0.5 * height
@@ -65,13 +49,7 @@ fn split_before(
     {
         return true;
     }
-    // 同栏的两组连续文字才足以支持较弱的段距，单行的模型分组不参与。
-    let (gap, pitch) = if edge_split && (above.min[0] - below.min[0]).abs() <= 0.4 * height {
-        (0.4, 1.20)
-    } else {
-        (0.5, 1.25)
-    };
-    if below.min[1] - above.max[1] < gap * height {
+    if below.min[1] - above.max[1] < 0.5 * height {
         return false;
     }
     let neighbor = before
@@ -80,7 +58,7 @@ fn split_before(
         .chain(after.map(|line| midline(line) - midline(below)))
         .reduce(f64::max);
     neighbor.is_some_and(|space| {
-        space > 0.5 * height && midline(below) - midline(above) >= pitch * space
+        space > 0.5 * height && midline(below) - midline(above) >= 1.25 * space
     })
 }
 

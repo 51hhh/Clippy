@@ -10,7 +10,12 @@ use clippy_storage::NewTranslation;
 use clippy_translate::{
     direction::resolve_direction,
     secrets,
-    types::{ProviderOptions, TranslationProvider, TranslationRequest, TranslationResult},
+    service::is_loopback_http,
+    shutdown_offline_worker,
+    types::{
+        ProviderCredentials, ProviderOptions, TranslationError, TranslationProvider,
+        TranslationRequest, TranslationResult,
+    },
     TranslationService,
 };
 use clippy_vision::{code_detection, NativeOcr, StructuredOcr};
@@ -67,7 +72,6 @@ pub(super) enum Recognition {
 #[derive(Default)]
 pub(super) struct Vision {
     pub(super) native: Option<Arc<NativeOcr>>,
-    qa_override: bool,
     serial: u64,
     recognition_running: bool,
     translation_running: bool,
@@ -75,7 +79,7 @@ pub(super) struct Vision {
 }
 
 impl Vision {
-    pub(super) fn new(channel: DistributionChannel, data_dir: &Path) -> Self {
+    pub(super) fn new(channel: DistributionChannel, ocr_models_dir: &Path) -> Self {
         let explicit = if channel == DistributionChannel::Qa {
             std::env::var_os("CLIPPY_QA_OCR_DIR")
                 .filter(|value| !value.is_empty())
@@ -83,28 +87,31 @@ impl Vision {
         } else {
             None
         };
-        let qa_override = explicit.is_some();
+        let models_dir = if channel == DistributionChannel::Qa {
+            std::env::var_os("CLIPPY_QA_OCR_MODELS_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    explicit
+                        .as_ref()
+                        .map(|bundle| bundle.join("models"))
+                        .filter(|dir| dir.is_dir())
+                })
+                .unwrap_or_else(|| ocr_models_dir.to_path_buf())
+        } else {
+            ocr_models_dir.to_path_buf()
+        };
         let native = explicit
             .or_else(|| bundled_ocr_dir(&std::env::current_exe().ok()?))
-            .map(|path| Arc::new(NativeOcr::new(path).with_local_edge(data_dir)));
+            .map(|bundle| Arc::new(NativeOcr::new(bundle, models_dir)));
         Self {
             native,
-            qa_override,
             ..Self::default()
         }
     }
 
-    pub(super) fn has_qa_override(&self) -> bool {
-        self.qa_override
-    }
-
     pub(super) fn native_engine(&self) -> Option<Arc<NativeOcr>> {
-        // 仅已显式配置的增强引擎覆盖随包默认值，升级时可继续使用原有模型。
-        if self.qa_override || !clippy_vision::uses_enhanced_configuration() {
-            self.native.clone()
-        } else {
-            None
-        }
+        self.native.clone()
     }
 
     pub(super) fn start_recognition(
@@ -135,10 +142,17 @@ impl Vision {
         }
     }
 
+    pub(super) fn reset_ocr_worker(&self) {
+        if let Some(native) = &self.native {
+            native.reset_worker();
+        }
+    }
+
     pub(super) fn shutdown(&self) {
         if let Some(native) = &self.native {
             native.shutdown();
         }
+        shutdown_offline_worker();
     }
 }
 
@@ -360,12 +374,7 @@ impl View {
         self.update_boxes();
         self.window.set_original(result.text.into());
         let id = &result.pipeline.id;
-        let status = match result.fallback_reason.as_deref() {
-            Some(reason) if result.pipeline.engine == clippy_vision::NATIVE_OCR_ENGINE_ID => {
-                crate::locale::message("OCR · {0} · EdgeGNN unavailable ({1})", &[id, &reason])
-            }
-            _ => crate::locale::message("OCR · {0}", &[id]),
-        };
+        let status = crate::locale::message("OCR · {0}", &[id]);
         self.window.set_status(status.into());
         self.update_paragraphs();
         if let Some(paragraph) = self.paragraphs.first() {
@@ -543,14 +552,19 @@ impl App {
                         .source
                         .to_string(),
                 };
-                let request = translation_request(&self.config, text.clone())?;
+                let requests = translation_requests(
+                    &self.config,
+                    self.identity.channel,
+                    &self.paths.translate_models_dir,
+                    text.clone(),
+                )?;
                 let id = view.id;
                 let cancel = view.cancelled.clone();
                 let namespace = super::settings::namespace(self.identity);
                 thread::Builder::new()
                     .name("clippy-image-translation".into())
                     .spawn(move || {
-                        let result = translate(request, &namespace, &cancel);
+                        let result = translate(requests, &namespace, &cancel);
                         send(Message::Translated(id, selection, text, result));
                     })?;
                 self.vision.translation_running = true;
@@ -626,43 +640,130 @@ pub(super) fn recognize(
         .map_err(anyhow::Error::msg)
 }
 
-pub(super) fn translation_request(config: &AppConfig, text: String) -> Result<TranslationRequest> {
+pub(super) fn translation_requests(
+    config: &AppConfig,
+    channel: DistributionChannel,
+    translate_models_dir: &Path,
+    text: String,
+) -> Result<Vec<TranslationRequest>> {
     if is_sensitive_text(&text) {
         anyhow::bail!(tr("Sensitive text cannot be sent to a translation provider").to_owned());
     }
-    let service = config
-        .enabled_translation_services()
-        .into_iter()
-        .next()
-        .context(tr("Enable a translation provider in Settings").to_owned())?;
-    let provider = service.provider.parse::<TranslationProvider>()?;
+    let services = config.enabled_translation_services();
+    anyhow::ensure!(
+        !services.is_empty(),
+        "{}",
+        tr("Enable a translation provider in Settings")
+    );
     let languages = resolve_direction(config, &text, None, None);
-    Ok(TranslationRequest::with_options(
-        text,
-        languages.source,
-        languages.target,
-        provider,
-        ProviderOptions {
-            endpoint: service.endpoint.clone(),
-            model: Some(service.model.clone()),
-            region: Some(service.region.clone()),
-            project: Some(service.project.clone()),
-            ..ProviderOptions::default()
-        },
-        0,
-    ))
+    let qa_override = (channel == DistributionChannel::Qa)
+        .then(|| {
+            std::env::var_os("CLIPPY_QA_TRANSLATE_MODELS_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .flatten();
+    let models_dir = resolve_translate_models_dir(channel, translate_models_dir, qa_override);
+
+    let mut requests = Vec::with_capacity(services.len());
+    for service in services {
+        let provider = service.provider.parse::<TranslationProvider>()?;
+        requests.push(TranslationRequest::with_options(
+            text.clone(),
+            languages.source.clone(),
+            languages.target.clone(),
+            provider,
+            ProviderOptions {
+                endpoint: service.endpoint.clone(),
+                model: Some(service.model.clone()),
+                models_dir: Some(models_dir.clone()),
+                worker_path: None,
+            },
+            0,
+        ));
+    }
+    Ok(requests)
+}
+
+fn resolve_translate_models_dir(
+    channel: DistributionChannel,
+    translate_models_dir: &Path,
+    qa_override: Option<PathBuf>,
+) -> PathBuf {
+    if channel == DistributionChannel::Qa {
+        qa_override.unwrap_or_else(|| translate_models_dir.to_path_buf())
+    } else {
+        translate_models_dir.to_path_buf()
+    }
 }
 
 pub(super) fn translate(
-    request: TranslationRequest,
+    requests: Vec<TranslationRequest>,
     namespace: &str,
     cancelled: &AtomicBool,
 ) -> Result<TranslationResult> {
-    let credentials = secrets::get_credentials_in(namespace, request.provider)?;
-    if cancelled.load(Ordering::Acquire) {
-        return Err(anyhow!(tr("Translation cancelled").to_owned()));
+    let service = TranslationService::new();
+    translate_with_runner(requests, cancelled, |request| {
+        let credentials = credentials_for_request(&request, || {
+            secrets::get_credentials_in(namespace, request.provider)
+        })?;
+        service.translate(request, credentials)
+    })
+}
+
+fn credentials_for_request<F>(
+    request: &TranslationRequest,
+    read_keyring: F,
+) -> std::result::Result<ProviderCredentials, TranslationError>
+where
+    F: FnOnce() -> std::result::Result<ProviderCredentials, TranslationError>,
+{
+    if request.provider == TranslationProvider::LocalOffline {
+        return Ok(ProviderCredentials::default());
     }
-    Ok(TranslationService::new().translate(request, credentials)?)
+    match read_keyring() {
+        Ok(credentials) => Ok(credentials),
+        Err(TranslationError::KeyringUnavailable) if is_loopback_http(request.endpoint()) => {
+            Ok(ProviderCredentials::default())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn translate_with_runner<F>(
+    requests: Vec<TranslationRequest>,
+    cancelled: &AtomicBool,
+    mut run: F,
+) -> Result<TranslationResult>
+where
+    F: FnMut(TranslationRequest) -> std::result::Result<TranslationResult, TranslationError>,
+{
+    let total = requests.len();
+    let mut last_error: Option<anyhow::Error> = None;
+    for (index, request) in requests.into_iter().enumerate() {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(anyhow!(tr("Translation cancelled").to_owned()));
+        }
+        match run(request) {
+            Ok(result) => return Ok(result),
+            Err(error) => {
+                let stop_immediately = matches!(
+                    error,
+                    TranslationError::EmptyInput
+                        | TranslationError::InputTooLarge
+                        | TranslationError::SensitiveContent
+                        | TranslationError::StaleRequest { .. }
+                );
+                let formatted = anyhow::Error::new(error);
+                if stop_immediately || index + 1 == total {
+                    return Err(formatted);
+                }
+                last_error = Some(formatted);
+            }
+        }
+    }
+    Err(last_error
+        .unwrap_or_else(|| anyhow!(tr("Enable a translation provider in Settings").to_owned())))
 }
 
 #[cfg(test)]
@@ -690,8 +791,108 @@ mod tests {
 
     #[test]
     fn sensitive_image_text_is_rejected_before_credentials_or_http() {
-        let result = translation_request(&AppConfig::default(), "password: hunter2".into());
+        let result = translation_requests(
+            &AppConfig::default(),
+            DistributionChannel::Production,
+            Path::new("/tmp"),
+            "password: hunter2".into(),
+        );
         assert!(matches!(result, Err(error) if error.to_string().contains("Sensitive")));
+    }
+
+    #[test]
+    fn two_engine_fallback_tries_secondary_after_offline_gap_only() {
+        let mut config = AppConfig::default();
+        for service in &mut config.translation_services {
+            service.enabled = true;
+            if service.provider == "openai_compatible" {
+                service.endpoint = "https://api.example.test/v1".into();
+            }
+        }
+        let requests = translation_requests(
+            &config,
+            DistributionChannel::Production,
+            Path::new("/tmp"),
+            "Bonjour le monde".into(),
+        )
+        .unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].provider, TranslationProvider::LocalOffline);
+        assert_eq!(requests[1].provider, TranslationProvider::OpenAiCompatible);
+
+        let cancel = AtomicBool::new(false);
+        let result = translate_with_runner(requests.clone(), &cancel, |req| match req.provider {
+            TranslationProvider::LocalOffline => Err(TranslationError::UnsupportedLanguagePair),
+            TranslationProvider::OpenAiCompatible => Ok(TranslationResult {
+                request_id: 1,
+                provider: TranslationProvider::OpenAiCompatible,
+                translated_text: "你好世界".into(),
+                detected_source_language: Some("fr".into()),
+                target_language: "zh".into(),
+            }),
+        })
+        .unwrap();
+        assert_eq!(result.provider, TranslationProvider::OpenAiCompatible);
+        assert_eq!(result.translated_text, "你好世界");
+
+        // 输入本身的致命错误直接返回，不再重试第二引擎。
+        let mut calls = 0;
+        let error = translate_with_runner(requests, &cancel, |_| {
+            calls += 1;
+            Err(TranslationError::InputTooLarge)
+        })
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert!(error.to_string().contains("too large"));
+    }
+
+    #[test]
+    fn qa_translate_override_and_loopback_keyring_fallback_behave_safely() {
+        let prod = resolve_translate_models_dir(
+            DistributionChannel::Production,
+            Path::new("/prod/models"),
+            Some(PathBuf::from("/qa/override")),
+        );
+        assert_eq!(prod, PathBuf::from("/prod/models"));
+        let qa = resolve_translate_models_dir(
+            DistributionChannel::Qa,
+            Path::new("/qa/models"),
+            Some(PathBuf::from("/qa/override")),
+        );
+        assert_eq!(qa, PathBuf::from("/qa/override"));
+
+        let loopback_req = TranslationRequest::with_options(
+            "Hello".into(),
+            "en".into(),
+            "zh".into(),
+            TranslationProvider::OpenAiCompatible,
+            ProviderOptions {
+                endpoint: "http://127.0.0.1:11434/v1".into(),
+                ..Default::default()
+            },
+            1,
+        );
+        let creds =
+            credentials_for_request(&loopback_req, || Err(TranslationError::KeyringUnavailable))
+                .unwrap();
+        assert!(creds.is_empty());
+
+        let remote_req = TranslationRequest::with_options(
+            "Hello".into(),
+            "en".into(),
+            "zh".into(),
+            TranslationProvider::OpenAiCompatible,
+            ProviderOptions {
+                endpoint: "https://api.example.com/v1".into(),
+                ..Default::default()
+            },
+            2,
+        );
+        assert_eq!(
+            credentials_for_request(&remote_req, || Err(TranslationError::KeyringUnavailable))
+                .err(),
+            Some(TranslationError::KeyringUnavailable)
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 pub mod direction;
 mod http;
+pub mod models;
 mod providers;
 pub mod secrets;
 pub mod service;
@@ -8,4 +9,4 @@ mod test_support;
 pub mod tts;
 pub mod types;
 
-pub use service::TranslationService;
+pub use service::{shutdown_offline_worker, TranslationService};

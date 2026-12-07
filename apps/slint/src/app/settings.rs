@@ -12,6 +12,7 @@ use clippy_core::{
 use clippy_platform::{
     capabilities::Capabilities,
     identity::{DeploymentIdentity, DistributionChannel},
+    paths::AppPaths,
     session::DesktopSession,
     shortcuts as platform_shortcuts, startup,
 };
@@ -34,6 +35,7 @@ mod diagnostics;
 mod file_dialog;
 #[cfg(target_os = "linux")]
 mod gnome_helper;
+mod models;
 mod ocr_status;
 mod shortcuts;
 pub(super) use ocr_status::OcrChecks;
@@ -60,6 +62,7 @@ struct SettingsUiState {
     export_include_sensitive: bool,
     general_sync_token: i32,
     translation_sync_token: i32,
+    models: models::ModelUiState,
 }
 
 impl Default for SettingsUiState {
@@ -77,6 +80,7 @@ impl Default for SettingsUiState {
             export_include_sensitive: false,
             general_sync_token: 0,
             translation_sync_token: 0,
+            models: models::ModelUiState::default(),
         }
     }
 }
@@ -91,6 +95,12 @@ pub(super) enum Message {
     RefreshOcr(slint::Weak<AppWindow>),
     OcrChecked(slint::Weak<AppWindow>, OcrStatus),
     TesseractInstallFinished(slint::Weak<AppWindow>, std::result::Result<String, String>),
+    ModelProgress(slint::Weak<AppWindow>, String, String),
+    ModelFinished(
+        slint::Weak<AppWindow>,
+        String,
+        std::result::Result<(), String>,
+    ),
     Stats(Result<capabilities::StatsFields>),
     Credentials(usize, Result<String>),
     KeychainChecked(
@@ -253,9 +263,10 @@ pub(super) fn choose_png(app: &mut App) -> Result<()> {
     file_dialog::start(app, FileChoice::OpenImage, "")
 }
 
-pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
+pub(super) fn connect(window: &AppWindow, config: &AppConfig, paths: &AppPaths) {
     init_ui_state(config);
     populate(window, config);
+    models::sync_window(window, paths);
     let destination = config
         .enabled_translation_services()
         .first()
@@ -306,6 +317,13 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig) {
         }
         let owner = window.as_weak();
         window.on_refresh_ocr_status(move || send(Message::RefreshOcr(owner.clone())));
+        window.on_model_action(|action, model_id| {
+            use_app(|app| {
+                if let Err(error) = models::handle_action(app, action.as_str(), model_id.as_str()) {
+                    app.set_settings_error(error.to_string());
+                }
+            })
+        });
     }
     window.on_apply_general(|settings| {
         use_app(|app| {
@@ -466,7 +484,6 @@ fn populate(window: &AppWindow, config: &AppConfig) {
         save_directory: config.screenshot_save_dir.clone().into(),
         filename_template: config.screenshot_filename_template.clone().into(),
         ocr_enabled: config.ocr_enabled,
-        ocr_manifest: config.enhanced_ocr_manifest_path.clone().into(),
         ocr_result_mode: i32::from(config.ocr_result_mode == "clipboard"),
         save_scope: 0,
         sync_token: token,
@@ -522,8 +539,6 @@ fn stash_provider_draft(index: usize, value: &TranslationSettings) {
             entry.enabled = value.enabled;
             entry.endpoint = value.endpoint.to_string();
             entry.model = value.model.to_string();
-            entry.region = value.region.to_string();
-            entry.project = value.project.to_string();
         }
         s.source_draft = Some(value.source.to_string());
         s.target_draft = Some(value.target.to_string());
@@ -532,12 +547,8 @@ fn stash_provider_draft(index: usize, value: &TranslationSettings) {
 
 fn provider_display_name(provider: TranslationProvider) -> &'static str {
     match provider {
-        TranslationProvider::LibreTranslate => tr("LibreTranslate-compatible"),
+        TranslationProvider::LocalOffline => tr("Local Offline (CTranslate2)"),
         TranslationProvider::OpenAiCompatible => tr("OpenAI-compatible"),
-        TranslationProvider::DeepL => "DeepL",
-        TranslationProvider::Google => "Google",
-        TranslationProvider::Bing => "Bing",
-        TranslationProvider::Youdao => tr("Youdao"),
     }
 }
 
@@ -612,21 +623,15 @@ fn show_provider_draft(window: &AppWindow, config: &AppConfig, index: i32) -> Re
     });
     let (credentials_status, has_credentials, credentials_checking) =
         keychain_status_text(provider, known);
-    let fallback_enabled = !provider.requires_credentials()
-        && provider != TranslationProvider::LibreTranslate
-        && !has_credentials;
     window.set_translation_settings(TranslationSettings {
         enabled: entry.enabled,
         endpoint: entry.endpoint.into(),
         model: entry.model.into(),
-        project: entry.project.into(),
-        region: entry.region.into(),
         source: source.into(),
         target: target.into(),
         has_credentials,
         credentials_checking,
         credentials_status,
-        fallback_enabled,
         destination_summary: summary.into(),
         sync_token: token,
         credentials_nonce: cred_nonce,
@@ -656,14 +661,10 @@ fn refresh_translation_keychain_view(
     });
     let (credentials_status, has_credentials, credentials_checking) =
         keychain_status_text(provider, known);
-    let fallback_enabled = !provider.requires_credentials()
-        && provider != TranslationProvider::LibreTranslate
-        && !has_credentials;
     let mut current = window.get_translation_settings();
     current.has_credentials = has_credentials;
     current.credentials_checking = credentials_checking;
     current.credentials_status = credentials_status;
-    current.fallback_enabled = fallback_enabled;
     current.destination_summary = summary.into();
     current.credentials_nonce = cred_nonce;
     window.set_translation_settings(current);
@@ -673,6 +674,9 @@ fn start_keychain_check(app: &App, index: i32) {
     let Ok(prov) = provider(index) else {
         return;
     };
+    if !prov.requires_credentials() {
+        return;
+    }
     let Some(window) = &app.window else {
         return;
     };
@@ -986,8 +990,7 @@ impl App {
 
     fn apply_saved_general(&mut self, next: AppConfig) {
         let language_changed = next.language != self.config.language;
-        let ocr_changed = next.ocr_enabled != self.config.ocr_enabled
-            || next.enhanced_ocr_manifest_path != self.config.enhanced_ocr_manifest_path;
+        let ocr_changed = next.ocr_enabled != self.config.ocr_enabled;
         if language_changed {
             self.recordings.remember_audio();
             locale::apply(&next.language);
@@ -1003,7 +1006,6 @@ impl App {
             }
         }
         self.clipboard.set_limit(next.max_history);
-        clippy_vision::set_manifest_setting(&next.enhanced_ocr_manifest_path);
         self.pins
             .set_editable_save_available(next.storage_mode != "memory");
         self.config = next;
@@ -1014,6 +1016,7 @@ impl App {
                 populate(&window, &self.config);
                 refresh_shortcut_conflicts(&window);
                 if language_changed {
+                    models::sync_window(&window, &self.paths);
                     let _ = show_provider_draft(&window, &self.config, active_provider);
                     self.update.show(&window, self.identity);
                     #[cfg(target_os = "linux")]
@@ -1045,8 +1048,6 @@ impl App {
                 entry.enabled = value.enabled;
                 entry.endpoint = value.endpoint.trim().into();
                 entry.model = value.model.trim().into();
-                entry.region = value.region.trim().into();
-                entry.project = value.project.trim().into();
             }
             s.source_draft = Some(source.clone());
             s.target_draft = Some(target.clone());
@@ -1206,7 +1207,6 @@ impl App {
             3 => self.capture_tmux()?,
             4 => self.start_diagnostics(),
             5 => self.apply_theme_immediate(path)?,
-            6 => self.clear_ocr_manifest(path),
             7 => self.start_install_tesseract(),
             8 => self.refresh_ocr_candidate(path),
             9 => self.clear_translation_history()?,
@@ -1257,14 +1257,6 @@ impl App {
         self.save_config(&next)?;
         self.config = next;
         Ok(())
-    }
-
-    fn clear_ocr_manifest(&mut self, payload: &str) {
-        if let Some(window) = &self.window {
-            window.set_ocr_manifest_draft("".into());
-            let owner = window.as_weak();
-            ocr_status::refresh_for_candidate(self, owner, Some(payload));
-        }
     }
 
     fn refresh_ocr_candidate(&mut self, draft: &str) {
@@ -1374,6 +1366,7 @@ impl App {
     fn handle_open_settings_refresh(&mut self, owner: slint::Weak<AppWindow>) {
         init_ui_state(&self.config);
         if let Some(window) = owner.upgrade() {
+            models::sync_window(&window, &self.paths);
             let active = window.get_provider_index();
             let _ = show_provider_draft(&window, &self.config, active);
             refresh_shortcut_conflicts(&window);
@@ -1471,6 +1464,12 @@ impl App {
                     }
                     Err(err) => self.set_settings_error(err),
                 }
+            }
+            Message::ModelProgress(owner, model_id, progress_text) => {
+                models::on_progress(self, owner, model_id, progress_text);
+            }
+            Message::ModelFinished(owner, model_id, outcome) => {
+                models::on_finished(self, owner, model_id, outcome);
             }
             Message::FileChosen(kind, window, result) => {
                 file_dialog::completed(self, kind, window, result);
@@ -1607,8 +1606,8 @@ fn validate_and_normalize_services(drafts: &mut [TranslationServiceConfig]) -> R
     for entry in drafts {
         entry.endpoint = entry.endpoint.trim().into();
         entry.model = entry.model.trim().into();
-        entry.region = entry.region.trim().into();
-        entry.project = entry.project.trim().into();
+        entry.region.clear();
+        entry.project.clear();
         let prov = entry
             .provider
             .parse::<TranslationProvider>()
@@ -1628,17 +1627,11 @@ fn validate_and_normalize_services(drafts: &mut [TranslationServiceConfig]) -> R
 }
 
 fn validate_credentials_input(
-    provider: TranslationProvider,
+    _provider: TranslationProvider,
     credentials: &Option<(String, String)>,
 ) -> Result<()> {
-    if let Some((key, secret)) = credentials {
+    if let Some((key, _secret)) = credentials {
         ensure!(!key.trim().is_empty(), tr("API key"));
-        if provider.requires_api_secret() {
-            ensure!(
-                !secret.trim().is_empty(),
-                tr("Enter both App Key and API Secret for Youdao.")
-            );
-        }
     }
     Ok(())
 }
@@ -1737,11 +1730,6 @@ fn merge_general_config(
         } else {
             current.ocr_result_mode.clone()
         },
-        enhanced_ocr_manifest_path: if save_screenshot {
-            value.ocr_manifest.trim().into()
-        } else {
-            current.enhanced_ocr_manifest_path.clone()
-        },
         ..current.clone()
     }
 }
@@ -1806,15 +1794,13 @@ mod tests {
             ..Default::default()
         };
         let mut drafts = merged_provider_drafts(&config);
-        assert_eq!(drafts.len(), 6);
+        assert_eq!(drafts.len(), 2);
         assert!(validate_and_normalize_services(&mut drafts).is_err());
 
         drafts[1].endpoint = "http://remote.example.com/v1".into();
         assert!(validate_and_normalize_services(&mut drafts).is_err());
 
         drafts[1].endpoint = "http://127.0.0.1:11434/v1".into();
-        drafts[3].project = "my-gcp-project".into();
-        drafts[4].region = "eastasia".into();
         assert!(validate_and_normalize_services(&mut drafts).is_ok());
 
         let summary = destination_summary(&drafts);
@@ -1822,20 +1808,15 @@ mod tests {
     }
 
     #[test]
-    fn youdao_credentials_require_both_key_and_secret() {
+    fn credentials_validation_rejects_blank_api_key() {
         assert!(validate_credentials_input(
-            TranslationProvider::Youdao,
-            &Some(("app-key".into(), "".into())),
+            TranslationProvider::OpenAiCompatible,
+            &Some(("   ".into(), "".into())),
         )
         .is_err());
         assert!(validate_credentials_input(
-            TranslationProvider::Youdao,
-            &Some(("app-key".into(), "secret".into())),
-        )
-        .is_ok());
-        assert!(validate_credentials_input(
-            TranslationProvider::DeepL,
-            &Some(("deepl-key".into(), "".into())),
+            TranslationProvider::OpenAiCompatible,
+            &Some(("sk-test-key".into(), "".into())),
         )
         .is_ok());
     }
@@ -1868,7 +1849,6 @@ mod tests {
             filename_template: " shot-{ts}.png ".into(),
             ocr_enabled: false,
             ocr_result_mode: 1,
-            ocr_manifest: " /tmp/manifest.json ".into(),
             save_scope: 2,
             ..Default::default()
         };
@@ -1898,6 +1878,5 @@ mod tests {
         assert_eq!(merged.screenshot_filename_template, "shot-{ts}.png");
         assert!(!merged.ocr_enabled);
         assert_eq!(merged.ocr_result_mode, "clipboard");
-        assert_eq!(merged.enhanced_ocr_manifest_path, "/tmp/manifest.json");
     }
 }

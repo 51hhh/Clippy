@@ -64,13 +64,15 @@ try {
     if ($RecordingQa -and -not $runLegacy) {
         throw 'RecordingQa requires the Legacy or All segment.'
     }
-    if ($runLegacy) {
+    if ($runLegacy -or $runSlint) {
         Require-Command node.exe 'Install Node.js >= 22.12.'
-        Require-Command npm.cmd 'Install Node.js >= 22.12.'
         $nodeVersion = & node.exe -p 'process.versions.node'
         if ($LASTEXITCODE -ne 0 -or [version]$nodeVersion -lt [version]'22.12.0') {
             throw 'Node.js >= 22.12 is required.'
         }
+    }
+    if ($runLegacy) {
+        Require-Command npm.cmd 'Install Node.js >= 22.12.'
     }
     if ($runCore -or $runSlint -or ($runLegacy -and -not $FrontendOnly)) {
         Require-Command cargo.exe 'Install Rust MSVC and Visual Studio C++ Build Tools + Windows SDK.'
@@ -80,7 +82,7 @@ try {
             throw 'The native Rust MSVC host toolchain is required.'
         }
     }
-    if ($runLegacy -and -not $FrontendOnly) {
+    if (($runLegacy -and -not $FrontendOnly) -or $runSlint) {
         Require-Command python.exe 'Install Python 3; WindowsApps aliases are insufficient.'
         & python.exe -c 'import sys; assert sys.version_info.major == 3'
         if ($LASTEXITCODE -ne 0) { throw 'A working Python 3 interpreter is required.' }
@@ -234,7 +236,26 @@ if ($runSlint) {
     Invoke-Check 'OCR worker format' $repository { & cargo.exe fmt --manifest-path apps/ocr-worker/Cargo.toml -- --check }
     Invoke-Check 'OCR worker clippy' $repository { & cargo.exe clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings }
     Invoke-Check 'OCR worker tests' $repository { & cargo.exe test --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target }
+    Invoke-Check 'Translate worker format' $repository { & cargo.exe fmt --manifest-path apps/translate-worker/Cargo.toml -- --check }
+    Invoke-Check 'Translate worker clippy' $repository { & cargo.exe clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings }
+    Invoke-Check 'Translate worker tests' $repository { & cargo.exe test --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target }
     Invoke-Check 'Slint release contract tests' $repository { & node.exe --test scripts/slint-release.test.mjs }
+    Invoke-Check 'Recording codec supply chain' $repository { & node.exe scripts/verify-recording-codec-supply-chain.mjs }
+    Invoke-Check 'Vendored xcap patch' $repository { & node.exe scripts/verify-xcap-patch.mjs }
+    Invoke-Check 'Slint Python script tests' $repository { & python.exe -B -m unittest discover -s scripts -p 'test_*.py' -v }
+    Invoke-Check 'Slint Windows release binary build' $repository {
+        & cargo.exe build --locked -p clippy-slint --bin clippy-slint --features recording-playback-native
+    }
+    Invoke-Check 'Slint Windows release binary PE closure' $repository {
+        @'
+import { readFileSync } from "node:fs";
+import { CRT_FILES, inspectPe, verifyLocalRuntimeClosure } from "./scripts/verify-windows-qa-runtime.mjs";
+const pe = inspectPe(readFileSync("target/debug/clippy-slint.exe"));
+const crt = new Map([...CRT_FILES].map((name) => [name, { imports: [], delayImports: [] }]));
+console.log("Slint Windows PE imports:", [...pe.imports, ...pe.delayImports].sort().join(", "));
+console.log("Slint Windows CRT closure:", verifyLocalRuntimeClosure(pe, crt).join(", "));
+'@ | & node.exe --input-type=module
+    }
     Invoke-Check 'Shared A/V and WASAPI tests' $repository {
         & cargo.exe test --locked -p clippy-media --features recording-opus-webm,recording-windows-audio,recording-macos-resampling,speech-playback-native -- --test-threads=1
     }

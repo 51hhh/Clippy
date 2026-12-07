@@ -58,6 +58,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'MSI OCR inventory check failed' }
     python -B $verify --bundle $bundle --smoke
     if ($LASTEXITCODE -ne 0) { throw 'MSI OCR smoke test failed' }
+    $translateBundle = Join-Path $applicationFile[0].DirectoryName 'translate'
+    $verifyTranslate = Join-Path $PSScriptRoot 'prepare-slint-translate.py'
+    python -B $verifyTranslate --bundle $translateBundle --smoke
+    if ($LASTEXITCODE -ne 0) { throw 'MSI translate smoke test failed' }
+    $verifyTranslatePe = Join-Path $PSScriptRoot 'verify-slint-translate-pe.mjs'
+    & node.exe $verifyTranslatePe $translateBundle
+    if ($LASTEXITCODE -ne 0) { throw 'MSI translate PE dependency closure verification failed' }
     $runtimeArgs = @($RuntimeManifest, $RuntimeConfig, $RuntimeManifestSha256, $ExpectedSource)
     if ($runtimeArgs | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) {
         foreach ($item in $runtimeArgs) {

@@ -399,14 +399,19 @@ impl App {
         if self.preview.translation.is_some() {
             return Ok(());
         }
-        let translation = vision::translation_request(&self.config, source.clone())?;
+        let translations = vision::translation_requests(
+            &self.config,
+            self.identity.channel,
+            &self.paths.translate_models_dir,
+            source.clone(),
+        )?;
         let namespace = settings::namespace(self.identity);
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         thread::Builder::new()
             .name("clippy-preview-translation".into())
             .spawn(move || {
-                let result = vision::translate(translation, &namespace, &worker_cancel);
+                let result = vision::translate(translations, &namespace, &worker_cancel);
                 post(Event::Preview(Message::Translated(request, source, result)));
             })?;
         self.preview.translation = Some(cancel);

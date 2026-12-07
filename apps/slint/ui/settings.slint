@@ -59,7 +59,6 @@ export struct GeneralSettings {
     save-directory: string,
     filename-template: string,
     ocr-enabled: bool,
-    ocr-manifest: string,
     ocr-result-mode: int,
     save-scope: int,
     sync-token: int,
@@ -69,23 +68,30 @@ export struct TranslationSettings {
     enabled: bool,
     endpoint: string,
     model: string,
-    region: string,
-    project: string,
     source: string,
     target: string,
     has-credentials: bool,
     credentials-checking: bool,
     credentials-status: string,
-    fallback-enabled: bool,
     destination-summary: string,
     sync-token: int,
     credentials-nonce: int,
 }
 
+export struct OfflineModelItem {
+    id: string,
+    name: string,
+    size-label: string,
+    installed: bool,
+    downloading: bool,
+    progress-text: string,
+    status-text: string,
+}
+
 export struct AlternateLanguage { code: string, priority: int }
 
 export enum ShortcutField { none, clipboard, pin, screenshot }
-export enum FileChoice { screenshot-directory, ocr-manifest, export-archive, import-archive, open-image }
+export enum FileChoice { screenshot-directory, export-archive, import-archive, open-image }
 export enum GnomeHelperAction { refresh, install, enable, disable, remove }
 export struct GnomeHelperView {
     title: string,
@@ -111,6 +117,7 @@ export struct OcrStatus {
     models-summary: string,
     fallback-detail: string,
     can-install-tesseract: bool,
+    can-download-models: bool,
     unsaved-hint: string,
 }
 
@@ -595,6 +602,8 @@ export component SettingsPane inherits Rectangle {
     in property <GnomeHelperView> gnome-helper;
     in property <PortalShortcutView> portal-shortcuts;
     in property <OcrStatus> ocr-status;
+    in property <[OfflineModelItem]> offline-models;
+    in property <string> models-dir-path;
     in property <string> build-label;
     in property <UpdateView> update-view;
     in property <string> data-status;
@@ -605,7 +614,6 @@ export component SettingsPane inherits Rectangle {
     in-out property <string> pin-shortcut;
     in-out property <string> capture-shortcut;
     in-out property <string> save-directory-draft;
-    in-out property <string> ocr-manifest-draft;
     in-out property <bool> ocr-enabled-draft: root.general.ocr-enabled;
     callback paste-setting(bool);
     callback authorize-paste();
@@ -623,6 +631,7 @@ export component SettingsPane inherits Rectangle {
     callback clear-clipboard-history();
     callback choose-path(FileChoice, string);
     callback refresh-ocr-status();
+    callback model-action(string, string);
     callback check-for-updates();
     callback download-update();
     callback cancel-update-download();
@@ -640,15 +649,12 @@ export component SettingsPane inherits Rectangle {
     private property <bool> translation-enabled-draft: root.translation.enabled;
     private property <string> endpoint-draft: root.translation.endpoint;
     private property <string> model-draft: root.translation.model;
-    private property <string> region-draft: root.translation.region;
-    private property <string> project-draft: root.translation.project;
     private property <string> source-draft: root.translation.source;
     private property <string> target-draft: root.translation.target;
     private property <int> last-translation-sync-token: -1;
     private property <int> last-credentials-nonce: -1;
 
     private property <string> key-draft;
-    private property <string> youdao-secret;
     private property <string> archive-path-draft;
     private property <int> export-scope-draft: 0;
     private property <bool> include-sensitive-draft: false;
@@ -675,13 +681,8 @@ export component SettingsPane inherits Rectangle {
     }
 
     pure function endpoint-placeholder(provider: int) -> string {
-        if provider == 0 { return "https://libretranslate.com"; }
         if provider == 1 { return "https://api.openai.com/v1"; }
-        if provider == 2 { return "https://api-free.deepl.com"; }
-        if provider == 3 { return "https://translation.googleapis.com"; }
-        if provider == 4 { return "https://api.cognitive.microsofttranslator.com"; }
-        if provider == 5 { return "https://openapi.youdao.com"; }
-        return @tr("Provider default");
+        return "";
     }
 
     pure function scope-code(idx: int) -> string {
@@ -700,7 +701,7 @@ export component SettingsPane inherits Rectangle {
             if root.gnome-session && root.wayland-session {
                 root.gnome-helper-action(GnomeHelperAction.refresh);
             }
-            root.data-action(8, (root.ocr-enabled-draft ? "1|" : "0|") + root.ocr-manifest-draft);
+            root.data-action(8, root.ocr-enabled-draft ? "1" : "0");
         }
         if index == 3 {
             root.data-action(0, "");
@@ -718,7 +719,6 @@ export component SettingsPane inherits Rectangle {
             save-directory: root.save-directory-draft,
             filename-template: root.filename-template-draft,
             ocr-enabled: root.ocr-enabled-draft,
-            ocr-manifest: root.ocr-manifest-draft,
             ocr-result-mode: root.ocr-result-mode-draft,
             save-scope: save-scope,
         };
@@ -740,7 +740,6 @@ export component SettingsPane inherits Rectangle {
         if root.translation.credentials-nonce != root.last-credentials-nonce {
             if root.last-credentials-nonce >= 0 {
                 root.key-draft = "";
-                root.youdao-secret = "";
             }
             root.last-credentials-nonce = root.translation.credentials-nonce;
         }
@@ -750,8 +749,6 @@ export component SettingsPane inherits Rectangle {
             root.translation-enabled-draft = root.translation.enabled;
             root.endpoint-draft = root.translation.endpoint;
             root.model-draft = root.translation.model;
-            root.region-draft = root.translation.region;
-            root.project-draft = root.translation.project;
             root.source-draft = root.translation.source;
             root.target-draft = root.translation.target;
         }
@@ -1195,7 +1192,7 @@ export component SettingsPane inherits Rectangle {
                                     label: @tr("Enable OCR");
                                     hint: @tr("Automatically extract text from captured screenshots and clipboard images.");
                                     checked <=> root.ocr-enabled-draft;
-                                    toggled => { root.data-action(8, (self.checked ? "1|" : "0|") + root.ocr-manifest-draft); }
+                                    toggled => { root.data-action(8, self.checked ? "1" : "0"); }
                                 }
 
                                 SettingRowDivider { }
@@ -1239,7 +1236,19 @@ export component SettingsPane inherits Rectangle {
                                             height: 34px;
                                             label: @tr("Recheck OCR");
                                             enabled: root.ocr-enabled-draft && !root.ocr-status.checking;
-                                            clicked => { root.data-action(8, (root.ocr-enabled-draft ? "1|" : "0|") + root.ocr-manifest-draft); }
+                                            clicked => { root.data-action(8, root.ocr-enabled-draft ? "1" : "0"); }
+                                        }
+                                        if root.ocr-status.can-download-models && !(root.offline-models.length > 0 && root.offline-models[0].id == "ocr" && root.offline-models[0].downloading): FormButton {
+                                            height: 34px;
+                                            primary: true;
+                                            label: @tr("Download PP-OCRv6 Models");
+                                            enabled: root.ocr-enabled-draft && !root.ocr-status.checking;
+                                            clicked => { root.model-action("download", "ocr"); }
+                                        }
+                                        if root.offline-models.length > 0 && root.offline-models[0].id == "ocr" && root.offline-models[0].downloading: FormButton {
+                                            height: 34px;
+                                            label: @tr("Cancel");
+                                            clicked => { root.model-action("cancel", "ocr"); }
                                         }
                                         if root.ocr-status.can-install-tesseract: FormButton {
                                             height: 34px;
@@ -1276,40 +1285,13 @@ export component SettingsPane inherits Rectangle {
                                         SettingHint { text: @tr("Details"); }
                                         SettingHint { text: root.ocr-status.fallback-detail; color: ClippyTheme.warning; horizontal-stretch: 1; }
                                     }
+                                    if root.offline-models.length > 0 && root.offline-models[0].id == "ocr" && root.offline-models[0].downloading && root.offline-models[0].progress-text != "": SettingHint {
+                                        text: root.offline-models[0].progress-text;
+                                        color: ClippyTheme.accent;
+                                    }
                                     if root.ocr-status.unsaved-hint != "": SettingHint {
                                         text: root.ocr-status.unsaved-hint;
                                         color: ClippyTheme.warning;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    spacing: 6px;
-                                    FieldLabel { text: @tr("Enhanced OCR manifest"); }
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        height: 36px;
-                                        SettingInput {
-                                            horizontal-stretch: 1;
-                                            text <=> root.ocr-manifest-draft;
-                                            placeholder-text: @tr("Optional path to model manifest");
-                                        }
-                                        FormButton {
-                                            height: 36px;
-                                            min-width: 86px;
-                                            label: @tr("Browse…");
-                                            enabled: !root.file-dialog-pending;
-                                            clicked => { root.choose-path(FileChoice.ocr-manifest, root.ocr-manifest-draft); }
-                                        }
-                                        FormButton {
-                                            height: 36px;
-                                            min-width: 72px;
-                                            label: @tr("Clear");
-                                            enabled: root.ocr-manifest-draft != "" && !root.save-pending;
-                                            clicked => {
-                                                root.ocr-manifest-draft = "";
-                                                root.data-action(6, root.ocr-enabled-draft ? "1|" : "0|");
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -1335,9 +1317,9 @@ export component SettingsPane inherits Rectangle {
                                         vertical-alignment: center;
                                     }
                                     ComboBox {
-                                        width: 236px;
+                                        width: 248px;
                                         height: 36px;
-                                        model: [@tr("LibreTranslate-compatible"), @tr("OpenAI-compatible"), "DeepL", "Google", "Bing", @tr("Youdao")];
+                                        model: [@tr("Local Offline (CTranslate2)"), @tr("OpenAI-compatible")];
                                         current-index: root.active-provider-draft;
                                         selected => {
                                             if self.current-index != root.active-provider-draft {
@@ -1345,14 +1327,11 @@ export component SettingsPane inherits Rectangle {
                                                     enabled: root.translation-enabled-draft,
                                                     endpoint: root.endpoint-draft,
                                                     model: root.model-draft,
-                                                    region: root.region-draft,
-                                                    project: root.project-draft,
                                                     source: root.source-draft,
                                                     target: root.target-draft,
                                                 });
                                                 root.active-provider-draft = self.current-index;
                                                 root.key-draft = "";
-                                                root.youdao-secret = "";
                                                 root.select-provider(self.current-index);
                                             }
                                         }
@@ -1372,54 +1351,32 @@ export component SettingsPane inherits Rectangle {
 
                                 SettingRowDivider { }
 
-                                VerticalLayout {
-                                    spacing: 6px;
-                                    FieldLabel { text: @tr("Endpoint"); }
-                                    SettingInput {
-                                        text <=> root.endpoint-draft;
-                                        placeholder-text: root.endpoint-placeholder(root.active-provider-draft);
-                                    }
-                                    SettingHint {
-                                        text: root.active-provider-draft == 1
-                                            ? @tr("Required endpoint URL for OpenAI-compatible services (HTTPS or loopback HTTP).")
-                                            : @tr("Requests are sent only to this service endpoint.");
-                                    }
+                                if root.active-provider-draft == 0: SettingHint {
+                                    text: @tr("Runs locally on your device via CTranslate2 (English ↔ Chinese). Download language packs below; no API key required.");
                                 }
 
                                 if root.active-provider-draft == 1: VerticalLayout {
-                                    spacing: 6px;
-                                    FieldLabel { text: @tr("Model"); }
-                                    SettingInput {
-                                        text <=> root.model-draft;
-                                        placeholder-text: "gpt-4o-mini";
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        FieldLabel { text: @tr("Endpoint"); }
+                                        SettingInput {
+                                            text <=> root.endpoint-draft;
+                                            placeholder-text: root.endpoint-placeholder(root.active-provider-draft);
+                                        }
+                                        SettingHint {
+                                            text: @tr("Required endpoint URL for OpenAI-compatible services (HTTPS or loopback HTTP such as http://localhost:11434/v1).");
+                                        }
                                     }
-                                }
 
-                                if root.active-provider-draft == 3: VerticalLayout {
-                                    spacing: 6px;
-                                    FieldLabel { text: @tr("Project ID"); }
-                                    SettingInput {
-                                        text <=> root.project-draft;
-                                        placeholder-text: @tr("Google Cloud project ID");
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        FieldLabel { text: @tr("Model"); }
+                                        SettingInput {
+                                            text <=> root.model-draft;
+                                            placeholder-text: "gpt-4o-mini";
+                                        }
                                     }
-                                    SettingHint { text: @tr("Optional Google Cloud project ID for v3 requests."); }
-                                }
-
-                                if root.active-provider-draft == 4: VerticalLayout {
-                                    spacing: 6px;
-                                    FieldLabel { text: @tr("Resource Region"); }
-                                    SettingInput {
-                                        text <=> root.region-draft;
-                                        placeholder-text: @tr("Azure Translator region");
-                                    }
-                                    SettingHint { text: @tr("Required for regional Azure Translator resources (e.g. eastasia)."); }
-                                }
-
-                                if root.translation.fallback-enabled: StatusDotLine {
-                                    dot-color: ClippyTheme.warning;
-                                    text: @tr("Quick translation works via built-in web fallback when no API key is configured. Add a key below for dedicated API access.");
-                                    text-color: ClippyTheme.muted;
-                                    expand-text: true;
                                 }
 
                                 SettingRowDivider { }
@@ -1462,15 +1419,15 @@ export component SettingsPane inherits Rectangle {
                                         toggle(index) => { root.toggle-alternate-language(index); }
                                     }
                                     SettingHint {
-                                        text: @tr("When the text is already in the target language, use the first alternate that is different. Select alternates in priority order.");
+                                        text: @tr("Priority target languages for auto-translation (e.g. 1: zh, 2: en translates English to Chinese and Chinese to English). Select in priority order.");
                                     }
                                 }
                             }
 
-                            SettingSectionLabel {
+                            if root.active-provider-draft == 1: SettingSectionLabel {
                                 title: @tr("System keychain");
                             }
-                            SettingGroupCard {
+                            if root.active-provider-draft == 1: SettingGroupCard {
                                 StatusDotLine {
                                     dot-color: root.translation.credentials-checking ? ClippyTheme.warning
                                         : root.translation.has-credentials ? ClippyTheme.success
@@ -1485,16 +1442,10 @@ export component SettingsPane inherits Rectangle {
                                 SettingInput {
                                     text <=> root.key-draft;
                                     input-type: password;
-                                    placeholder-text: root.active-provider-draft == 5 ? @tr("App Key (Youdao)") : @tr("API key");
+                                    placeholder-text: @tr("API key");
                                 }
-                                if root.active-provider-draft == 5: SettingInput {
-                                    text <=> root.youdao-secret;
-                                    input-type: password;
-                                    placeholder-text: @tr("API secret · Youdao");
-                                }
-                                if root.active-provider-draft == 5 && (root.key-draft != "" || root.youdao-secret != "") && (root.key-draft == "" || root.youdao-secret == ""): SettingHint {
-                                    text: @tr("Enter both App Key and API Secret for Youdao.");
-                                    color: ClippyTheme.warning;
+                                SettingHint {
+                                    text: @tr("Required for HTTPS cloud APIs. Local loopback servers (e.g. Ollama) can leave the API key blank.");
                                 }
                                 HorizontalLayout {
                                     alignment: start;
@@ -1503,9 +1454,9 @@ export component SettingsPane inherits Rectangle {
                                         height: 34px;
                                         primary: true;
                                         label: @tr("Store credentials");
-                                        enabled: !root.save-pending && !root.key-draft.is-empty && (root.active-provider-draft != 5 || !root.youdao-secret.is-empty);
+                                        enabled: !root.save-pending && !root.key-draft.is-empty;
                                         clicked => {
-                                            root.store-credentials(root.active-provider-draft, root.key-draft, root.youdao-secret);
+                                            root.store-credentials(root.active-provider-draft, root.key-draft, "");
                                         }
                                     }
                                     FormButton {
@@ -1516,6 +1467,87 @@ export component SettingsPane inherits Rectangle {
                                         clicked => {
                                             root.delete-credentials(root.active-provider-draft);
                                         }
+                                    }
+                                }
+                            }
+
+                            SettingSectionLabel {
+                                title: @tr("Offline Models");
+                            }
+                            SettingGroupCard {
+                                for item[idx] in root.offline-models: VerticalLayout {
+                                    spacing: 8px;
+                                    if idx > 0: SettingRowDivider { }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 3px;
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                FieldLabel {
+                                                    text: item.name;
+                                                    vertical-alignment: center;
+                                                }
+                                                StatusBadge {
+                                                    y: (parent.height - self.height) / 2;
+                                                    label: item.downloading ? @tr("Downloading")
+                                                        : item.installed ? @tr("Installed")
+                                                        : @tr("Not downloaded");
+                                                    ink: item.downloading ? ClippyTheme.accent
+                                                        : item.installed ? ClippyTheme.success
+                                                        : ClippyTheme.muted;
+                                                }
+                                                Rectangle { horizontal-stretch: 1; }
+                                            }
+                                            SettingHint {
+                                                text: item.downloading && item.progress-text != ""
+                                                    ? item.size-label + " · " + item.progress-text
+                                                    : item.status-text != ""
+                                                        ? item.size-label + " · " + item.status-text
+                                                        : item.size-label;
+                                            }
+                                        }
+                                        if item.downloading: FormButton {
+                                            y: (parent.height - self.height) / 2;
+                                            height: 34px;
+                                            label: @tr("Cancel");
+                                            clicked => { root.model-action("cancel", item.id); }
+                                        }
+                                        if !item.downloading && !item.installed: FormButton {
+                                            y: (parent.height - self.height) / 2;
+                                            height: 34px;
+                                            primary: true;
+                                            label: @tr("Download");
+                                            clicked => { root.model-action("download", item.id); }
+                                        }
+                                        if !item.downloading && item.installed: FormButton {
+                                            y: (parent.height - self.height) / 2;
+                                            height: 34px;
+                                            danger: true;
+                                            label: @tr("Delete");
+                                            clicked => { root.model-action("delete", item.id); }
+                                        }
+                                    }
+                                }
+
+                                SettingRowDivider { }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        FieldLabel { text: @tr("Model directory"); }
+                                        SettingHint { text: root.models-dir-path; }
+                                    }
+                                    FormButton {
+                                        y: (parent.height - self.height) / 2;
+                                        height: 34px;
+                                        danger: true;
+                                        label: @tr("Clear all downloaded models");
+                                        enabled: !root.busy && !root.save-pending;
+                                        clicked => { root.model-action("clear-all", ""); }
                                     }
                                 }
                             }
@@ -1949,8 +1981,6 @@ export component SettingsPane inherits Rectangle {
                                 enabled: root.translation-enabled-draft,
                                 endpoint: root.endpoint-draft,
                                 model: root.model-draft,
-                                region: root.region-draft,
-                                project: root.project-draft,
                                 source: root.source-draft,
                                 target: root.target-draft,
                             });

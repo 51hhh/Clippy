@@ -1630,8 +1630,8 @@ msgstr "德语"
 msgid "Priority {0}"
 msgstr "优先级 {0}"
 
-msgid "When the text is already in the target language, use the first alternate that is different. Select alternates in priority order."
-msgstr "原文已经是目标语言时，使用第一个与原文语言不同的备选项。请按优先级顺序选择。"
+msgid "Priority target languages for auto-translation (e.g. 1: zh, 2: en translates English to Chinese and Chinese to English). Select in priority order."
+msgstr "自动互转的目标语言优先级（例如 1: zh、2: en 时，英文翻中文，中文翻英文，其余语种翻第一顺位）。请按优先级点击排序。"
 
 msgid "Open folder"
 msgstr "打开所在文件夹"
@@ -2688,5 +2688,110 @@ msgstr "正在检查桌面采集…"
 msgid "RemoteDesktop desktop portal is unavailable"
 msgstr "RemoteDesktop 桌面 Portal 不可用"
 
-msgid "Local EdgeGNN"
-msgstr "本机 EdgeGNN"
+msgid "Not downloaded"
+msgstr "未下载"
+
+msgid "Offline models"
+msgstr "离线模型"
+
+msgid "Offline OCR models are not installed. Download them in Settings."
+msgstr "尚未下载离线 OCR 模型，请在设置中下载。"
+
+msgid "PP-OCRv6"
+msgstr "PP-OCRv6"
+
+msgid "PP-OCRv6 models missing"
+msgstr "未下载 PP-OCRv6 模型"
+
+msgid "PP-OCRv6 models need repair"
+msgstr "PP-OCRv6 模型需修复"
+
+msgid "Runtime ready and offline PP-OCRv6 model checksums match."
+msgstr "运行时就绪，离线 PP-OCRv6 模型校验通过。"
+
+msgid "{0}. Re-download the offline OCR models."
+msgstr "{0}，请重新下载离线 OCR 模型。"
+
+msgid "Local Offline (CTranslate2)"
+msgstr "本地离线（CTranslate2）"
+
+msgid "Download PP-OCRv6 Models"
+msgstr "下载 PP-OCRv6 模型"
+
+msgid "Runs locally on your device via CTranslate2 (English ↔ Chinese). Download language packs below; no API key required."
+msgstr "通过 CTranslate2 在本地离线运行（英译中 / 中译英），在下方下载语言模型包即可使用，无需 API Key。"
+
+msgid "Required endpoint URL for OpenAI-compatible services (HTTPS or loopback HTTP such as http://localhost:11434/v1)."
+msgstr "OpenAI 兼容服务所需的接口地址（支持 HTTPS 或本地回环 HTTP，例如 http://localhost:11434/v1）。"
+
+msgid "Required for HTTPS cloud APIs. Local loopback servers (e.g. Ollama) can leave the API key blank."
+msgstr "HTTPS 云端接口需要 API Key；本地回环服务（如 Ollama）可留空。"
+
+msgid "Offline Models"
+msgstr "离线模型"
+
+msgid "PP-OCRv6 Offline OCR"
+msgstr "PP-OCRv6 离线识字"
+
+msgid "English → Chinese (CTranslate2)"
+msgstr "英译中（CTranslate2）"
+
+msgid "Chinese → English (CTranslate2)"
+msgstr "中译英（CTranslate2）"
+
+msgid "Installed"
+msgstr "已安装"
+
+msgid "Downloading"
+msgstr "下载中"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "Model directory"
+msgstr "模型目录"
+
+msgid "Clear all downloaded models"
+msgstr "清理全部已下载模型"
+
+msgid "Starting download…"
+msgstr "正在开始下载…"
+
+msgid "Model is already downloading"
+msgstr "该模型已在下载中"
+
+msgid "Extracting and verifying model…"
+msgstr "正在解压并校验模型…"
+
+msgid "Cancelling…"
+msgstr "正在取消…"
+
+msgid "Cancel the active download before deleting this model"
+msgstr "请先取消当前下载再删除此模型"
+
+msgid "Cancel active downloads before clearing all models"
+msgstr "请先取消进行中的下载再清理全部模型"
+
+msgid "Download cancelled"
+msgstr "已取消下载"
+
+msgid "Checksum mismatch for {0}"
+msgstr "{0} 校验和不匹配"
+
+msgid "Download server returned HTTP {0}"
+msgstr "模型服务器返回 HTTP {0}"
+
+msgid "Model network request failed: {0}"
+msgstr "模型下载网络请求失败：{0}"
+
+msgid "Invalid model URL or unsupported scheme"
+msgstr "无效的模型下载地址或不支持的协议"
+
+msgid "Invalid model archive: {0}"
+msgstr "无效的模型归档包：{0}"
+
+msgid "Unknown translation model pair: {0}"
+msgstr "未知的翻译模型语言对：{0}"
+
+msgid "Model storage error: {0}"
+msgstr "模型存储操作失败：{0}"

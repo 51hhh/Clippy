@@ -145,20 +145,8 @@ mod tests {
 
     #[test]
     fn empty_keys_are_rejected_before_touching_keyring() {
-        let error = set_credentials(TranslationProvider::LibreTranslate, "  ", None).unwrap_err();
+        let error = set_credentials(TranslationProvider::OpenAiCompatible, "  ", None).unwrap_err();
         assert_eq!(error, TranslationError::MissingApiKey);
-    }
-
-    #[test]
-    fn dual_field_providers_reject_a_half_filled_pair() {
-        assert_eq!(
-            set_credentials(TranslationProvider::Youdao, "app-key", None),
-            Err(TranslationError::IncompleteCredentials)
-        );
-        assert_eq!(
-            set_credentials(TranslationProvider::Youdao, "app-key", Some("   ")),
-            Err(TranslationError::IncompleteCredentials)
-        );
     }
 
     #[test]

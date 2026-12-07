@@ -97,13 +97,6 @@ impl CapturedRequest {
         serde_json::from_str(&self.body).expect("请求体不是合法 JSON")
     }
 
-    /// 解析 `application/x-www-form-urlencoded` 请求体。
-    pub(super) fn form(&self) -> HashMap<String, String> {
-        url::form_urlencoded::parse(self.body.as_bytes())
-            .map(|(name, value)| (name.into_owned(), value.into_owned()))
-            .collect()
-    }
-
     /// 解析查询串参数。
     pub(super) fn query(&self) -> HashMap<String, String> {
         let query = self.target().split_once('?').map(|(_, q)| q).unwrap_or("");

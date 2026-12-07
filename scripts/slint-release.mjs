@@ -227,8 +227,11 @@ async function collect(tag, platform, sha, signing) {
 
 export async function verifyReleaseAssets(directory, version, sha) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("Expected the release commit SHA");
+  const expectedFiles = new Set(["latest.json"]);
   for (const [platform, profile] of Object.entries(platforms)) {
-    const info = JSON.parse(readFileSync(join(directory, `BUILD-INFO-${platform}.json`), "utf8"));
+    const infoName = `BUILD-INFO-${platform}.json`;
+    expectedFiles.add(infoName);
+    const info = JSON.parse(readFileSync(join(directory, infoName), "utf8"));
     if (info.commit !== sha || info.version !== version || info.backend !== "slint"
         || info.platform !== platform || info.identity !== profile.identifier
         || info.recording_playback !== profile.recordingPlayback || info.renderer !== profile.renderer) {
@@ -239,10 +242,20 @@ export async function verifyReleaseAssets(directory, version, sha) {
     }
     for (const extension of profile.formats) {
       const name = releaseAssetName(platform, version, extension);
+      expectedFiles.add(name);
       const declared = info.packages.find((asset) => asset.name === name);
       if (!declared || declared.sha256 !== await assetDigest(join(directory, name))) {
         throw new Error(`Installer digest mismatch for ${name}`);
       }
+    }
+    for (const updaterAsset of updaterAssetNames(platform, version)) {
+      expectedFiles.add(`${updaterAsset}.sig`);
+    }
+  }
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (entry.name.startsWith(".verify-updater-")) continue;
+    if (!entry.isFile() || !expectedFiles.has(entry.name)) {
+      throw new Error(`Unexpected release asset in staging directory: ${entry.name}`);
     }
   }
 }

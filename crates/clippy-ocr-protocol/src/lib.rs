@@ -8,7 +8,6 @@ pub const WORKER_NAME: &str = if cfg!(windows) {
     "clippy-ocr-worker"
 };
 pub const ENGINE_ID: &str = "ppocrv6-small-rust-v3";
-pub const EDGE_FEATURE_SCHEMA: &str = "clippy-edge-features-v1";
 pub const REQUEST_SIZE: usize = 20;
 pub const MAX_REPLY_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_LINES: usize = 512;
@@ -68,9 +67,6 @@ pub struct Recognition {
     pub lines: Vec<Line>,
     /// None 表示没有启动整图分类，Upright 表示分类后保留原方向。
     pub document_orientation: Option<Rotation>,
-    pub edge_labels: Option<Vec<usize>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub edge_warning: Option<String>,
 }
 
 /// 输入图像需要逆时针旋转的角度。
@@ -112,16 +108,6 @@ pub fn validate_recognition(result: &Recognition, request: Request) -> Result<()
     let mut text_bytes = 0;
     if lines.len() > MAX_LINES {
         return Err("OCR reply exceeds the line limit");
-    }
-    if result.edge_labels.as_ref().is_some_and(|labels| {
-        lines.len() < 2 || labels.len() != lines.len() || labels.iter().any(|&id| id >= lines.len())
-    }) {
-        return Err("OCR reply does not contain a valid EdgeGNN partition");
-    }
-    if result.edge_warning.as_ref().is_some_and(|warning| {
-        warning.is_empty() || lines.len() < 2 || result.edge_labels.is_some()
-    }) {
-        return Err("OCR reply contains an inconsistent EdgeGNN warning");
     }
     let rotation = result.document_orientation.unwrap_or(Rotation::Upright);
     for line in lines {
@@ -187,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_recognition_checks_edges_warnings_and_rotated_bounds() {
+    fn validate_recognition_checks_rotated_bounds() {
         let request = Request {
             id: 1,
             width: 800,
@@ -200,8 +186,6 @@ mod tests {
                 line_in([[10.0, 750.0], [50.0, 750.0], [50.0, 790.0], [10.0, 790.0]]),
             ],
             document_orientation: Some(Rotation::Ccw90),
-            edge_labels: Some(vec![0, 1]),
-            edge_warning: None,
         };
         assert!(validate_recognition(&rotated, request).is_ok());
 
@@ -213,26 +197,7 @@ mod tests {
                 [0.0, 800.0],
             ])],
             document_orientation: Some(Rotation::Ccw90),
-            edge_labels: None,
-            edge_warning: None,
         };
         assert!(validate_recognition(&out_of_bounds, request).is_err());
-
-        let bad_labels = Recognition {
-            edge_labels: Some(vec![0, 2]),
-            ..rotated
-        };
-        assert!(validate_recognition(&bad_labels, request).is_err());
-
-        let inconsistent_warning = Recognition {
-            lines: vec![
-                line_in([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
-                line_in([[0.0, 20.0], [10.0, 20.0], [10.0, 30.0], [0.0, 30.0]]),
-            ],
-            document_orientation: None,
-            edge_labels: Some(vec![0, 0]),
-            edge_warning: Some("warning".into()),
-        };
-        assert!(validate_recognition(&inconsistent_warning, request).is_err());
     }
 }

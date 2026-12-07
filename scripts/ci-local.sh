@@ -143,6 +143,7 @@ check_prerequisites() {
   fi
   if "$RUN_SLINT"; then
     require_cmd node "Node.js >= 22.12: https://nodejs.org"
+    require_cmd python3 "Python 3（发布与 OCR 脚本单元测试）"
   fi
   if "$RUN_SLINT" && [[ "$(uname -s)" == "Linux" ]]; then
     require_cmd xvfb-run "sudo apt install -y xvfb xauth"
@@ -212,7 +213,13 @@ run_slint_segment() {
   run_step "OCR worker fmt --check" cargo fmt --manifest-path apps/ocr-worker/Cargo.toml -- --check
   run_step "OCR worker clippy" cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
   run_step "OCR worker test" cargo test --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
+  run_step "Translate worker fmt --check" cargo fmt --manifest-path apps/translate-worker/Cargo.toml -- --check
+  run_step "Translate worker clippy" cargo clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
+  run_step "Translate worker test" cargo test --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target
   run_step "Slint release contract tests" node --test scripts/slint-release.test.mjs
+  run_step "Recording codec supply chain" node scripts/verify-recording-codec-supply-chain.mjs
+  run_step "Windows WGC 光标补丁" node scripts/verify-xcap-patch.mjs
+  run_step "Slint Python script tests" python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
   run_step "Shared A/V tests" cargo test --locked -p clippy-media --features recording-opus-webm,recording-linux-audio,recording-macos-resampling,speech-playback-native -- --test-threads=1
   if [[ "$(uname -s)" == "Linux" ]]; then
     run_step "Slint X11 桌面回归" bash scripts/test-slint-x11.sh
