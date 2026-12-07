@@ -95,7 +95,7 @@ Windows 请安装当前 Tesseract 5 构建后重启 Clippy。Clippy 依次探测
 
 ## 自部署 Cloudflare Workers AI 免费翻译网关
 
-如果你想零成本接入高质量多语种 AI 翻译，可直接使用仓库 [`workers/cf-translate/`](../workers/cf-translate/README.md) 部署专属的 OpenAI 兼容网关，充分利用 Cloudflare Workers AI **每天免费 10,000 Neurons** 额度（按 `qwen` 估算约 **1,800 次/天**，叠加 24 小时 Edge Cache 重复原文零消耗）：
+如果你想零成本接入高质量多语种 AI 翻译，可直接使用仓库 [`workers/cf-translate/`](../workers/cf-translate/README.md) 部署专属的 OpenAI 兼容网关，充分利用 Cloudflare Workers AI **每天免费 10,000 Neurons** 额度（按默认 `gemma4` 估算约 **3,000 次/天**，`glm` 约 **3,800 次/天**，叠加 24 小时 Edge Cache 重复原文零消耗）：
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
 
@@ -104,20 +104,19 @@ Windows 请安装当前 Tesseract 5 构建后重启 Clippy。Clippy 依次探测
 2. **领取一行随机地址**：部署后首次打开 Worker 首页（`https://clippy-translate.<你的子域>.workers.dev/`），内置 SQLite Durable Object 会自动生成并展示一次唯一连接地址 `.../s/clippy_.../v1`，复制保存即可。
 3. **填入 Clippy 并随时切模型**：打开 **设置 → Translation → OpenAI-compatible**：
    - **Endpoint**：直接粘贴那一行随机连接地址（无需单独填写 System keychain API Key）
-   - **Model**：可点击预设标签在 Clippy 内随时切换 `qwen` / `fast` / `sealion` / `llama70b` / `mistral` / `gemma4`（或手填 `m2m100` 与任意 `@cf/...` 模型）
+   - **Model**：可点击推荐卡片在 Clippy 内随时切换 `gemma4` / `glm` / `sealion` / `qwen` / `gemma4-deep` / `mistral`（或手填任意 `@cf/...` 模型）
    - **Alternate Languages**：按顺位勾选目标语言优先级（例如 `1: zh`, `2: en`），即可自动识别源语并双向互转（英文自动翻中文、中文自动翻英文，日/法/韩等语种自动翻第一顺位语言）。
 
-### 支持模型别名与实测对比
+### 实测推荐模型与适用场景
 
-| 别名（`Model` 填此项） | Workers AI 模型 ID | 适用场景 |
+| 别名（`Model` 填此项） | Workers AI 模型 ID | 实测适用场景与性价比 |
 |---|---|---|
-| `auto` / `qwen` | `@cf/qwen/qwen3.8-27b` | **默认主力**：<1s 延迟、关闭思考、技术文档与中英日译文最佳（~14 Neurons/次） |
-| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | 极速省额度（~0.4s、仅 ~1.6 Neurons/次，兼作默认降级兜底） |
-| `sealion` / `gemma` / `quality` | `@cf/aisingapore/gemma-sea-lion-v4-27b-it` | 亚太与中英多语高性价比（~0.5s、仅 ~6.8 Neurons/次） |
-| `llama70b` / `llama3.3` | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 70B 大参数长句润色（~0.7s、~10 Neurons/次） |
-| `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | 欧洲语种与超长上下文（~0.8s、~7 Neurons/次） |
-| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | 深度推理多语种旗舰（内置思考，耗时 ~7–16s） |
-| `m2m100` | `@cf/meta/m2m100-1.2b` | 100 语种专用 seq2seq 翻译模型 |
+| `auto` / `gemma4` | `@cf/google/gemma-4-26b-a4b-it`（非思考） | **综合性价比推荐（默认）**：~1.2–2.4s、256K 上下文，韵味/反讽/CS与生物医药术语/日译中兼优（约 3.3 Neurons/次，~3,000 次/天） |
+| `glm` / `eco` | `@cf/zai-org/glm-4.7-flash`（非思考） | **极致额度 / 默认兜底**：<2s、131K 上下文，工程术语准确且安全稳健（约 2.6 Neurons/次，~3,800 次/天） |
+| `sealion` / `gemma` | `@cf/aisingapore/gemma-sea-lion-v4-27b-it` | **极速稳态亚太**：响应延迟最稳（~0.8–1.3s），中/英/日与东南亚语种流利（约 9.6 Neurons/次，~1,040 次/天） |
+| `qwen` / `pro` | `@cf/qwen/qwen3.8-27b`（非思考） | **中英雅译与专业旗舰**：262K 上下文，中文雅致与云原生/生物医药术语最精准（约 21 Neurons/次，~475 次/天） |
+| `gemma4-deep` / `literary` | `@cf/google/gemma-4-26b-a4b-it`（开启思考） | **文学韵味精译**：深度推敲诗词意象、双关与反讽语气（约 12–25s，约 28 Neurons/次，~355 次/天） |
+| `mistral` / `eu` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | **欧洲语种与长文档**：128K 上下文，法/德/西等欧洲语及长技术文档稳健（约 10.4 Neurons/次，~960 次/天） |
 
 可用仓库自带的评测脚本实测各模型耗时、代码/URL 保真与译文对比：
 ```bash

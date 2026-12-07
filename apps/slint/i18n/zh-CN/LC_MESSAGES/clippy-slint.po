@@ -2810,3 +2810,66 @@ msgstr "连接成功 · 已获取 {0} 个可用模型"
 
 msgid "Connection failed: {0}"
 msgstr "连接失败：{0}"
+
+msgid "Recommended"
+msgstr "综合推荐"
+
+msgid "~3,000/day · Literary & tech"
+msgstr "约 3,000 次/天 · 韵味与术语兼优"
+
+msgid "Gemma 4 26B-A4B (fast mode): best overall balance across literary tone, idioms, CS/biomed terminology, and ~3,000 free calls/day (~3.3 Neurons)."
+msgstr "Gemma 4 26B-A4B（非思考）：综合性价比冠军，文学韵味、反讽格言、CS/生物医药术语与日译中兼优，约 3.3 Neurons/次（免费额度约 3,000 次/天）。"
+
+msgid "Ultra Quota"
+msgstr "极致额度"
+
+msgid "~3,800/day · <2s fallback"
+msgstr "约 3,800 次/天 · 极省额度兜底"
+
+msgid "GLM-4.7 Flash (fast mode): highest free daily quota (~3,800 calls/day, ~2.6 Neurons) with accurate engineering terminology and safe prompt handling."
+msgstr "GLM-4.7 Flash（非思考）：免费额度最高（约 2.6 Neurons/次，约 3,800 次/天），工程术语准确且防注入稳健，兼作默认降级兜底。"
+
+msgid "Low Latency"
+msgstr "极速稳态"
+
+msgid "~1,040/day · 0.8–1.3s APAC"
+msgstr "约 1,040 次/天 · 0.8–1.3s 亚太"
+
+msgid "Gemma SEA-LION v4 27B: steadiest 0.8–1.3s response speed for English, Chinese, Japanese, and Southeast Asian languages (~9.6 Neurons/call)."
+msgstr "Gemma SEA-LION v4 27B：响应最稳（约 0.8–1.3s），中/英/日与东南亚语种流利自然，约 9.6 Neurons/次（约 1,040 次/天）。"
+
+msgid "CJK & Terms"
+msgstr "中英雅译"
+
+msgid "~475/day · CJK & biomed"
+msgstr "约 475 次/天 · 雅致与专业术语"
+
+msgid "Qwen 3.8 27B (fast mode): polished Chinese/Japanese phrasing and top SRE & biomedical terminology (~21 Neurons/call)."
+msgstr "Qwen 3.8 27B（非思考）：中英表达尤为雅致，云原生工程（如 cascading failure）与生物医药术语最精准，约 21 Neurons/次（约 475 次/天）。"
+
+msgid "Literary"
+msgstr "文学精译"
+
+msgid "~355/day · Deep thinking"
+msgstr "约 355 次/天 · 深度推敲韵味"
+
+msgid "Gemma 4 26B-A4B (thinking enabled): deepest reasoning over irony, poetry, and nuanced prose (~12–25s, ~28 Neurons/call)."
+msgstr "Gemma 4 26B-A4B（开启思考）：针对诗词、反讽双关与长散文反复推敲措辞，文学韵味最佳，约 12–25s，约 28 Neurons/次（约 355 次/天）。"
+
+msgid "European"
+msgstr "欧语长文"
+
+msgid "~960/day · 128K EU docs"
+msgstr "约 960 次/天 · 128K 欧洲文档"
+
+msgid "Mistral Small 3.1 24B: steady quality for French, German, Spanish, and long-context technical documents (~10.4 Neurons/call)."
+msgstr "Mistral Small 3.1 24B：128K 上下文，法/德/西等欧洲语种及长技术文档稳健可靠，约 10.4 Neurons/次（约 960 次/天）。"
+
+msgid "Custom"
+msgstr "自定义"
+
+msgid "Legacy"
+msgstr "兼容"
+
+msgid "NMT 100"
+msgstr "百语NMT"

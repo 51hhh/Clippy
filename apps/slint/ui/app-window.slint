@@ -1,8 +1,8 @@
 import { ClipRow, HistoryPane, HistoryScrollRequest } from "history.slint";
 import { ClipPreview, HistoryPreviewPane } from "history-preview.slint";
-import { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, OfflineModelItem, PortalShortcutView, SettingsPane, ShortcutField, TranslationSettings, UpdateView } from "settings.slint";
+import { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, OfflineModelItem, PortalShortcutView, SettingsPane, ShortcutField, TranslationModelPreset, TranslationSettings, UpdateView } from "settings.slint";
 import { ClippyTheme, LanguageNames, WindowFrameBorder, WindowHeader } from "components.slint";
-export { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, OfflineModelItem, PortalShortcutView, TranslationSettings, UpdateView, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
+export { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, OfflineModelItem, PortalShortcutView, TranslationModelPreset, TranslationSettings, UpdateView, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
 export { CodecOpItem, CodecWindow } from "codec.slint";
 export { EditorWindow } from "editor.slint";
 export { PinnedWindow } from "pins.slint";
@@ -106,7 +106,7 @@ export component AppWindow inherits Window {
     in property <[OfflineModelItem]> offline-models;
     in property <string> models-dir-path;
     in property <TranslationSettings> translation-settings;
-    in property <[string]> translation-models;
+    in property <[TranslationModelPreset]> translation-models;
     in property <bool> translation-testing;
     in property <string> translation-test-status;
     in property <int> translation-test-tone;

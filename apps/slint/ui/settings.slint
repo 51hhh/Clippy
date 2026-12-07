@@ -78,6 +78,13 @@ export struct TranslationSettings {
     credentials-nonce: int,
 }
 
+export struct TranslationModelPreset {
+    id: string,
+    badge: string,
+    summary: string,
+    detail: string,
+}
+
 export struct OfflineModelItem {
     id: string,
     name: string,
@@ -231,9 +238,94 @@ component AlternateLanguages inherits VerticalLayout {
     }
 }
 
+component ModelPresetCard inherits Rectangle {
+    in property <TranslationModelPreset> preset;
+    in property <bool> selected;
+    out property <bool> hovered: touch.has-hover;
+    out property <bool> focused: focus.has-focus;
+    callback clicked();
+
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    height: 52px;
+    border-radius: 8px;
+    border-width: root.selected || root.focused ? 1.5px : 1px;
+    border-color: root.selected || root.focused ? ClippyTheme.highlight
+        : root.hovered ? ClippyTheme.accent
+        : ClippyTheme.control-border;
+    background: touch.pressed ? ClippyTheme.selected
+        : root.selected ? ClippyTheme.accent-soft
+        : root.hovered ? ClippyTheme.hover
+        : ClippyTheme.surface;
+    accessible-role: button;
+    accessible-label: root.preset.badge != ""
+        ? root.preset.id + " · " + root.preset.badge
+        : root.preset.id;
+    accessible-action-default => { root.clicked(); }
+
+    VerticalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 3px;
+        alignment: center;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.preset.id;
+                color: root.selected ? ClippyTheme.accent : ClippyTheme.foreground;
+                font-size: 12.5px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.preset.badge != "": Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 18px;
+                preferred-width: badge-label.preferred-width + 10px;
+                border-radius: 9px;
+                background: root.selected ? ClippyTheme.accent : ClippyTheme.hover;
+                badge-label := Text {
+                    text: root.preset.badge;
+                    color: root.selected ? (ClippyTheme.dark ? #101018 : #ffffff) : ClippyTheme.muted;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if root.preset.summary != "": Text {
+            text: root.preset.summary;
+            color: ClippyTheme.muted;
+            font-size: 10.5px;
+            overflow: elide;
+        }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { focus.focus(); root.clicked(); }
+    }
+}
+
 component ModelPresetChips inherits VerticalLayout {
     in property <string> current-model;
-    in property <[string]> presets: ["qwen", "fast", "sealion", "llama70b", "mistral", "gemma4"];
+    in property <[TranslationModelPreset]> presets;
     in property <int> columns: 3;
     in property <int> max-items: 12;
     callback select-model(string);
@@ -248,16 +340,28 @@ component ModelPresetChips inherits VerticalLayout {
             min-width: 0px;
             preferred-width: 0px;
             horizontal-stretch: 1;
-            height: 28px;
-            if index < root.visible-count: SurfaceButton {
+            height: 52px;
+            if index < root.visible-count: ModelPresetCard {
                 width: 100%;
-                height: 28px;
-                horizontal-padding: 8px;
-                pill: true;
-                outlined: true;
-                selected: root.current-model == root.presets[index];
-                label: root.presets[index];
-                clicked => { root.select-model(root.presets[index]); }
+                height: 52px;
+                preset: root.presets[index];
+                selected: root.current-model == root.presets[index].id
+                    || ((root.current-model == "" || root.current-model == "auto" || root.current-model == "gpt-4o-mini") && index == 0);
+                clicked => { root.select-model(root.presets[index].id); }
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 0px;
+        for preset[idx] in root.presets: VerticalLayout {
+            padding: 0px;
+            if (preset.id == root.current-model
+                || ((root.current-model == "" || root.current-model == "auto" || root.current-model == "gpt-4o-mini") && idx == 0))
+                && preset.detail != "": StatusDotLine {
+                dot-color: ClippyTheme.accent;
+                text: preset.detail;
+                text-color: ClippyTheme.foreground;
+                expand-text: true;
             }
         }
     }
@@ -618,7 +722,7 @@ component ThemeCard inherits Rectangle {
 export component SettingsPane inherits Rectangle {
     in property <GeneralSettings> general;
     in property <TranslationSettings> translation;
-    in property <[string]> translation-models;
+    in property <[TranslationModelPreset]> translation-models;
     in property <bool> translation-testing;
     in property <string> translation-test-status;
     in property <int> translation-test-tone;
@@ -1430,12 +1534,12 @@ export component SettingsPane inherits Rectangle {
                                         FieldLabel { text: @tr("Model"); }
                                         SettingInput {
                                             text <=> root.model-draft;
-                                            placeholder-text: "qwen";
+                                            placeholder-text: "gemma4";
                                         }
                                         ModelPresetChips {
                                             current-model: root.model-draft;
                                             presets: root.translation-models;
-                                            columns: root.width < 520px ? 2 : 3;
+                                            columns: root.width < 560px ? 2 : 3;
                                             select-model(model-id) => { root.model-draft = model-id; }
                                         }
                                         SettingHint {
