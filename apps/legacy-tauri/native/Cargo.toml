@@ -108,7 +108,7 @@ resvg = "0.43"
 # 不引入新的下载。
 png = "0.17"
 # 纯 Rust 的 ZXing 兼容解码器：只编译本地识别所需格式，避免引入图片编解码、编码器或模型资产。
-rxing = { version = "=0.9.2", default-features = false, features = ["decoders", "qrcode", "oned", "multi_barcode_readers", "encoding_rs"] }
+rxing = { version = "=0.9.4", default-features = false, features = ["decoders", "qrcode", "oned", "multi_barcode_readers", "encoding_rs"] }
 base64 = "0.22"
 # `.clippy.zip` 归档只使用 Stored 条目；关闭默认压缩特性可避免引入解压器和压缩炸弹面。
 zip = { version = "9.0.5", default-features = false }
@@ -119,7 +119,7 @@ env_logger = "0.11"
 tauri-plugin-autostart = "2"
 # URL 预览用 `unversioned::Resolver` 把已校验地址直接交给连接器；该 API 明确不承诺
 # minor semver 稳定，升级必须经 SSRF 回归后手动推进。
-ureq = "=3.3.0"
+ureq = "=3.5.2"
 regex-lite = "0.1"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros", "process", "io-util"] }
 urlencoding = "2"
