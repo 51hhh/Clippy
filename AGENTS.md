@@ -1,39 +1,37 @@
 # Clippy — AI Agent 速查指引
 
 ## 项目简介
-Clippy 是跨平台轻量剪贴板管理器。完整的 v0.1.x 使用 Tauri 2.12.4 + Rust +
-vanilla HTML/CSS/JS + React/TS；v0.2.0 正在迁移到 Slint 1.19.0，已接入共享配置、数据路径和
-SQLite/FTS 历史读取，尚未完成全部功能迁移。
+Clippy 是跨平台轻量剪贴板管理器。自 **v2.0.0** 起主应用已正式切换为 **Slint 1.19.0 + Rust** 原生桌面实现（[apps/slint/](apps/slint/)），内置基于独立进程 [apps/ocr-worker/](apps/ocr-worker/) 的 PP-OCRv6 离线识字，并与 [crates/](crates/) 下的 10 个共享 Rust crate 解耦分层；`apps/legacy-tauri/` 仅作为 `v0.1.x` 冻结维护线保留。
 详细架构与数据流见 [CLAUDE.md](CLAUDE.md)；设计文档见 [docs/superpowers/specs/](docs/superpowers/specs/)。
 
 > ⚠️ 本仓库包含两个独立项目：根目录的 **Clippy** 和 `fxxkDJTU/` 下的发票工具（Vue + TS）。二者无代码依赖。
 
 ## 常用命令
 ```bash
-cargo tauri dev                            # 热重载开发（前端 + Rust）
-cargo run -p clippy-slint                  # 当前 v0.2 原生应用
-cd apps/legacy-tauri/native && cargo check                # 快速编译检查
-cd apps/legacy-tauri/native && cargo test                 # Rust 单元测试
-cd apps/legacy-tauri/native && cargo clippy --all-targets -- -D warnings # Lint（警告即错误）
-cd apps/legacy-tauri/native && cargo fmt                  # 格式化
-cd apps/legacy-tauri/frontend && npx vitest run # 旧版前端测试（jsdom）
-cd apps/legacy-tauri/frontend && npx tsc --noEmit # React/TS 功能岛类型检查
-./scripts/ci-local.sh                      # 本地质量预检（与 CI 一致）
-./scripts/ci-local.sh --segment legacy --quick # 仅维护旧版时跳过其生产构建
+cargo run -p clippy-slint                  # 当前 v2.0 Slint 原生应用
+TMPDIR=/tmp ./scripts/ci-local.sh          # 本地完整门禁（core + Slint，NTFS/FUSE 宿主环境传 TMPDIR=/tmp）
+./scripts/ci-local.sh --segment legacy --quick # 维护旧版 v0.1.x 时检查 legacy（跳过生产构建）
 ./scripts/ci-windows.ps1                   # 原生 Windows 默认门禁，Linux smoke 另验
-./scripts/ci-windows.ps1 -RecordingQa      # 追加 Windows 录屏 QA feature 门禁
+./scripts/ci-windows.ps1 -RecordingQa      # 追加 legacy Windows 录屏 QA feature 门禁
+cargo clippy --locked -p clippy-slint --all-targets -- -D warnings # Slint 应用 Lint
+cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings # OCR worker Lint
+node --test scripts/slint-release.test.mjs # 发布契约与跨平台脚本测试
+python3 -B -m unittest discover -s scripts -p 'test_*.py' -v # OCR 打包脚本单元测试
+cargo tauri dev                            # legacy v0.1.x 热重载开发
+cd apps/legacy-tauri/frontend && npx vitest run # legacy 前端 & 共享脚本 Vitest
 ```
 
 ## 架构要点
 | 层 | 路径 | 说明 |
 |----|------|------|
-| legacy 前端 | `apps/legacy-tauri/frontend/js/` | ES Module；`api.ts` 是公共 facade，`api/*.ts` 是受控 Tauri IPC 边界 |
-| legacy 后端 | `apps/legacy-tauri/native/src/` | Tauri v2 入口与 Rust 业务，v0.1.x 维护线 |
-| Slint 应用 | `apps/slint/` | Slint 1.19.0 原生 UI，v0.2.0 及以上 |
+| Slint 应用 | `apps/slint/` | Slint 1.19.0 原生 UI，v2.0.0 及以上主产品入口 |
+| OCR Worker | `apps/ocr-worker/` | 独立 `edition = 2024` workspace；按需动态加载 ONNX Runtime 执行 PP-OCRv6 识别 |
 | 共享领域 | `crates/clippy-core/` | UI 无关模型、配置与业务协议 |
-| 平台层 | `crates/clippy-platform/` | 部署身份、兼容旧版的数据路径与私有文件能力 |
-| 存储层 | `crates/clippy-storage/` | SQLite + FTS5、迁移、搜索与有界专用工作线程 |
-| 快捷键 | X11: tauri-plugin-global-shortcut; Wayland: XDG Portal (ashpd) |
+| 平台层 | `crates/clippy-platform/` | 部署身份、兼容旧版数据路径、截图/自动粘贴/自动滚动/热键多平台分发与私有文件 |
+| 存储层 | `crates/clippy-storage/` | SQLite + FTS5、迁移、真实偏移分页搜索与有界专用工作线程 |
+| 媒体/视觉/更新 | `crates/clippy-{capture,media,vision,translate,update,private-files,ocr-protocol}/` | 标注修订、VP9/Opus 录屏回放、图像解码与翻译/验签升级 |
+| legacy 维护线 | `apps/legacy-tauri/` | `v0.1.x` Tauri v2 + ES Module/React 冻结维护线（日常 CI 不构建） |
+| 快捷键 | X11/Win/macOS: `global-hotkey` / 原生事件; GNOME Wayland: XDG Portal (`ashpd`) |
 
 ## 关键约定
 - **前端 XSS 防护**：用户纯文本用 `textContent`；富文本 `innerHTML` 仅限

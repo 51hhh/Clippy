@@ -4,38 +4,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目简介
 
-Clippy 是跨平台轻量剪贴板管理器。完整的 v0.1.x 基于 Tauri 2.12.4 + Rust（后端）+
-vanilla HTML/CSS/JS（主前端）+ React/TS（截图编辑功能岛）；v0.2.0 正在迁移到 Slint 1.19.0，
-当前 `apps/slint/` 已接入主面板、预览侧栏、启动器、系统托盘、全局快捷键（含托盘级最近贴图）、
-截图/长截图/录屏、Pin 工作区、独立编辑器与查看器（16 工具、5 项图像调节与对象编辑）、OCR/扫码、
-设置与本地 21 项编解码工具箱，并通过隔离 X11 桌面 QA 回归（Windows / macOS 原生 CI 待远端门禁验证）。
+Clippy 是跨平台轻量剪贴板管理器。自 **v2.0.0** 起主产品已正式采用 **Slint 1.19.0 + Rust** 原生架构（[apps/slint/](apps/slint/)，脱离 WebView/Tauri/GTK 运行时），兼容并自动备份 `v0.1.21` SQLite 数据库与设置；`apps/legacy-tauri/` 作为 `v0.1.x`（Tauri 2.12.4 + WebView）冻结维护线保留。
 当前架构见 `docs/architecture.md`，历史设计见
 `docs/superpowers/specs/2026-04-24-clippy-clipboard-manager-design.md`。
 
-已完成功能：剪贴板监听、SQLite 存储（含 FTS5 全文搜索）、悬浮面板、搜索、系统托盘、
-X11/Wayland 分流自动粘贴、多显示器冻结截图、二维手动长截图、X11/Windows/macOS 原生受控自动滚动、Wayland Portal 授权自动滚动、Pin 工作区/内部无损图片修订、
-可校验的本地批量归档交换、无限画布图片查看器、QR Code/Code 39/Code 128/EAN-13 扫码、Tesseract OCR、
-可选结构化增强 OCR、翻译和设置面板。录屏的持久化、帧源、VP9 原型、控制链、结果/恢复库、异常
-分段无损 remux、持久首帧缩略图及按需 WebM 库内播放已实现；产品入口仅在
-显式 QA 构建的原生 X11、Wayland、Windows 与 macOS 12.3+ 会话开放，默认构建仍保持关闭。
-内部录屏音频已建立 48 kHz 单音轨合同、共享时钟、线程内采集 worker，以及 feature 门控的
-VP9 + Opus 可恢复双轨 session；它能生成 schema v2 的最终 WebM 和独立周期分段。Windows QA
-组合 feature 已把 WGC 与 WASAPI 系统声/默认麦克风接入该 session，Linux QA 已把 X11/Wayland
-视频源与 PipeWire 默认系统声/麦克风接入；macOS AV QA 已接入 13+ ScreenCaptureKit 系统声与
-15+ 系统默认麦克风，并把 8–192 kHz 整数原生率以固定 sinc 链归一化为 48 kHz。三个 QA 平台
-均可把系统声与麦克风按公共 48 kHz sample grid、100 ms 水位和每路固定 −6 dB 混入同一音轨。
-录屏选区工具条只显示后端下发的可用模式，默认仍为无音频；显式 QA 构建还会用 caller 绑定的
-不透明目录选择 Windows 输出/输入、Linux PipeWire sink/source 或 macOS 15+ 麦克风，原生设备
-身份不会进入 WebView。结果库可
-严格校验这类双轨 WebM，并只解码 VP9 首关键帧生成持久缩略图；异常双轨分段可保留 VP9 packet、
-逐段还原真实 PCM 后连续重编码 Opus，恢复为一个完整 WebM。
-录制中设备热切换和默认发布仍未接入，Linux/Windows/macOS 真机设备、权限与长时漂移仍待验收。
-macOS Intel/Apple Silicon QA 包已生成；Wayland 使用可信 Portal 父窗口和托盘控制，但两者的原生
-真机录制仍待验收，不能记为发布可用。
-增强 OCR 运行时需要显式配置，未随三平台安装包默认分发；交付边界见
-`apps/legacy-tauri/native/ocr-sidecar/README.md`。
-智能擦除已完成 `PX-SMART-01` 可行性门控，但当前 LaMa 候选未通过强边缘质量、CPU 延迟和内存
-阈值，因此尚无产品入口或模型依赖；证据见 `docs/reviews/2026-09-21-smart-erase-feasibility.md`。
+已交付核心能力：
+- **主面板、预览与工具窗口**：380×500 浮动列表（SQLite `OFFSET` 真分页与异步缩略图）、Tab 展开富预览侧栏（纯文本选取、安全 HTML/表格渲染、21 语言语法高亮）、`Ctrl/Cmd+K` 动作启动器、`CodecWindow` 21 项本地编解码、Markdown/翻译工作台与内存解码原生 MP3 朗读；
+- **截图、长截图与录屏**：多显示器冻结截图（X11/GNOME Wayland/Windows WGC/macOS ScreenCaptureKit）、窗口悬停速选、四向自动长截图、VP9 + Opus 双声源区域录屏与正式包默认开放的录屏库内原生回放（Linux PulseAudio / Windows WASAPI / macOS CoreAudio）；
+- **贴图与内联编辑**：多贴图工作区、滚轮 `25%..=400%` 缩放、`Ctrl/Cmd+滚轮` 无黑底真透明调光、置顶与与旧版对齐的 17 项贴图内联标注编辑；
+- **随包离线 OCR 与整图校正**：`apps/ocr-worker/` 通过动态加载 ONNX Runtime CPU 库分发 PP-OCRv6 Small 检测/识别、PP-LCNet 行方向与按需整图方向模型（无需 Python 或 Tesseract），支持段落排版及可选本机增强 OCR / EdgeGNN 扩展权重；
+- **验证升级**：AppImage / NSIS / MSI / macOS `.app.tar.gz` 均接入 `minisign` 包内验签自动升级，Windows 正式/QA 包随包部署并按 PE 闭合校验 MSVC CRT；
+- **已知未实装边界**：智能擦除已完成 `PX-SMART-01` 可行性门控，因当前 LaMa 候选未通过强边缘质量与资源阈值未开放产品入口（证据见 `docs/reviews/2026-09-21-smart-erase-feasibility.md`）；Linux 实机 Wayland 合成器长时回归与 Windows/macOS 真机安装包覆盖升级仍在 CI 外按真机清单验证。
 
 ## 开发环境搭建（Ubuntu）
 
@@ -105,7 +84,22 @@ cd apps/legacy-tauri/native && cargo bench
 ## 架构概览
 
 ```
-legacy 前端 (apps/legacy-tauri/frontend/)
+v2.0.0 主产品分层 (apps/slint + crates + apps/ocr-worker)
+├── apps/slint/                         — Slint 1.19.0 原生桌面主应用（UI *.slint + app/*.rs + vendor/{skia,softbuffer,zbus}）
+├── apps/ocr-worker/                    — 独立 PP-OCRv6 离线识字子进程（按需加载 onnxruntime）
+└── crates/                             — UI 无关共享领域层：
+    ├── clippy-core/                    — 配置、模型与消息协议
+    ├── clippy-platform/                — 跨平台能力分发（Linux X11/Wayland Portal + GNOME Shell / Windows / macOS）
+    ├── clippy-storage/                 — SQLite + FTS5、真实偏移分页与压缩历史清理
+    ├── clippy-capture/                 — 截图标注、长截图拼接、画布修订与配色采样
+    ├── clippy-media/                   — VP9/Opus 双声源录屏会话、remux、缩略图与音频回放/TTS 解码
+    ├── clippy-vision/                  — OCR 宿主调度、方向校正与条码/二维码识别
+    ├── clippy-ocr-protocol/            — OCR worker 二进制 IPC 与模型 SHA-256 锁定清单
+    ├── clippy-translate/               — 6 类在线翻译服务与系统钥匙串凭据存储
+    ├── clippy-update/                  — minisign 验签自动升级（AppImage / Windows NSIS+MSI / macOS .app.tar.gz）
+    └── clippy-private-files/           — 0600 / Windows DACL 私有文件权限与原子提交
+
+legacy 维护线前端 (apps/legacy-tauri/frontend/)
 ├── index.html / settings.html         — 主窗口与设置
 ├── launcher.html                      — 键盘优先的受限动作启动器
 ├── pin.html / viewer.html             — Pin 与图片查看器功能岛入口

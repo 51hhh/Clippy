@@ -22,7 +22,45 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "slint"
+      - dependency-name: "slint-build"
+      - dependency-name: "i-slint-renderer-skia"
+      - dependency-name: "softbuffer"
+      - dependency-name: "zbus"
+      - dependency-name: "arboard"
+      - dependency-name: "xcap"
+      - dependency-name: "libspa"
+      - dependency-name: "shiguredo_libvpx"
+      - dependency-name: "webm"
+      - dependency-name: "webm-sys"
+      - dependency-name: "yuv"
+      - dependency-name: "opusic-c"
+      - dependency-name: "opusic-sys"
+      - dependency-name: "rubato"
+      - dependency-name: "objc2*"
+      - dependency-name: "windows"
+      - dependency-name: "windows-sys"
     groups:
       rust:
+        patterns:
+          - "*"
+
+  - package-ecosystem: cargo
+    directory: /apps/ocr-worker
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "oar-ocr"
+      - dependency-name: "ort"
+      - dependency-name: "ort-sys"
+    groups:
+      ocr-worker-rust:
         patterns:
           - "*"
