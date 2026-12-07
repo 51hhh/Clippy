@@ -1,6 +1,5 @@
 mod detector;
 mod document_orientation;
-mod edge;
 mod engine;
 
 use clippy_ocr_protocol::{
@@ -74,18 +73,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or("Expected an absolute OCR bundle directory")?;
-    let edge_manifest = args.next().map(PathBuf::from);
-    if edge_manifest
-        .as_ref()
-        .is_some_and(|path| !path.is_absolute())
-    {
-        return Err("Expected an absolute EdgeGNN manifest path".into());
-    }
-    if args.next().is_some() {
-        return Err("Unexpected OCR worker argument".into());
+    let mut models_dir: Option<PathBuf> = None;
+    while let Some(arg) = args.next() {
+        if arg == "--models-dir" {
+            let value = args
+                .next()
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or("Expected an absolute OCR models directory after --models-dir")?;
+            models_dir = Some(value);
+        } else {
+            return Err("Unexpected OCR worker argument".into());
+        }
     }
     let mut engine =
-        Engine::open(&bundle, edge_manifest.as_deref()).map_err(|error| error.to_string());
+        Engine::open(&bundle, models_dir.as_deref()).map_err(|error| error.to_string());
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut header = [0; REQUEST_SIZE];

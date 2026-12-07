@@ -67,7 +67,6 @@ pub(super) enum Recognition {
 #[derive(Default)]
 pub(super) struct Vision {
     pub(super) native: Option<Arc<NativeOcr>>,
-    qa_override: bool,
     serial: u64,
     recognition_running: bool,
     translation_running: bool,
@@ -75,7 +74,7 @@ pub(super) struct Vision {
 }
 
 impl Vision {
-    pub(super) fn new(channel: DistributionChannel, data_dir: &Path) -> Self {
+    pub(super) fn new(channel: DistributionChannel, ocr_models_dir: &Path) -> Self {
         let explicit = if channel == DistributionChannel::Qa {
             std::env::var_os("CLIPPY_QA_OCR_DIR")
                 .filter(|value| !value.is_empty())
@@ -83,28 +82,31 @@ impl Vision {
         } else {
             None
         };
-        let qa_override = explicit.is_some();
+        let models_dir = if channel == DistributionChannel::Qa {
+            std::env::var_os("CLIPPY_QA_OCR_MODELS_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    explicit
+                        .as_ref()
+                        .map(|bundle| bundle.join("models"))
+                        .filter(|dir| dir.is_dir())
+                })
+                .unwrap_or_else(|| ocr_models_dir.to_path_buf())
+        } else {
+            ocr_models_dir.to_path_buf()
+        };
         let native = explicit
             .or_else(|| bundled_ocr_dir(&std::env::current_exe().ok()?))
-            .map(|path| Arc::new(NativeOcr::new(path).with_local_edge(data_dir)));
+            .map(|bundle| Arc::new(NativeOcr::new(bundle, models_dir)));
         Self {
             native,
-            qa_override,
             ..Self::default()
         }
     }
 
-    pub(super) fn has_qa_override(&self) -> bool {
-        self.qa_override
-    }
-
     pub(super) fn native_engine(&self) -> Option<Arc<NativeOcr>> {
-        // 仅已显式配置的增强引擎覆盖随包默认值，升级时可继续使用原有模型。
-        if self.qa_override || !clippy_vision::uses_enhanced_configuration() {
-            self.native.clone()
-        } else {
-            None
-        }
+        self.native.clone()
     }
 
     pub(super) fn start_recognition(
@@ -360,12 +362,7 @@ impl View {
         self.update_boxes();
         self.window.set_original(result.text.into());
         let id = &result.pipeline.id;
-        let status = match result.fallback_reason.as_deref() {
-            Some(reason) if result.pipeline.engine == clippy_vision::NATIVE_OCR_ENGINE_ID => {
-                crate::locale::message("OCR · {0} · EdgeGNN unavailable ({1})", &[id, &reason])
-            }
-            _ => crate::locale::message("OCR · {0}", &[id]),
-        };
+        let status = crate::locale::message("OCR · {0}", &[id]);
         self.window.set_status(status.into());
         self.update_paragraphs();
         if let Some(paragraph) = self.paragraphs.first() {

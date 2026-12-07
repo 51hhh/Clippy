@@ -1,4 +1,4 @@
-use crate::{detector::Detector, document_orientation::DocumentOrientation, edge::EdgeModel};
+use crate::{detector::Detector, document_orientation::DocumentOrientation};
 use clippy_ocr_protocol::{
     Line, MAX_LINES, Recognition, Rotation,
     bundle::{
@@ -33,7 +33,6 @@ pub(super) struct Engine {
     orientation: TextLineOrientationAdapter,
     recognizer: TextRecognitionAdapter,
     document_orientation: DocumentOrientation,
-    edge: Option<EdgeModel>,
 }
 
 const INTRA_THREADS: usize = 2;
@@ -55,12 +54,11 @@ pub(super) fn open_cpu_session(model: &[u8]) -> Result<Session, Box<dyn Error>> 
 }
 
 impl Engine {
-    pub(super) fn open(
-        bundle: &Path,
-        edge_manifest: Option<&Path>,
-    ) -> Result<Self, Box<dyn Error>> {
-        let models = bundle.join("models");
-        // 先校验随包按需加载的整图方向模型；其余 Eager 资源直接从已校验字节构建会话以消除 TOCTOU。
+    pub(super) fn open(bundle: &Path, models_dir: Option<&Path>) -> Result<Self, Box<dyn Error>> {
+        let models = models_dir
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| bundle.join("models"));
+        // 先校验按需加载的整图方向模型；其余 Eager 资源直接从已校验字节构建会话以消除 TOCTOU。
         verify_model(&models, DOCUMENT_ORIENTATION)?;
         // 截图尺寸交替时也让 CPU 会话归还临时缓冲区。
         let environment = ort::init_from(bundle.join(RUNTIME))?
@@ -90,22 +88,13 @@ impl Engine {
             orientation,
             recognizer,
             document_orientation: DocumentOrientation::new(models.join(DOCUMENT_ORIENTATION)),
-            edge: edge_manifest.map(|manifest| EdgeModel::new(manifest.to_path_buf())),
         })
     }
 
     pub(super) fn recognize(&mut self, image: RgbImage) -> Result<Recognition, Box<dyn Error>> {
-        let (image, mut result) = self.read_page(image, None)?;
+        let (_image, result) = self.read_page(image, None)?;
         if result.lines.len() > MAX_LINES {
             return Err("OCR reply exceeds the line limit".into());
-        }
-        if let Some(edge) = &mut self.edge
-            && result.lines.len() > 1
-        {
-            match edge.partition(&image, &result.lines) {
-                Ok(labels) => result.edge_labels = labels,
-                Err(error) => result.edge_warning = Some(error.to_string()),
-            }
         }
         Ok(result)
     }
@@ -217,8 +206,6 @@ impl Engine {
             Recognition {
                 lines,
                 document_orientation,
-                edge_labels: None,
-                edge_warning: None,
             },
         ))
     }

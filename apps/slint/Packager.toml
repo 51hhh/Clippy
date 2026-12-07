@@ -70,5 +70,8 @@ info-plist-path = "../../target/packager/slint-release-info.plist"
 [wix]
 template = "./package-assets/windows/wix-main.wxs"
 
+[nsis]
+template = "./package-assets/windows/nsis-installer.nsi"
+
 [windows]
 allow-downgrades = false

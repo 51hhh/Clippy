@@ -3,6 +3,12 @@ use clippy_platform::identity::SLINT_QA_IDENTITY;
 fn main() -> anyhow::Result<()> {
     if std::env::args_os()
         .nth(1)
+        .is_some_and(|arg| arg == "--clean-models")
+    {
+        return clippy_slint::clean_models(&SLINT_QA_IDENTITY);
+    }
+    if std::env::args_os()
+        .nth(1)
         .is_some_and(|arg| arg == "--probe-capture")
     {
         let started = std::time::Instant::now();

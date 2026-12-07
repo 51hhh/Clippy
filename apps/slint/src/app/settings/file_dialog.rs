@@ -5,7 +5,7 @@ use anyhow::{ensure, Context, Result};
 use clippy_core::image_output::expand_user_path;
 use clippy_platform::file_dialog::{Mode, Request};
 use slint::{ComponentHandle, Weak};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const ARCHIVE_SUFFIX: &str = ".clippy.zip";
 
@@ -33,17 +33,6 @@ pub(super) fn start(app: &mut App, kind: FileChoice, path: &str) -> Result<()> {
             } else {
                 app.paths.screenshot_default(app.identity)
             }),
-        },
-        FileChoice::OcrManifest => Request {
-            mode: Mode::Open {
-                label: tr("JSON files"),
-                extension: "json",
-            },
-            title: tr("Choose OCR manifest"),
-            directory: path
-                .parent()
-                .filter(|path| path.is_absolute())
-                .map(Path::to_owned),
         },
         FileChoice::ExportArchive => Request {
             mode: Mode::Save {
@@ -115,12 +104,6 @@ pub(super) fn completed(
                 window.set_save_directory_draft(path.into());
                 Ok(())
             }
-            FileChoice::OcrManifest => {
-                window.set_ocr_manifest_draft(path.into());
-                let owner = window.as_weak();
-                super::ocr_status::refresh(app, owner);
-                Ok(())
-            }
             FileChoice::ExportArchive => app.data_action(1, &path),
             FileChoice::ImportArchive => app.data_action(2, &path),
             FileChoice::OpenImage => unreachable!("图片路径无需转成 UTF-8"),
@@ -152,11 +135,6 @@ fn selected_path(kind: FileChoice, mut path: PathBuf) -> Result<String> {
         FileChoice::ScreenshotDirectory => ensure!(
             value == value.trim_end(),
             "Choose a directory without trailing whitespace"
-        ),
-        FileChoice::OcrManifest => ensure!(
-            path.extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("json")),
-            "Choose a JSON manifest"
         ),
         FileChoice::ImportArchive => ensure!(
             value.ends_with(ARCHIVE_SUFFIX),

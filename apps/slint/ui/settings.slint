@@ -59,7 +59,6 @@ export struct GeneralSettings {
     save-directory: string,
     filename-template: string,
     ocr-enabled: bool,
-    ocr-manifest: string,
     ocr-result-mode: int,
     save-scope: int,
     sync-token: int,
@@ -85,7 +84,7 @@ export struct TranslationSettings {
 export struct AlternateLanguage { code: string, priority: int }
 
 export enum ShortcutField { none, clipboard, pin, screenshot }
-export enum FileChoice { screenshot-directory, ocr-manifest, export-archive, import-archive, open-image }
+export enum FileChoice { screenshot-directory, export-archive, import-archive, open-image }
 export enum GnomeHelperAction { refresh, install, enable, disable, remove }
 export struct GnomeHelperView {
     title: string,
@@ -605,7 +604,6 @@ export component SettingsPane inherits Rectangle {
     in-out property <string> pin-shortcut;
     in-out property <string> capture-shortcut;
     in-out property <string> save-directory-draft;
-    in-out property <string> ocr-manifest-draft;
     in-out property <bool> ocr-enabled-draft: root.general.ocr-enabled;
     callback paste-setting(bool);
     callback authorize-paste();
@@ -700,7 +698,7 @@ export component SettingsPane inherits Rectangle {
             if root.gnome-session && root.wayland-session {
                 root.gnome-helper-action(GnomeHelperAction.refresh);
             }
-            root.data-action(8, (root.ocr-enabled-draft ? "1|" : "0|") + root.ocr-manifest-draft);
+            root.data-action(8, root.ocr-enabled-draft ? "1" : "0");
         }
         if index == 3 {
             root.data-action(0, "");
@@ -718,7 +716,6 @@ export component SettingsPane inherits Rectangle {
             save-directory: root.save-directory-draft,
             filename-template: root.filename-template-draft,
             ocr-enabled: root.ocr-enabled-draft,
-            ocr-manifest: root.ocr-manifest-draft,
             ocr-result-mode: root.ocr-result-mode-draft,
             save-scope: save-scope,
         };
@@ -1195,7 +1192,7 @@ export component SettingsPane inherits Rectangle {
                                     label: @tr("Enable OCR");
                                     hint: @tr("Automatically extract text from captured screenshots and clipboard images.");
                                     checked <=> root.ocr-enabled-draft;
-                                    toggled => { root.data-action(8, (self.checked ? "1|" : "0|") + root.ocr-manifest-draft); }
+                                    toggled => { root.data-action(8, self.checked ? "1" : "0"); }
                                 }
 
                                 SettingRowDivider { }
@@ -1239,7 +1236,7 @@ export component SettingsPane inherits Rectangle {
                                             height: 34px;
                                             label: @tr("Recheck OCR");
                                             enabled: root.ocr-enabled-draft && !root.ocr-status.checking;
-                                            clicked => { root.data-action(8, (root.ocr-enabled-draft ? "1|" : "0|") + root.ocr-manifest-draft); }
+                                            clicked => { root.data-action(8, root.ocr-enabled-draft ? "1" : "0"); }
                                         }
                                         if root.ocr-status.can-install-tesseract: FormButton {
                                             height: 34px;
@@ -1279,37 +1276,6 @@ export component SettingsPane inherits Rectangle {
                                     if root.ocr-status.unsaved-hint != "": SettingHint {
                                         text: root.ocr-status.unsaved-hint;
                                         color: ClippyTheme.warning;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    spacing: 6px;
-                                    FieldLabel { text: @tr("Enhanced OCR manifest"); }
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        height: 36px;
-                                        SettingInput {
-                                            horizontal-stretch: 1;
-                                            text <=> root.ocr-manifest-draft;
-                                            placeholder-text: @tr("Optional path to model manifest");
-                                        }
-                                        FormButton {
-                                            height: 36px;
-                                            min-width: 86px;
-                                            label: @tr("Browse…");
-                                            enabled: !root.file-dialog-pending;
-                                            clicked => { root.choose-path(FileChoice.ocr-manifest, root.ocr-manifest-draft); }
-                                        }
-                                        FormButton {
-                                            height: 36px;
-                                            min-width: 72px;
-                                            label: @tr("Clear");
-                                            enabled: root.ocr-manifest-draft != "" && !root.save-pending;
-                                            clicked => {
-                                                root.ocr-manifest-draft = "";
-                                                root.data-action(6, root.ocr-enabled-draft ? "1|" : "0|");
-                                            }
-                                        }
                                     }
                                 }
                             }

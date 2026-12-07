@@ -94,7 +94,6 @@ export component AppWindow inherits Window {
     in-out property <string> pin-shortcut-draft;
     in-out property <string> capture-shortcut-draft;
     in-out property <string> save-directory-draft;
-    in-out property <string> ocr-manifest-draft;
     in property <bool> file-dialog-pending;
     in property <[string]> shortcut-defaults;
     in property <bool> wayland-session;
@@ -179,7 +178,6 @@ export component AppWindow inherits Window {
         root.pin-shortcut-draft = root.general-settings.pin-shortcut;
         root.capture-shortcut-draft = root.general-settings.capture-shortcut;
         root.save-directory-draft = root.general-settings.save-directory;
-        root.ocr-manifest-draft = root.general-settings.ocr-manifest;
     }
 
     title: root.show-settings ? @tr("Clippy Settings") : root.product-name;
@@ -298,7 +296,6 @@ export component AppWindow inherits Window {
             pin-shortcut <=> root.pin-shortcut-draft;
             capture-shortcut <=> root.capture-shortcut-draft;
             save-directory-draft <=> root.save-directory-draft;
-            ocr-manifest-draft <=> root.ocr-manifest-draft;
             file-dialog-pending: root.file-dialog-pending;
             shortcut-defaults: root.shortcut-defaults;
             wayland-session: root.wayland-session;

@@ -65,7 +65,7 @@ pub struct AppConfig {
     #[serde(default = "default_ocr_enabled")]
     pub ocr_enabled: bool,
     /// 空值保留开发环境变量兜底，应用不会自动下载 OCR 模型。
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub enhanced_ocr_manifest_path: String,
     #[serde(default)]
     pub tmux_capture: bool,

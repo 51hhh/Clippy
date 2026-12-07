@@ -2688,5 +2688,26 @@ msgstr "正在检查桌面采集…"
 msgid "RemoteDesktop desktop portal is unavailable"
 msgstr "RemoteDesktop 桌面 Portal 不可用"
 
-msgid "Local EdgeGNN"
-msgstr "本机 EdgeGNN"
+msgid "Not downloaded"
+msgstr "未下载"
+
+msgid "Offline models"
+msgstr "离线模型"
+
+msgid "Offline OCR models are not installed. Download them in Settings."
+msgstr "尚未下载离线 OCR 模型，请在设置中下载。"
+
+msgid "PP-OCRv6"
+msgstr "PP-OCRv6"
+
+msgid "PP-OCRv6 models missing"
+msgstr "未下载 PP-OCRv6 模型"
+
+msgid "PP-OCRv6 models need repair"
+msgstr "PP-OCRv6 模型需修复"
+
+msgid "Runtime ready and offline PP-OCRv6 model checksums match."
+msgstr "运行时就绪，离线 PP-OCRv6 模型校验通过。"
+
+msgid "{0}. Re-download the offline OCR models."
+msgstr "{0}，请重新下载离线 OCR 模型。"

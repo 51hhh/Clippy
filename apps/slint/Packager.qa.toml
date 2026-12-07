@@ -65,3 +65,6 @@ info-plist-path = "Info.macos.plist"
 
 [wix]
 template = "./package-assets/windows/wix-main.wxs"
+
+[nsis]
+template = "./package-assets/windows/nsis-installer.nsi"

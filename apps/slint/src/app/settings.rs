@@ -466,7 +466,6 @@ fn populate(window: &AppWindow, config: &AppConfig) {
         save_directory: config.screenshot_save_dir.clone().into(),
         filename_template: config.screenshot_filename_template.clone().into(),
         ocr_enabled: config.ocr_enabled,
-        ocr_manifest: config.enhanced_ocr_manifest_path.clone().into(),
         ocr_result_mode: i32::from(config.ocr_result_mode == "clipboard"),
         save_scope: 0,
         sync_token: token,
@@ -986,8 +985,7 @@ impl App {
 
     fn apply_saved_general(&mut self, next: AppConfig) {
         let language_changed = next.language != self.config.language;
-        let ocr_changed = next.ocr_enabled != self.config.ocr_enabled
-            || next.enhanced_ocr_manifest_path != self.config.enhanced_ocr_manifest_path;
+        let ocr_changed = next.ocr_enabled != self.config.ocr_enabled;
         if language_changed {
             self.recordings.remember_audio();
             locale::apply(&next.language);
@@ -1003,7 +1001,6 @@ impl App {
             }
         }
         self.clipboard.set_limit(next.max_history);
-        clippy_vision::set_manifest_setting(&next.enhanced_ocr_manifest_path);
         self.pins
             .set_editable_save_available(next.storage_mode != "memory");
         self.config = next;
@@ -1206,7 +1203,6 @@ impl App {
             3 => self.capture_tmux()?,
             4 => self.start_diagnostics(),
             5 => self.apply_theme_immediate(path)?,
-            6 => self.clear_ocr_manifest(path),
             7 => self.start_install_tesseract(),
             8 => self.refresh_ocr_candidate(path),
             9 => self.clear_translation_history()?,
@@ -1257,14 +1253,6 @@ impl App {
         self.save_config(&next)?;
         self.config = next;
         Ok(())
-    }
-
-    fn clear_ocr_manifest(&mut self, payload: &str) {
-        if let Some(window) = &self.window {
-            window.set_ocr_manifest_draft("".into());
-            let owner = window.as_weak();
-            ocr_status::refresh_for_candidate(self, owner, Some(payload));
-        }
     }
 
     fn refresh_ocr_candidate(&mut self, draft: &str) {
@@ -1737,11 +1725,6 @@ fn merge_general_config(
         } else {
             current.ocr_result_mode.clone()
         },
-        enhanced_ocr_manifest_path: if save_screenshot {
-            value.ocr_manifest.trim().into()
-        } else {
-            current.enhanced_ocr_manifest_path.clone()
-        },
         ..current.clone()
     }
 }
@@ -1868,7 +1851,6 @@ mod tests {
             filename_template: " shot-{ts}.png ".into(),
             ocr_enabled: false,
             ocr_result_mode: 1,
-            ocr_manifest: " /tmp/manifest.json ".into(),
             save_scope: 2,
             ..Default::default()
         };
@@ -1898,6 +1880,5 @@ mod tests {
         assert_eq!(merged.screenshot_filename_template, "shot-{ts}.png");
         assert!(!merged.ocr_enabled);
         assert_eq!(merged.ocr_result_mode, "clipboard");
-        assert_eq!(merged.enhanced_ocr_manifest_path, "/tmp/manifest.json");
     }
 }

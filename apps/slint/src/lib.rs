@@ -17,6 +17,16 @@ pub fn run(identity: &'static DeploymentIdentity) -> anyhow::Result<()> {
     app::run(identity)
 }
 
+/// Remove downloaded OCR and translation model directories without touching user history or config.
+pub fn clean_models(identity: &'static DeploymentIdentity) -> anyhow::Result<()> {
+    let paths = clippy_platform::paths::AppPaths::resolve(identity)?;
+    match std::fs::remove_dir_all(&paths.models_dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn clip_row(clip: ClipItem) -> ClipRow {
     let kind = match &clip.content_type {
         ContentType::Text => "Text",
