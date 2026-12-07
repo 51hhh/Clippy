@@ -6,6 +6,7 @@ use std::sync::Arc;
 pub mod code_detection;
 mod enhanced;
 mod executable;
+pub mod layout_rules;
 mod native;
 mod native_layout;
 mod process;
@@ -15,6 +16,10 @@ mod tesseract;
 
 pub use clippy_ocr_protocol::ENGINE_ID as NATIVE_OCR_ENGINE_ID;
 pub use enhanced::OcrHealthStatus;
+pub use layout_rules::{
+    format_selection, group_document, DetectedFormat, FormattedBlock, FormattedSelection,
+    LayoutBox, SelectionOrder,
+};
 pub use native::{NativeOcr, MISSING_MODELS_MESSAGE};
 pub use protocol::{OcrLine, OcrParagraph, OcrPipeline, StructuredOcr};
 use runtime::ocr_runtime;
