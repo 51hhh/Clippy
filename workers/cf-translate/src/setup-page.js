@@ -17,10 +17,10 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
   const baseOrigin = origin.replace(/\/$/, "");
   const generatedEndpoint = firstVisit && token ? `${baseOrigin}/s/${token}/v1` : "";
   const modelOptions = MODEL_CATALOG.map(
-    (item) => `<option value="${escapeHtml(item.alias)}">${escapeHtml(item.alias)} (${escapeHtml(item.id)})</option>`
+    (item) => `<option value="${escapeHtml(item.alias)}">${escapeHtml(item.alias)} · ${escapeHtml(item.badge)} (${escapeHtml(item.id)})</option>`
   ).join("");
   const modelRows = MODEL_CATALOG.map(
-    (item) => `<tr><td><code>${escapeHtml(item.alias)}</code></td><td><code>${escapeHtml(item.id)}</code></td><td>${escapeHtml(item.description)}</td></tr>`
+    (item) => `<tr><td><code>${escapeHtml(item.alias)}</code></td><td>${escapeHtml(item.badge)}</td><td>${escapeHtml(item.dailyFreeQuota)} 次/天</td><td><code>${escapeHtml(item.id)}</code></td><td>${escapeHtml(item.description)}</td></tr>`
   ).join("");
 
   const badge = !initialized
@@ -41,7 +41,7 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
     <ul>
       <li>打开 <strong>Clippy 设置 → Translation → OpenAI-compatible</strong>：</li>
       <li><strong>Endpoint</strong>：粘贴上方链接即可（内含随机密钥）</li>
-      <li><strong>Model</strong>：可在 Clippy 设置里随时自由切换（<code>qwen</code> / <code>fast</code> / <code>sealion</code> / <code>llama70b</code> / <code>mistral</code> / <code>gemma4</code> / <code>m2m100</code> 或任意 <code>@cf/...</code>）</li>
+      <li><strong>Model</strong>：可在 Clippy 设置里随时自由切换（推荐 <code>gemma4</code> / <code>glm</code> / <code>sealion</code> / <code>qwen</code> / <code>gemma4-deep</code> / <code>mistral</code> 或任意 <code>@cf/...</code>）</li>
     </ul>
   </div>`
     : `
@@ -121,9 +121,9 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
   </div>
 
   <div class="card">
-    <strong>3. 可随时在 Clippy 中切换的 Workers AI 模型</strong>
+    <strong>3. 可随时在 Clippy 中切换的推荐 Workers AI 模型</strong>
     <table>
-      <thead><tr><th>Clippy Model</th><th>Workers AI 模型 ID</th><th>说明</th></tr></thead>
+      <thead><tr><th>Clippy Model</th><th>定位</th><th>估算免费额度</th><th>Workers AI 模型 ID</th><th>说明</th></tr></thead>
       <tbody>${modelRows}</tbody>
     </table>
   </div>

@@ -96,7 +96,7 @@ On Windows, install a current Tesseract 5 build, then restart Clippy. Clippy che
 
 ## Self-Hosted Cloudflare Workers AI Translation Gateway
 
-Want high-quality, multi-language AI translation using Cloudflare's free **10,000 Neurons/day** Workers AI quota (~1,800 translations/day with Qwen3)? Deploy the standalone OpenAI-compatible gateway in [`workers/cf-translate/`](workers/cf-translate/README.md):
+Want high-quality, multi-language AI translation using Cloudflare's free **10,000 Neurons/day** Workers AI quota (~3,000 translations/day with `gemma4`, or ~3,800/day with `glm`)? Deploy the standalone OpenAI-compatible gateway in [`workers/cf-translate/`](workers/cf-translate/README.md):
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
 
@@ -105,20 +105,19 @@ Want high-quality, multi-language AI translation using Cloudflare's free **10,00
 2. **Copy Your One-Time Random Link**: Open your deployed Worker root URL (`https://clippy-translate.<your-subdomain>.workers.dev/`) once; it automatically mints and persists a private random connection URL (`.../s/clippy_.../v1`) using Cloudflare's free SQLite Durable Objects.
 3. **Connect & Switch Models in Clippy**: Open **Settings → Translation → OpenAI-compatible**:
    - **Endpoint**: Paste the single random URL (`.../s/clippy_.../v1`)—leave **API Key** blank.
-   - **Model**: Switch freely anytime via the quick preset chips (`qwen`, `fast`, `sealion`, `llama70b`, `mistral`, `gemma4`) or enter `m2m100` / any `@cf/...` Workers AI model ID.
+   - **Model**: Switch freely anytime via the curated recommendation cards (`gemma4`, `glm`, `sealion`, `qwen`, `gemma4-deep`, `mistral`) or type any custom `@cf/...` Workers AI model ID.
    - **Alternate Languages**: Click your preferred languages in priority order (e.g. `1: zh`, `2: en`) for automatic language detection and bidirectional swapping (English → Chinese, Chinese → English, other languages → top priority).
 
 ### Supported Model Aliases & Benchmarking
 
 | Alias | Workers AI Model ID | Highlights |
 |---|---|---|
-| `auto` / `qwen` | `@cf/qwen/qwen3.8-27b` | Default choice: <1s latency with thinking disabled, top CJK/technical/code fidelity (~14 Neurons/call) |
-| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | Ultra-fast & ~1.6 Neurons/call (also default fallback) |
-| `sealion` / `gemma` / `quality` | `@cf/aisingapore/gemma-sea-lion-v4-27b-it` | Fast APAC/CJK multilingual (~0.5s, ~6.8 Neurons/call) |
-| `llama70b` / `llama3.3` | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 70B flagship prose & long-sentence fluency (~0.7s, ~10 Neurons/call) |
-| `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | Strong European languages & long context (~0.8s, ~7 Neurons/call) |
-| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | Deep-reasoning flagship (built-in thinking, ~7–16s) |
-| `m2m100` | `@cf/meta/m2m100-1.2b` | Dedicated 100-language seq2seq NMT |
+| `auto` / `gemma4` | `@cf/google/gemma-4-26b-a4b-it` (thinking off) | **Recommended default**: ~1.2–2.4s, 256K ctx, best balance across literary tone & tech/biomed terms (~3.3 Neurons/call, ~3,000/day) |
+| `glm` / `eco` | `@cf/zai-org/glm-4.7-flash` (thinking off) | **Ultra Quota / Fallback**: <2s, highest free daily quota & accurate tech terms (~2.6 Neurons/call, ~3,800/day) |
+| `sealion` / `gemma` | `@cf/aisingapore/gemma-sea-lion-v4-27b-it` | **Low Latency**: steadiest 0.8–1.3s APAC/CJK speed (~9.6 Neurons/call, ~1,040/day) |
+| `qwen` / `pro` | `@cf/qwen/qwen3.8-27b` (thinking off) | **CJK & Terms**: 262K ctx, top CJK prose polish & SRE/biomed terminology (~21 Neurons/call, ~475/day) |
+| `gemma4-deep` / `literary` | `@cf/google/gemma-4-26b-a4b-it` (thinking on) | **Literary Polish**: deeper reasoning over poetry, irony & idioms (~12–25s, ~28 Neurons/call) |
+| `mistral` / `eu` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | **European & Long Docs**: 128K ctx, steady French/German/Spanish & tech prose (~10.4 Neurons/call) |
 
 Run live comparisons across models with your Cloudflare account or deployed Worker:
 ```bash

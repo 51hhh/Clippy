@@ -441,6 +441,10 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
         id: entry.id,
         alias: entry.alias,
         type: entry.type,
+        tier: entry.tier,
+        badge: entry.badge,
+        neurons_per_call: entry.neuronsPerCall,
+        daily_free_quota: entry.dailyFreeQuota,
         description: entry.description,
       })),
     });
@@ -490,7 +494,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       deps,
       modelSpec,
       payloadForCache: allowCache
-        ? { route: "chat", model: modelSpec.id, payload: prepared.aiPayload }
+        ? { route: "chat", model: modelSpec.id, alias: modelSpec.alias, payload: prepared.aiPayload }
         : null,
       aiPayload: prepared.aiPayload,
       runFallbackBuild: (fbSpec) =>
@@ -587,7 +591,12 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       ctx,
       deps,
       modelSpec,
-      payloadForCache: { route: "translate", model: modelSpec.id, payload: primaryBuilt.aiPayload },
+      payloadForCache: {
+        route: "translate",
+        model: modelSpec.id,
+        alias: modelSpec.alias,
+        payload: primaryBuilt.aiPayload,
+      },
       aiPayload: primaryBuilt.aiPayload,
       runFallbackBuild: buildPayload,
     });

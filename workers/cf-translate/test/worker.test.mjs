@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { createGatewayStateHandler, handleRequest } from "../src/handler.js";
 import { detectLanguage, parsePriorityList, resolveDirection } from "../src/language.js";
-import { cleanTranslatedOutput, resolveModel } from "../src/models.js";
+import { cleanTranslatedOutput, MODEL_CATALOG, resolveModel } from "../src/models.js";
 
 function createMemoryCache() {
   const store = new Map();
@@ -90,18 +90,33 @@ test("resolveDirection supports configurable priority lists and automatic bidire
 
 test("model resolution allows presets, gpt-4o-mini fallback, and dynamic @cf/... switching", () => {
   const env = baseEnv();
-  assert.equal(resolveModel("auto", env).id, "@cf/qwen/qwen3.8-27b");
-  assert.equal(resolveModel("", env).id, "@cf/qwen/qwen3.8-27b");
-  assert.equal(resolveModel("gpt-4o-mini", env).id, "@cf/qwen/qwen3.8-27b");
-  assert.equal(resolveModel("fast", env).id, "@cf/meta/llama-3.1-8b-instruct-fp8-fast");
+  assert.equal(resolveModel("auto", env).id, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(resolveModel("auto", env).alias, "gemma4");
+  assert.equal(resolveModel("auto", env).disableThinking, true);
+  assert.equal(resolveModel("", env).id, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(resolveModel("gpt-4o-mini", env).id, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(resolveModel("glm", env).id, "@cf/zai-org/glm-4.7-flash");
+  assert.equal(resolveModel("glm", env).disableThinking, true);
+  assert.equal(resolveModel("eco", env).id, "@cf/zai-org/glm-4.7-flash");
   assert.equal(resolveModel("sealion", env).id, "@cf/aisingapore/gemma-sea-lion-v4-27b-it");
   assert.equal(resolveModel("gemma", env).id, "@cf/aisingapore/gemma-sea-lion-v4-27b-it");
-  assert.equal(resolveModel("llama70b", env).id, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
-  assert.equal(resolveModel("gemma4", env).id, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(resolveModel("qwen", env).id, "@cf/qwen/qwen3.8-27b");
+  assert.equal(resolveModel("qwen", env).disableThinking, true);
+  assert.equal(resolveModel("gemma4-deep", env).id, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(resolveModel("gemma4-deep", env).disableThinking, false);
+  assert.equal(resolveModel("literary", env).alias, "gemma4-deep");
+  assert.equal(resolveModel("@cf/google/gemma-4-26b-a4b-it", env).alias, "gemma4");
   assert.equal(resolveModel("mistral", env).id, "@cf/mistralai/mistral-small-3.1-24b-instruct");
+  // 兼容旧配置保留的模型别名仍可解析，但不出现在推荐目录中。
+  assert.equal(resolveModel("fast", env).id, "@cf/meta/llama-3.1-8b-instruct-fp8-fast");
+  assert.equal(resolveModel("llama70b", env).id, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
   assert.equal(resolveModel("m2m100", env).id, "@cf/meta/m2m100-1.2b");
-  assert.equal(resolveModel("@cf/zai-org/glm-4.7-flash", env).id, "@cf/zai-org/glm-4.7-flash");
+  assert.equal(resolveModel("@cf/openai/gpt-oss-20b", env).id, "@cf/openai/gpt-oss-20b");
   assert.equal(resolveModel("not-a-cf-model", env), null);
+  assert.deepEqual(
+    MODEL_CATALOG.map((m) => m.alias),
+    ["gemma4", "glm", "sealion", "qwen", "gemma4-deep", "mistral"]
+  );
 });
 
 test("zero-config GET / mints a one-time random /s/<token>/v1 URL and hides it on repeat visits", async () => {
@@ -143,9 +158,14 @@ test("random path URL /s/<token>/v1 works without Authorization header and rejec
 
   const modelsRes = await handleRequest(new Request(`https://worker.test/s/${token}/v1/models`), env);
   assert.equal(modelsRes.status, 200);
+  const modelsJson = await modelsRes.json();
+  assert.equal(modelsJson.data.length, 6);
+  assert.equal(modelsJson.data[0].alias, "gemma4");
+  assert.equal(modelsJson.data[0].badge, "Recommended");
+  assert.equal(modelsJson.data[0].daily_free_quota, "~3,000");
 
   // 直接用随机路径 URL 即可调通不同模型，无需 Bearer API Key。
-  for (const model of ["qwen", "fast", "gemma4", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"]) {
+  for (const model of ["gemma4", "glm", "qwen", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"]) {
     const res = await handleRequest(
       new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
         method: "POST",
@@ -205,8 +225,9 @@ test("optional API_KEY override still works via Bearer auth without GATEWAY_STAT
   assert.equal(okSecondaryRes.status, 200);
 });
 
-test("Qwen3 <think> tags are stripped and /v1/chat/completions stays OpenAI-compatible", async () => {
+test("Gemma4 disables thinking by default, strips <think>, and separates cache from gemma4-deep", async () => {
   const seenCalls = [];
+  const cache = createMemoryCache();
   const env = baseEnv({
     AI: {
       async run(modelId, payload) {
@@ -220,12 +241,12 @@ test("Qwen3 <think> tags are stripped and /v1/chat/completions stays OpenAI-comp
   const initHtml = await (await handleRequest(new Request("https://worker.test/"), env)).text();
   const token = initHtml.match(/(clippy_[a-f0-9]{48})/)[1];
 
-  const res = await handleRequest(
+  const reqWithModel = (model) =>
     new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "auto",
+        model,
         temperature: 0,
         messages: [
           {
@@ -236,18 +257,23 @@ test("Qwen3 <think> tags are stripped and /v1/chat/completions stays OpenAI-comp
           { role: "user", content: "<source_text>\nHello, `Clippy` world!\n</source_text>" },
         ],
       }),
-    }),
-    env,
-    {},
-    { cache: createMemoryCache() }
-  );
+    });
 
+  const res = await handleRequest(reqWithModel("auto"), env, {}, { cache });
   assert.equal(res.status, 200);
   const payload = await res.json();
-  assert.equal(seenCalls[0].modelId, "@cf/qwen/qwen3.8-27b");
+  assert.equal(seenCalls[0].modelId, "@cf/google/gemma-4-26b-a4b-it");
   assert.deepEqual(seenCalls[0].payload.chat_template_kwargs, { enable_thinking: false });
   assert.equal(payload.choices[0].message.content, "你好，`Clippy` 世界！");
   assert.equal(cleanTranslatedOutput("<think>truncated thinking without close"), "");
+
+  // gemma4-deep 与 gemma4 共用同一模型 ID，但开启思考且不共享同一条缓存。
+  const deepRes = await handleRequest(reqWithModel("gemma4-deep"), env, {}, { cache });
+  assert.equal(deepRes.status, 200);
+  assert.equal(deepRes.headers.get("X-Clippy-Cache"), "MISS");
+  assert.equal(seenCalls.length, 2);
+  assert.equal(seenCalls[1].modelId, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(seenCalls[1].payload.chat_template_kwargs, undefined);
 });
 
 test("m2m100 works via both /v1/chat/completions and /v1/translate", async () => {
@@ -284,16 +310,18 @@ test("m2m100 works via both /v1/chat/completions and /v1/translate", async () =>
   assert.equal(json.target_language, "zh-CN");
 });
 
-test("cache hits avoid duplicate AI calls and primary failure defaults to fallback model fast", async () => {
+test("cache hits avoid duplicate AI calls and primary failure defaults to fallback model glm", async () => {
   let calls = 0;
+  let seenFallbackModel = null;
   const cache = createMemoryCache();
   const env = baseEnv({
     AI: {
       async run(modelId) {
         calls += 1;
-        if (modelId === "@cf/qwen/qwen3.8-27b") {
+        if (modelId === "@cf/google/gemma-4-26b-a4b-it") {
           throw new Error("primary overloaded");
         }
+        seenFallbackModel = modelId;
         return { response: "备用译文" };
       },
     },
@@ -305,12 +333,13 @@ test("cache hits avoid duplicate AI calls and primary failure defaults to fallba
     new Request(`https://worker.test/s/${token}/v1/translate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "Hello fallback test", model: "qwen", priority: "zh-CN,en" }),
+      body: JSON.stringify({ text: "Hello fallback test", model: "gemma4", priority: "zh-CN,en" }),
     });
 
   const first = await handleRequest(makeReq(), env, {}, { cache });
   assert.equal(first.status, 200);
   assert.equal(first.headers.get("X-Clippy-Fallback"), "1");
+  assert.equal(seenFallbackModel, "@cf/zai-org/glm-4.7-flash");
   assert.equal(first.headers.get("X-Clippy-Cache"), "MISS");
   assert.equal(calls, 2);
 
@@ -361,6 +390,7 @@ test("POST /v1/chat/completions rewrites system prompt on priority swap, sets ma
   assert.equal(res.headers.get("X-Clippy-Direction"), "zh->en");
   assert.equal(capturedPayload.max_tokens, 2048);
   assert.match(capturedPayload.messages[0].content, /into en/);
+  assert.match(capturedPayload.messages[0].content, /FAITHFUL TONE & TERMINOLOGY/);
   assert.doesNotMatch(capturedPayload.messages[0].content, /into zh-CN/);
   const json = await res.json();
   assert.equal(json.choices[0].message.content, "Hello, world!");

@@ -1,7 +1,7 @@
 use super::providers::{LocalOfflineProvider, OpenAiCompatibleProvider};
 use super::types::{
-    ProviderCredentials, ProviderTranslation, TranslationError, TranslationProvider,
-    TranslationRequest, TranslationResult,
+    OpenAiModelInfo, ProviderCredentials, ProviderTranslation, TranslationError,
+    TranslationProvider, TranslationRequest, TranslationResult,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use url::{Host, Url};
@@ -117,6 +117,14 @@ pub fn fetch_openai_models(
     credentials: &ProviderCredentials,
 ) -> Result<Vec<String>, TranslationError> {
     super::providers::openai_compatible::list_models(endpoint, credentials)
+}
+
+/// 查询 OpenAI 兼容服务或 Cloudflare 网关模型目录及其可选定位徽章与说明。
+pub fn fetch_openai_model_catalog(
+    endpoint: &str,
+    credentials: &ProviderCredentials,
+) -> Result<Vec<OpenAiModelInfo>, TranslationError> {
+    super::providers::openai_compatible::list_model_catalog(endpoint, credentials)
 }
 
 /// provider 到实现的唯一映射。

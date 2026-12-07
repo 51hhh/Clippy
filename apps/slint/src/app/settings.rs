@@ -2,7 +2,7 @@ use super::{post, use_app, App, Event};
 use crate::locale::{message, tr};
 use crate::{
     locale, AlternateLanguage, AppWindow, ClippyTheme, FileChoice, GeneralSettings, OcrStatus,
-    ShortcutField, TranslationSettings,
+    ShortcutField, TranslationModelPreset, TranslationSettings,
 };
 use anyhow::{ensure, Context, Result};
 use clippy_core::{
@@ -19,8 +19,11 @@ use clippy_platform::{
 use clippy_storage::{read_archive, write_new_archive, ArchiveScope};
 use clippy_translate::{
     secrets,
-    service::{endpoint_allows_anonymous_auth, fetch_openai_models, validate_endpoint},
-    types::{ProviderCredentials, TranslationError, TranslationProvider},
+    service::{
+        endpoint_allows_anonymous_auth, fetch_openai_model_catalog, is_embedded_token_endpoint,
+        validate_endpoint,
+    },
+    types::{OpenAiModelInfo, ProviderCredentials, TranslationError, TranslationProvider},
 };
 use slint::{
     winit_030::{
@@ -53,8 +56,62 @@ const THEMES: [&str; 6] = [
     "midnight",
 ];
 
-const DEFAULT_OPENAI_MODELS: [&str; 6] =
-    ["qwen", "fast", "sealion", "llama70b", "mistral", "gemma4"];
+struct CuratedTranslationPreset {
+    id: &'static str,
+    badge: &'static str,
+    summary: &'static str,
+    detail: &'static str,
+}
+
+const CURATED_OPENAI_PRESETS: [CuratedTranslationPreset; 6] = [
+    CuratedTranslationPreset {
+        id: "gemma4",
+        badge: "Recommended",
+        summary: "~3,000/day · Literary & tech",
+        detail: "Gemma 4 26B-A4B (fast mode): best overall balance across literary tone, idioms, CS/biomed terminology, and ~3,000 free calls/day (~3.3 Neurons).",
+    },
+    CuratedTranslationPreset {
+        id: "glm",
+        badge: "Ultra Quota",
+        summary: "~3,800/day · <2s fallback",
+        detail: "GLM-4.7 Flash (fast mode): highest free daily quota (~3,800 calls/day, ~2.6 Neurons) with accurate engineering terminology and safe prompt handling.",
+    },
+    CuratedTranslationPreset {
+        id: "sealion",
+        badge: "Low Latency",
+        summary: "~1,040/day · 0.8–1.3s APAC",
+        detail: "Gemma SEA-LION v4 27B: steadiest 0.8–1.3s response speed for English, Chinese, Japanese, and Southeast Asian languages (~9.6 Neurons/call).",
+    },
+    CuratedTranslationPreset {
+        id: "qwen",
+        badge: "CJK & Terms",
+        summary: "~475/day · CJK & biomed",
+        detail: "Qwen 3.8 27B (fast mode): polished Chinese/Japanese phrasing and top SRE & biomedical terminology (~21 Neurons/call).",
+    },
+    CuratedTranslationPreset {
+        id: "gemma4-deep",
+        badge: "Literary",
+        summary: "~355/day · Deep thinking",
+        detail: "Gemma 4 26B-A4B (thinking enabled): deepest reasoning over irony, poetry, and nuanced prose (~12–25s, ~28 Neurons/call).",
+    },
+    CuratedTranslationPreset {
+        id: "mistral",
+        badge: "European",
+        summary: "~960/day · 128K EU docs",
+        detail: "Mistral Small 3.1 24B: steady quality for French, German, Spanish, and long-context technical documents (~10.4 Neurons/call).",
+    },
+];
+
+fn default_openai_models() -> Vec<OpenAiModelInfo> {
+    CURATED_OPENAI_PRESETS
+        .iter()
+        .map(|preset| OpenAiModelInfo {
+            id: preset.id.to_string(),
+            badge: Some(preset.badge.to_string()),
+            description: Some(preset.detail.to_string()),
+        })
+        .collect()
+}
 
 struct SettingsUiState {
     provider_drafts: Vec<TranslationServiceConfig>,
@@ -64,7 +121,7 @@ struct SettingsUiState {
     keychain_status: Vec<Option<bool>>,
     credentials_nonce: i32,
     translation_test_generation: u64,
-    translation_models: Vec<String>,
+    translation_models: Vec<OpenAiModelInfo>,
     system_probe: capabilities::SystemProbe,
     gnome_conflicts: Vec<(String, String)>,
     export_scope: ArchiveScope,
@@ -84,10 +141,7 @@ impl Default for SettingsUiState {
             keychain_status: Vec::new(),
             credentials_nonce: 0,
             translation_test_generation: 0,
-            translation_models: DEFAULT_OPENAI_MODELS
-                .iter()
-                .map(|id| (*id).to_string())
-                .collect(),
+            translation_models: default_openai_models(),
             system_probe: capabilities::SystemProbe::default(),
             gnome_conflicts: Vec::new(),
             export_scope: ArchiveScope::Full,
@@ -126,7 +180,7 @@ pub(super) enum Message {
     TranslationTested(
         slint::Weak<AppWindow>,
         u64,
-        std::result::Result<Vec<String>, String>,
+        std::result::Result<Vec<OpenAiModelInfo>, String>,
     ),
     OpenSettingsRefresh(slint::Weak<AppWindow>),
     SystemProbeReady(slint::Weak<AppWindow>, capabilities::SystemProbe),
@@ -286,11 +340,7 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig, paths: &AppPaths) 
     init_ui_state(config);
     populate(window, config);
     models::sync_window(window, paths);
-    let destination = config
-        .enabled_translation_services()
-        .first()
-        .map(|service| service.provider.as_str())
-        .unwrap_or_default();
+    let destination = format_translation_destination(config);
     window.set_translation_destination(destination.into());
     let index = config
         .enabled_translation_services()
@@ -695,8 +745,87 @@ fn refresh_translation_keychain_view(
     window.set_translation_settings(current);
 }
 
-fn sync_translation_models(window: &AppWindow, models: &[String]) {
-    let items: Vec<SharedString> = models.iter().take(12).map(|m| m.as_str().into()).collect();
+fn format_translation_destination(config: &AppConfig) -> String {
+    let Some(service) = config.enabled_translation_services().into_iter().next() else {
+        return String::new();
+    };
+    let provider_name = service
+        .provider
+        .parse::<TranslationProvider>()
+        .map(provider_display_name)
+        .unwrap_or(service.provider.as_str());
+    if service.provider == TranslationProvider::OpenAiCompatible.as_str() {
+        let model = service.model.trim();
+        let effective_model = if !model.is_empty() {
+            Some(model)
+        } else if is_embedded_token_endpoint(&service.endpoint) {
+            Some("gemma4")
+        } else {
+            None
+        };
+        if let Some(model) = effective_model {
+            return format!("{provider_name} · {model}");
+        }
+    }
+    provider_name.to_string()
+}
+
+fn truncate_summary(text: &str, max_chars: usize) -> String {
+    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() {
+        return String::new();
+    }
+    let mut chars = clean.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
+}
+
+fn build_translation_model_presets(models: &[OpenAiModelInfo]) -> Vec<TranslationModelPreset> {
+    models
+        .iter()
+        .take(12)
+        .map(|entry| {
+            if let Some(curated) = CURATED_OPENAI_PRESETS
+                .iter()
+                .find(|preset| preset.id == entry.id)
+            {
+                TranslationModelPreset {
+                    id: entry.id.as_str().into(),
+                    badge: tr(curated.badge).into(),
+                    summary: tr(curated.summary).into(),
+                    detail: tr(curated.detail).into(),
+                }
+            } else {
+                let badge = entry
+                    .badge
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(tr)
+                    .unwrap_or_else(|| tr("Custom"));
+                let detail = entry
+                    .description
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or_default();
+                let summary = truncate_summary(detail, 34);
+                TranslationModelPreset {
+                    id: entry.id.as_str().into(),
+                    badge: badge.into(),
+                    summary: summary.into(),
+                    detail: detail.into(),
+                }
+            }
+        })
+        .collect()
+}
+
+fn sync_translation_models(window: &AppWindow, models: &[OpenAiModelInfo]) {
+    let items = build_translation_model_presets(models);
     window.set_translation_models(ModelRc::new(VecModel::from(items)));
 }
 
@@ -725,7 +854,7 @@ fn start_translation_test(app: &App, endpoint: &str, api_key_draft: &str) {
     thread::Builder::new()
         .name("clippy-translation-test".into())
         .spawn(move || {
-            let result = (|| -> std::result::Result<Vec<String>, TranslationError> {
+            let result = (|| -> std::result::Result<Vec<OpenAiModelInfo>, TranslationError> {
                 validate_endpoint(&endpoint)?;
                 let credentials = if !api_key_draft.is_empty() {
                     ProviderCredentials::new(Some(api_key_draft), None)
@@ -740,7 +869,7 @@ fn start_translation_test(app: &App, endpoint: &str, api_key_draft: &str) {
                         Err(err) => return Err(err),
                     }
                 };
-                fetch_openai_models(&endpoint, &credentials)
+                fetch_openai_model_catalog(&endpoint, &credentials)
             })()
             .map_err(|err| err.to_string());
             send(Message::TranslationTested(owner, gen, result));
@@ -1095,6 +1224,10 @@ impl App {
                 refresh_shortcut_conflicts(&window);
                 if language_changed {
                     models::sync_window(&window, &self.paths);
+                    sync_translation_models_from_state(&window);
+                    window.set_translation_destination(
+                        format_translation_destination(&self.config).into(),
+                    );
                     let _ = show_provider_draft(&window, &self.config, active_provider);
                     self.update.show(&window, self.identity);
                     #[cfg(target_os = "linux")]
@@ -1145,12 +1278,7 @@ impl App {
         next.preferred_languages = selected_alternate_languages(&window.get_alternate_languages());
         self.save_config(&next)?;
         self.config = next;
-        let destination = self
-            .config
-            .enabled_translation_services()
-            .first()
-            .map(|service| service.provider.as_str())
-            .unwrap_or_default();
+        let destination = format_translation_destination(&self.config);
         window.set_translation_destination(destination.into());
         translation(window, &self.config, index)?;
         Ok("Translation settings saved".into())
@@ -1992,5 +2120,58 @@ mod tests {
         assert_eq!(merged.screenshot_filename_template, "shot-{ts}.png");
         assert!(!merged.ocr_enabled);
         assert_eq!(merged.ocr_result_mode, "clipboard");
+    }
+
+    #[test]
+    fn curated_presets_enrich_known_models_and_preserve_custom_entries() {
+        let presets = build_translation_model_presets(&[
+            OpenAiModelInfo {
+                id: "gemma4".into(),
+                badge: None,
+                description: None,
+            },
+            OpenAiModelInfo {
+                id: "custom-model".into(),
+                badge: None,
+                description: Some("Local Ollama multilingual fine-tuned translator".into()),
+            },
+        ]);
+        assert_eq!(presets.len(), 2);
+        assert_eq!(presets[0].id.as_str(), "gemma4");
+        assert!(!presets[0].badge.is_empty());
+        assert!(!presets[0].summary.is_empty());
+        assert!(!presets[0].detail.is_empty());
+        assert_eq!(presets[1].id.as_str(), "custom-model");
+        assert_eq!(presets[1].badge.as_str(), tr("Custom"));
+        assert!(presets[1].summary.contains("Local Ollama"));
+    }
+
+    #[test]
+    fn translation_destination_formats_active_provider_and_model() {
+        let mut config = AppConfig {
+            translation_services: vec![TranslationServiceConfig {
+                model: "qwen".into(),
+                endpoint: "https://translate.example/s/clippy_0123456789abcdef0123456789abcdef/v1"
+                    .into(),
+                ..TranslationServiceConfig::new("openai_compatible", true)
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            format_translation_destination(&config),
+            format!(
+                "{} · qwen",
+                provider_display_name(TranslationProvider::OpenAiCompatible)
+            )
+        );
+
+        config.translation_services[0].model.clear();
+        assert_eq!(
+            format_translation_destination(&config),
+            format!(
+                "{} · gemma4",
+                provider_display_name(TranslationProvider::OpenAiCompatible)
+            )
+        );
     }
 }

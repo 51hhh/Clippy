@@ -9,15 +9,15 @@
 - **精简翻译引擎为 CTranslate2 离线 + OpenAI-compatible 双引擎**：
   - 删除 `libretranslate`、`deepl`、`google`、`bing`、`youdao` 翻译接口与非官方网页抓取回退逻辑。
   - 新增独立 `apps/translate-worker/`（基于 `ct2rs` + `sentencepiece`、`ruy`/`accelerate` 后端，定制 `ArgosTokenizer` 与 60s 空闲自退），以纯二进制形式打包随附，首次使用按需下载并校验 Argos `en-zh` / `zh-en` 模型包到 `<data_dir>/models/translate`。
-  - OpenAI-compatible 支持系统钥匙串密钥、Cloudflare 网关一行随机链接（`/s/<token>/v1`）免单独密钥以及本地回环 HTTP 无密钥直连（如 Ollama），解析网关返回的 `clippy_meta.detected_source_language` 回显，设置页支持「Test & Fetch Models」实时测试连通并动态刷新模型快捷切换标签（支持随时更换任意模型），升级防注入提示词、`30s` 超时与 `<think>`/`<thought>` 标签兜底清理，启用双引擎时支持按优先顺序自动回退。
-  - 新增零配置一键部署的 [Cloudflare Workers AI OpenAI 兼容翻译网关](workers/cf-translate/README.md)：通过 Free 方案 SQLite Durable Object 在首次访问时自动生成唯一随机连接 URL（支持 `/rotate` 轮换），无需在部署向导中填写任何变量/密钥或锁定模型；内置语言自动识别、优先级自动互转、动态 `@cf/...` 模型切换（实测并更新为 2026-12 在线可用目录：`qwen`/`@cf/qwen/qwen3.8-27b` 禁用思考、`fast`、`sealion`、`llama70b`、`mistral`、`gemma4`、`m2m100`）、Edge Cache 缓存及多模型实测对比脚本；同步升级 Clippy 本地 `resolve_direction`，使已配置 `preferred_languages` 时严格按顺位自动互转。
+  - OpenAI-compatible 支持系统钥匙串密钥、Cloudflare 网关一行随机链接（`/s/<token>/v1`）免单独密钥以及本地回环 HTTP 无密钥直连（如 Ollama），解析网关返回的 `clippy_meta.detected_source_language` 与 `/models` 定位徽章/说明，预览面板直接显示当前活跃模型（如 `OpenAI-compatible · gemma4`）；设置页支持「Test & Fetch Models」实时测试连通并展示情景推荐卡片（综合推荐 `gemma4`、极致额度 `glm`、极速亚太 `sealion`、中英雅译 `qwen`、文学精译 `gemma4-deep`、欧语长文 `mistral`）；升级提示词新增第 4 条语境韵味与专业术语保真约束，并将请求超时提升至 `60s`（兼容 `gemma4-deep` 深度推敲）及完整清理 `<think>`/`<thought>` 标签；启用双引擎时支持按优先顺序自动回退。
+  - 新增零配置一键部署的 [Cloudflare Workers AI OpenAI 兼容翻译网关](workers/cf-translate/README.md)：通过 Free 方案 SQLite Durable Object 在首次访问时自动生成唯一随机连接 URL（支持 `/rotate` 轮换），无需在部署向导中填写任何变量/密钥或锁定模型；内置语言自动识别、优先级自动互转、动态 `@cf/...` 模型切换（基于真机多维实测调优：默认 `gemma4`/`@cf/google/gemma-4-26b-a4b-it` 非思考模式，默认兜底升级为 `glm`/`@cf/zai-org/glm-4.7-flash` 非思考模式，联动 `sealion`/`qwen`/`gemma4-deep`/`mistral` 并隔离 `gemma4` 与 `gemma4-deep` Edge Cache 键，向后兼容 `fast`/`llama70b`/`m2m100`），同步升级 Clippy 本地 `resolve_direction`，使已配置 `preferred_languages` 时严格按顺位自动互转。
   - 配置文件版本升至 `v3`，自动从 `v1`/`v2` 迁移并保留已配置的 `openai_compatible` 端点与模型。
 - **离线模型管理与跨平台升级保留 / 卸载清理**：
   - Slint 设置页新增「Offline Models」管理卡片与 Screenshot 页快速下载入口，支持下载进度、取消、删除与一键清理全部已下载模型；应用亦支持 `--clean-models` CLI 参数。
   - Linux `.deb`（注入 `DEBIAN/postrm`）、Windows MSI（WiX `CustomAction`）与 Windows NSIS（定制 `Section Uninstall`）实现覆盖升级时无感保留模型目录、彻底卸载时自动清理 `models/` 而不误删历史数据库与配置；macOS 与 AppImage 通过设置页按钮及 `--clean-models` 提供人工/脚本清理入口。
 - **验证覆盖与已知边界**：
-  - 本机 Linux x86_64 已验证 `cargo fmt`、`clippy -- -D warnings`、Rust 单元测试、Python 脚本单测、Node 发布契约测试、X11 Slint UI 回归、`apps/translate-worker` 真实 `en-zh`/`zh-en` 模型推理实测，以及 5 项共享脚本 Vitest 契约测试（具体通过计数见完成检查结果）。
-  - **未在本机实测边界**：Windows（MSI WiX CustomAction / NSIS `/P` 升级判定 / CRT 闭合）与 macOS（Apple Silicon & Intel `Accelerate` 后端、`codesign` 与 11.0/12.3 部署目标）原生长流程打包、`.deb` `postrm` 真机 `apt purge`/`upgrade` 生命周期演练、远端 Cloudflare Workers AI 实机 GPU 推理对比（待用户使用 `workers/cf-translate/scripts/benchmark-models.mjs` 实测）及远端三平台同 SHA CI 均未在当前宿主实机验证。
+  - 本机 Linux x86_64 已验证 `cargo fmt`、`clippy -- -D warnings`、Rust 单元测试、Python 脚本单测、Node 契约/网关单测、X11 Slint UI 回归、`apps/translate-worker` 真实 `en-zh`/`zh-en` 模型推理实测、5 项共享脚本 Vitest 契约测试，以及 Cloudflare Workers AI 实机模型对比与已部署 Worker 在线往返验证。
+  - **未在本机实测边界**：Windows（MSI WiX CustomAction / NSIS `/P` 升级判定 / CRT 闭合）与 macOS（Apple Silicon & Intel `Accelerate` 后端、`codesign` 与 11.0/12.3 部署目标）原生长流程打包、`.deb` `postrm` 真机 `apt purge`/`upgrade` 生命周期演练及远端三平台同 SHA 原生 CI 均未在当前宿主实机验证。
   - 说明：冻结维护线 `apps/legacy-tauri/` 未纳入此次精简改造（每日 CI 默认不构建 legacy）。
 
 ## v2.0.0

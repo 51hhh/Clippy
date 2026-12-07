@@ -223,6 +223,14 @@ pub struct ProviderTranslation {
     pub detected_source_language: Option<String>,
 }
 
+/// 从 OpenAI 兼容 `/models` 接口拉取的模型摘要与定位说明。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenAiModelInfo {
+    pub id: String,
+    pub badge: Option<String>,
+    pub description: Option<String>,
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum TranslationError {
     #[error("Translation input is empty")]

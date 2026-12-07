@@ -1,7 +1,7 @@
 //! 翻译服务共用的阻塞 HTTP 层。
 //!
 //! 所有 provider 都必须经过这里，好处是超时、重定向、响应上限和重试策略只有一处实现：
-//! 30 秒全局超时、禁止重定向（避免密钥被跟到第三方主机）、1 MB 响应上限，
+//! 30 秒已不敷推理精译使用，故提高到 60 秒全局超时、禁止重定向（避免密钥被跟到第三方主机）、1 MB 响应上限，
 //! 网络错误与 5xx 只重试一次。实现不得记录请求文本或凭据。
 
 use super::types::TranslationError;
@@ -11,7 +11,7 @@ use std::time::Duration;
 pub(crate) const MAX_RESPONSE_BYTES: usize = 1_048_576;
 /// 出错时只读这么多正文用于归类，避免把错误页整页拉进内存。
 const ERROR_BODY_PEEK_BYTES: usize = 4096;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 请求体形态。
 enum RequestBody {
