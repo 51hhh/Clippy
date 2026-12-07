@@ -87,6 +87,28 @@ impl Preview {
         }
     }
 
+    pub(super) fn sync_translation_config(
+        &mut self,
+        window: Option<&crate::AppWindow>,
+        config: &clippy_core::config::AppConfig,
+        languages_changed: bool,
+    ) {
+        if languages_changed {
+            self.last_translated_source = None;
+            self.last_translated_provider = None;
+        }
+        let can_cloud = vision::has_cloud_translation(config)
+            && self.last_translated_provider == Some(TranslationProvider::LocalOffline)
+            && self.last_translated_source.is_some();
+        if let Some(window) = window {
+            let mut preview = window.get_preview();
+            if preview.can_cloud_retranslate != can_cloud {
+                preview.can_cloud_retranslate = can_cloud;
+                window.set_preview(preview);
+            }
+        }
+    }
+
     fn begin(&mut self) -> Option<Request> {
         if self.in_flight {
             return None;
@@ -697,6 +719,21 @@ mod tests {
         );
 
         assert!(preview.select(Some(42)));
+        assert_eq!(
+            preview.attempt_for("hello", true),
+            vision::TranslationAttempt::Default
+        );
+
+        preview.last_translated_source = Some("hello".into());
+        preview.last_translated_provider = Some(TranslationProvider::LocalOffline);
+        let config = clippy_core::config::AppConfig::default();
+        // 目标语言未变化时保留本地重译记忆，语言变更后自动清空避免旧语言错位。
+        preview.sync_translation_config(None, &config, false);
+        assert_eq!(
+            preview.attempt_for("hello", true),
+            vision::TranslationAttempt::CloudOnly
+        );
+        preview.sync_translation_config(None, &config, true);
         assert_eq!(
             preview.attempt_for("hello", true),
             vision::TranslationAttempt::Default

@@ -208,17 +208,7 @@ fn summarize_blocks_format(blocks: &[FormattedBlock]) -> DetectedFormat {
     match blocks.len() {
         0 => DetectedFormat::Paragraph,
         1 => blocks[0].format,
-        _ => {
-            if let Some(table) = blocks
-                .iter()
-                .find(|block| matches!(block.format, DetectedFormat::MarkdownTable { .. }))
-            {
-                if blocks.len() == 1 {
-                    return table.format;
-                }
-            }
-            DetectedFormat::MultiParagraph
-        }
+        _ => DetectedFormat::MultiParagraph,
     }
 }
 
