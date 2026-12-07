@@ -55,13 +55,17 @@ describe("Slint v0.2 migration workspace contract", () => {
     const localGate = read("scripts/ci-local.sh");
     const buildWorkflow = read(".github/workflows/build.yml");
     const windowsGate = read("scripts/ci-windows.ps1");
+    const sharedPackages =
+      "-p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision";
+    expect(localGate).toContain(`cargo check --locked ${sharedPackages} --all-targets`);
+    expect(windowsGate).toContain(`cargo.exe check --locked ${sharedPackages} --all-targets`);
     for (const source of [localGate, buildWorkflow]) {
-      expect(source).toContain("cargo check --locked -p clippy-core -p clippy-platform -p clippy-storage --all-targets");
-      expect(source).toContain("cargo test --locked -p clippy-core -p clippy-platform -p clippy-storage");
+      expect(source).toContain(`cargo clippy --locked ${sharedPackages} --all-targets -- -D warnings`);
+      expect(source).toContain(`cargo test --locked ${sharedPackages}`);
     }
-    expect(windowsGate).toContain("cargo.exe check --locked -p clippy-core -p clippy-platform -p clippy-storage --all-targets");
-    expect(windowsGate).toContain("cargo.exe test --locked -p clippy-core -p clippy-platform -p clippy-storage");
-    expect(buildWorkflow.match(/name: Shared Rust check/g)).toHaveLength(2);
+    expect(windowsGate).toContain(`cargo.exe clippy --locked ${sharedPackages} --all-targets -- -D warnings`);
+    expect(windowsGate).toContain(`cargo.exe test --locked ${sharedPackages}`);
+    expect(buildWorkflow.match(/name: Shared Rust clippy/g)).toHaveLength(2);
     expect(buildWorkflow.match(/name: Shared Rust tests/g)).toHaveLength(2);
   });
 
@@ -69,15 +73,17 @@ describe("Slint v0.2 migration workspace contract", () => {
     const localGate = read("scripts/ci-local.sh");
     const buildWorkflow = read(".github/workflows/build.yml");
     const windowsGate = read("scripts/ci-windows.ps1");
+    expect(localGate).toContain("cargo check --locked -p clippy-slint --all-targets");
+    expect(windowsGate).toContain("cargo.exe check --locked -p clippy-slint --all-targets");
     for (const source of [localGate, buildWorkflow]) {
-      expect(source).toContain("cargo check --locked -p clippy-slint --all-targets");
+      expect(source).toContain("cargo clippy --locked -p clippy-slint --all-targets -- -D warnings");
       expect(source).toContain("cargo test --locked -p clippy-slint");
       expect(source).toContain("cargo test --locked -p clippy-slint --features qa-build");
     }
-    expect(windowsGate).toContain("cargo.exe check --locked -p clippy-slint --all-targets");
+    expect(windowsGate).toContain("cargo.exe clippy --locked -p clippy-slint --all-targets -- -D warnings");
     expect(windowsGate).toContain("cargo.exe test --locked -p clippy-slint");
     expect(windowsGate).toContain("cargo.exe test --locked -p clippy-slint --features qa-build");
-    expect(buildWorkflow.match(/name: Slint Rust check/g)).toHaveLength(2);
+    expect(buildWorkflow.match(/name: Slint Rust clippy/g)).toHaveLength(2);
     expect(buildWorkflow.match(/name: Slint Rust tests/g)).toHaveLength(2);
     expect(buildWorkflow.match(/name: Slint QA profile tests/g)).toHaveLength(2);
   });
@@ -101,7 +107,8 @@ describe("Slint v0.2 migration workspace contract", () => {
     expect(qaPackager).toMatch(/^identifier = "com\.clippy\.qa\.slint"$/m);
     expect(qaPackager).toMatch(/^authors = \["zhongweixi2000"\]$/m);
     expect(qaPackager).toContain('binaries = [{ path = "clippy-slint-qa", main = true }]');
-    expect(qaPackager).toContain('depends = ["libc6", "libfontconfig1", "libgcc-s1"]');
+    expect(qaPackager).toMatch(/^depends = \["libc6", "libfontconfig1", "libfreetype6", "libgcc-s1"/m);
+    expect(qaPackager).toContain('"libpulse0"');
     expect(qaPackager).toContain('minimum-system-version = "12.3"');
     expect(qaPackager).toContain('signing-identity = "-"');
     expect(qaPackager).toContain("LicenseRef-Slint-Royalty-free-2.0.md");
@@ -110,28 +117,32 @@ describe("Slint v0.2 migration workspace contract", () => {
 
   it("builds isolated legacy and Slint QA artifacts on all native platforms", () => {
     const nativeQa = read(".github/workflows/native-qa.yml");
+    const macosQa = read(".github/workflows/slint-macos-qa.yml");
+    const macosPackageScript = read("scripts/package-slint-macos.sh");
+    const combinedSlintQa = `${nativeQa}\n${macosQa}`;
     expect(nativeQa).toMatch(/default: slint/);
-    expect(nativeQa.match(/if: inputs\.backend == 'slint' \|\| inputs\.backend == 'all'/g)).toHaveLength(3);
+    expect(nativeQa.match(/if: inputs\.backend == 'slint' \|\| inputs\.backend == 'all'/g)).toHaveLength(5);
     expect(nativeQa.match(/if: inputs\.backend == 'legacy' \|\| inputs\.backend == 'all'/g)).toHaveLength(4);
     expect(nativeQa).toContain("build-slint-linux:");
     expect(nativeQa).toContain("build-slint-windows:");
     expect(nativeQa).toContain("build-slint-macos:");
-    expect(nativeQa.match(/cargo install cargo-packager --version 0\.11\.8 --locked/g)).toHaveLength(3);
-    expect(nativeQa.match(/cargo build --locked --release -p clippy-slint/g)).toHaveLength(3);
+    expect(nativeQa).toContain("build-slint-macos-intel:");
+    expect(combinedSlintQa.match(/cargo install cargo-packager --version 0\.11\.8 --locked/g)).toHaveLength(3);
+    expect(combinedSlintQa.match(/cargo build --locked --release -p clippy-slint/g)).toHaveLength(3);
     expect(nativeQa).toContain("--formats deb,appimage");
     expect(nativeQa).toContain("--formats nsis,wix");
-    expect(nativeQa).toContain("--formats app,dmg");
+    expect(macosPackageScript).toContain("--formats app,dmg");
     expect(nativeQa.match(/--backend legacy-tauri/g)).toHaveLength(3);
-    expect(nativeQa.match(/--backend slint/g)).toHaveLength(3);
+    expect(combinedSlintQa.match(/--backend slint/g)).toHaveLength(3);
     for (const artifact of [
       "qa-legacy-linux-x64-",
       "qa-legacy-windows-x64-",
       "qa-legacy-macos-",
-      "qa-slint-linux-x64-",
+      "qa-slint-linux-x64",
       "qa-slint-windows-x64-",
       "qa-slint-macos-",
     ]) {
-      expect(nativeQa).toContain(artifact);
+      expect(combinedSlintQa).toContain(artifact);
     }
   });
 
@@ -152,7 +163,8 @@ describe("Slint v0.2 migration workspace contract", () => {
   it("does not compile legacy in the active v0.2 workflow", () => {
     const buildWorkflow = read(".github/workflows/build.yml");
     const activeJobs = buildWorkflow.split("  recording-codec-prototype:")[0];
-    expect(activeJobs).not.toContain("apps/legacy-tauri");
+    expect(activeJobs).not.toContain("clippy-app");
+    expect(activeJobs).not.toContain("apps/legacy-tauri/native/Cargo.toml");
     expect(activeJobs).not.toContain("libwebkit2gtk");
     expect(buildWorkflow).toContain("inputs.legacy_recording_prototype");
   });

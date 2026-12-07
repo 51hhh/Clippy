@@ -12,6 +12,8 @@ describe("Rust 工具链在本地与 CI 保持一致", () => {
     read(".github/workflows/build.yml"),
     read(".github/workflows/native-qa.yml"),
     read(".github/workflows/release.yml"),
+    read(".github/workflows/slint-macos-qa.yml"),
+    read(".github/workflows/slint-release-package.yml"),
   ];
 
   it("固定到经过本地完整门禁验证的版本", () => {

@@ -131,7 +131,7 @@ test("Slint QA workflows pass valid playback fields to the metadata builder", ()
 
 test("Slint release builds Linux with Skia Software and native playback", () => {
   const workflow = readRepoText("../.github/workflows/release.yml");
-  const release = workflow.split("\n  build-slint:\n")[1].split("\n  update-slint-release:\n")[0];
+  const release = `${workflow.split("\n  build-slint:\n")[1].split("\n  update-slint-release:\n")[0]}\n${readRepoText("../.github/workflows/slint-release-package.yml")}`;
   const manifest = readRepoText("../apps/slint/Cargo.toml");
   const packager = readRepoText("../apps/slint/Packager.toml");
   assert.match(release, /build_args=\(--features recording-playback-native\)/);
@@ -241,21 +241,31 @@ test("appendWindowsCrtResources injects verified DLLs and rejects unknown or inc
 
 test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks and OCR crates", () => {
   const release = readRepoText("../.github/workflows/release.yml");
+  const releaseWorker = readRepoText("../.github/workflows/slint-release-package.yml");
+  const ocrBundleAction = readRepoText("../.github/actions/slint-ocr-bundle/action.yml");
   const build = readRepoText("../.github/workflows/build.yml");
   const nativeQa = readRepoText("../.github/workflows/native-qa.yml");
   const ciLocal = readRepoText("../scripts/ci-local.sh");
   const ciWindows = readRepoText("../scripts/ci-windows.ps1");
 
-  assert.doesNotMatch(release, />\s*slint-dependencies\.txt\b/);
+  assert.doesNotMatch(release, /slint-release-ocr-/);
   assert.match(release, /\n  prepare-slint-intel-ocr:\n[\s\S]*macos-worker-target:\s*'11\.0'/);
-  assert.match(release, /cache-targets:\s*\$\{\{\s*runner\.os != 'Windows'\s*\}\}/);
-  assert.match(release, /libxkbcommon-x11\.so\.0 libXcursor\.so\.1 libXi\.so\.6 libXrender\.so\.1/);
-  assert.match(release, /SLINT_WINDOWS_CRT_CONFIG:/);
-  assert.match(release, /verify-slint-ocr-msi\.ps1[\s\S]*-RuntimeManifest/);
-  assert.match(release, /update-slint-release:[\s\S]*needs:\s*\[check-version,\s*release-preflight,\s*build-slint\]/);
+  assert.match(release, /name:\s*slint-ocr-stage-macos-x64-\$\{\{\s*github\.sha\s*\}\}/);
+  assert.match(release, /\n  build-slint:\n[\s\S]*?\n    needs:\s*\[check-version,\s*release-preflight\]\n/);
+  assert.match(release, /\n  build-slint-macos-intel:\n[\s\S]*?\n    needs:\s*\[check-version,\s*release-preflight,\s*prepare-slint-intel-ocr\]\n/);
+  assert.match(release, /update-slint-release:[\s\S]*needs:\s*\[check-version,\s*release-preflight,\s*build-slint,\s*build-slint-macos-intel\]/);
   assert.match(release, /_x64-setup\.exe\)/);
   assert.match(release, /_macos-aarch64\.dmg\)/);
   assert.match(release, /SmartScreen/);
+
+  assert.doesNotMatch(releaseWorker, />\s*slint-dependencies\.txt\b/);
+  assert.match(releaseWorker, /cache-targets:\s*\$\{\{\s*runner\.os != 'Windows'\s*\}\}/);
+  assert.match(releaseWorker, /libxkbcommon-x11\.so\.0 libXcursor\.so\.1 libXi\.so\.6 libXrender\.so\.1/);
+  assert.match(releaseWorker, /SLINT_WINDOWS_CRT_CONFIG:/);
+  assert.match(releaseWorker, /verify-slint-ocr-msi\.ps1[\s\S]*-RuntimeManifest/);
+  assert.match(releaseWorker, /name:\s*slint-ocr-stage-macos-x64-\$\{\{\s*github\.sha\s*\}\}/);
+  assert.match(releaseWorker, /uses:\s*actions\/cache@[0-9a-f]{40}/);
+  assert.match(ocrBundleAction, /clippy-slint-ocr-cache\/ort-prebuilt-/);
 
   assert.match(nativeQa, /prepare-qa-windows/);
   assert.match(nativeQa, /verify-slint-ocr-msi\.ps1[\s\S]*-RuntimeManifest/);
@@ -266,6 +276,10 @@ test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks 
   }
   assert.match(build, /timeout-minutes:\s*45/);
   assert.match(build, /packaged_paddle_rejects_models_changed_before_lazy_loading/);
+  assert.match(build, /Slint Linux Skia Software clippy/);
+  assert.match(build, /Slint macOS native playback clippy/);
+  assert.match(build, /verify-xcap-patch\.mjs/);
+  assert.match(build, /tests\/windows-qa-runtime\.test\.js/);
 });
 
 test("v2.0.0 release contracts align manifests, installer ordering and backend routing", () => {

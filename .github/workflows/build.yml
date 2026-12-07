@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            build-essential pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libwayland-dev libxcb1-dev libegl1-mesa-dev libgl1-mesa-dev \
             libclang-dev libpipewire-0.3-dev libpulse-dev libgbm-dev libdrm-dev patchelf \
             xvfb xauth xclip x11-utils x11-xserver-utils libxtst6 dbus-x11 python3-gi gir1.2-gtk-3.0 \
@@ -42,9 +42,26 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: apps/legacy-tauri/frontend/package-lock.json
 
-      - name: Check installer version ordering
-        run: node --test scripts/slint-release.test.mjs
+      - name: Verify codec pins, xcap patch and script contracts
+        run: |
+          node scripts/verify-recording-codec-supply-chain.mjs
+          node scripts/verify-xcap-patch.mjs
+          node --test scripts/slint-release.test.mjs
+          python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Verify shared release script Vitest suites
+        run: |
+          cd apps/legacy-tauri/frontend
+          npm ci --prefer-offline --no-audit --no-fund
+          npx vitest run \
+            tests/windows-qa-runtime.test.js \
+            tests/qa-build-info.test.js \
+            tests/release-backend.test.js \
+            tests/slint-workspace.test.js \
+            tests/toolchain-pinning.test.js
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action
@@ -65,23 +82,23 @@ jobs:
       - name: Rust format check
         run: cargo fmt -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision -p clippy-slint -- --check
 
-      - name: Shared Rust check
-        run: cargo check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets
-
       - name: Shared Rust clippy
         run: cargo clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings
 
       - name: Shared Rust tests
         run: cargo test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision
 
-      - name: Slint Rust check
-        run: cargo check --locked -p clippy-slint --all-targets
-
       - name: Slint Rust clippy
         run: cargo clippy --locked -p clippy-slint --all-targets -- -D warnings
 
       - name: Slint Rust tests
         run: cargo test --locked -p clippy-slint
+
+      - name: Prepare verified Skia Software archive
+        run: bash scripts/prepare-slint-skia.sh "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Slint Linux Skia Software clippy
+        run: cargo clippy --locked -p clippy-slint --no-default-features --features linux-release --all-targets -- -D warnings
 
       - name: Shared native A/V tests
         run: cargo test --locked -p clippy-media --features recording-opus-webm,recording-linux-audio,recording-macos-resampling,speech-playback-native -- --test-threads=1
@@ -153,9 +170,16 @@ jobs:
           node-version: 24
 
       - name: Verify codec pins and installer versions
+        shell: bash
         run: |
           node scripts/verify-recording-codec-supply-chain.mjs
+          node scripts/verify-xcap-patch.mjs
           node --test scripts/slint-release.test.mjs
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -B -m unittest discover -s scripts -p 'test_*.py' -v
+          else
+            python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
+          fi
 
       - name: Install Windows source-build shell dependencies
         if: runner.os == 'Windows'
@@ -194,17 +218,11 @@ jobs:
             . -> target
             apps/ocr-worker -> target
 
-      - name: Shared Rust check
-        run: cargo check --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets
-
       - name: Shared Rust clippy
         run: cargo clippy --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision --all-targets -- -D warnings
 
       - name: Shared Rust tests
         run: cargo test --locked -p clippy-capture -p clippy-core -p clippy-media -p clippy-ocr-protocol -p clippy-platform -p clippy-private-files -p clippy-storage -p clippy-translate -p clippy-update -p clippy-vision
-
-      - name: Slint Rust check
-        run: cargo check --locked -p clippy-slint --all-targets
 
       - name: Slint Rust clippy
         run: cargo clippy --locked -p clippy-slint --all-targets -- -D warnings
@@ -226,6 +244,10 @@ jobs:
             console.log("Slint Windows CRT closure:", verifyLocalRuntimeClosure(pe, crt).join(", "));
           '
 
+      - name: Slint macOS native playback clippy
+        if: runner.os == 'macOS'
+        run: cargo clippy --locked -p clippy-slint --features recording-playback-native --all-targets -- -D warnings
+
       - name: Shared native A/V tests
         run: cargo test --locked -p clippy-media --features recording-opus-webm,recording-windows-audio,recording-macos-audio,recording-macos-resampling,speech-playback-native -- --test-threads=1
 
@@ -241,9 +263,6 @@ jobs:
 
       - name: Slint QA profile tests
         run: cargo test --locked -p clippy-slint --features qa-build
-
-      - name: OCR worker check
-        run: cargo check --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets
 
       - name: OCR worker clippy
         run: cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
