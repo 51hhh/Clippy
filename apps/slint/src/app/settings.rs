@@ -745,29 +745,66 @@ fn refresh_translation_keychain_view(
     window.set_translation_settings(current);
 }
 
-fn format_translation_destination(config: &AppConfig) -> String {
-    let Some(service) = config.enabled_translation_services().into_iter().next() else {
-        return String::new();
-    };
-    let provider_name = service
-        .provider
-        .parse::<TranslationProvider>()
-        .map(provider_display_name)
-        .unwrap_or(service.provider.as_str());
-    if service.provider == TranslationProvider::OpenAiCompatible.as_str() {
-        let model = service.model.trim();
-        let effective_model = if !model.is_empty() {
-            Some(model)
-        } else if is_embedded_token_endpoint(&service.endpoint) {
-            Some("gemma4")
-        } else {
-            None
-        };
-        if let Some(model) = effective_model {
-            return format!("{provider_name} · {model}");
+pub(super) fn format_translation_destination(config: &AppConfig) -> String {
+    let local_enabled = config.translation_services.iter().any(|service| {
+        service.enabled && service.provider == TranslationProvider::LocalOffline.as_str()
+    });
+    let cloud_service = config.translation_services.iter().find(|service| {
+        service.enabled
+            && service.provider == TranslationProvider::OpenAiCompatible.as_str()
+            && !service.endpoint.trim().is_empty()
+    });
+    match (local_enabled, cloud_service) {
+        (true, Some(cloud)) => {
+            let model = effective_cloud_model(cloud);
+            if model.is_empty() {
+                message(
+                    "Local Offline → {0}",
+                    &[&provider_display_name(
+                        TranslationProvider::OpenAiCompatible,
+                    )],
+                )
+            } else {
+                message("Local Offline → Cloud ({0})", &[&model])
+            }
+        }
+        (true, None) => provider_display_name(TranslationProvider::LocalOffline).to_string(),
+        (false, _) => {
+            let Some(service) = config.enabled_translation_services().into_iter().next() else {
+                return String::new();
+            };
+            let provider_name = service
+                .provider
+                .parse::<TranslationProvider>()
+                .map(provider_display_name)
+                .unwrap_or(service.provider.as_str());
+            if service.provider == TranslationProvider::OpenAiCompatible.as_str() {
+                let model = effective_cloud_model(service);
+                if !model.is_empty() {
+                    return format!("{provider_name} · {model}");
+                }
+            }
+            provider_name.to_string()
         }
     }
-    provider_name.to_string()
+}
+
+fn effective_cloud_model(service: &TranslationServiceConfig) -> &str {
+    let model = service.model.trim();
+    if !model.is_empty() {
+        model
+    } else if is_embedded_token_endpoint(&service.endpoint) {
+        "gemma4"
+    } else {
+        ""
+    }
+}
+
+fn canonicalize_service_order(drafts: &mut [TranslationServiceConfig]) {
+    // 始终保持本地离线为第一顺位、云端为第二顺位，保证双引擎时默认先用本地、再按需切换云端。
+    drafts.sort_by_key(|entry| {
+        usize::from(entry.provider != TranslationProvider::LocalOffline.as_str())
+    });
 }
 
 fn truncate_summary(text: &str, max_chars: usize) -> String {
@@ -1247,7 +1284,7 @@ impl App {
     }
 
     fn apply_translation(&mut self, index: i32, value: TranslationSettings) -> Result<String> {
-        let provider = provider(index)?;
+        let _provider = provider(index)?;
         let source = language(value.source.as_str(), true)?;
         let target = language(value.target.as_str(), false)?;
         let mut drafts = SETTINGS_UI.with(|state| {
@@ -1265,10 +1302,7 @@ impl App {
             s.provider_drafts.clone()
         });
         validate_and_normalize_services(&mut drafts)?;
-
-        // 将当前编辑的活跃服务放在列表前部（沿用首条启用优先顺序），同时保留所有服务草稿配置。
-        let active_name = provider.as_str();
-        drafts.sort_by_key(|entry| usize::from(entry.provider != active_name));
+        canonicalize_service_order(&mut drafts);
 
         let mut next = self.config.clone();
         next.translation_services = drafts;
@@ -1280,6 +1314,7 @@ impl App {
         self.config = next;
         let destination = format_translation_destination(&self.config);
         window.set_translation_destination(destination.into());
+        self.vision.sync_translation_config(&self.config);
         translation(window, &self.config, index)?;
         Ok("Translation settings saved".into())
     }
@@ -2173,5 +2208,23 @@ mod tests {
                 provider_display_name(TranslationProvider::OpenAiCompatible)
             )
         );
+
+        // 双引擎同时启用时，显示本地优先再切换云端的路径提示。
+        config
+            .translation_services
+            .insert(0, TranslationServiceConfig::new("local_offline", true));
+        assert_eq!(
+            format_translation_destination(&config),
+            message("Local Offline → Cloud ({0})", &[&"gemma4"])
+        );
+
+        // 保存时始终维持 local_offline 排在首位。
+        let mut reversed = vec![
+            TranslationServiceConfig::new("openai_compatible", true),
+            TranslationServiceConfig::new("local_offline", true),
+        ];
+        canonicalize_service_order(&mut reversed);
+        assert_eq!(reversed[0].provider, "local_offline");
+        assert_eq!(reversed[1].provider, "openai_compatible");
     }
 }

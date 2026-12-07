@@ -100,13 +100,27 @@ Want high-quality, multi-language AI translation using Cloudflare's free **10,00
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
 
-### 3-Step Zero-Config Setup
-1. **Deploy**: Click **Deploy to Cloudflare** above (or run `cd workers/cf-translate && npx wrangler deploy`) and click **Deploy** directly—no API keys, env vars, or model lock-in required up front.
-2. **Copy Your One-Time Random Link**: Open your deployed Worker root URL (`https://clippy-translate.<your-subdomain>.workers.dev/`) once; it automatically mints and persists a private random connection URL (`.../s/clippy_.../v1`) using Cloudflare's free SQLite Durable Objects.
-3. **Connect & Switch Models in Clippy**: Open **Settings → Translation → OpenAI-compatible**:
-   - **Endpoint**: Paste the single random URL (`.../s/clippy_.../v1`)—leave **API Key** blank.
-   - **Model**: Switch freely anytime via the curated recommendation cards (`gemma4`, `glm`, `sealion`, `qwen`, `gemma4-deep`, `mistral`) or type any custom `@cf/...` Workers AI model ID.
-   - **Alternate Languages**: Click your preferred languages in priority order (e.g. `1: zh`, `2: en`) for automatic language detection and bidirectional swapping (English → Chinese, Chinese → English, other languages → top priority).
+### Setup: Create Your Own Worker & Connect Clippy
+
+1. **Create your Worker from this repository** (choose one):
+   - **Option A — Import a repository (recommended)**: Fork `51hhh/Clippy` → Cloudflare Dashboard → **Workers & Pages → Create → Workers → Import a repository** → set **Production branch** `main`, **Root directory** `workers/cf-translate`, **Build command** blank, **Deploy command** `npx wrangler deploy`, and leave all env vars/secrets empty → **Save and Deploy**.
+   - **Option B — One-click button**: Click **Deploy to Cloudflare** above (no env vars or model lock-in needed). *(If the deploy page rejects the URL due to browser-side GitHub API rate limits, use Option A.)*
+   - **Option C — CLI**: `cd workers/cf-translate && npx wrangler login && npx wrangler deploy`.
+2. **Copy your one-time random URL**:
+   - Visit your Worker root URL (`https://<your-worker>.workers.dev/`) **once**; it mints a unique random connection URL (`https://<your-worker>.workers.dev/s/clippy_.../v1`) using Cloudflare's free SQLite Durable Object (`GatewayState`).
+   - **Important notices**:
+     - The plaintext URL is **shown only once** on that first visit (only its SHA-256 hash is stored); refresh hides it permanently.
+     - Subsequent auto-deploys / code syncs **preserve** your random link.
+     - **How to reset in Cloudflare**:
+       - If you still have the old URL: `curl -X POST https://<host>/s/<old_token>/rotate`.
+       - If you lost the old URL (recommended — preserves Custom Domain): Cloudflare Dashboard → Worker → **Settings → Variables and Secrets → Add** plaintext variable **`TOKEN_EPOCH`** (e.g. `2`) → **Save and Deploy** → open `GET /` once to mint a new link.
+       - Full reset: delete and recreate the Worker in Cloudflare Dashboard (**Settings → Delete**).
+3. **Optional Custom Domain (for Mainland China access)**:
+   - Since `*.workers.dev` is typically unreachable directly from Mainland China, bind a domain hosted on Cloudflare DNS via Worker → **Settings → Domains & Routes → Add → Custom Domain** (e.g. `translate.yourdomain.com`).
+   - Once Active (~1–2 min, automatic DNS & SSL), keep the same `/s/clippy_.../v1` path and replace only the host: `https://translate.yourdomain.com/s/clippy_.../v1`.
+4. **Configure in Clippy & Use Dual-Engine Mode (Local first, click again for Cloud)**:
+   - Open **Clippy Settings → Translation**: set **Provider** to **OpenAI-compatible**, paste your random link into **Endpoint** (leave **API Key** blank), click **Test & Fetch Models**, pick any preset card (`gemma4` default, `glm`, `sealion`, `qwen`, `gemma4-deep`, `mistral`) or custom `@cf/...` ID, set **Alternate Languages** (e.g. `1: zh`, `2: en`), enable it, and **Save provider settings**.
+   - When both **Local Offline (CTranslate2)** and **OpenAI-compatible** are enabled, Clippy always runs **Local Offline** first across **Clipboard Side Preview** (text & image OCR + `Ctrl+Enter`), **Text Tools Workbench**, and the **Image OCR Window**, then turns the button into **Use Cloud** / **Cloud Translate Line|Paragraph** so a single extra click re-translates via Cloud AI.
 
 ### Supported Model Aliases & Benchmarking
 

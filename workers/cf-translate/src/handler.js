@@ -154,7 +154,9 @@ function getGatewayStub(env) {
   if (!env?.GATEWAY_STATE || typeof env.GATEWAY_STATE.idFromName !== "function") {
     return null;
   }
-  const id = env.GATEWAY_STATE.idFromName("clippy-gateway-default");
+  const epoch = String(env?.TOKEN_EPOCH ?? "").trim();
+  const stateName = epoch ? `clippy-gateway-${epoch}` : "clippy-gateway-default";
+  const id = env.GATEWAY_STATE.idFromName(stateName);
   return env.GATEWAY_STATE.get(id);
 }
 

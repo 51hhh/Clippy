@@ -233,10 +233,17 @@ export component AppWindow inherits Window {
                     }
                     if event.text == Key.Return {
                         if !root.busy && !root.loading-history && root.preview-open
+                            && !root.preview.translation-busy
                             && !root.selected-sensitive && !root.preview.protected
-                            && root.preview.clip-id == root.selected-id && root.preview.content != "" {
-                            root.translate-preview(root.preview.content);
-                            return accept;
+                            && root.preview.clip-id == root.selected-id {
+                            if root.preview.content != "" {
+                                root.translate-preview(root.preview.content);
+                                return accept;
+                            }
+                            if root.preview.kind == "Image" && root.preview.recognized != "" {
+                                root.translate-preview(root.preview.recognized);
+                                return accept;
+                            }
                         }
                         return reject;
                     }

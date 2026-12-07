@@ -4,26 +4,34 @@
 - **一键部署零表单填写**：无需提前在 Cloudflare 配置 `API_KEY`、环境变量或固定模型；
 - **一行随机连接地址**：部署后首次访问网关首页自动生成并持久化 `https://<你的子域>.workers.dev/s/clippy_.../v1`，直接粘贴到 Clippy Endpoint 即可使用（无需单独填 API Key）；
 - **Clippy 内随时切换模型**：部署时不绑定单一模型，可在 Clippy 设置页一键切换 `gemma4` / `glm` / `sealion` / `qwen` / `gemma4-deep` / `mistral` 或任意 `@cf/...` 模型，主模型异常时自动降级到 `glm`；
-- **语言自动识别与优先级互转** + **24 小时 Edge Cache**（免费账号每日 **10,000 Neurons** 额度，`gemma4` 默认约 **3,000 次/天**、`glm` 约 **3,800 次/天**，重复译文消耗 0 Neurons）。
+- **语言自动识别与优先级互转** + **24 小时 Edge Cache**（免费账号每日 **10,000 Neurons** 额度，`gemma4` 默认约 **3,000 次/天**、`glm` 约 **3,800 次/天**，重复译文消耗 0 Neurons）；
+- **支持自定义域名直连**：绑定自有域名后，无需梯子即可在国内网络环境下流畅调用。
 
 ---
 
-## 一键部署到 Cloudflare（零配置 3 步）
+## 一、如何从本仓库创建自己的 Cloudflare Worker
+
+### 方式 1：从现有仓库导入创建（推荐，最稳定且支持推送 `main` 自动更新）
+
+1. 先在 GitHub 右上角 **Fork** 本仓库（`51hhh/Clippy`）到你的账号（或直接拥有仓库授权）。
+2. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → 左侧菜单 **Workers & Pages** → **Create** → **Workers** → **Import a repository**（若尚未关联 GitHub，先按提示授权 **Cloudflare Workers and Pages** GitHub App）。
+3. 选择你的 `Clippy` 仓库，按下方填写构建配置（其余保持默认即可）：
+   - **Production branch**：`main`
+   - **Root directory**：`workers/cf-translate`
+   - **Build command**：留空
+   - **Deploy command**：`npx wrangler deploy`
+   - **Environment variables / Secrets**：**全部留空**（无需提前填任何 Key 或 Model）
+4. 点击 **Save and Deploy**，等待约 1–2 分钟构建完成。后续同步上游仓库代码并推送到 `main`，Cloudflare 会自动重新部署，且**不会重置你的随机连接地址**。
+
+### 方式 2：一键 Deploy 按钮
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
 
-1. 点击上方 **Deploy to Cloudflare**，选择 Git 账户后直接点击 **Deploy**（无需填写任何环境变量、Secret 或模型）。
-2. 部署成功后打开分配给你的域名首页 `https://clippy-translate.<你的子域>.workers.dev/`：
-   - 网页会在首次访问时自动通过 Free 方案内置的 SQLite Durable Object 生成 **唯一随机连接地址**（形如 `https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1`）并展示一次，点击复制保存。
-   - 若怀疑泄露或忘记地址，可对原前缀发起 `POST .../rotate` 轮换，或在 Cloudflare Dashboard 重置 `GatewayState` Durable Object。
-3. 打开 **Clippy 设置 → Translation → OpenAI-compatible**：
-   - **Endpoint**：直接粘贴复制的随机连接地址（`.../s/clippy_.../v1`），**无需填 System keychain API Key**；
-   - **Model**：点击推荐卡片自由切换模型（默认 `gemma4`），或切换到 `glm` / `sealion` / `qwen` / `gemma4-deep` / `mistral` 及任意 `@cf/...` 模型 ID；
-   - **Alternate Languages**：按顺序点选偏好语言（例如 `1: zh`, `2: en`），即可自动识别原文并在中/英之间按优先级双向互转。
+点击上方按钮，选择 Git 账户后直接点击 **Deploy**（全程无需填写任何环境变量、Secret 或模型）。
 
----
+> 注：如果页面出现「存储库 URL 无效 / Invalid repository URL」，通常是浏览器端对 `api.github.com` 匿名查询触发了限流，直接改用上方「方式 1：Import a repository」即可顺利完成导入。
 
-## 命令行（Wrangler CLI）部署
+### 方式 3：命令行（Wrangler CLI）部署
 
 ```bash
 cd workers/cf-translate
@@ -32,6 +40,58 @@ npx wrangler deploy
 ```
 
 部署后访问输出域名首页一次即可领取随机连接地址；本地调试可执行 `npm run dev`。
+
+---
+
+## 二、重要注意事项与如何在 Cloudflare 中重置地址
+
+1. **随机连接地址只会展示一次**：
+   - 部署成功后，**首次**在浏览器访问 Worker 根路径 `https://<你的域名>/` 时，内置 Free 方案 SQLite Durable Object（`GatewayState`）会自动生成一个 `clippy_<48位十六进制>` 随机密钥，仅把它的 **SHA-256 哈希**存入持久化存储，并把完整的 `https://<你的域名>/s/clippy_.../v1` 展示给你。
+   - **请当场点击复制并妥善保存**。再次刷新或他人打开根路径 `/` 时页面不会再回显明文地址，防止公网访客窃取你的连接链接。
+2. **重新部署不会刷新链接**：
+   - 推送代码触发 Cloudflare 自动构建/重新部署后，已持久化在 Durable Object 中的密钥哈希依然保留，原来的 `/s/clippy_.../v1` 可无缝继续使用。
+3. **如何在 Cloudflare 中重置或轮换随机链接**：
+   - **仍记得旧链接（直接轮换）**：运行一次轮换接口，旧地址立即作废并返回新地址：
+     ```bash
+     curl -X POST https://<你的域名>/s/<旧token>/rotate
+     ```
+   - **已忘记旧链接或怀疑泄露（推荐：修改 `TOKEN_EPOCH`，保留自定义域名）**：
+     1. 打开 Cloudflare Dashboard → 进入你的 `clippy-translate` Worker → **Settings → Variables and Secrets**。
+     2. 点击 **Add** → Type 选 Plaintext，Variable name 填 **`TOKEN_EPOCH`**，Value 填任意新版本号（例如 `2` 或 `20261208`）→ **Save and Deploy**。
+     3. 在浏览器重新打开一次 `https://<你的域名>/`，即可立刻领到全新的一行随机连接地址（旧地址即刻失效）。
+   - **彻底重建**：也可直接在 Cloudflare Dashboard → Worker → **Settings → Delete** 删除该 Worker 后按「方式 1」重新创建（注意需重新绑定自定义域名）。
+
+---
+
+## 三、绑定自定义域名（实现国内直连访问）
+
+由于 Cloudflare 默认分配的 `*.workers.dev` 域名在中国大陆部分网络环境下无法直接连通，建议为 Worker 绑定一个你自己的子域名：
+
+1. 将你的域名（例如 `yourdomain.com`）接入 Cloudflare DNS 托管（把域名 NS 服务器改到 Cloudflare）。
+2. 打开 Cloudflare Dashboard → 左侧 **Workers & Pages** → 点击进入你的 **`clippy-translate`** Worker。
+3. 切到 **Settings → Domains & Routes** → 点击 **Add** → 选择 **Custom Domain**。
+4. 输入想使用的子域名（例如 `translate.yourdomain.com`）→ 点击 **Add Custom Domain**。
+5. 等待约 1–2 分钟，Cloudflare 会自动添加 DNS 记录并签发 HTTPS 证书，状态变为 **Active** 即可在国内直接访问。
+6. **在 Clippy 中使用自定义域名**：只需把原先复制地址中的主机名替换为你的自定义域名（路径里的 `/s/clippy_.../v1` 令牌**保持不变**，无需重新生成）：
+   - 原 `workers.dev`：`https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1`
+   - 绑定域名后：**`https://translate.yourdomain.com/s/clippy_.../v1`**
+
+---
+
+## 四、在 Clippy 中配置链接与双引擎交互
+
+1. 打开 **Clippy 设置 → Translation（翻译）**：
+   - 将上方 **Provider** 下拉框选为 **OpenAI-compatible（兼容 OpenAI）**。
+   - **Endpoint**：粘贴你的一行随机连接地址（`https://<你的域名>/s/clippy_.../v1`），**System keychain API Key 留空即可**。
+   - 点击 **Test & Fetch Models**：确认连接成功并自动拉取推荐模型卡片。
+   - **Model**：点击任意实测推荐卡片随时切换（推荐默认 **`gemma4`**，或按场景切 `glm` / `sealion` / `qwen` / `gemma4-deep` / `mistral`），也可以手填任意 `@cf/...` 模型 ID。
+   - **Alternate Languages**：按顺序勾选目标语言优先级（例如 `1: zh`, `2: en`），自动检测原文并在中英及日/欧多语间按优先级翻译。
+   - 打开 **Enable** 并点击 **Save provider settings**。
+2. **默认本地优先，再点击一次即可使用云端**：
+   - 若同时启用 **Local Offline (CTranslate2)** 与 **OpenAI-compatible**（或分别到各自标签页开启 **Enable** 并保存），Clippy 会自动保持「本地离线优先、云端第二点击切换」的工作流：
+     - **剪贴板侧边预览**（纯文本 / 富文本 / 图片 OCR 文本 + `Ctrl+Enter`）：首次点击 **Translate（翻译）** 优先在本机零流量执行离线翻译；随后按钮变为 **Use Cloud（使用云端翻译）**，再点一次（或再按一次 `Ctrl+Enter`）即可立刻改用云端 AI 重新翻译。
+     - **文本工具箱（Actions → Text tools / `Ctrl+K`）**：点击 **Translate** 后同样默认先用本地，完成后按钮变为 **Use Cloud**，再点一次切换云端精译对照。
+     - **截图 / 图片 OCR 识字窗口**：选中行或段落后点击 **Translate Line / Paragraph** 先跑本地；再点一次（按钮变为 **Cloud Translate Line / Paragraph**）即切换云端翻译。
 
 ---
 

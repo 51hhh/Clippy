@@ -19,6 +19,8 @@ export struct ClipPreview {
     translated-styled: styled-text,
     translation-busy: bool,
     translation-note: string,
+    translation-provider: string,
+    can-cloud-retranslate: bool,
     status: string,
     protected: bool,
 }
@@ -188,7 +190,9 @@ export component HistoryPreviewPane inherits Rectangle {
                                     SurfaceButton {
                                         outlined: true;
                                         height: 26px;
-                                        label: root.preview.translation-busy ? @tr("Translating…") : @tr("Translate");
+                                        label: root.preview.translation-busy ? @tr("Translating…")
+                                            : root.preview.can-cloud-retranslate ? @tr("Use Cloud")
+                                            : @tr("Translate");
                                         selected: true;
                                         enabled: root.preview.recognized != "" && !root.loading && !root.preview.translation-busy;
                                         clicked => { root.translate(root.preview.recognized); }
@@ -218,7 +222,9 @@ export component HistoryPreviewPane inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: 6px;
                                     Text {
-                                        text: @tr("Translation");
+                                        text: root.preview.translation-provider != ""
+                                            ? @tr("Translation") + " · " + root.preview.translation-provider
+                                            : @tr("Translation");
                                         color: ClippyTheme.accent;
                                         font-size: 11px;
                                         font-weight: 650;
@@ -243,7 +249,7 @@ export component HistoryPreviewPane inherits Rectangle {
                                     selection-foreground-color: ClippyTheme.foreground;
                                     selection-background-color: ClippyTheme.selected;
                                 }
-                                if root.preview.translated == "" && root.preview.translation-note != "": Text {
+                                if root.preview.translation-note != "": Text {
                                     text: root.preview.translation-note;
                                     color: ClippyTheme.danger;
                                     font-size: 12px;
@@ -313,7 +319,9 @@ export component HistoryPreviewPane inherits Rectangle {
                         SurfaceButton {
                             y: (parent.height - self.height) / 2;
                             height: 28px;
-                            label: root.preview.translation-busy ? @tr("Translating…") : @tr("Translate");
+                            label: root.preview.translation-busy ? @tr("Translating…")
+                                : root.preview.can-cloud-retranslate ? @tr("Use Cloud")
+                                : @tr("Translate");
                             primary: true;
                             min-width: 96px;
                             enabled: !root.preview.translation-busy && !root.loading && root.preview.content != "";
@@ -326,7 +334,9 @@ export component HistoryPreviewPane inherits Rectangle {
                         HorizontalLayout {
                             spacing: 6px;
                             Text {
-                                text: @tr("Result");
+                                text: root.preview.translation-provider != ""
+                                    ? @tr("Result") + " · " + root.preview.translation-provider
+                                    : @tr("Result");
                                 color: ClippyTheme.accent;
                                 font-size: 11px;
                                 font-weight: 650;
@@ -360,7 +370,7 @@ export component HistoryPreviewPane inherits Rectangle {
                                 }
                             }
                         }
-                        if root.preview.translated == "" && root.preview.translation-note != "": Text {
+                        if root.preview.translation-note != "": Text {
                             text: root.preview.translation-note;
                             color: ClippyTheme.danger;
                             font-size: 12px;
@@ -368,7 +378,9 @@ export component HistoryPreviewPane inherits Rectangle {
                         }
                     }
                     Text {
-                        text: @tr("Translation runs only when requested.");
+                        text: root.preview.can-cloud-retranslate
+                            ? @tr("Local translation ready. Click again (or press Ctrl+Enter) to re-translate with Cloud.")
+                            : @tr("Translation runs only when requested.");
                         color: ClippyTheme.subtle;
                         font-size: 11px;
                         wrap: word-wrap;

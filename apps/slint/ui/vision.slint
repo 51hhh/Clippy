@@ -120,6 +120,7 @@ export component ImageTextWindow inherits ClippyWindow {
     in-out property <int> selected-paragraph: -1;
     in property <int> selected-code: -1;
     in-out property <bool> show-translation: true;
+    in property <bool> can-cloud-retranslate;
     callback select-line(int);
     callback select-paragraph(int);
     callback select-code(int);
@@ -273,7 +274,10 @@ export component ImageTextWindow inherits ClippyWindow {
                     enabled: root.original != ""; clicked => { root.copy-result(); }
                 }
                 SurfaceButton {
-                    primary: true; label: root.selected-line >= 0 ? @tr("Translate Line") : @tr("Translate Paragraph");
+                    primary: true;
+                    label: root.can-cloud-retranslate
+                        ? (root.selected-line >= 0 ? @tr("Cloud Translate Line") : @tr("Cloud Translate Paragraph"))
+                        : (root.selected-line >= 0 ? @tr("Translate Line") : @tr("Translate Paragraph"));
                     accessible-description: @tr("Translate with {0}", root.service);
                     horizontal-stretch: 1;
                     visible: !root.scan-mode && root.service != "";

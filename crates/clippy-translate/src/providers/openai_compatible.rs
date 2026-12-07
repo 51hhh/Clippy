@@ -1,6 +1,7 @@
 use super::super::http::{get_json, post_json};
 use super::super::service::{
-    append_endpoint_path, endpoint_allows_anonymous_auth, validate_endpoint, ProviderClient,
+    append_endpoint_path, endpoint_allows_anonymous_auth, is_embedded_token_endpoint,
+    validate_endpoint, ProviderClient,
 };
 use super::super::types::{
     OpenAiModelInfo, ProviderCredentials, ProviderTranslation, TranslationError, TranslationRequest,
@@ -38,7 +39,13 @@ fn resolve_api_key<'a>(
 }
 
 fn request_body(request: &TranslationRequest) -> serde_json::Value {
-    let model = request.model().unwrap_or("gpt-4o-mini");
+    let model = request.model().unwrap_or_else(|| {
+        if is_embedded_token_endpoint(request.endpoint()) {
+            "gemma4"
+        } else {
+            "gpt-4o-mini"
+        }
+    });
     let source = if request.source_language.eq_ignore_ascii_case("auto") {
         "the automatically detected source language".to_string()
     } else {
@@ -237,6 +244,34 @@ mod tests {
             body["messages"][1]["content"],
             "<source_text>\nHello\n</source_text>"
         );
+
+        let generic_default = TranslationRequest::with_options(
+            "Hello".to_string(),
+            "auto".to_string(),
+            "zh-CN".to_string(),
+            TranslationProvider::OpenAiCompatible,
+            ProviderOptions {
+                endpoint: "https://example.test/v1".to_string(),
+                model: None,
+                ..ProviderOptions::default()
+            },
+            9,
+        );
+        assert_eq!(request_body(&generic_default)["model"], "gpt-4o-mini");
+
+        let gateway_default = TranslationRequest::with_options(
+            "Hello".to_string(),
+            "auto".to_string(),
+            "zh-CN".to_string(),
+            TranslationProvider::OpenAiCompatible,
+            ProviderOptions {
+                endpoint: "https://clippy-translate.example.workers.dev/s/clippy_0123456789abcdef0123456789abcdef/v1".to_string(),
+                model: None,
+                ..ProviderOptions::default()
+            },
+            10,
+        );
+        assert_eq!(request_body(&gateway_default)["model"], "gemma4");
     }
 
     #[test]
