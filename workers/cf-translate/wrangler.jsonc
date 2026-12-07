@@ -1,14 +1,12 @@
 {
   "name": "clippy-translate",
-  "main": "./src/index.js",
+  "main": "src/index.js",
   "compatibility_date": "2026-03-01",
+  "observability": {
+    "enabled": true
+  },
   "ai": {
     "binding": "AI"
-  },
-  "secrets": {
-    "required": [
-      "API_KEY"
-    ]
   },
   "vars": {
     "DEFAULT_MODEL": "qwen",

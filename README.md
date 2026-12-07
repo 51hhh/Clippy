@@ -101,7 +101,7 @@ Want high-quality, multi-language AI translation using Cloudflare's free **10,00
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/51hhh/Clippy/tree/main/workers/cf-translate)
 
 ### 3-Step Setup
-1. **Deploy**: Click **Deploy to Cloudflare** above (or via CLI: `cd workers/cf-translate && printf 'API_KEY="your-secret"\n' > .dev.vars && npx wrangler deploy --secrets-file .dev.vars`), and set your custom `API_KEY` secret in the deployment wizard.
+1. **Deploy**: Click **Deploy to Cloudflare** above (or via CLI: `cd workers/cf-translate && npx wrangler deploy && npx wrangler secret put API_KEY`), and set your custom `API_KEY` secret in the deployment wizard (defined via `.dev.vars.example`).
 2. **Copy Endpoint**: Open your deployed Worker URL (`https://clippy-translate.<your-subdomain>.workers.dev/`) to copy the `/v1` endpoint URL and optionally run an inline test.
 3. **Connect Clippy**: Open **Settings → Translation → OpenAI-compatible**:
    - **Endpoint**: `https://clippy-translate.<your-subdomain>.workers.dev/v1`

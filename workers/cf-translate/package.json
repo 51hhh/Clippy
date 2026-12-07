@@ -5,10 +5,14 @@
   "type": "module",
   "description": "OpenAI-compatible Cloudflare Workers AI translation gateway for Clippy with language detection and priority swapping",
   "scripts": {
-    "dev": "npx wrangler dev",
-    "deploy": "npx wrangler deploy",
+    "dev": "wrangler dev",
+    "start": "wrangler dev",
+    "deploy": "wrangler deploy",
     "test": "node --test test/worker.test.mjs",
     "bench": "node scripts/benchmark-models.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
   },
   "cloudflare": {
     "bindings": {
