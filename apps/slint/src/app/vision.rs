@@ -121,6 +121,53 @@ fn format_summary_label(format: DetectedFormat) -> String {
     }
 }
 
+fn is_click_order_action_active(selection: Option<&Selection>) -> bool {
+    matches!(
+        selection,
+        Some(Selection::Multi {
+            lines,
+            order: SelectionOrder::ClickOrder,
+        }) if lines.len() >= 2
+    )
+}
+
+fn selection_summary_text(
+    selection: Option<&Selection>,
+    detected_format: Option<DetectedFormat>,
+    has_boxes: bool,
+) -> String {
+    match selection {
+        Some(Selection::Multi {
+            lines,
+            order: SelectionOrder::Spatial,
+        }) => {
+            let format_label = detected_format
+                .map(format_summary_label)
+                .unwrap_or_else(|| tr("Paragraph").to_owned());
+            if lines.len() == 1 {
+                crate::locale::message("1 box · Spatial · {0}", &[&format_label])
+            } else {
+                crate::locale::message(
+                    "{0} boxes · Spatial · {1}",
+                    &[&lines.len().to_string(), &format_label],
+                )
+            }
+        }
+        Some(Selection::Multi {
+            lines,
+            order: SelectionOrder::ClickOrder,
+        }) => {
+            if lines.len() == 1 {
+                tr("1 box · Click Order").to_owned()
+            } else {
+                crate::locale::message("{0} boxes · Click Order", &[&lines.len().to_string()])
+            }
+        }
+        _ if has_boxes => tr("Ctrl+Click multi-select · Drag box-select").to_owned(),
+        _ => String::new(),
+    }
+}
+
 /// 在归一化坐标 `[0.0..=1.0]` 中查找鼠标点击命中的识别框；重叠时优先命中面积最小者。
 fn hit_test_box(boxes: &[TextBox], x: f32, y: f32) -> Option<i32> {
     boxes
@@ -459,8 +506,19 @@ impl Vision {
         }
     }
 
-    pub(super) fn sync_translation_config(&self, config: &AppConfig) {
-        if let Some(view) = &self.window {
+    pub(super) fn sync_translation_config(&mut self, config: &AppConfig, languages_changed: bool) {
+        if let Some(view) = &mut self.window {
+            if languages_changed {
+                view.translated_providers.clear();
+                view.multi_translations.clear();
+                for b in &mut view.boxes {
+                    b.translated = Default::default();
+                }
+                for p in &mut view.paragraphs {
+                    p.translated = Default::default();
+                }
+                view.sync_selection_ui();
+            }
             view.window
                 .set_service(settings::format_translation_destination(config).into());
             view.sync_cloud_retranslate(has_cloud_translation(config));
@@ -838,27 +896,8 @@ impl View {
         self.selection.selection.clone()
     }
 
-    fn preview_marquee(&mut self, rect: [f32; 4], ctrl: bool) {
-        let hits = intersect_marquee_boxes(&self.boxes, rect);
-        let highlighted =
-            self.selection
-                .preview_highlighted_set(&hits, ctrl, &self.paragraph_lines);
-        let mut changed = false;
-        for b in &mut self.boxes {
-            let should_select = highlighted.contains(&b.line);
-            if b.selected != should_select || !b.order_label.is_empty() {
-                b.selected = should_select;
-                b.order_label = Default::default();
-                changed = true;
-            }
-        }
-        if changed {
-            self.update_boxes();
-        }
-    }
-
-    fn sync_selection_ui(&mut self) {
-        let order_badges: HashMap<i32, usize> = match &self.selection.selection {
+    fn click_order_badges(&self) -> HashMap<i32, usize> {
+        match &self.selection.selection {
             Some(Selection::Multi {
                 lines,
                 order: SelectionOrder::ClickOrder,
@@ -868,14 +907,50 @@ impl View {
                 .map(|(index, &id)| (id, index + 1))
                 .collect(),
             _ => HashMap::new(),
+        }
+    }
+
+    fn preview_marquee(&mut self, rect: [f32; 4], ctrl: bool) {
+        let hits = intersect_marquee_boxes(&self.boxes, rect);
+        let highlighted =
+            self.selection
+                .preview_highlighted_set(&hits, ctrl, &self.paragraph_lines);
+        let order_badges = if ctrl {
+            self.click_order_badges()
+        } else {
+            HashMap::new()
         };
+        let mut changed = false;
+        for b in &mut self.boxes {
+            let should_select = highlighted.contains(&b.line);
+            let next_badge = order_badges
+                .get(&b.line)
+                .map(|rank| rank.to_string())
+                .unwrap_or_default();
+            if b.selected != should_select || b.order_label.as_str() != next_badge {
+                b.selected = should_select;
+                b.order_label = next_badge.into();
+                changed = true;
+            }
+        }
+        if changed {
+            self.update_boxes();
+        }
+    }
+
+    fn sync_selection_ui(&mut self) {
+        let order_badges = self.click_order_badges();
 
         for b in &mut self.boxes {
-            b.selected = match &self.selection.selection {
-                Some(Selection::Line(id)) => b.line == *id,
-                Some(Selection::Paragraph(pid)) => b.paragraph == *pid,
-                Some(Selection::Multi { lines, .. }) => lines.contains(&b.line),
-                None => false,
+            b.selected = if !self.selection.selection_explicit {
+                false
+            } else {
+                match &self.selection.selection {
+                    Some(Selection::Line(id)) => b.line == *id,
+                    Some(Selection::Paragraph(pid)) => b.paragraph == *pid,
+                    Some(Selection::Multi { lines, .. }) => lines.contains(&b.line),
+                    None => false,
+                }
             };
             b.order_label = order_badges
                 .get(&b.line)
@@ -915,9 +990,12 @@ impl View {
                 }
             }
             Some(Selection::Paragraph(pid)) => {
-                if let Some(paragraph) = self.paragraphs.iter().find(|p| p.id == *pid) {
-                    self.window.set_selected_line(-1);
-                    self.window.set_selected_paragraph(*pid);
+                self.window.set_selected_line(-1);
+                self.window.set_selected_paragraph(*pid);
+                if !self.selection.selection_explicit {
+                    // 初次加载未显式选择单段前保持全文显示与复制完整全文。
+                    self.window.set_current_text(Default::default());
+                } else if let Some(paragraph) = self.paragraphs.iter().find(|p| p.id == *pid) {
                     self.window
                         .set_current_text(if paragraph.translated.is_empty() {
                             paragraph.source.clone()
@@ -947,37 +1025,15 @@ impl View {
 
         self.window
             .set_has_multi_selection(self.selection.has_multi());
-        self.window.set_click_order_active(matches!(
-            self.selection.selection,
-            Some(Selection::Multi {
-                order: SelectionOrder::ClickOrder,
-                ..
-            })
-        ));
-        let summary = match &self.selection.selection {
-            Some(Selection::Multi {
-                lines,
-                order: SelectionOrder::Spatial,
-            }) => {
-                let format_label = self
-                    .selection
-                    .detected_format
-                    .map(format_summary_label)
-                    .unwrap_or_else(|| tr("Paragraph").to_owned());
-                crate::locale::message(
-                    "{0} boxes · Spatial · {1}",
-                    &[&lines.len().to_string(), &format_label],
-                )
-            }
-            Some(Selection::Multi {
-                lines,
-                order: SelectionOrder::ClickOrder,
-            }) => crate::locale::message("{0} boxes · Click Order", &[&lines.len().to_string()]),
-            _ if !self.boxes.is_empty() => {
-                tr("Ctrl+Click multi-select · Drag box-select").to_owned()
-            }
-            _ => String::new(),
-        };
+        self.window
+            .set_click_order_active(is_click_order_action_active(
+                self.selection.selection.as_ref(),
+            ));
+        let summary = selection_summary_text(
+            self.selection.selection.as_ref(),
+            self.selection.detected_format,
+            !self.boxes.is_empty(),
+        );
         self.window.set_selection_summary(summary.into());
         self.update_boxes();
         self.update_paragraphs();
@@ -1025,7 +1081,8 @@ impl View {
             }
         }
         if self.selection().as_ref() == Some(&selection) {
-            self.window.set_current_text(translated.into());
+            self.selection.selection_explicit = true;
+            self.sync_selection_ui();
         }
     }
 }
@@ -1755,6 +1812,7 @@ mod tests {
         let mut state = SelectionState::default();
         // 初始隐式选中首段，首次 Ctrl+click 应仅从点击框起步，而非拖带隐式首段。
         state.set_initial_paragraph(0);
+        assert!(!state.selection_explicit);
         assert!(state.click_box(Some(3), true, &layout_boxes, &para_lines));
         assert_eq!(
             state.selection,
@@ -1763,9 +1821,16 @@ mod tests {
                 order: SelectionOrder::ClickOrder
             })
         );
+        // 仅选中 1 个框时不展示无意义的「Auto-layout」切换按钮，并使用单数文案。
+        assert!(!is_click_order_action_active(state.selection.as_ref()));
+        assert_eq!(
+            selection_summary_text(state.selection.as_ref(), state.detected_format, true),
+            "1 box · Click Order"
+        );
 
         // 继续 Ctrl+click 0、2，严格保留 [3, 0, 2] 点击先后顺序；再次 Ctrl+click 0 则移除 0。
         assert!(state.click_box(Some(0), true, &layout_boxes, &para_lines));
+        assert!(is_click_order_action_active(state.selection.as_ref()));
         assert!(state.click_box(Some(2), true, &layout_boxes, &para_lines));
         assert_eq!(state.ordered_ids, vec![3, 0, 2]);
         assert!(state.click_box(Some(0), true, &layout_boxes, &para_lines));
@@ -1775,6 +1840,14 @@ mod tests {
         // 点击「Auto-layout」切回空间排序
         assert!(state.toggle_to_spatial(&layout_boxes));
         assert_eq!(state.ordered_ids, vec![2, 3]);
+        assert!(!is_click_order_action_active(state.selection.as_ref()));
+
+        // 单框空间选中同样显示单数文案
+        assert!(state.finish_marquee(vec![1], false, &layout_boxes, &para_lines));
+        assert_eq!(
+            selection_summary_text(state.selection.as_ref(), state.detected_format, true),
+            "1 box · Spatial · Single Line"
+        );
 
         // 拖拉框选 4 个表格单元，自动排序并格式化为 Markdown 表格
         assert!(state.finish_marquee(vec![3, 1, 2, 0], false, &layout_boxes, &para_lines));

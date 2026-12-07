@@ -268,7 +268,7 @@ export component ImageTextWindow inherits ClippyWindow {
                     border-radius: 2px;
                 }
                 TouchArea {
-                    enabled: !root.scan-mode;
+                    enabled: !root.scan-mode && !root.busy && root.boxes.length > 0;
                     mouse-cursor: crosshair;
                     pointer-event(event) => {
                         if event.kind == PointerEventKind.cancel {
