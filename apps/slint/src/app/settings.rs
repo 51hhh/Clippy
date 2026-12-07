@@ -1322,11 +1322,19 @@ impl App {
         next.translation_target_language = target;
         let window = self.window.as_ref().expect("设置窗口已打开");
         next.preferred_languages = selected_alternate_languages(&window.get_alternate_languages());
+        let languages_changed = self.config.translation_source_language
+            != next.translation_source_language
+            || self.config.translation_target_language != next.translation_target_language;
         self.save_config(&next)?;
         self.config = next;
         let destination = format_translation_destination(&self.config);
         window.set_translation_destination(destination.into());
-        self.vision.sync_translation_config(&self.config);
+        self.vision
+            .sync_translation_config(&self.config, languages_changed);
+        self.preview
+            .sync_translation_config(self.window.as_ref(), &self.config, languages_changed);
+        self.tools
+            .sync_translation_config(&self.config, languages_changed);
         translation(window, &self.config, index)?;
         Ok("Translation settings saved".into())
     }

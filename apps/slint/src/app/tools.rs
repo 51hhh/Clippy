@@ -166,6 +166,23 @@ impl Tools {
         }
     }
 
+    pub(super) fn sync_translation_config(
+        &mut self,
+        config: &clippy_core::config::AppConfig,
+        languages_changed: bool,
+    ) {
+        if languages_changed {
+            self.last_translated_source = None;
+            self.last_translated_provider = None;
+        }
+        let can_cloud = vision::has_cloud_translation(config)
+            && self.last_translated_provider == Some(TranslationProvider::LocalOffline)
+            && self.last_translated_source.is_some();
+        if let Some(window) = &self.window {
+            window.set_can_cloud_retranslate(can_cloud);
+        }
+    }
+
     fn busy(&mut self, busy: bool) {
         self.running = busy;
         if let Some(window) = &self.window {
@@ -617,6 +634,20 @@ mod tests {
         );
 
         tools.reset_translation_state();
+        assert_eq!(
+            tools.attempt_for("hello", true),
+            vision::TranslationAttempt::Default
+        );
+
+        tools.last_translated_source = Some("hello".into());
+        tools.last_translated_provider = Some(TranslationProvider::LocalOffline);
+        let config = clippy_core::config::AppConfig::default();
+        tools.sync_translation_config(&config, false);
+        assert_eq!(
+            tools.attempt_for("hello", true),
+            vision::TranslationAttempt::CloudOnly
+        );
+        tools.sync_translation_config(&config, true);
         assert_eq!(
             tools.attempt_for("hello", true),
             vision::TranslationAttempt::Default
