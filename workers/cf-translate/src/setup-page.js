@@ -41,7 +41,7 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
     <ul>
       <li>打开 <strong>Clippy 设置 → Translation → OpenAI-compatible</strong>：</li>
       <li><strong>Endpoint</strong>：粘贴上方链接即可（内含随机密钥）</li>
-      <li><strong>Model</strong>：可在 Clippy 设置里随时自由切换（<code>qwen</code> / <code>fast</code> / <code>gemma</code> / <code>gemma4</code> / <code>mistral</code> / <code>m2m100</code> 或任意 <code>@cf/...</code>）</li>
+      <li><strong>Model</strong>：可在 Clippy 设置里随时自由切换（<code>qwen</code> / <code>fast</code> / <code>sealion</code> / <code>llama70b</code> / <code>mistral</code> / <code>gemma4</code> / <code>m2m100</code> 或任意 <code>@cf/...</code>）</li>
     </ul>
   </div>`
     : `

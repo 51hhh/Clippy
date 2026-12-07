@@ -90,15 +90,17 @@ test("resolveDirection supports configurable priority lists and automatic bidire
 
 test("model resolution allows presets, gpt-4o-mini fallback, and dynamic @cf/... switching", () => {
   const env = baseEnv();
-  assert.equal(resolveModel("auto", env).id, "@cf/qwen/qwen3-30b-a3b-fp8");
-  assert.equal(resolveModel("", env).id, "@cf/qwen/qwen3-30b-a3b-fp8");
-  assert.equal(resolveModel("gpt-4o-mini", env).id, "@cf/qwen/qwen3-30b-a3b-fp8");
+  assert.equal(resolveModel("auto", env).id, "@cf/qwen/qwen3.8-27b");
+  assert.equal(resolveModel("", env).id, "@cf/qwen/qwen3.8-27b");
+  assert.equal(resolveModel("gpt-4o-mini", env).id, "@cf/qwen/qwen3.8-27b");
   assert.equal(resolveModel("fast", env).id, "@cf/meta/llama-3.1-8b-instruct-fp8-fast");
-  assert.equal(resolveModel("gemma", env).id, "@cf/google/gemma-3-12b-it");
+  assert.equal(resolveModel("sealion", env).id, "@cf/aisingapore/gemma-sea-lion-v4-27b-it");
+  assert.equal(resolveModel("gemma", env).id, "@cf/aisingapore/gemma-sea-lion-v4-27b-it");
+  assert.equal(resolveModel("llama70b", env).id, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
   assert.equal(resolveModel("gemma4", env).id, "@cf/google/gemma-4-26b-a4b-it");
   assert.equal(resolveModel("mistral", env).id, "@cf/mistralai/mistral-small-3.1-24b-instruct");
   assert.equal(resolveModel("m2m100", env).id, "@cf/meta/m2m100-1.2b");
-  assert.equal(resolveModel("@cf/meta/llama-3.3-70b-instruct-fp8-fast", env).id, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+  assert.equal(resolveModel("@cf/zai-org/glm-4.7-flash", env).id, "@cf/zai-org/glm-4.7-flash");
   assert.equal(resolveModel("not-a-cf-model", env), null);
 });
 
@@ -242,8 +244,8 @@ test("Qwen3 <think> tags are stripped and /v1/chat/completions stays OpenAI-comp
 
   assert.equal(res.status, 200);
   const payload = await res.json();
-  assert.equal(seenCalls[0].modelId, "@cf/qwen/qwen3-30b-a3b-fp8");
-  assert.match(seenCalls[0].payload.messages[0].content, /\/no_think/);
+  assert.equal(seenCalls[0].modelId, "@cf/qwen/qwen3.8-27b");
+  assert.deepEqual(seenCalls[0].payload.chat_template_kwargs, { enable_thinking: false });
   assert.equal(payload.choices[0].message.content, "你好，`Clippy` 世界！");
   assert.equal(cleanTranslatedOutput("<think>truncated thinking without close"), "");
 });
@@ -289,7 +291,7 @@ test("cache hits avoid duplicate AI calls and primary failure defaults to fallba
     AI: {
       async run(modelId) {
         calls += 1;
-        if (modelId === "@cf/qwen/qwen3-30b-a3b-fp8") {
+        if (modelId === "@cf/qwen/qwen3.8-27b") {
           throw new Error("primary overloaded");
         }
         return { response: "备用译文" };

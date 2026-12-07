@@ -236,7 +236,7 @@ component ModelPresetChips inherits VerticalLayout {
     in property <int> columns: 3;
     callback select-model(string);
 
-    private property <[string]> presets: ["qwen", "fast", "gemma", "gemma4", "mistral", "m2m100"];
+    private property <[string]> presets: ["qwen", "fast", "sealion", "llama70b", "mistral", "gemma4"];
     private property <int> rows: Math.ceil(root.presets.length / root.columns);
     spacing: 6px;
     for row in root.rows: HorizontalLayout {

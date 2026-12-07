@@ -104,18 +104,19 @@ Windows 请安装当前 Tesseract 5 构建后重启 Clippy。Clippy 依次探测
 2. **领取一行随机地址**：部署后首次打开 Worker 首页（`https://clippy-translate.<你的子域>.workers.dev/`），内置 SQLite Durable Object 会自动生成并展示一次唯一连接地址 `.../s/clippy_.../v1`，复制保存即可。
 3. **填入 Clippy 并随时切模型**：打开 **设置 → Translation → OpenAI-compatible**：
    - **Endpoint**：直接粘贴那一行随机连接地址（无需单独填写 System keychain API Key）
-   - **Model**：可点击预设标签在 Clippy 内随时切换 `qwen` / `fast` / `gemma` / `gemma4` / `mistral` / `m2m100`（或手填任意 `@cf/...` 模型）
+   - **Model**：可点击预设标签在 Clippy 内随时切换 `qwen` / `fast` / `sealion` / `llama70b` / `mistral` / `gemma4`（或手填 `m2m100` 与任意 `@cf/...` 模型）
    - **Alternate Languages**：按顺位勾选目标语言优先级（例如 `1: zh`, `2: en`），即可自动识别源语并双向互转（英文自动翻中文、中文自动翻英文，日/法/韩等语种自动翻第一顺位语言）。
 
 ### 支持模型别名与实测对比
 
 | 别名（`Model` 填此项） | Workers AI 模型 ID | 适用场景 |
 |---|---|---|
-| `auto` / `qwen` | `@cf/qwen/qwen3-30b-a3b-fp8` | **默认主力**：3B 激活 MoE，中英日及代码/Markdown 保真极高，自动抑制 `<think>` |
-| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | 极速快译，适合短句与欧美语种 |
-| `gemma` / `quality` | `@cf/google/gemma-3-12b-it` | 多语种润色与复杂长句 |
-| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | 旗舰开放多语种大模型 |
-| `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | 欧洲语种与超长上下文 |
+| `auto` / `qwen` | `@cf/qwen/qwen3.8-27b` | **默认主力**：<1s 延迟、关闭思考、技术文档与中英日译文最佳（~14 Neurons/次） |
+| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | 极速省额度（~0.4s、仅 ~1.6 Neurons/次，兼作默认降级兜底） |
+| `sealion` / `gemma` / `quality` | `@cf/aisingapore/gemma-sea-lion-v4-27b-it` | 亚太与中英多语高性价比（~0.5s、仅 ~6.8 Neurons/次） |
+| `llama70b` / `llama3.3` | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 70B 大参数长句润色（~0.7s、~10 Neurons/次） |
+| `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | 欧洲语种与超长上下文（~0.8s、~7 Neurons/次） |
+| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | 深度推理多语种旗舰（内置思考，耗时 ~7–16s） |
 | `m2m100` | `@cf/meta/m2m100-1.2b` | 100 语种专用 seq2seq 翻译模型 |
 
 可用仓库自带的评测脚本实测各模型耗时、代码/URL 保真与译文对比：

@@ -573,10 +573,10 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
             text,
             source: direction.detectedSource ?? direction.source,
             target: direction.target,
-            disableThinking: spec.disableThinking,
           }),
           temperature: 0,
           max_tokens: DEFAULT_MAX_TOKENS,
+          ...(spec.disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
         },
       };
     };

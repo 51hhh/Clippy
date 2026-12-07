@@ -18,7 +18,7 @@
    - 若怀疑泄露或忘记地址，可对原前缀发起 `POST .../rotate` 轮换，或在 Cloudflare Dashboard 重置 `GatewayState` Durable Object。
 3. 打开 **Clippy 设置 → Translation → OpenAI-compatible**：
    - **Endpoint**：直接粘贴复制的随机连接地址（`.../s/clippy_.../v1`），**无需填 System keychain API Key**；
-   - **Model**：点击预设标签自由切换模型（默认 `qwen`），或填入任意 Cloudflare `@cf/...` 模型 ID；
+   - **Model**：点击预设标签自由切换模型（默认 `qwen`），或填入 `fast` / `sealion` / `llama70b` / `mistral` / `gemma4` / `m2m100` 及任意 `@cf/...` 模型 ID；
    - **Alternate Languages**：按顺序点选偏好语言（例如 `1: zh`, `2: en`），即可自动识别原文并在中/英之间按优先级双向互转。
 
 ---
@@ -41,11 +41,12 @@ npx wrangler deploy
 
 | Model 预设别名 | Workers AI 实际模型 ID | 特点与适用场景 |
 |---|---|---|
-| `auto` / `qwen` | `@cf/qwen/qwen3-30b-a3b-fp8` | **默认推荐**：3B 激活 MoE，中英日及代码/Markdown 保真极佳，自动抑制 `<think>` |
-| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | 极速低延迟（亦作默认降级兜底模型） |
-| `gemma` / `quality` | `@cf/google/gemma-3-12b-it` | 多语种复杂长句与文学润色 |
-| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | 旗舰开放多语种 MoE 大模型 |
-| `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | 欧洲语种与超长文本 |
+| `auto` / `qwen` | `@cf/qwen/qwen3.8-27b` | **默认主力**：<1s 延迟、关闭思考、技术文档与中英日译文最佳（~14 Neurons/次） |
+| `fast` / `llama` | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | 极速省额度（~0.4s、仅 ~1.6 Neurons/次，兼作默认降级兜底） |
+| `sealion` / `gemma` / `quality` | `@cf/aisingapore/gemma-sea-lion-v4-27b-it` | 亚太与中英多语高性价比（~0.5s、仅 ~6.8 Neurons/次） |
+| `llama70b` / `llama3.3` | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 70B 大参数长句润色（~0.7s、~10 Neurons/次） |
+| `mistral` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | 欧洲语种与长上下文文档（~0.8s、~7 Neurons/次） |
+| `gemma4` | `@cf/google/gemma-4-26b-a4b-it` | 深度推理多语种旗舰（内置思考，质量极高但耗时 ~7–16s） |
 | `m2m100` | `@cf/meta/m2m100-1.2b` | Meta 100 语种专用 seq2seq 翻译模型 |
 
 ---
