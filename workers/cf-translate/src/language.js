@@ -98,6 +98,54 @@ export function defaultCounterpart(language) {
   return normalizeLanguageKey(language) === "en" ? "zh-CN" : "en";
 }
 
+function isLatinLetter(cp) {
+  return (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a) || (cp >= 0xc0 && cp <= 0x24f);
+}
+
+function isTechnicalLatinToken(token) {
+  if (/[_/\\{}!@#$%=<>:.0-9]/.test(token)) {
+    return true;
+  }
+  const chars = Array.from(token);
+  const isAsciiUpper = (ch) => ch >= "A" && ch <= "Z";
+  const isAsciiLower = (ch) => ch >= "a" && ch <= "z";
+  if (
+    chars.length > 0 &&
+    chars.every((ch) => isAsciiUpper(ch) || ch === "-") &&
+    chars.some(isAsciiUpper)
+  ) {
+    return true;
+  }
+  for (let i = 0; i + 1 < chars.length; i += 1) {
+    if (isAsciiLower(chars[i]) && isAsciiUpper(chars[i + 1])) {
+      return true;
+    }
+  }
+  for (let i = 0; i + 2 < chars.length; i += 1) {
+    if (isAsciiUpper(chars[i]) && isAsciiUpper(chars[i + 1]) && isAsciiLower(chars[i + 2])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function countLatinProseChars(text) {
+  const tokenPattern = /[A-Za-z\u00C0-\u024F0-9_/\\{}!@#$%=<>:.-]+/g;
+  let prose = 0;
+  for (const match of text.matchAll(tokenPattern)) {
+    const trimmed = match[0].replace(/^[.:!?-]+|[.:!?-]+$/g, "");
+    if (!trimmed || isTechnicalLatinToken(trimmed)) {
+      continue;
+    }
+    for (const ch of trimmed) {
+      if (isLatinLetter(ch.codePointAt(0))) {
+        prose += 1;
+      }
+    }
+  }
+  return prose;
+}
+
 /**
  * 结合 Unicode 脚本与拉丁高频词/重音符粗判文本语种。
  * 返回值可用于自动互转决策；纯数字/符号返回 null。
@@ -116,7 +164,7 @@ export function detectLanguage(text) {
 
   for (const ch of input) {
     const cp = ch.codePointAt(0);
-    if ((cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a) || (cp >= 0xc0 && cp <= 0x24f)) {
+    if (isLatinLetter(cp)) {
       latin += 1;
     } else if ((cp >= 0x3041 && cp <= 0x3096) || (cp >= 0x30a1 && cp <= 0x30fa)) {
       kana += 1;
@@ -145,21 +193,22 @@ export function detectLanguage(text) {
     return "ja";
   }
 
-  // 每个汉字/谚文承载的信息量远高于单个拉丁字母，避免含代码标识符的中文短句被误判成英文。
+  // 忽略代码路径/下划线/驼峰标识符等技术 token 中的拉丁字母，避免中英混排技术笔记被误判为英文。
+  const latinProse = countLatinProseChars(input);
   const candidates = [
     ["ko", hangul * 3],
     ["zh", han * 3],
     ["ru", cyrillic],
     ["ar", arabic],
-    ["latin", latin],
+    ["latin", latinProse],
   ];
   candidates.sort((a, b) => b[1] - a[1]);
   const [topLang, topScore] = candidates[0];
-  if (topScore === 0) {
-    return null;
-  }
-  if (topLang !== "latin") {
+  if (topScore > 0 && topLang !== "latin") {
     return topLang;
+  }
+  if (latin === 0) {
+    return null;
   }
 
   const words = input
