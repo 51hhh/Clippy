@@ -2,6 +2,15 @@
 
 ## 未发布
 
+- **跨平台后台、Workers AI 网关、CI 门禁与 v2.0 文档补齐（第三批）**：
+  - **设置偏好与 Workers AI 网关边界加固**（[settings.rs](apps/slint/src/app/settings.rs)、[handler.js](workers/cf-translate/src/handler.js)、[models.js](workers/cf-translate/src/models.js)、[worker.test.mjs](workers/cf-translate/test/worker.test.mjs)）：设置保存时纳入 `preferred_languages` 变更判断以触发语言配置重算；网关 `readJsonBody` 补齐 `Content-Length` 与流式字节上限控制，严格校验 `messages` 结构与 `temperature` `[0, 2]` 范围（仅 `temperature === 0` 时复用 Edge Cache），并将 `unwrapSourceTextTag` 改为外层切片以保留正文内的字面关闭标签。
+  - **macOS 音频、Windows 子进程与 OCR 缓存键修复**（[audio.rs](crates/clippy-platform/src/capture/macos/audio.rs)、[enhanced.rs](crates/clippy-vision/src/enhanced.rs)、[native.rs](crates/clippy-vision/src/native.rs)）：macOS `AudioStream` 锁改用 poison-safe 处理、`stop` 异常时仍清空队列并在 `Drop` 中移除流输出；Windows 外部进程启动附加 `CREATE_NO_WINDOW`；`models_cache_tag()` 改用 `bundle::model_pins()` 全量 5 个模型文件元数据摘要。
+  - **CI 门禁补齐、版本校验扩展与 v2.0 文档同步**（[ci-local.sh](scripts/ci-local.sh)、[ci-windows.ps1](scripts/ci-windows.ps1)、[slint-release.mjs](scripts/slint-release.mjs)、[verify-slint-ocr-pe.mjs](scripts/verify-slint-ocr-pe.mjs)、[verify-slint-ocr-msi.ps1](scripts/verify-slint-ocr-msi.ps1)、[dependabot.yml](.github/dependabot.yml)、[.gitattributes](.gitattributes)）：
+    - `ci-local.sh` 与 `ci-windows.ps1` 统一切换为 `v2.0` 门禁命名并补齐 `check-slint-ui-contracts.test.mjs`、`workers/cf-translate` 单测及共享发布脚本 Vitest；
+    - `slint-release.mjs check` 扩展校验所有 `crates/*/Cargo.toml`、`apps/slint`、`apps/ocr-worker` 与 `apps/translate-worker` 的版本号同步，修复 PE 检查 `.dll` 大小写及 MSI 校验在未设 `$env:RUNNER_TEMP` 时的临时目录回退；
+    - 将 [README.md](README.md)、[docs/README.zh-CN.md](docs/README.zh-CN.md)、[CLAUDE.md](CLAUDE.md)、[AGENTS.md](AGENTS.md)、[apps/slint/README.md](apps/slint/README.md)、[CI.md](docs/CI.md)、[windows-development.md](docs/windows-development.md)、[architecture.md](docs/architecture.md)、[native-qa.md](docs/native-qa.md) 与 [feature-lifecycle.md](docs/feature-lifecycle.md) 更新为当前 `v2.0.0` Slint 主产品架构与 `runtime-only` 按需下载模型机制。
+  - **验证覆盖与已知边界**：本机 Linux x86_64 已通过 Workers 网关/发布/UI 契约单测与全量 `./scripts/ci-local.sh`（含共享发布脚本 Vitest 与无头 X11 回归）；macOS `audio.rs`、Windows `CREATE_NO_WINDOW` / `ci-windows.ps1` / OCR PE 与 MSI 校验脚本不在 Linux 编译/运行图内，待同一 SHA 原生 CI 验证。
+
 - **Slint UI 交互焦点、OCR 门控、图标统一、窄屏排版与多语言补全（第二批）**：
   - **窗口焦点与键盘快捷键修复**（[capture.slint](apps/slint/ui/capture.slint)、[viewer.slint](apps/slint/ui/viewer.slint)、[editor.slint](apps/slint/ui/editor.slint)、[vision.slint](apps/slint/ui/vision.slint)、[recording.slint](apps/slint/ui/recording.slint)、[workspace.slint](apps/slint/ui/workspace.slint)、[tools.slint](apps/slint/ui/tools.slint)）：
     - 重构 `CaptureWindow` 的 `FocusScope` 层级使扫码弹窗不会吞掉键盘事件，并调整 `Esc` 优先级（有扫码弹窗时先关弹窗并恢复焦点）；

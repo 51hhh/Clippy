@@ -44,7 +44,8 @@ try {
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($installer)
 }
 
-$payload = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "slint-ocr-$([guid]::NewGuid())")).FullName
+$tempRoot = if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { [IO.Path]::GetTempPath() } else { $env:RUNNER_TEMP }
+$payload = (New-Item -ItemType Directory -Path (Join-Path $tempRoot "slint-ocr-$([guid]::NewGuid())")).FullName
 try {
     $arguments = @('/a', ('"{0}"' -f $packagePath), ('TARGETDIR="{0}"' -f $payload), '/qn', '/norestart')
     $process = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru

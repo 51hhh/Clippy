@@ -4,7 +4,7 @@
 
 - `apps/legacy-tauri/` 是 v0.1.x 的完整产品实现，固定使用 Tauri 2.12.4；迁移期仍负责现有功能与
   必要的小修、安全修复。
-- `apps/slint/` 是 v0.2.0 的新入口，固定使用 Slint 1.19.0。生产版与 QA 版是两个显式宿主入口，
+- `apps/slint/` 是 v2.0.0+ 的主应用入口，固定使用 Slint 1.19.0。生产版与 QA 版是两个显式宿主入口，
   共用同一 Slint 应用库；已实现剪贴板监听与 SQLite/FTS5 列表/预览、敏感条目隔离、左侧内嵌编解码侧栏与
   主面板键盘路由（`w/s`、`Space`/`1-9`/`0`、`` ` ``、`Ctrl+P`、`Ctrl+Enter`）、托盘与全局快捷键（含托盘级
   最近可贴图 `Ctrl+2`）、启动器、截图/长截图/录屏、Pin 工作区、16 工具与 5 项调节画布编辑器/查看器、
@@ -131,7 +131,7 @@ flowchart LR
 | `pin/resample.rs` | 为分数缩放桌面生成缓冲区分辨率的显示预览，并以 Lanczos3 初值和有界反投影补偿合成器缩小；任务后台全局串行、可取消、超预算回退原图。该预览只影响屏显，复制、保存和画布继续使用 canonical 原图。算法、内存预算和环境测量见 [pin-rendering.md](pin-rendering.md) |
 | `pin/` 的 `update_pin` 应答 | 缩放/不透明度是**每帧**都会走的路，所以应答是 `PinState`（label、内容尺寸、scale、opacity、locked、position），**不带 `image_base64`/`text`**——每帧重编一张全图 base64 纯属浪费，而且会让前端重建图片 object URL、造成闪烁。前端 `react/pin/update-order.ts::mergePinState` 把它合并进手里那份 payload |
 | `translation/` | provider、超时/重试、request-id、内容选择、Secret Service；启用的服务按 `spawn_blocking` 并行，单服务失败作为数据返回；`direction.rs` 在文本已是目标语言时按备选语言换向；`tts.rs` 走 dictvoice 取回音频 |
-| `ocr.rs` / `ocr/` | `ocr.rs` 是稳定 facade，只组合 snapshot/clip 入口与增强配置；`runtime.rs` 独占全局并发、队列和 single-flight；`executable.rs` 独占跨平台 Tesseract 候选、限时探测和可失效缓存；`process.rs` 监督子进程管道、输出预算、超时与 kill/wait；`tesseract.rs` 固定 CLI 参数和 UTF-8 文本合同；`enhanced.rs` 管理显式 Python/EdgeGNN 管线与 fallback，`protocol.rs` 固定 viewer structured OCR wire contract。测试不得以固定 `yield` 次数推测任务已经登记，必须观察 runtime 状态并带超时等待 |
+| `ocr.rs` / `ocr/`（legacy）与 `clippy-vision` / `apps/ocr-worker`（v2.0） | legacy `apps/legacy-tauri/` 保留 Tesseract 探测、子进程监控与协议；v2.0 主路径改为 `crates/clippy-vision` + `crates/clippy-ocr-protocol` + `apps/ocr-worker/`（ONNX Runtime CPU + 按需下载 PP-OCRv6 Small，无 Python/EdgeGNN 依赖）。测试不得以固定 `yield` 次数推测任务已经登记，必须观察 runtime 状态并带超时等待 |
 | `storage.rs` + `storage/*` | SQLite/FTS5 初始化与搜索；列表 SQL 只物化 2048 Unicode 字符的正文摘要且不取 HTML/图片，当前焦点再走详情或图片命令；重复哈希的敏感标记只能升级不能降级。`image_revisions.rs` 管理不可变根图、累计编辑修订与 clip 映射；维护清理、统计、URL 缓存、翻译记录和测试各自隔离 |
 | `dbus.rs` | **全部阻塞式 D-Bus 调用的唯一入口。** ashpd 打开了 zbus 的 `tokio` feature，于是 `zbus::blocking` 内部用一个静态多线程 runtime 做 `block_on`，在 tokio async worker 线程上调必然 panic（`Cannot start a runtime from within a runtime`）。这里先跳到一条干净的 OS 线程再开连接，调用方不必关心自己跑在什么线程上；别处不要直接用 `zbus::blocking`。**session 连接是复用的**：`Connection::session()` 每次都要重做 SASL 握手 + `Hello`（1~2 ms），而贴图缩放每一帧都要发一次 `PlaceWindow`，所以连接缓存在一个 `OnceLock<Mutex<Option<Connection>>>` 里。失效判据是 `worth_reconnecting`——`Error::MethodError` 说明对端应答了（连接是好的，绝不能重连重试），其余错误才丢缓存重连一次。**存入缓存的判据（`worth_caching`）必须是同一个的反面**：只按"调用成功"判会把一条被业务错误拒绝、但本身完好的连接扔掉，于是每次失败的探测都要重新握手一遍 |
 | `image_io.rs` / `dialogs.rs` | PNG 与剪贴板互转；按配置的目录与文件名模板落盘（`SaveTarget`），同目录临时文件完整写入并 `sync_all` 后再原子、不覆盖地提交；`thumbnail_png` 给列表行缩图（`image` crate 的 `thumbnail()` 快路径，不是 Lanczos）；截图目录选择集中在 `dialogs.rs` 调用插件，可编辑 PNG 重开走原生拖放事件而不是文件对话框 |
@@ -262,7 +262,7 @@ badge 文案跟着渲染器走而不是写在表里——文案和渲染方式�
 | `translation` | 焦点在 `#translation-react-root` 内（`Shift+Tab` 显式送入） | `Ctrl+Enter` 翻译；`Esc`/`Tab` 只把焦点交回列表（预览留着）；`` ` `` 切侧栏 | 放行原生滚动与按钮语义 |
 | `list` | 默认（预览开着也一样） | `w/a/s/d`、方向键、`1-9/0`、`Enter`、`Space`、`Ctrl+P`、`Ctrl+Enter`、`Tab`/`Esc` | 带修饰键的其它组合一律放行 |
 
-Slint v0.2 在 [history.slint](../apps/slint/ui/history.slint)、[codec.slint](../apps/slint/ui/codec.slint)、[history-preview.slint](../apps/slint/ui/history-preview.slint) 与 [app-window.slint](../apps/slint/ui/app-window.slint) 中采用同一“搜索输入框/独立编解码窗口优先让渡”原则：`search.has-focus` 时放行字母/数字/空格输入并用 `Down` 回到列表第 0 行；列表聚焦时路由 `w`/`s`/`a`/`d`、方向键（第 0 行或空列表 `Up`/`W` 唤起搜索，左右按 `All` 右侧 / `Favorites` 左侧镜像展开三图标非挤压渐变浮层并步进操作按钮，或切换标签；同时支持鼠标右键与 `⋯` 触发器切换该浮层）、`1-9`/`0`、`Enter`/`Space`（优先执行聚焦中的行内图标动作）、`Ctrl+C`、`Ctrl+P`、`Ctrl+Enter`（触发预览翻译；在独立 `CodecWindow` 内则优先由源输入框快捷键重运行编解码）、`Ctrl+F`、`Ctrl+K`、`Ctrl+O`、`` ` ``（切换 `920×600` 独立 `CodecWindow` 并通过 [codec_pane.rs](../apps/slint/src/app/codec_pane.rs) 自动预载非敏感纯文本条目，默认 `Encode Base64` 并在智能识别时自动切换，支持 `Open in Actions` 转入 `ToolsWindow`）、`Shift+Tab`/`Tab` 预览与列表焦点往返以及三段 `Esc`（清空搜索 → 隐藏搜索 → 收起行内动作 → 关闭预览侧栏 → 隐藏面板）。刷新/删除条目时由 [app.rs](../apps/slint/src/app.rs) `compute_next_selection` 保持原 ID 或钳位至后继行，并通过 [service.rs](../crates/clippy-storage/src/service.rs) 进行无 `200` 条上限限制的 `50` 条真偏移分页、精确 `All`/`Favorites` 计数、无底栏无打断滚动/`End` 触底续载；右侧预览栏与旧版 `.preview-panel` 保持一致不设底部按钮栏（仅保留 `36 px` 实心强调色顶栏、无边框可选纯文本 `plain_styled`、可点击打开图片查看器的画布与 OCR 卡及贴底翻译栏）、格式徽章与可关闭状态条；21 项本地编解码均由 `clippy_core::codec` 纯 Rust 执行。
+Slint v2.0 在 [history.slint](../apps/slint/ui/history.slint)、[codec.slint](../apps/slint/ui/codec.slint)、[history-preview.slint](../apps/slint/ui/history-preview.slint) 与 [app-window.slint](../apps/slint/ui/app-window.slint) 中采用同一“搜索输入框/独立编解码窗口优先让渡”原则：`search.has-focus` 时放行字母/数字/空格输入并用 `Down` 回到列表第 0 行；列表聚焦时路由 `w`/`s`/`a`/`d`、方向键（第 0 行或空列表 `Up`/`W` 唤起搜索，左右按 `All` 右侧 / `Favorites` 左侧镜像展开三图标非挤压渐变浮层并步进操作按钮，或切换标签；同时支持鼠标右键与 `⋯` 触发器切换该浮层）、`1-9`/`0`、`Enter`/`Space`（优先执行聚焦中的行内图标动作）、`Ctrl+C`、`Ctrl+P`、`Ctrl+Enter`（触发预览翻译；在独立 `CodecWindow` 内则优先由源输入框快捷键重运行编解码）、`Ctrl+F`、`Ctrl+K`、`Ctrl+O`、`` ` ``（切换 `920×600` 独立 `CodecWindow` 并通过 [codec_pane.rs](../apps/slint/src/app/codec_pane.rs) 自动预载非敏感纯文本条目，默认 `Encode Base64` 并在智能识别时自动切换，支持 `Open in Actions` 转入 `ToolsWindow`）、`Shift+Tab`/`Tab` 预览与列表焦点往返以及三段 `Esc`（清空搜索 → 隐藏搜索 → 收起行内动作 → 关闭预览侧栏 → 隐藏面板）。刷新/删除条目时由 [app.rs](../apps/slint/src/app.rs) `compute_next_selection` 保持原 ID 或钳位至后继行，并通过 [service.rs](../crates/clippy-storage/src/service.rs) 进行无 `200` 条上限限制的 `50` 条真偏移分页、精确 `All`/`Favorites` 计数、无底栏无打断滚动/`End` 触底续载；右侧预览栏与旧版 `.preview-panel` 保持一致不设底部按钮栏（仅保留 `36 px` 实心强调色顶栏、无边框可选纯文本 `plain_styled`、可点击打开图片查看器的画布与 OCR 卡及贴底翻译栏）、格式徽章与可关闭状态条；21 项本地编解码均由 `clippy_core::codec` 纯 Rust 执行。
 
 方向键与 `ws` 在 `list` 模式下**始终**驱动列表：Tab 打开预览不再把焦点塞进翻译面板，
 焦点要进翻译区必须显式 `Shift+Tab`。焦点撤离翻译面板时先 `blur()` 再 focus `#list-panel`，
@@ -313,7 +313,7 @@ Header/Payload），`_runOp` 返回 `{ fields: [{ label, value, group? }] }` 而
 字段键名是文案，换语言后由 `refreshLabels()` 重算一遍（JWT 的 Header/Payload、UTC/ISO 8601
 等规范里的专有字段名不翻译）。
 
-失焦自动隐藏与这套状态机配套：legacy 在 `app/window_events.rs::should_hide_on_focus_loss(preview, codec)` 中豁免预览与编解码侧栏；Slint v0.2 在 [app.rs](../apps/slint/src/app.rs) `should_auto_hide_on_blur` 与 `handle_window_focus` 中沿用 `200 ms` 失焦防抖，仅在无设置页、独立 `CodecWindow`、预览侧栏、工具箱、启动器、文件对话框、阻塞操作、截屏流程与聚焦的自有 Pin/工作区/编辑器窗口时自动隐藏（非聚焦桌面的 Pin 贴图不阻断主面板失焦隐藏）。主窗口里也不允许出现原生 `<select>`——
+失焦自动隐藏与这套状态机配套：legacy 在 `app/window_events.rs::should_hide_on_focus_loss(preview, codec)` 中豁免预览与编解码侧栏；Slint v2.0 在 [app.rs](../apps/slint/src/app.rs) `should_auto_hide_on_blur` 与 `handle_window_focus` 中沿用 `200 ms` 失焦防抖，仅在无设置页、独立 `CodecWindow`、预览侧栏、工具箱、启动器、文件对话框、阻塞操作、截屏流程与聚焦的自有 Pin/工作区/编辑器窗口时自动隐藏（非聚焦桌面的 Pin 贴图不阻断主面板失焦隐藏）。主窗口里也不允许出现原生 `<select>`——
 WebKitGTK 的原生下拉是独立 GTK 弹窗，一打开 webview 就失焦，看着像窗口崩掉；
 所有下拉都用 `js/custom-select.js`（支持分组标题与动态选项 `refresh()`），
 `entrypoints-smoke.test.js` 锁定 `index.html` 里 `<select>` 数量为 0。
@@ -436,7 +436,7 @@ macOS Resources 中的未来 sidecar、进程 PATH、平台常见安装目录；
 
 | 证据 | 入口 | 能证明什么 | 不能替代什么 |
 |---|---|---|---|
-| 本地完整门禁 | `./scripts/ci-local.sh` | 当前宿主的 core/platform/storage/Slint v0.2 路径 | legacy 维护兼容、非宿主条件编译、原生桌面行为 |
+| 本地完整门禁 | `./scripts/ci-local.sh` | 当前宿主的 core/platform/storage/Slint v2.0 路径（含 X11 回归、UI/发布契约与 workers 测试） | legacy 维护兼容、非宿主条件编译、原生桌面行为 |
 | 可选交叉检查 | `CLIPPY_CROSS_CHECK=1 ./scripts/ci-local.sh` | 已安装目标和工具链可覆盖的编译期问题 | 目标系统测试、平台 API、桌面权限 |
 | 同 SHA 原生 CI | `.github/workflows/build.yml` + `verify-native-ci.mjs` | Ubuntu、Windows、macOS 原生 check/clippy/test | 安装包签名、真实桌面交互 |
 | Native/人工 QA | `native-qa.yml` + [native-qa.md](native-qa.md) | 安装包、权限、焦点、混合 DPI、Wayland/macOS/Windows 交互 | 自动单元测试与代码合同门禁 |

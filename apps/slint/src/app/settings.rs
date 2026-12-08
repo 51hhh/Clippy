@@ -1336,7 +1336,8 @@ impl App {
         next.preferred_languages = selected_alternate_languages(&window.get_alternate_languages());
         let languages_changed = self.config.translation_source_language
             != next.translation_source_language
-            || self.config.translation_target_language != next.translation_target_language;
+            || self.config.translation_target_language != next.translation_target_language
+            || self.config.preferred_languages != next.preferred_languages;
         self.save_config(&next)?;
         self.config = next;
         let destination = format_translation_destination(&self.config);

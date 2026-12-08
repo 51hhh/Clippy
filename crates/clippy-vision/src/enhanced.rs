@@ -545,6 +545,11 @@ async fn enhanced(
     input.push(b'\n');
     input.extend_from_slice(png);
     let mut command = tokio::process::Command::new(&manifest.python);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     command
         .arg("-I")
         .arg(&manifest.script)

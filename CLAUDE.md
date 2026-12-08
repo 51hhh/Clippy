@@ -12,94 +12,84 @@ Clippy 是跨平台轻量剪贴板管理器。自 **v2.0.0** 起主产品已正�
 - **主面板、预览与工具窗口**：380×500 浮动列表（SQLite `OFFSET` 真分页与异步缩略图）、Tab 展开富预览侧栏（纯文本选取、安全 HTML/表格渲染、21 语言语法高亮）、`Ctrl/Cmd+K` 动作启动器、`CodecWindow` 21 项本地编解码、Markdown/翻译工作台与内存解码原生 MP3 朗读；
 - **截图、长截图与录屏**：多显示器冻结截图（X11/GNOME Wayland/Windows WGC/macOS ScreenCaptureKit）、窗口悬停速选、四向自动长截图、VP9 + Opus 双声源区域录屏与正式包默认开放的录屏库内原生回放（Linux PulseAudio / Windows WASAPI / macOS CoreAudio）；
 - **贴图与内联编辑**：多贴图工作区、滚轮 `25%..=400%` 缩放、`Ctrl/Cmd+滚轮` 无黑底真透明调光、置顶与与旧版对齐的 17 项贴图内联标注编辑；
-- **随包离线 OCR 与整图校正**：`apps/ocr-worker/` 通过动态加载 ONNX Runtime CPU 库分发 PP-OCRv6 Small 检测/识别、PP-LCNet 行方向与按需整图方向模型（无需 Python 或 Tesseract），支持段落排版及可选本机增强 OCR / EdgeGNN 扩展权重；
+- **按需离线 OCR 与双引擎翻译**：安装包采用 `runtime-only` 分发，随包内置 `apps/ocr-worker/`（按需动态加载 ONNX Runtime CPU 库运行 PP-OCRv6 Small 检测/识别、PP-LCNet 行方向与整图方向模型）与 `apps/translate-worker/`（基于 `ct2rs` / CTranslate2 加载 Argos `en ↔ zh` 离线翻译模型）；模型在设置页按需下载并校验 SHA-256（覆盖升级保留、卸载清理），同时支持 OpenAI-compatible 接口与自部署 [Cloudflare Workers AI 网关](workers/cf-translate/README.md) 实现「默认本地离线、二次点击云端精译」；
 - **验证升级**：AppImage / NSIS / MSI / macOS `.app.tar.gz` 均接入 `minisign` 包内验签自动升级，Windows 正式/QA 包随包部署并按 PE 闭合校验 MSVC CRT；
 - **已知未实装边界**：智能擦除已完成 `PX-SMART-01` 可行性门控，因当前 LaMa 候选未通过强边缘质量与资源阈值未开放产品入口（证据见 `docs/reviews/2026-09-21-smart-erase-feasibility.md`）；Linux 实机 Wayland 合成器长时回归与 Windows/macOS 真机安装包覆盖升级仍在 CI 外按真机清单验证。
 
 ## 开发环境搭建（Ubuntu）
 
 ```bash
-# 1. Tauri v2 的系统依赖
+# 1. v2.0.0 Slint + Worker 编译与无头 X11 回归依赖
 sudo apt update && sudo apt install -y \
-  libwebkit2gtk-4.1-dev libgtk-3-dev build-essential curl wget file \
-  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-  pkg-config
+  build-essential pkg-config libfontconfig1-dev libfreetype6-dev \
+  libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libxcb1-dev \
+  libegl1-mesa-dev libgl1-mesa-dev libclang-dev libpipewire-0.3-dev \
+  libpulse-dev libgbm-dev libdrm-dev patchelf \
+  xvfb xauth xclip x11-utils x11-xserver-utils libxtst6 dbus-x11 \
+  python3-gi gir1.2-gtk-3.0 ffmpeg
 
-# 2. 本项目额外依赖
-#   libpipewire-0.3-dev  — ashpd 的 screencast feature（libspa-sys 需要 pkg-config）
-#   libgbm-dev 等        — libwayshot-xcap 的 Wayland 截图链接依赖（-lgbm/-lEGL）
-#   xvfb                 — scripts/smoke-dom.sh 与 ci-local.sh 的无头 DOM smoke
-sudo apt install -y \
-  libpipewire-0.3-dev \
-  libgbm-dev libegl1-mesa-dev libdrm-dev libwayland-dev libxcb1-dev \
-  xvfb
-
-# 3. Rust toolchain
+# 2. Rust toolchain（版本号由 rust-toolchain.toml 固定，含 clippy + rustfmt）
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source "$HOME/.cargo/env"
 
-# 4. Node.js（最低 22.12，与 legacy frontend/package.json 一致，CI 使用 24）
+# 3. Node.js 24（CI / 契约脚本 / Cloudflare Workers gateway / 共享 Vitest）
 curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
 sudo apt install -y nodejs
-
-# 5. Tauri CLI（cargo 侧；npm 侧的同版本 CLI 已作为 legacy frontend 的 devDependency 锁进 lockfile，
-#    `cd apps/legacy-tauri/frontend && npm ci` 之后 `npx tauri` 即可用，两者版本保持一致）
-cargo install tauri-cli --version "^2" --locked
 ```
+
+> 仅在维护 `apps/legacy-tauri/`（`v0.1.x` 冻结线）时额外需要 `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev` 与 `tauri-cli ^2`。
 
 ## 常用命令
 
-原生 Windows 环境与本机门禁见 `docs/windows-development.md`；录屏 QA 需要单独的源码构建工具链。
+原生 Windows 环境与本机门禁见 `docs/windows-development.md`；legacy 录屏 QA 需要单独的源码构建工具链。
 
 ```bash
-# 启动开发服务器（热重载前端 + Rust 后端）
-cargo tauri dev
-# 没装 cargo-tauri 时用 npm 侧的同版本 CLI（已锁在 legacy frontend/package.json，不依赖 npx 缓存）
-cd apps/legacy-tauri/frontend && npx tauri dev --config ../native/tauri.conf.json
+# 启动 v2.0 Slint 原生应用
+cargo run -p clippy-slint
+cargo run -p clippy-slint --bin clippy-slint-qa --features qa-build
 
-# 构建本地无签名安装包（输出到 target/release/bundle/）
-cargo tauri build --config apps/legacy-tauri/native/tauri.ci.conf.json
+# 编译 / Clippy / 单元测试（核心 crates + Slint + 双独立 Worker）
+cargo check --locked -p clippy-slint --all-targets
+cargo test --locked -p clippy-core -p clippy-platform -p clippy-storage -p clippy-capture -p clippy-media -p clippy-vision -p clippy-translate -p clippy-update -p clippy-slint -- --test-threads=1
+cargo clippy --locked -p clippy-slint --all-targets -- -D warnings
+cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
+cargo clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
 
-# 仅编译 Rust 后端（快速检查编译错误）
-cd apps/legacy-tauri/native && cargo check --all-targets
+# 契约测试、Workers 网关测试与 OCR/翻译脚本测试
+node --test scripts/slint-release.test.mjs scripts/check-slint-ui-contracts.test.mjs workers/cf-translate/test/worker.test.mjs
+python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
 
-# 运行 Rust 单元测试
-cd apps/legacy-tauri/native && cargo test
+# 完整本地门禁（core + Slint + Xvfb X11 回归；Windows / macOS 条件编译需由远程 Native Check 判定）
+TMPDIR=/tmp ./scripts/ci-local.sh
 
-# 运行单个测试
-cd apps/legacy-tauri/native && cargo test test_name
-
-# 格式化 + lint
-cd apps/legacy-tauri/native && cargo fmt
-cd apps/legacy-tauri/native && cargo clippy --all-targets -- -D warnings
-
-# 性能基线（criterion，门禁只编译不运行；数字与坑见 docs/bench-baseline.md）
-cd apps/legacy-tauri/native && cargo bench
-
-# 完整本地门禁（含 DOM/Xvfb smoke 与前端生产构建）
-# 仅覆盖当前宿主平台；Windows / macOS 只能由远程 Native Check 判定
-./scripts/ci-local.sh
+# 仅在维护 v0.1.x legacy 维护线时使用：
+./scripts/ci-local.sh --segment legacy --quick
 ```
 
 ## 架构概览
 
 ```
-v2.0.0 主产品分层 (apps/slint + crates + apps/ocr-worker)
-├── apps/slint/                         — Slint 1.19.0 原生桌面主应用（UI *.slint + app/*.rs + vendor/{skia,softbuffer,zbus}）
-├── apps/ocr-worker/                    — 独立 PP-OCRv6 离线识字子进程（按需加载 onnxruntime）
+v2.0.0 主产品分层 (apps/slint + crates + 独立 Workers)
+├── apps/slint/                         — Slint 1.19.0 原生桌面主应用（UI *.slint + src/bin/*.rs + src/app/*.rs + vendor/{skia,softbuffer,zbus}）
+├── apps/ocr-worker/                    — 独立 edition=2024 workspace，PP-OCRv6 离线识字子进程（按需动态加载 onnxruntime）
+├── apps/translate-worker/              — 独立 edition=2024 workspace，Argos en↔zh 本地离线翻译子进程（ct2rs / CTranslate2）
+├── workers/cf-translate/               — 可选开源自部署 Cloudflare Workers AI 翻译网关（OpenAI-compatible）
 └── crates/                             — UI 无关共享领域层：
-    ├── clippy-core/                    — 配置、模型与消息协议
+    ├── clippy-core/                    — 配置、模型、21 项本地编解码与消息协议
     ├── clippy-platform/                — 跨平台能力分发（Linux X11/Wayland Portal + GNOME Shell / Windows / macOS）
-    ├── clippy-storage/                 — SQLite + FTS5、真实偏移分页与压缩历史清理
+    ├── clippy-storage/                 — SQLite + FTS5（敏感条目隔离检索）、真实偏移分页与压缩历史清理
     ├── clippy-capture/                 — 截图标注、长截图拼接、画布修订与配色采样
     ├── clippy-media/                   — VP9/Opus 双声源录屏会话、remux、缩略图与音频回放/TTS 解码
     ├── clippy-vision/                  — OCR 宿主调度、方向校正与条码/二维码识别
     ├── clippy-ocr-protocol/            — OCR worker 二进制 IPC 与模型 SHA-256 锁定清单
-    ├── clippy-translate/               — 6 类在线翻译服务与系统钥匙串凭据存储
+    ├── clippy-translate/               — CTranslate2 本地离线引擎、OpenAI-compatible 在线翻译与系统钥匙串凭据存储
     ├── clippy-update/                  — minisign 验签自动升级（AppImage / Windows NSIS+MSI / macOS .app.tar.gz）
     └── clippy-private-files/           — 0600 / Windows DACL 私有文件权限与原子提交
+```
 
-legacy 维护线前端 (apps/legacy-tauri/frontend/)
+### 以下为 legacy v0.1.x 维护线内部结构与历史数据流（仅作维护参考，位于 `apps/legacy-tauri/`）
+
+```
 ├── index.html / settings.html         — 主窗口与设置
 ├── launcher.html                      — 键盘优先的受限动作启动器
 ├── pin.html / viewer.html             — Pin 与图片查看器功能岛入口

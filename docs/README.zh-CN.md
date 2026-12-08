@@ -48,24 +48,24 @@ Clippy v2.0.0 采用原生 **Slint 1.19.0 + Rust** 构建（不再依赖 WebView
 
 - **多类型剪贴板** — 自动捕获文本、HTML 和图片，SHA-256 哈希去重
 - **tmux 集成** — 通过 `copy-pipe-and-cancel` 捕获 tmux copy-mode 复制内容，inotify 事件驱动即时检测，禁用时恢复用户原按键
-- **富文本预览** — 按 `Tab` 键展开预览面板：
-  - 代码高亮 — 自动检测 21 种编程语言，highlight.js 渲染
-  - Markdown 渲染 — 多特征评分检测，支持 GFM 语法
-  - HTML 安全渲染 — DOMPurify 过滤后的富文本预览
-  - 图片预览 — 内联 PNG 预览，显示分辨率信息
-- **即时搜索** — SQLite FTS5 全文搜索，毫秒级响应
-- **悬浮面板** — 无边框弹出窗口，全局快捷键唤起，失焦自动隐藏
-- **键盘驱动** — 完整键盘导航，支持 Vim 风格按键 (WASD)
-- **编解码工具箱** — Base64/URL/HTML/Unicode/Hex/ROT13、MD5/SHA、JSON/JWT/URL 解析、时间戳与进制转换
-- **全局快捷键** — 同时支持 X11（`tauri-plugin-global-shortcut`）和 Wayland（XDG Portal / gsettings）
+- **富文本预览** — 按 `Tab` 键展开预览侧栏：
+  - 代码高亮 — 纯 Rust 词法着色，自动识别 21 种编程语言
+  - Markdown 渲染 — 多特征评分检测，原生渲染 GFM 表格、列表与代码块
+  - HTML 安全渲染 — 净化渲染富文本内容并安全抓取网页元数据
+  - 图片预览 — 内联 PNG 预览，显示分辨率信息并支持打开查看器/编辑器
+- **即时搜索** — SQLite FTS5 全文搜索（独立索引并自动隔离敏感条目）
+- **悬浮面板** — 原生 Slint 无边框弹出窗口，全局快捷键唤起，失焦自动隐藏
+- **键盘驱动** — 完整键盘导航、Vim 风格按键 (`WASD`)、快捷键与动作启动器 (`Ctrl/Cmd+K`)
+- **编解码工具箱** — 独立编解码窗（`` ` `` 切换），内置 Base64/URL/HTML/Unicode/Hex/ROT13、MD5/SHA、JSON/JWT/URL 解析、时间戳与进制转换（共 21 项并支持智能推荐）
+- **全局快捷键** — X11 / Windows / macOS 原生全局快捷键（`global-hotkey`）与 Wayland（XDG GlobalShortcuts Portal / gsettings）
 - **自动粘贴** — X11 恢复原目标窗口；Wayland 复用 RemoteDesktop Portal 持久会话，不可用时安全回退为仅复制
-- **截图工作流** — 多显示器冻结选区、窗口命中、移动/缩放，可直接复制/保存/Pin/编辑；本地 OCR 后仅发送文字翻译
-- **Pin 与图片编辑** — 文本、图片、截图统一贴图控件，支持对象标注、模糊/马赛克、撤销重做和图像调整；根图与累计操作由本机数据库管理，文件和剪贴板只输出当前扁平 PNG。同一像素再次进入 Clippy 可恢复对应版本，旧版自包含工程 PNG 仍可导入
-- **翻译集成** — 双引擎设计：本地离线 **CTranslate2**（按需下载 `en ↔ zh` Argos 模型）+ **OpenAI-compatible** 在线/自托管接口（兼容主流云端 API、本地 Ollama 与仓库内置 [Cloudflare Workers AI 网关](../workers/cf-translate/README.md)），支持语言自动识别与按优先级自动互转、系统钥匙串密钥、超时重试与敏感文本拦截
-- **6 款主题** — 亚麻、石墨、极地、晒纸、玫瑰、深夜
+- **截图与录屏工作流** — 多显示器冻结选区、窗口命中、移动/缩放，支持四向自动长截图、QR/条码识别（`rxing`）与 VP9 + Opus 双声源区域录屏及原生库内回放
+- **Pin 与图片编辑** — 文本、图片、截图统一贴图工作区与画布编辑器，支持对象标注、模糊/马赛克、像素特效、撤销重做与图像调整；根图与累计操作由本机数据库管理，文件和剪贴板只输出当前扁平 PNG，旧版自包含工程 PNG 仍可导入
+- **离线 OCR 与双引擎翻译** — 随包内置 `clippy-ocr-worker`（按需下载 PP-OCRv6 Small 模型）与双引擎翻译：本地离线 **CTranslate2**（按需下载 `en ↔ zh` Argos 模型）+ **OpenAI-compatible** 在线/自托管接口（兼容主流云端 API、本地 Ollama 与仓库内置 [Cloudflare Workers AI 网关](../workers/cf-translate/README.md)），支持语言自动识别、按优先级自动互转、系统钥匙串密钥、超时重试与敏感文本拦截
+- **6 款主题** — 亚麻、石墨、极地、晒纸、玫瑰、深夜（所有打开窗口实时同步）
 - **收藏夹** — 置顶重要条目，不受历史清理影响
-- **自动更新** — 内置更新器，从 GitHub Releases 获取新版本
-- **国际化** — 中文 / 英文
+- **自动更新** — 内置基于 `minisign` 验签的 GitHub Releases 自动更新
+- **国际化** — 中文 / 英文，支持设置页实时切换
 
 ## 安装
 
@@ -79,9 +79,9 @@ sudo dpkg -i clippy_*.deb
 chmod +x Clippy_*.AppImage && ./Clippy_*.AppImage
 ```
 
-**v2.0.0 Slint 安装包离线 OCR：** 安装包内置 `clippy-ocr-worker` 与 ONNX Runtime CPU 运行时；首次使用可在设置页按需下载约 38 MB 的 PP-OCRv6 模型包到固定用户目录（覆盖升级保留、卸载自动清理），无需安装 Python 或 Tesseract。详见 [Slint 使用说明](../apps/slint/README.md)。
+**v2.0.0 Slint 安装包按需离线 OCR 与翻译：** 安装包采用 `runtime-only` 分发，随包内置 `clippy-ocr-worker`（ONNX Runtime CPU 运行时）与 `clippy-translate-worker`（CTranslate2 运行时）；首次使用可在设置页按需下载约 38 MB 的 PP-OCRv6 Small 模型及 Argos `en ↔ zh` 离线翻译模型到固定用户目录并校验 SHA-256（覆盖升级保留、卸载自动清理），无需安装 Python 或 Tesseract。详见 [Slint 使用说明](../apps/slint/README.md)。
 
-**v0.1.x 及无随包模型的源码构建 OCR：** 图片文字识别使用 Tesseract 5。“一键安装”仅在 Linux 展示；其他平台会显示对应的手动安装命令：
+**v0.1.x 冻结维护线（`apps/legacy-tauri/`）OCR：** 依赖本机 Tesseract 5：
 
 ```bash
 # Debian / Ubuntu
@@ -90,8 +90,7 @@ sudo apt install tesseract-ocr tesseract-ocr-chi-sim
 # macOS（Homebrew；也支持 MacPorts）
 brew install tesseract
 ```
-
-Windows 请安装当前 Tesseract 5 构建后重启 Clippy。Clippy 依次探测 `CLIPPY_TESSERACT_PATH`、未来随包 sidecar、进程 `PATH` 和 Linux/macOS/Windows 常见安装位置；未找到时其他功能仍正常工作，仅 OCR 不可用。
+*（仅 `v0.1.x` legacy 需要本机 Tesseract；v2.0.0 Slint 安装包与运行不依赖 Tesseract 或 Python。）*
 
 ## 自部署 Cloudflare Workers AI 免费翻译网关
 
@@ -143,34 +142,31 @@ WORKER_URL="https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1"
 
 ## 从源码构建
 
-前置要求：Rust 工具链、Node.js ≥ 22.12、Tauri v2 系统依赖。
+前置要求：Rust 工具链（见根目录 `rust-toolchain.toml`）、Node.js ≥ 22.12（发布与契约脚本）及平台系统开发库。
 
 ```bash
+# Ubuntu / Debian 编译 Clippy v2.0.0 Slint 的系统依赖
 sudo apt install -y \
-  libwebkit2gtk-4.1-dev build-essential curl wget file \
-  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config xdg-utils
-
-cargo install tauri-cli --version "^2"
+  build-essential pkg-config libfontconfig1-dev libfreetype6-dev \
+  libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libxcb1-dev \
+  libegl1-mesa-dev libgl1-mesa-dev libclang-dev libpipewire-0.3-dev \
+  libpulse-dev libgbm-dev libdrm-dev patchelf
 
 git clone https://github.com/51hhh/Clippy.git && cd Clippy
-cd apps/legacy-tauri/frontend && npm install && cd ../../..
-cargo tauri build --config apps/legacy-tauri/native/tauri.ci.conf.json
+cargo run -p clippy-slint --release
 ```
 
-构建产物：`target/release/bundle/`
-
-> **提示**：本地构建覆盖配置会关闭 updater 签名，因此不需要发布私钥；正式发布仍使用基础配置与 `TAURI_SIGNING_PRIVATE_KEY`。若预构建的 deb 在你的系统上无法运行（如系统库版本不匹配），从源码编译可确保完全兼容。
+完整的 QA / 发布打包步骤（含 `clippy-ocr-worker`、`clippy-translate-worker` 与 `cargo-packager`）见 [apps/slint/README.md](../apps/slint/README.md)。*（仅在需要编译 `v0.1.x` Tauri 冻结维护线 `apps/legacy-tauri/` 时才需安装 `libwebkit2gtk-4.1-dev` 等 Tauri v2 依赖并运行 `./scripts/ci-local.sh --segment legacy`。）*
 
 ## 技术栈
 
 | 层 | 技术 |
 |----|-----|
-| 框架 | Slint 1.19.0（v2.0.0+）；Tauri 2.12.4（v0.1.x 维护线） |
-| 后端 | Rust — arboard, rusqlite, sha2, image, ashpd |
-| 前端 | 原生 HTML / CSS / JS (ES Modules) |
-| 预览 | highlight.js · marked · DOMPurify |
-| 数据库 | SQLite + FTS5 |
-| 构建 | Vite（多页面） |
+| UI 框架 | Slint 1.19.0 + FemtoVG / Skia Software（v2.0.0+）；Tauri 2.12.4 + WebView（`v0.1.x` legacy） |
+| 核心与平台 | Rust — `arboard`, `rusqlite`, `sha2`, `image`, `rxing`, `ashpd`, `global-hotkey` |
+| Worker 与 AI | `clippy-ocr-worker`（ONNX Runtime CPU / PP-OCRv6）、`clippy-translate-worker`（CTranslate2）、可选 [Cloudflare Workers AI 网关](../workers/cf-translate/README.md) |
+| 数据库 | SQLite + FTS5（独立 FTS5 虚表，严格排除敏感条目） |
+| 打包构建 | Cargo workspace + `cargo-packager`（`deb`、`AppImage`、`NSIS`、`MSI`、`DMG`） |
 
 ## 架构
 
@@ -189,73 +185,58 @@ PixPin 168 项能力与当前实现的代码、默认交付和验证差距见
 flowchart LR
     CB["系统剪贴板"]
     CW["ClipboardWatcher\n(文本 → HTML → 图片)"]
-    DB[("SQLite + FTS5")]
-    BE["Rust 后端\n(Tauri IPC)"]
-    FE["前端\n(列表 + 预览)"]
-    TRAY["系统托盘"]
+    DB[("SQLite + FTS5\n(敏感条目隔离)")]
+    CORE["共享核心与平台层\n(crates/*)"]
+    SLINT["Slint 原生桌面端\n(apps/slint)"]
+    OCRW["clippy-ocr-worker\n(PP-OCRv6 ONNX)"]
+    TRW["clippy-translate-worker\n(CTranslate2 / 云端 AI)"]
+    TRAY["系统托盘与全局快捷键"]
+    TMUX["tmux copy-mode"]
+    TW["TmuxWatcher\n(inotify)"]
 
     CB -- "500ms 轮询" --> CW
     CW -- "SHA-256 去重" --> DB
-    CW -- "事件通知" --> FE
-    FE -- "invoke" --> BE
-    BE -- "查询 / 写入" --> DB
-    TRAY -- "切换 / 设置" --> BE
-    FE -- "select_clip" --> CB
+    TMUX -- "copy-pipe-and-cancel" --> TW
+    TW -- "inotify CLOSE_WRITE" --> DB
+    DB <--> CORE
+    CORE <--> SLINT
+    SLINT <--> OCRW
+    SLINT <--> TRW
+    TRAY -- "切换 / 设置" --> SLINT
+    CORE -- "select_clip / 自动粘贴" --> CB
 ```
 
 ## 项目结构
 
 ```
-apps/legacy-tauri/frontend/   # legacy Tauri 前端（v0.1.x）
-├── index.html                # 主面板（列表 + 预览）
-├── settings.html             # 设置窗口
-├── js/
-│   ├── api.ts                # 类型化 Tauri IPC 公共 facade
-│   ├── api/                  # clipboard/capture/pin/viewer/settings 受控 IPC 边界
-│   ├── ipc-types.ts          # Rust serde 数据合同
-│   ├── app.js                # 入口 + 键盘路由
-│   ├── clipboard-react-facade.js # React 列表的稳定 facade
-│   ├── preview-panel.js      # 预览状态与检测调度
-│   ├── preview/              # 代码、元数据、格式、内容和加密渲染器
-│   ├── search-bar.js         # 搜索 UI
-│   └── settings.js           # 设置逻辑
-├── react/main/               # 列表状态、虚拟化与行渲染
-├── styles/                   # CSS
-└── i18n/                     # 中文、英文
+apps/slint/                     # 主产品 v2.0.0+ Slint 原生桌面应用
+├── src/
+│   ├── bin/                    # clippy-slint.rs 与 clippy-slint-qa.rs
+│   ├── lib.rs / app.rs         # 事件循环、托盘、快捷键与状态协调
+│   └── app/                    # 剪贴板、截图、长截图、录屏、Pin、设置、识字与工具窗
+├── ui/                         # Slint 组件与 12 扇窗口/浮动条 (*.slint)
+├── i18n/                       # Gettext PO 多语言词库 (zh-CN)
+└── Packager*.toml              # 正式版与 QA 版打包清单
 
-apps/legacy-tauri/native/src/                # Rust 后端
-├── lib.rs                    # 应用初始化 + 插件注册
-├── commands.rs               # AppState 与兼容 re-export
-├── commands/                 # 剪贴板、设置、tmux、截图、OCR、URL 命令
-├── clipboard_watcher.rs      # 剪贴板轮询线程
-├── storage.rs                # SQLite/FTS5 核心与搜索
-├── storage/                  # 清理维护、统计、URL 缓存和存储测试
-├── config.rs                 # JSON 配置
-├── models.rs                 # 数据模型
-├── gsettings_shortcuts.rs    # Wayland 快捷键
-├── tray_icon.rs              # 主题自适应托盘图标
-├── paste/                    # X11、Wayland Portal、仅复制协调器
-├── capture/                  # CaptureSession、多显示器覆盖层与选区动作
-├── pin/                      # 统一 PinManager 与窗口生命周期
-└── translation/              # 服务适配器、错误、request-id 和密钥环
+apps/ocr-worker/                # 独立 PP-OCRv6 离线识字子进程（ONNX Runtime CPU）
+apps/translate-worker/          # 独立离线翻译子进程（CTranslate2 / ct2rs）
+workers/cf-translate/           # 可选 OpenAI 兼容 Cloudflare Workers AI 翻译网关
+crates/                         # UI 无关共享领域层（共 10 个 crate）
+├── clippy-{core,platform,storage,capture,media}/
+└── clippy-{vision,ocr-protocol,translate,update,private-files}/
 
-apps/slint/                   # Slint 原生桌面应用（v2.0.0+）
-├── src/main.rs               # Rust 入口
-├── ui/                       # Slint 组件
-└── slint-project.json        # 语言版本与主 UI
+apps/legacy-tauri/              # 冻结的 v0.1.x Tauri v2 + ES Module/React 维护线
 ```
 
 ## 开发
 
 ```bash
-cd apps/legacy-tauri/frontend && npx tauri dev --config ../native/tauri.conf.json
-cargo run -p clippy-slint                    # v2.0 Slint 原生应用
-cd apps/legacy-tauri/native && cargo check --all-targets     # 编译检查
-cd apps/legacy-tauri/native && cargo test                   # 单元测试
-cd apps/legacy-tauri/native && cargo clippy --all-targets -- -D warnings  # Lint
-cd apps/legacy-tauri/frontend && npx vitest run # 前端测试
-./scripts/ci-local.sh                        # v2.0 完整门禁（共享 Rust 层 + Slint）
-./scripts/ci-local.sh --segment legacy       # 仅在维护 v0.1.x 时重建旧版
+cargo run -p clippy-slint                                         # 运行 v2.0 Slint 原生应用
+cargo test --locked -p clippy-core -p clippy-platform -p clippy-storage -p clippy-slint -- --test-threads=1
+cargo clippy --locked -p clippy-slint --all-targets -- -D warnings
+node --test scripts/slint-release.test.mjs scripts/check-slint-ui-contracts.test.mjs workers/cf-translate/test/worker.test.mjs
+TMPDIR=/tmp ./scripts/ci-local.sh                                 # v2.0 完整门禁（共享 Rust 层 + Slint + X11 回归）
+./scripts/ci-local.sh --segment legacy --quick                    # 仅在维护 v0.1.x 时检查 legacy
 ```
 
 ## 贡献
@@ -268,14 +249,11 @@ cd apps/legacy-tauri/frontend && npx vitest run # 前端测试
 
 ## 致谢
 
-- [Tauri](https://tauri.app/) — 更小、更快、更安全的桌面应用框架
 - [Slint](https://slint.dev/) — Clippy v2.0.0+ 采用的原生 UI 工具包
 - [arboard](https://github.com/1Password/arboard) — 跨平台剪贴板库
 - [rusqlite](https://github.com/rusqlite/rusqlite) — Rust 的 SQLite 绑定
 - [ashpd](https://github.com/bilelmoussaoui/ashpd) — XDG Portal 绑定
-- [highlight.js](https://highlightjs.org/) — 语法高亮
-- [marked](https://marked.js.org/) — Markdown 解析器
-- [DOMPurify](https://github.com/cure53/DOMPurify) — HTML 净化器
+- [Tauri](https://tauri.app/) · [highlight.js](https://highlightjs.org/) · [marked](https://marked.js.org/) · [DOMPurify](https://github.com/cure53/DOMPurify) — 旧版 v0.1.x 技术栈（`apps/legacy-tauri/`）
 
 ## 许可证
 
