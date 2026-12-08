@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { ClippyTheme, EmptyState, IconToolButton, SurfaceButton, SurfaceCard } from "components.slint";
-import { RichBlock, RichDocumentView } from "rich-document.slint";
+import { RichBlock, RichDocumentContent } from "rich-document.slint";
 
 export struct ClipPreview {
     clip-id: string,
@@ -42,10 +42,12 @@ export component HistoryPreviewPane inherits Rectangle {
     in property <bool> ocr-enabled;
     in property <string> target-language;
     in property <string> destination;
+    in property <bool> cloud-translation-available;
     in property <int> focus-request;
     callback dismiss();
     callback copy-text(string);
     callback translate(string);
+    callback translate-cloud(string);
     callback open-image();
     callback focus-history();
 
@@ -170,8 +172,10 @@ export component HistoryPreviewPane inherits Rectangle {
             if root.has-item && root.message == "" && root.is-image: img-scroll := ScrollView {
                 vertical-stretch: 1;
                 horizontal-scrollbar-policy: always-off;
+                content-width: img-scroll.visible-width;
                 VerticalLayout {
                     width: img-scroll.visible-width;
+                    max-width: img-scroll.visible-width;
                     padding: 12px;
                     spacing: 12px;
                     alignment: start;
@@ -200,10 +204,11 @@ export component HistoryPreviewPane inherits Rectangle {
                         preferred-height: ocr-card.preferred-height;
                         background: ClippyTheme.surface;
                         ocr-card := VerticalLayout {
+                            min-width: 0px;
                             padding: 12px;
                             spacing: 8px;
                             Rectangle {
-                                property <bool> compact: root.width < 305px;
+                                property <bool> compact: root.width < (root.cloud-translation-available ? 360px : 305px);
                                 height: self.compact ? 52px : 30px;
                                 PreviewLabel {
                                     x: 0px;
@@ -224,11 +229,17 @@ export component HistoryPreviewPane inherits Rectangle {
                                         outlined: true;
                                         height: 26px;
                                         label: root.preview.translation-busy ? @tr("Translating…")
-                                            : root.preview.can-cloud-retranslate ? @tr("Use Cloud")
                                             : @tr("Translate");
                                         selected: true;
                                         enabled: root.preview.recognized != "" && !root.loading && !root.preview.translation-busy;
                                         clicked => { root.translate(root.preview.recognized); }
+                                    }
+                                    if root.cloud-translation-available: SurfaceButton {
+                                        outlined: true;
+                                        height: 26px;
+                                        label: @tr("Online");
+                                        enabled: root.preview.recognized != "" && !root.loading && !root.preview.translation-busy;
+                                        clicked => { root.translate-cloud(root.preview.recognized); }
                                     }
                                     SurfaceButton {
                                         height: 26px;
@@ -241,6 +252,7 @@ export component HistoryPreviewPane inherits Rectangle {
                                 }
                             }
                             Text {
+                                min-width: 0px;
                                 text: root.preview.ocr_busy ? @tr("Recognizing text locally…")
                                     : root.preview.recognized != "" ? root.preview.recognized
                                     : root.preview.ocr-note != "" ? root.preview.ocr-note
@@ -250,11 +262,14 @@ export component HistoryPreviewPane inherits Rectangle {
                                 wrap: word-wrap;
                             }
                             if root.show-result: VerticalLayout {
+                                min-width: 0px;
                                 spacing: 6px;
                                 Rectangle { height: 1px; background: ClippyTheme.border; }
                                 HorizontalLayout {
+                                    min-width: 0px;
                                     spacing: 6px;
                                     Text {
+                                        min-width: 0px;
                                         text: root.preview.translation-provider != ""
                                             ? @tr("Translation") + " · " + root.preview.translation-provider
                                             : @tr("Translation");
@@ -263,6 +278,7 @@ export component HistoryPreviewPane inherits Rectangle {
                                         font-weight: 650;
                                         vertical-alignment: center;
                                         horizontal-stretch: 1;
+                                        overflow: elide;
                                     }
                                     if root.preview.translated != "": IconToolButton {
                                         width: 26px;
@@ -275,6 +291,8 @@ export component HistoryPreviewPane inherits Rectangle {
                                     }
                                 }
                                 if root.preview.translated != "": StyledText {
+                                    min-width: 0px;
+                                    preferred-width: 0px;
                                     selectable: true;
                                     text: root.preview.translated-styled;
                                     default-font-size: 12px;
@@ -283,6 +301,7 @@ export component HistoryPreviewPane inherits Rectangle {
                                     selection-background-color: ClippyTheme.selected;
                                 }
                                 if root.preview.translation-note != "": Text {
+                                    min-width: 0px;
                                     text: root.preview.translation-note;
                                     color: ClippyTheme.danger;
                                     font-size: 12px;
@@ -294,32 +313,32 @@ export component HistoryPreviewPane inherits Rectangle {
                 }
             }
 
-            if root.has-item && root.message == "" && !root.is-image: Rectangle {
+            if root.has-item && root.message == "" && !root.is-image: text-scroll := ScrollView {
                 vertical-stretch: 1;
-                if root.preview.document.length > 0 && !root.show-raw: RichDocumentView {
-                    x: 0px;
-                    y: 0px;
-                    width: parent.width;
-                    height: parent.height;
-                    compact: true;
-                    blocks: root.preview.document;
-                    plain-text: root.preview.document-plain;
-                    prose-block-count: root.preview.prose-block-count;
-                    allow-links: false;
-                    copy-text(text) => { root.copy-text(text); }
-                }
-                if root.preview.document.length == 0 || root.show-raw: plain-scroll := ScrollView {
-                    x: 0px;
-                    y: 0px;
-                    width: parent.width;
-                    height: parent.height;
-                    horizontal-scrollbar-policy: always-off;
-                    mouse-drag-pan-enabled: false;
-                    VerticalLayout {
-                        width: plain-scroll.visible-width;
+                horizontal-scrollbar-policy: always-off;
+                content-width: text-scroll.visible-width;
+                mouse-drag-pan-enabled: false;
+                VerticalLayout {
+                    width: text-scroll.visible-width;
+                    max-width: text-scroll.visible-width;
+                    alignment: start;
+                    spacing: 0px;
+                    if root.preview.document.length > 0 && !root.show-raw: RichDocumentContent {
+                        width: parent.width;
+                        compact: true;
+                        blocks: root.preview.document;
+                        plain-text: root.preview.document-plain;
+                        prose-block-count: root.preview.prose-block-count;
+                        allow-links: false;
+                        copy-text(text) => { root.copy-text(text); }
+                    }
+                    if root.preview.document.length == 0 || root.show-raw: VerticalLayout {
+                        min-width: 0px;
                         padding: 12px;
                         alignment: start;
                         StyledText {
+                            min-width: 0px;
+                            preferred-width: 0px;
                             selectable: true;
                             text: root.preview.plain-body;
                             default-font-family: root.preview.plain-font;
@@ -329,99 +348,103 @@ export component HistoryPreviewPane inherits Rectangle {
                             selection-background-color: ClippyTheme.selected;
                         }
                     }
-                }
-            }
-
-            if root.has-item && !root.is-image && root.message == "": Rectangle {
-                background: ClippyTheme.surface;
-                Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: ClippyTheme.border; }
-                VerticalLayout {
-                    padding-top: 10px;
-                    padding-bottom: 12px;
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        VerticalLayout {
-                            spacing: 3px;
-                            horizontal-stretch: 1;
-                            PreviewLabel { text: @tr("Translation"); }
-                            Text {
-                                text: @tr("Target: {0} · {1}", root.target-language, root.destination);
-                                color: ClippyTheme.muted;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                            }
-                        }
-                        SurfaceButton {
-                            y: (parent.height - self.height) / 2;
-                            height: 28px;
-                            label: root.preview.translation-busy ? @tr("Translating…")
-                                : root.preview.can-cloud-retranslate ? @tr("Use Cloud")
-                                : @tr("Translate");
-                            primary: true;
-                            min-width: 96px;
-                            enabled: !root.preview.translation-busy && !root.loading && root.preview.content != "";
-                            clicked => { root.translate(root.preview.content); }
-                        }
-                    }
                     if root.show-result: VerticalLayout {
-                        spacing: 6px;
-                        Rectangle { height: 1px; background: ClippyTheme.border; }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Text {
-                                text: root.preview.translation-provider != ""
-                                    ? @tr("Result") + " · " + root.preview.translation-provider
-                                    : @tr("Result");
-                                color: ClippyTheme.accent;
-                                font-size: 11px;
-                                font-weight: 650;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            if root.preview.translated != "": IconToolButton {
-                                width: 26px;
-                                height: 26px;
-                                outlined: true;
-                                label: @tr("Copy translation");
-                                icon: "M9 9h11v11H9Z M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1";
-                                icon-size: 13px;
-                                clicked => { root.copy-text(root.preview.translated); }
-                            }
-                        }
-                        if root.preview.translated != "": ScrollView {
-                            height: min(110px, max(28px, trans-inner.preferred-height));
-                            horizontal-scrollbar-policy: always-off;
-                            mouse-drag-pan-enabled: false;
-                            trans-inner := VerticalLayout {
-                                width: max(120px, root.width - 40px);
-                                alignment: start;
-                                StyledText {
+                        min-width: 0px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-bottom: 12px;
+                        padding-top: 2px;
+                        SurfaceCard {
+                            preferred-height: text-trans-card.preferred-height;
+                            background: ClippyTheme.surface;
+                            text-trans-card := VerticalLayout {
+                                min-width: 0px;
+                                padding: 10px;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    min-width: 0px;
+                                    spacing: 6px;
+                                    Text {
+                                        min-width: 0px;
+                                        text: root.preview.translation-provider != ""
+                                            ? @tr("Translation") + " · " + root.preview.translation-provider
+                                            : @tr("Translation");
+                                        color: ClippyTheme.accent;
+                                        font-size: 11px;
+                                        font-weight: 650;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    if root.preview.translated != "": IconToolButton {
+                                        width: 24px;
+                                        height: 24px;
+                                        outlined: true;
+                                        label: @tr("Copy translation");
+                                        icon: "M9 9h11v11H9Z M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1";
+                                        icon-size: 12px;
+                                        clicked => { root.copy-text(root.preview.translated); }
+                                    }
+                                }
+                                if root.preview.translated != "": StyledText {
+                                    min-width: 0px;
+                                    preferred-width: 0px;
                                     selectable: true;
                                     text: root.preview.translated-styled;
-                                    default-font-size: 12px;
+                                    default-font-size: 12.5px;
                                     default-color: ClippyTheme.foreground;
                                     selection-foreground-color: ClippyTheme.foreground;
                                     selection-background-color: ClippyTheme.selected;
                                 }
+                                if root.preview.translation-note != "": Text {
+                                    min-width: 0px;
+                                    text: root.preview.translation-note;
+                                    color: ClippyTheme.danger;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
                             }
                         }
-                        if root.preview.translation-note != "": Text {
-                            text: root.preview.translation-note;
-                            color: ClippyTheme.danger;
-                            font-size: 12px;
-                            wrap: word-wrap;
-                        }
                     }
+                }
+            }
+
+            if root.has-item && !root.is-image && root.message == "": Rectangle {
+                height: 40px;
+                background: ClippyTheme.surface;
+                Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: ClippyTheme.border; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 6px;
                     Text {
-                        text: root.preview.can-cloud-retranslate
-                            ? @tr("Local translation ready. Click again (or press Ctrl+Enter) to re-translate with Cloud.")
-                            : @tr("Translation runs only when requested.");
-                        color: ClippyTheme.subtle;
+                        min-width: 0px;
+                        text: root.destination != ""
+                            ? root.target-language + " · " + root.destination
+                            : root.target-language;
+                        color: ClippyTheme.muted;
                         font-size: 11px;
-                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    SurfaceButton {
+                        y: (parent.height - self.height) / 2;
+                        outlined: true;
+                        height: 26px;
+                        label: root.preview.translation-busy ? @tr("Translating…")
+                            : @tr("Translate");
+                        selected: true;
+                        enabled: !root.preview.translation-busy && !root.loading && root.preview.content != "";
+                        clicked => { root.translate(root.preview.content); }
+                    }
+                    if root.cloud-translation-available: SurfaceButton {
+                        y: (parent.height - self.height) / 2;
+                        outlined: true;
+                        height: 26px;
+                        label: @tr("Online");
+                        enabled: !root.preview.translation-busy && !root.loading && root.preview.content != "";
+                        clicked => { root.translate-cloud(root.preview.content); }
                     }
                 }
             }

@@ -201,9 +201,100 @@ fn language_key(language: &str) -> String {
     normalized.split('-').next().unwrap_or_default().to_string()
 }
 
+fn is_latin_letter(ch: char) -> bool {
+    matches!(ch as u32, 0x41..=0x5a | 0x61..=0x7a | 0xc0..=0x24f)
+}
+
+fn is_technical_latin_token(token: &str) -> bool {
+    if token.chars().any(|ch| {
+        matches!(
+            ch,
+            '_' | '/'
+                | '\\'
+                | '{'
+                | '}'
+                | '!'
+                | '@'
+                | '#'
+                | '$'
+                | '%'
+                | '='
+                | '<'
+                | '>'
+                | ':'
+                | '.'
+        ) || ch.is_ascii_digit()
+    }) {
+        return true;
+    }
+
+    let chars: Vec<char> = token.chars().collect();
+    if !chars.is_empty()
+        && chars.iter().all(|ch| ch.is_ascii_uppercase() || *ch == '-')
+        && chars.iter().any(char::is_ascii_uppercase)
+    {
+        return true;
+    }
+
+    chars
+        .windows(2)
+        .any(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase())
+        || chars.windows(3).any(|triple| {
+            triple[0].is_ascii_uppercase()
+                && triple[1].is_ascii_uppercase()
+                && triple[2].is_ascii_lowercase()
+        })
+}
+
+fn count_latin_prose_chars(text: &str) -> usize {
+    let is_token_char = |ch: char| {
+        is_latin_letter(ch)
+            || ch.is_ascii_digit()
+            || matches!(
+                ch,
+                '_' | '/'
+                    | '\\'
+                    | '{'
+                    | '}'
+                    | '!'
+                    | '@'
+                    | '#'
+                    | '$'
+                    | '%'
+                    | '='
+                    | '<'
+                    | '>'
+                    | ':'
+                    | '.'
+                    | '-'
+            )
+    };
+
+    let mut prose = 0usize;
+    let mut start = None;
+    for (idx, ch) in text.char_indices() {
+        if is_token_char(ch) {
+            start.get_or_insert(idx);
+        } else if let Some(begin) = start.take() {
+            let trimmed =
+                text[begin..idx].trim_matches(|c: char| matches!(c, '.' | ':' | '!' | '?' | '-'));
+            if !trimmed.is_empty() && !is_technical_latin_token(trimmed) {
+                prose += trimmed.chars().filter(|c| is_latin_letter(*c)).count();
+            }
+        }
+    }
+    if let Some(begin) = start {
+        let trimmed =
+            text[begin..].trim_matches(|c: char| matches!(c, '.' | ':' | '!' | '?' | '-'));
+        if !trimmed.is_empty() && !is_technical_latin_token(trimmed) {
+            prose += trimmed.chars().filter(|c| is_latin_letter(*c)).count();
+        }
+    }
+    prose
+}
+
 /// 按字符集粗判非拉丁文本语言，拉丁文本与纯符号返回 None（供离线双语引擎分流使用）。
 pub(crate) fn detect_script_language(text: &str) -> Option<&'static str> {
-    let mut latin = 0usize;
     let mut han = 0usize;
     let mut kana = 0usize;
     let mut hangul = 0usize;
@@ -212,7 +303,6 @@ pub(crate) fn detect_script_language(text: &str) -> Option<&'static str> {
 
     for ch in text.chars() {
         match ch as u32 {
-            0x41..=0x5a | 0x61..=0x7a | 0xc0..=0x24f => latin += 1,
             0x3041..=0x3096 | 0x30a1..=0x30fa => kana += 1,
             0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff => han += 1,
             0x1100..=0x11ff | 0x3130..=0x318f | 0xac00..=0xd7af => hangul += 1,
@@ -226,13 +316,15 @@ pub(crate) fn detect_script_language(text: &str) -> Option<&'static str> {
     if kana > 0 {
         return Some("ja");
     }
+    // 忽略代码/路径/缩写等技术 token 中的拉丁字母，避免中英混排技术笔记被误判为英文。
+    let latin_prose = count_latin_prose_chars(text);
     // 汉字/谚文单字信息密度高于拉丁字母，避免含少量英文标识符的中文短句被误判。
     [
         ("ko", hangul.saturating_mul(3)),
         ("zh", han.saturating_mul(3)),
         ("ru", cyrillic),
         ("ar", arabic),
-        ("unknown", latin),
+        ("unknown", latin_prose),
     ]
     .into_iter()
     .filter(|(_, count)| *count > 0)
@@ -467,5 +559,53 @@ mod tests {
         assert_eq!(detect_text_language("Bonjour le monde"), Some("fr"));
         assert_eq!(detect_text_language("Hola mundo"), Some("es"));
         assert_eq!(detect_text_language("Hello Clippy"), Some("en"));
+    }
+
+    #[test]
+    fn mixed_chinese_technical_notes_route_from_zh_to_en() {
+        let sample = "\
+1. SDK数据生产与开机提升层(argos-sdk!451)
+
+eis_capture_promote_pending.sh (开机严格 Schema v3 校验提升配置)
+
+capture/eis_capture_plan.h (零依赖严格解析，off 态零开销)
+
+FlowstateWrapper + SdkAdapter (帧时序/配置+实际 Mesh +回灌对照正反向Mesh)
+
+SHIIMUSensor + ImuPublisher (六轴IMU+温度，代次与休眠增量快照)
+
+V
+
+/dev/shm 无锁共享内存环
+
+• md_camera_imu_metadata
+• md_eis_capture_{lv,vd}_events
+• md_eis_capture_{lv,vd}_{mesh,replay_mesh}_v1
+• md_eis_homography (常驻 LV Tracking)";
+
+        assert_eq!(detect_script_language(sample), Some("zh"));
+        assert_eq!(
+            resolve_direction(&config("auto", "zh-CN", &[]), sample, None, None).target,
+            "en"
+        );
+        assert_eq!(
+            resolve_direction(&config("auto", "en", &["zh", "en"]), sample, None, None).target,
+            "en"
+        );
+    }
+
+    #[test]
+    fn english_prose_and_pure_technical_english_keep_english_detection() {
+        let pure_tech = "Fix FlowstateWrapper in eis_capture_plan.h";
+        assert_eq!(detect_script_language(pure_tech), None);
+        assert_eq!(detect_text_language(pure_tech), Some("en"));
+
+        let english_with_han = "Translate this English paragraph about 中文 support and rendering.";
+        assert_eq!(detect_script_language(english_with_han), None);
+        assert_eq!(detect_text_language(english_with_han), Some("en"));
+        assert_eq!(
+            resolve_direction(&config("auto", "zh", &[]), english_with_han, None, None).target,
+            "zh"
+        );
     }
 }

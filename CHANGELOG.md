@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- **侧边栏预览排版溢出修复、紧凑双引擎翻译按钮与中英混排离线翻译修复**：
+  - 修复剪贴板侧边栏预览长链接 / `kv-card` / `RichDocumentView` 内容向右溢出并裁切右侧边框与 `Copy` 按钮的问题（`apps/slint/ui/rich-document.slint`）：提取 `RichDocumentContent`、约束 `DocumentText` 与 `StyledText` 最小/首选宽度并在 `kv-card`/`color-card` 字段值使用 `char-wrap`，保持表格独立横向滚动。
+  - 重构剪贴板侧边栏翻译交互与结果显示（`apps/slint/ui/history-preview.slint`、`app-window.slint`、`preview.rs`、`settings.rs`、`app.rs`、`clippy-slint.po`）：移除文字预览底部冗长占高面板与 `110px` 高度截断，统一接入外层纵向滚动区以**完整展示全部译文**；对齐图片 OCR 卡片的紧凑单排按钮样式，并同时在文本侧栏与图片 OCR 卡片直接提供「`Translate`（本地离线优先）」与「`Online`（云端在线翻译）」两个紧凑按钮（同时保留 `Ctrl+Enter` 快捷触发）。
+  - 修复中英混排技术文本的语种方向判定与 CTranslate2 分段翻译失真问题（`crates/clippy-translate/src/direction.rs`、`apps/translate-worker/src/main.rs`）：`detect_script_language` 忽略路径/下划线/CamelCase/大写缩写等技术 token 中的拉丁字母，避免将中文技术笔记误判为英文；`clippy-translate-worker` 新增按行与技术标识符分段隔离策略，原样保留项目符号、Unix 路径、花括号展开与标识符并批量翻译自然语言片段，消除整段丢失与幻觉文本。
+  - **验证覆盖**：本机已补充 `direction` 与 `translate-worker` 回归单测，使用真实 `en-zh`/`zh-en` 离线模型验证中英混排样本，并通过全量 `./scripts/ci-local.sh`；Windows / macOS 原生构建待同 SHA 远端 CI 核验。
+
 - **Slint 原生 Markdown 与统一富文档渲染器（剪贴板侧边栏预览 + 设置页更新日志）**：
   - 升级 `apps/slint/ui/rich-document.slint` 与 `apps/slint/src/app/preview_document.rs`，在保留原有 `RichBlock` 表格与语法着色兼容性的基础上新增标题层级（`H1–H6`，`H1/H2` 柔和下划线）、引用与 GitHub Alerts（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION` 彩色左侧指示条）、有序/无序多级缩进列表与任务列表（`☑`/`☐`）、删除线、水平分隔线、代码块语言角标与一键复制按钮、键值对卡片及色卡容器，并区分侧边栏紧凑排版与更新日志/工作台宽排版，加入 32 条文档级 LRU 缓存与嵌套深度/块数上限保护；`ProseBlockText` 使多段落 Markdown 仍支持 `Ctrl+A` → `Ctrl+C` 整段复制且保持代码块/表格单元格独立选区复制。
   - **剪贴板侧边栏富预览与「原文 / 渲染」切换**（`apps/slint/src/app/preview_document/{code,classify}.rs`、`preview.rs`、`history-preview.slint`）：补齐与 `v0.1.x` 一致的本地类型嗅探与渲染能力——无围栏 Markdown 评分识别（防 Python/Shell/YAML `#` 注释误判）、20+ 编程语言语法高亮与防抖采样（`32 KiB` 边界安全采样）、21 类开发与日常结构化卡片（URL 解析、预算内 JSON 格式化高亮、JWT Header/Payload/Claims 解析、HEX/RGB/HSL 色卡与对比度建议、URL/HTML 实体/Unicode/Base64/Hex 可逆解码、MD5/SHA/bcrypt/Argon2 哈希标识、PGP/OpenSSL AES 提示、Unix 时间戳、UUID 版本、IP/CIDR 作用域、Email、MAC/OUI、Cron 计划表、日期、SemVer、前缀进制转换、数据体积、正则与 Unix 路径防误判、经纬度 DMS、MIME 类型、HTTP 状态码）；为带 HTML 外壳的代码/JSON/网址优先智能分类同时保留 HTML 表格原生横向滚动；侧边栏顶栏新增即时切换 `Source / Preview` 按钮。

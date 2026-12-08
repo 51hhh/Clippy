@@ -3068,3 +3068,6 @@ msgstr "签名（未验签）"
 
 msgid "URL"
 msgstr "网址"
+
+msgid "Online"
+msgstr "在线翻译"
