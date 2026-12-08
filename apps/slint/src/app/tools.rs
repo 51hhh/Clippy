@@ -132,6 +132,8 @@ impl Tools {
         }
         if let Some(window) = self.window.take() {
             window.set_result_document(ModelRc::default());
+            window.set_result_document_plain(Default::default());
+            window.set_result_document_prose_count(0);
             window.set_result_fields(ModelRc::default());
             window.set_history(ModelRc::default());
             window.set_source(Default::default());
@@ -314,6 +316,8 @@ impl App {
                     window.set_source(source.as_str().into());
                     window.set_result(Default::default());
                     window.set_result_document(ModelRc::default());
+                    window.set_result_document_plain(Default::default());
+                    window.set_result_document_prose_count(0);
                     window.set_result_fields(ModelRc::default());
                     sync_suggested_action(window, &source);
                     sync_reverse_action(window, index);
@@ -485,13 +489,18 @@ impl App {
                         }
                         if let Some(window) = &self.tools.window {
                             let fields = field_rows(&output.fields);
+                            let (doc_model, doc_plain, doc_count) = match output.document {
+                                Some(doc) => {
+                                    let plain = doc.plain_text().into();
+                                    let count = doc.prose_block_count();
+                                    (doc.into_model(), plain, count)
+                                }
+                                None => Default::default(),
+                            };
                             window.set_result(output.plain.into());
-                            window.set_result_document(
-                                output
-                                    .document
-                                    .map(preview_document::Document::into_model)
-                                    .unwrap_or_default(),
-                            );
+                            window.set_result_document(doc_model);
+                            window.set_result_document_plain(doc_plain);
+                            window.set_result_document_prose_count(doc_count);
                             window.set_result_fields(ModelRc::new(VecModel::from(fields)));
                         }
                     }

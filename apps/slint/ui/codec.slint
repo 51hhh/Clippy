@@ -49,6 +49,8 @@ export component CodecWindow inherits ClippyWindow {
     in property <styled-text> result-styled;
     in property <string> code-font;
     in property <[RichBlock]> result-document;
+    in property <string> result-document-plain;
+    in property <int> result-document-prose-count;
     in property <[CodecFieldRow]> result-fields;
     in property <bool> has-error;
     in property <string> error-message;
@@ -519,7 +521,12 @@ export component CodecWindow inherits ClippyWindow {
                                         y: 0px;
                                         width: parent.width;
                                         height: parent.height;
+                                        compact: false;
                                         blocks: root.result-document;
+                                        plain-text: root.result-document-plain;
+                                        prose-block-count: root.result-document-prose-count;
+                                        allow-links: false;
+                                        copy-text(text) => { root.copy-text(text); }
                                     }
 
                                     if !root.has-error && root.result-fields.length == 0 && root.result-document.length == 0 && !root.result.is-empty: result-scroll := ScrollView {

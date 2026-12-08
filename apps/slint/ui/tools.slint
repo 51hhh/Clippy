@@ -10,6 +10,8 @@ export component ToolsWindow inherits ClippyWindow {
     in-out property <string> source;
     in-out property <string> result;
     in-out property <[RichBlock]> result-document;
+    in-out property <string> result-document-plain;
+    in-out property <int> result-document-prose-count;
     in-out property <[CodecFieldRow]> result-fields;
     in property <string> note;
     in property <bool> busy;
@@ -42,6 +44,8 @@ export component ToolsWindow inherits ClippyWindow {
     function clear-result() {
         root.result = "";
         root.result-document = [];
+        root.result-document-plain = "";
+        root.result-document-prose-count = 0;
         root.result-fields = [];
     }
 
@@ -223,7 +227,12 @@ export component ToolsWindow inherits ClippyWindow {
                     clip: true;
                     RichDocumentView {
                         x: 0px; y: 0px; width: parent.width; height: parent.height;
+                        compact: false;
                         blocks: root.result-document;
+                        plain-text: root.result-document-plain;
+                        prose-block-count: root.result-document-prose-count;
+                        allow-links: false;
+                        copy-text(text) => { root.copy-text(text); }
                     }
                 }
                 if root.result-fields.length == 0 && root.result-document.length == 0: TextEdit {
