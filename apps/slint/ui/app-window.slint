@@ -112,6 +112,7 @@ export component AppWindow inherits Window {
     in property <int> translation-test-tone;
     in property <[AlternateLanguage]> alternate-languages;
     in property <string> translation-destination;
+    in property <bool> cloud-translation-available;
     in property <int> provider-index;
     in property <bool> autostart;
     in property <bool> autostart-available;
@@ -173,6 +174,8 @@ export component AppWindow inherits Window {
     callback show-preview(bool);
     callback preview-selection-changed();
     callback translate-preview(string);
+    callback translate-preview-local(string);
+    callback translate-preview-cloud(string);
     callback copy-preview-text(string);
     callback history-viewport-changed(int, int);
     callback open-launcher();
@@ -293,11 +296,13 @@ export component AppWindow inherits Window {
                     target-language: LanguageNames.label(root.translation-settings.target);
                     destination: root.translation-destination == "" ? @tr("No provider configured")
                         : root.translation-destination;
+                    cloud-translation-available: root.cloud-translation-available;
                     focus-request: root.preview-focus-request;
                     dismiss => { root.show-preview(false); }
                     focus-history => { root.history-focus-request += 1; }
                     copy-text(text) => { root.copy-preview-text(text); }
-                    translate(text) => { root.translate-preview(text); }
+                    translate(text) => { root.translate-preview-local(text); }
+                    translate-cloud(text) => { root.translate-preview-cloud(text); }
                     open-image => { root.edit-history-image(root.preview.clip-id); }
                 }
             }

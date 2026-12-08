@@ -354,6 +354,7 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig, paths: &AppPaths) 
     models::sync_window(window, paths);
     let destination = format_translation_destination(config);
     window.set_translation_destination(destination.into());
+    window.set_cloud_translation_available(super::vision::has_cloud_translation(config));
     let index = config
         .enabled_translation_services()
         .first()
@@ -1278,6 +1279,9 @@ impl App {
                     window.set_translation_destination(
                         format_translation_destination(&self.config).into(),
                     );
+                    window.set_cloud_translation_available(super::vision::has_cloud_translation(
+                        &self.config,
+                    ));
                     let _ = show_provider_draft(&window, &self.config, active_provider);
                     self.update.show(&window, self.identity);
                     #[cfg(target_os = "linux")]
@@ -1330,6 +1334,7 @@ impl App {
         self.config = next;
         let destination = format_translation_destination(&self.config);
         window.set_translation_destination(destination.into());
+        window.set_cloud_translation_available(super::vision::has_cloud_translation(&self.config));
         self.vision
             .sync_translation_config(&self.config, languages_changed);
         self.preview

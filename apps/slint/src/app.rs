@@ -1056,6 +1056,16 @@ impl App {
                 text.to_string(),
             )));
         });
+        window.on_translate_preview_local(|text| {
+            post(Event::Preview(preview::Message::TranslateLocal(
+                text.to_string(),
+            )));
+        });
+        window.on_translate_preview_cloud(|text| {
+            post(Event::Preview(preview::Message::TranslateCloud(
+                text.to_string(),
+            )));
+        });
         window.on_copy_preview_text(|text| {
             post(Event::Preview(preview::Message::CopyText(text.to_string())));
         });
