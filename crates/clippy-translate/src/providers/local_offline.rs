@@ -230,9 +230,10 @@ fn resolve_pair(
     let source = match request.source() {
         Some(explicit) => normalize_supported_language(explicit)
             .ok_or(TranslationError::UnsupportedLanguagePair)?,
-        None => match crate::direction::detect_script_language(&request.text) {
+        None => match crate::direction::detect_text_language(&request.text) {
             Some("zh") => "zh",
-            // 明确检测到非中英脚本（如日语假名、韩文、俄文、阿拉伯文）时返回不支持，便于回退第二引擎。
+            Some("en") => "en",
+            // 明确检测到非中英脚本或非英文拉丁语（如日/韩/法/德/西/俄/阿）时返回不支持，便于回退云端引擎。
             Some(_) => return Err(TranslationError::UnsupportedLanguagePair),
             None => infer_source_language(target),
         },
@@ -390,6 +391,29 @@ mod tests {
             resolve_pair(&zh_to_same),
             Err(TranslationError::UnsupportedLanguagePair)
         );
+
+        let auto_french_to_zh = TranslationRequest::with_options(
+            "Bonjour le monde, merci pour votre aide.".into(),
+            "auto".into(),
+            "zh-CN".into(),
+            TranslationProvider::LocalOffline,
+            ProviderOptions::default(),
+            7,
+        );
+        assert_eq!(
+            resolve_pair(&auto_french_to_zh),
+            Err(TranslationError::UnsupportedLanguagePair)
+        );
+
+        let mixed_sdk_to_en = TranslationRequest::with_options(
+            "1. SDK数据生产与开机提升层(argos-sdk!451)\neis_capture_promote_pending.sh (开机严格 Schema v3 校验)".into(),
+            "auto".into(),
+            "en".into(),
+            TranslationProvider::LocalOffline,
+            ProviderOptions::default(),
+            8,
+        );
+        assert_eq!(resolve_pair(&mixed_sdk_to_en), Ok(("zh", "en")));
     }
 
     #[test]
