@@ -539,6 +539,20 @@ fn is_readable_text(decoded: &str) -> bool {
     count > 0 && printable * 100 >= count * 95
 }
 
+fn extract_non_decimal_hex(trimmed: &str) -> Option<&str> {
+    let has_prefix = trimmed.starts_with("0x") || trimmed.starts_with("0X");
+    let hex_body = if has_prefix { &trimmed[2..] } else { trimmed };
+    let valid = hex_body.len() >= 8
+        && hex_body.len() <= 2048
+        && hex_body.len().is_multiple_of(2)
+        && hex_body.bytes().all(|b| b.is_ascii_hexdigit())
+        && (has_prefix
+            || hex_body
+                .bytes()
+                .any(|b| matches!(b, b'a'..=b'f' | b'A'..=b'F')));
+    valid.then_some(hex_body)
+}
+
 fn looks_like_encoding(trimmed: &str) -> bool {
     let pct_looks = !trimmed.contains('\n')
         && trimmed.len() <= 4096
@@ -562,14 +576,7 @@ fn looks_like_encoding(trimmed: &str) -> bool {
     {
         return true;
     }
-    let hex_body = trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-        .unwrap_or(trimmed);
-    hex_body.len() >= 8
-        && hex_body.len() <= 2048
-        && hex_body.len().is_multiple_of(2)
-        && hex_body.bytes().all(|b| b.is_ascii_hexdigit())
+    extract_non_decimal_hex(trimmed).is_some()
 }
 
 fn try_encoding(trimmed: &str) -> Option<(&'static str, Document)> {
@@ -631,16 +638,8 @@ fn try_encoding(trimmed: &str) -> Option<(&'static str, Document)> {
         }
     }
 
-    // Hex (>= 8 even hex chars decoding to readable UTF-8)
-    let hex_body = trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-        .unwrap_or(trimmed);
-    if hex_body.len() >= 8
-        && hex_body.len() <= 2048
-        && hex_body.len().is_multiple_of(2)
-        && hex_body.bytes().all(|b| b.is_ascii_hexdigit())
-    {
+    // Hex (>= 8 even hex chars decoding to readable UTF-8; requires 0x prefix or a-f letters)
+    if let Some(hex_body) = extract_non_decimal_hex(trimmed) {
         if let Ok(out) = CodecOp::HexDecode.run(hex_body) {
             if out.primary != trimmed && is_readable_text(&out.primary) {
                 return encoding_doc("HEX", trimmed, &out.primary);
@@ -1658,11 +1657,15 @@ mod tests {
 
     #[test]
     fn guards_prevent_common_false_positives() {
-        // Unix 路径不应误判为正则表达式；纯整数不应误判为进制卡片；纯句子不应误判为 Cron。
+        // Unix 路径不应误判为正则表达式；纯数字串不应误判为 Hex/进制卡片；纯句子不应误判为 Cron。
         assert!(classify("/usr/bin/g").is_none());
         assert!(classify("/tmp/s").is_none());
         assert!(classify("42").is_none());
         assert!(classify("2026").is_none());
+        assert!(classify("31323334").is_none());
+        assert!(classify("41424344").is_none());
+        assert_eq!(classify("0x31323334").unwrap().0, "HEX");
+        assert_eq!(classify("636c69707079").unwrap().0, "HEX");
         assert!(classify("1 2 3 4 5").is_none());
         assert!(classify("[A plain checklist]").is_none());
         assert!(classify("Let's call later.").is_none());

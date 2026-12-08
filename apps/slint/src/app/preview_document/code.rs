@@ -146,6 +146,21 @@ fn detect_language(trimmed: &str, first: &str) -> Option<&'static str> {
         return Some("swift");
     }
 
+    if first.starts_with("import ")
+        && (first.contains(" from '")
+            || first.contains(" from \"")
+            || first.contains('{')
+            || first.starts_with("import type "))
+    {
+        let is_ts = trimmed.contains("import type ")
+            || trimmed.contains("interface ")
+            || trimmed.contains("\ntype ")
+            || trimmed.contains(": string")
+            || trimmed.contains(": number")
+            || trimmed.contains(": boolean");
+        return Some(if is_ts { "typescript" } else { "javascript" });
+    }
+
     let has_python_def = trimmed.lines().any(|line| {
         let s = line.trim();
         (s.starts_with("def ") || s.starts_with("async def ") || s.starts_with("class "))
@@ -449,7 +464,12 @@ fn looks_like_markdown(sample: &str) -> bool {
                 subheading_count += 1;
             }
         }
+        let prev2_is_rule = idx >= 2 && {
+            let p2 = lines[idx - 2].trim();
+            p2.len() >= 3 && (p2.bytes().all(|b| b == b'=') || p2.bytes().all(|b| b == b'-'))
+        };
         if idx > 0
+            && !prev2_is_rule
             && !lines[idx - 1].trim().is_empty()
             && (t.len() >= 3 && (t.bytes().all(|b| b == b'=') || t.bytes().all(|b| b == b'-')))
         {
@@ -953,6 +973,15 @@ mod tests {
         assert!(matches!(
             hint("service: clippy\nmode: release\n"),
             Some(Hint::Language("yaml"))
+        ));
+        assert!(hint("====\nClippy\n====").is_none());
+        assert!(matches!(
+            hint("import React from \"react\";\nexport default function App() {}"),
+            Some(Hint::Language("javascript"))
+        ));
+        assert!(matches!(
+            hint("import { ref } from \"vue\";\nconst count: number = 1;"),
+            Some(Hint::Language("typescript"))
         ));
     }
 

@@ -1250,6 +1250,7 @@ impl App {
         if language_changed {
             self.recordings.remember_audio();
             locale::apply(&next.language);
+            super::preview_document::trim_cache();
             self.launcher.refresh_language();
             self.recordings.refresh_language();
             self.pins.refresh_language();
