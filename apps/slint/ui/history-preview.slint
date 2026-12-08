@@ -119,14 +119,34 @@ export component HistoryPreviewPane inherits Rectangle {
                         horizontal-stretch: 1;
                         overflow: elide;
                     }
-                    if root.has-item && !root.is-image && root.preview.document.length > 0: SurfaceButton {
+                    if root.has-item && !root.is-image && root.preview.document.length > 0: Rectangle {
                         y: (parent.height - self.height) / 2;
-                        height: 24px;
-                        outlined: true;
-                        horizontal-padding: 8px;
-                        caption: root.show-raw ? @tr("Preview") : @tr("Source");
-                        label: root.show-raw ? @tr("Show formatted preview") : @tr("Show raw source");
-                        clicked => { root.show-raw = !root.show-raw; }
+                        height: 22px;
+                        preferred-width: mode-label.preferred-width + 14px;
+                        border-radius: 5px;
+                        border-width: 1px;
+                        border-color: root.show-raw ? ClippyTheme.highlight
+                            : mode-touch.has-hover ? ClippyTheme.highlight : ClippyTheme.control-border;
+                        background: root.show-raw ? ClippyTheme.accent-soft
+                            : mode-touch.pressed ? ClippyTheme.selected
+                            : mode-touch.has-hover ? ClippyTheme.hover
+                            : ClippyTheme.surface;
+                        accessible-role: button;
+                        accessible-label: root.show-raw ? @tr("Show formatted preview") : @tr("Show raw source");
+                        accessible-action-default => { root.show-raw = !root.show-raw; }
+                        mode-label := Text {
+                            text: root.show-raw ? @tr("Preview") : @tr("Source");
+                            color: root.show-raw ? ClippyTheme.accent
+                                : mode-touch.has-hover ? ClippyTheme.foreground : ClippyTheme.muted;
+                            font-size: 11px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        mode-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.show-raw = !root.show-raw; }
+                        }
                     }
                     IconToolButton {
                         y: (parent.height - self.height) / 2;

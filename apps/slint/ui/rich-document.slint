@@ -116,6 +116,15 @@ component ProseBlockText inherits FocusScope {
         reject
     }
 
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        border-radius: 3px;
+        background: root.all-selected ? ClippyTheme.selected.with-alpha(0.32) : transparent;
+    }
+
     body-layout := VerticalLayout {
         width: parent.width;
         body := DocumentText {
@@ -186,6 +195,7 @@ export component RichDocumentView inherits ScrollView {
     in property <string> plain-text;
     in property <int> prose-block-count;
     in property <bool> allow-links: false;
+    out property <length> content-preferred-height: doc-layout.preferred-height;
     callback copy-text(string);
     callback open-link(string);
 
@@ -215,7 +225,7 @@ export component RichDocumentView inherits ScrollView {
     horizontal-scrollbar-policy: always-off;
     mouse-drag-pan-enabled: false;
 
-    VerticalLayout {
+    doc-layout := VerticalLayout {
         width: root.visible-width;
         alignment: start;
         padding: 12px;
@@ -449,6 +459,7 @@ export component RichDocumentView inherits ScrollView {
                                 overflow: elide;
                             }
                             Text {
+                                min-width: 0px;
                                 horizontal-stretch: 1;
                                 text: kv.value;
                                 color: ClippyTheme.foreground;
@@ -526,6 +537,7 @@ export component RichDocumentView inherits ScrollView {
                                 vertical-alignment: center;
                             }
                             Text {
+                                min-width: 0px;
                                 horizontal-stretch: 1;
                                 text: kv.value;
                                 color: ClippyTheme.foreground;

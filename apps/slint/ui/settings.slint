@@ -1890,7 +1890,7 @@ export component SettingsPane inherits Rectangle {
                                                     }
                                                 }
                                                 if root.update-view.notes-document.length > 0: RichDocumentView {
-                                                    height: 300px;
+                                                    height: min(320px, max(88px, self.content-preferred-height));
                                                     compact: false;
                                                     blocks: root.update-view.notes-document;
                                                     plain-text: root.update-view.notes-plain;
