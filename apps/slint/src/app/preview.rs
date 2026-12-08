@@ -38,6 +38,8 @@ pub(super) enum Message {
     Loaded(Request, Result<Details>),
     Recognized(Request, Result<String>),
     Translate(String),
+    TranslateLocal(String),
+    TranslateCloud(String),
     Translated(Request, String, Result<TranslationResult>),
     CopyText(String),
 }
@@ -101,6 +103,7 @@ impl Preview {
             && self.last_translated_provider == Some(TranslationProvider::LocalOffline)
             && self.last_translated_source.is_some();
         if let Some(window) = window {
+            window.set_cloud_translation_available(vision::has_cloud_translation(config));
             let mut preview = window.get_preview();
             if preview.can_cloud_retranslate != can_cloud {
                 preview.can_cloud_retranslate = can_cloud;
@@ -282,7 +285,24 @@ impl App {
                 self.start_preview_ocr();
             }
             Message::Translate(source) => {
-                if let Err(error) = self.translate_preview(source) {
+                let attempt = self
+                    .preview
+                    .attempt_for(&source, vision::has_cloud_translation(&self.config));
+                if let Err(error) = self.translate_preview_with_attempt(source, attempt) {
+                    self.set_preview_translation_error(error.to_string());
+                }
+            }
+            Message::TranslateLocal(source) => {
+                if let Err(error) =
+                    self.translate_preview_with_attempt(source, vision::TranslationAttempt::Default)
+                {
+                    self.set_preview_translation_error(error.to_string());
+                }
+            }
+            Message::TranslateCloud(source) => {
+                if let Err(error) = self
+                    .translate_preview_with_attempt(source, vision::TranslationAttempt::CloudOnly)
+                {
                     self.set_preview_translation_error(error.to_string());
                 }
             }
@@ -446,16 +466,17 @@ impl App {
         }
     }
 
-    fn translate_preview(&mut self, source: String) -> Result<()> {
+    fn translate_preview_with_attempt(
+        &mut self,
+        source: String,
+        attempt: vision::TranslationAttempt,
+    ) -> Result<()> {
         let Some(request) = self.preview.selected else {
             return Ok(());
         };
         if self.preview.translation.is_some() {
             return Ok(());
         }
-        let attempt = self
-            .preview
-            .attempt_for(&source, vision::has_cloud_translation(&self.config));
         let translations = vision::translation_requests(
             &self.config,
             self.identity.channel,
