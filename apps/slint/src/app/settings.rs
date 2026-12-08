@@ -1266,6 +1266,7 @@ impl App {
         self.clipboard.set_limit(next.max_history);
         self.pins
             .set_editable_save_available(next.storage_mode != "memory");
+        self.pins.set_ocr_enabled(next.ocr_enabled);
         self.config = next;
         self.sync_open_window_themes(theme_index(&self.config.theme));
         if let Some(owner) = self.window.as_ref().map(ComponentHandle::as_weak) {

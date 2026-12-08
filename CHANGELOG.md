@@ -2,6 +2,11 @@
 
 ## 未发布
 
+- **截图与贴图工具栏方案 B 图标重构、贴图侧栏 OCR 按钮与共享图标收口**：
+  - 将 [canvas-tools.slint](apps/slint/ui/canvas-tools.slint) 中的 `CanvasIcons` 全局图标集升级为「方案 B · PixPin / 截图直觉」风格并收口通用动作图标（`edit`、`pin`、`recognize`、`scan`、`save`、`copy`、`cancel`），彻底消除自由画笔/荧光笔/高亮区/进入编辑/取色滴管多图标撞脸及选区（误用裁剪符）、长截图（误用文档加号）、马赛克（2×2 破窗感）、透明度（滑块）、贴图工作区（书签）、聚光灯（灯泡）与直尺等图标语义模糊问题，统一截图栏 [capture.slint](apps/slint/ui/capture.slint) 与贴图栏 [pins.slint](apps/slint/ui/pins.slint) 图标表现。
+  - 在贴图悬浮侧栏 [pins.slint](apps/slint/ui/pins.slint) 为图片贴图补齐直接可见的 `Recognize text` OCR 快捷按钮（此前仅存在于右键菜单），同步扩展侧栏容器与窗口最小高度（`357px → 387px`、`383px → 413px`）及 `pin_layout` 布局逻辑与单测，并通过 [pins.rs](apps/slint/src/app/pins.rs) 与 [settings.rs](apps/slint/src/app/settings.rs) 为 `PinnedWindow` 实时同步 `ocr_enabled` 开关状态。
+  - 核查并固化工具栏静态契约测试 [check-slint-ui-contracts.test.mjs](scripts/check-slint-ui-contracts.test.mjs)：确保截图主工具栏与多屏快捷栏均具备完整的 `Scan code` 与 `Recognize text` 接线、贴图侧栏同时具备 `Recognize text` / `Scan code` 且共享图标集合无重复路径撞脸。
+
 - **全端翻译引擎统一收敛与防溢出/契约加固**：
   - 修复 [local_offline.rs](crates/clippy-translate/src/providers/local_offline.rs) 仅检测非拉丁脚本导致的法/德/西语未回退云端问题（统一改用 `detect_text_language`），并统一对齐 [openai_compatible.rs](crates/clippy-translate/src/providers/openai_compatible.rs) 与 Cloudflare 网关 [models.js](workers/cf-translate/src/models.js) 的系统提示词 Rule 3（明确原样保留 `snake_case`、`CamelCase`、花括号展开与纯代码行）；优化 `translate-worker` `zh-en` 在英文短语与 `(` 间补充单空格拼接。
   - 在 `apps/slint/src/app/vision.rs` 抽取共享 `CloudRetranslateMemory` 消除 [preview.rs](apps/slint/src/app/preview.rs) 与 [tools.rs](apps/slint/src/app/tools.rs) 重复状态，并将直接可见的 `Online` 在线翻译按钮从侧栏统一扩展至 [tools.slint](apps/slint/ui/tools.slint) 与识字窗 [vision.slint](apps/slint/ui/vision.slint)。

@@ -235,3 +235,52 @@ test("regression catalog and shared golden fixtures stay well-formed", () => {
   const previewCorpus = JSON.parse(readRepoFile("tests/fixtures/preview-edge-cases.json"));
   assert.ok(Array.isArray(previewCorpus) && previewCorpus.length >= 10);
 });
+
+test("Capture and Pin toolbars expose Scan/OCR actions, preserve layout invariants, and share collision-free CanvasIcons", () => {
+  const canvasTools = readRepoFile("apps/slint/ui/canvas-tools.slint");
+  const canvasIconsBlock = extractBalancedBlock(canvasTools, "export global CanvasIcons");
+  const iconEntries = new Map();
+  for (const match of canvasIconsBlock.matchAll(/out property <string> ([\w-]+):\s*"([^"]+)";/g)) {
+    iconEntries.set(match[1], match[2]);
+  }
+  const distinctTools = [
+    "pen",
+    "marker",
+    "highlight",
+    "edit",
+    "picker",
+    "crop",
+    "mosaic",
+    "blur",
+    "spotlight",
+    "recognize",
+    "scan",
+    "pin",
+    "save",
+    "copy",
+    "adjust",
+  ];
+  const seenPaths = new Map();
+  for (const name of distinctTools) {
+    const svg = iconEntries.get(name);
+    assert.ok(svg, `CanvasIcons missing expected icon '${name}'`);
+    assert.ok(!seenPaths.has(svg), `CanvasIcons '${name}' collides with '${seenPaths.get(svg)}'`);
+    seenPaths.set(svg, name);
+  }
+
+  const capture = readRepoFile("apps/slint/ui/capture.slint");
+  assert.match(capture, /label:\s*@tr\("Recognize text"\),\s*action:\s*CaptureAction\.recognize/);
+  assert.match(capture, /command\.action != CaptureAction\.recognize \|\| root\.ocr-enabled/);
+  assert.match(capture, /label:\s*@tr\("Scan code"\);\s*drawing:\s*root\.scan-icon;[\s\S]*?root\.scan-selection\(/);
+  assert.match(capture, /label:\s*@tr\("Scan code"\);\s*drawing:\s*root\.scan-icon;[\s\S]*?root\.scan-desktop\(/);
+  for (const shared of ["CanvasIcons.pen", "CanvasIcons.highlight", "CanvasIcons.mosaic", "CanvasIcons.edit", "CanvasIcons.pin", "CanvasIcons.recognize", "CanvasIcons.scan", "CanvasIcons.save"]) {
+    assert.ok(capture.includes(shared), `capture.slint should share ${shared}`);
+  }
+
+  const pins = readRepoFile("apps/slint/ui/pins.slint");
+  assert.match(pins, /in property <bool> ocr-enabled:/);
+  assert.match(pins, /root\.editing && root\.show-adjustments \? 470px : 413px/);
+  assert.match(pins, /height:\s*root\.has-image \? 387px : 267px;/);
+  assert.match(pins, /IconToolButton\s*\{[\s\S]*?label:\s*@tr\("Recognize text"\);\s*icon:\s*CanvasIcons\.recognize;[\s\S]*?enabled:\s*!root\.busy && root\.ocr-enabled;[\s\S]*?root\.recognize-pin\(\)/);
+  assert.match(pins, /IconToolButton\s*\{[\s\S]*?label:\s*@tr\("Scan code"\);\s*icon:\s*CanvasIcons\.scan;[\s\S]*?root\.scan-pin\(\)/);
+});
