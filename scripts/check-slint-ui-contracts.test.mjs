@@ -1,0 +1,204 @@
+import { strict as assert } from "node:assert";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function readRepoFile(relPath) {
+  return readFileSync(path.join(REPO_ROOT, relPath), "utf8").replace(/\r\n/g, "\n");
+}
+
+function unescapeQuoted(raw) {
+  return raw
+    .replace(/\\n/g, "\n")
+    .replace(/\\t/g, "\t")
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, "\\");
+}
+
+function extractBalancedBlock(source, marker) {
+  const start = source.indexOf(marker);
+  assert.ok(start >= 0, `Missing expected Slint section: ${marker}`);
+  const openBrace = source.indexOf("{", start);
+  assert.ok(openBrace >= 0, `Missing '{' for Slint section: ${marker}`);
+  let depth = 0;
+  for (let i = openBrace; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(openBrace + 1, i);
+      }
+    }
+  }
+  assert.fail(`Unclosed block for Slint section: ${marker}`);
+}
+
+function parsePoEntries(poSource) {
+  const entries = [];
+  let mode = null;
+  let current = null;
+
+  const flush = () => {
+    if (current !== null) {
+      entries.push(current);
+      current = null;
+    }
+    mode = null;
+  };
+
+  for (const rawLine of poSource.split("\n")) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) {
+      if (!line) flush();
+      continue;
+    }
+    if (line.startsWith("msgid ")) {
+      flush();
+      const m = line.match(/^msgid\s+"((?:[^"\\]|\\.)*)"$/);
+      assert.ok(m, `Invalid msgid line: ${line}`);
+      current = { id: unescapeQuoted(m[1]), str: "" };
+      mode = "id";
+      continue;
+    }
+    if (line.startsWith("msgstr ")) {
+      assert.ok(current !== null, `msgstr without preceding msgid: ${line}`);
+      const m = line.match(/^msgstr\s+"((?:[^"\\]|\\.)*)"$/);
+      assert.ok(m, `Invalid msgstr line: ${line}`);
+      current.str = unescapeQuoted(m[1]);
+      mode = "str";
+      continue;
+    }
+    const cont = line.match(/^"((?:[^"\\]|\\.)*)"$/);
+    if (cont && current !== null && mode) {
+      const piece = unescapeQuoted(cont[1]);
+      if (mode === "id") current.id += piece;
+      else current.str += piece;
+      continue;
+    }
+    // Ignore msgctxt / plural lines if added later, cleanly ending current simple entry if needed
+    if (line.startsWith("msgid_plural ") || line.startsWith("msgstr[")) {
+      mode = null;
+    }
+  }
+  flush();
+  return entries;
+}
+
+test("REG-01: rich-document.slint enforces anti-overflow constraints on StyledText and cards", () => {
+  const richDoc = readRepoFile("apps/slint/ui/rich-document.slint");
+
+  const docText = extractBalancedBlock(richDoc, "component DocumentText inherits StyledText");
+  assert.match(docText, /\bmin-width:\s*0px;/);
+  assert.match(docText, /\bpreferred-width:\s*0px;/);
+
+  const docView = extractBalancedBlock(richDoc, "export component RichDocumentView inherits ScrollView");
+  assert.match(docView, /\bhorizontal-scrollbar-policy:\s*always-off;/);
+  assert.match(docView, /\bcontent-width:\s*root\.visible-width;/);
+
+  const docTable = extractBalancedBlock(richDoc, "component DocumentTable inherits ScrollView");
+  assert.match(docTable, /\bhorizontal-scrollbar-policy:\s*as-needed;/);
+
+  const kvCard = extractBalancedBlock(richDoc, "if block.kind == RichBlockKind.kv-card: Rectangle");
+  assert.match(kvCard, /text:\s*block\.raw-text;[\s\S]*?\bwrap:\s*char-wrap;/);
+  assert.match(kvCard, /text:\s*kv\.value;[\s\S]*?\bwrap:\s*char-wrap;/);
+  assert.doesNotMatch(kvCard, /text:\s*(?:kv\.value|block\.raw-text);[\s\S]{0,260}\bwrap:\s*word-wrap;/);
+
+  const colorCard = extractBalancedBlock(richDoc, "if block.kind == RichBlockKind.color-card: Rectangle");
+  assert.match(colorCard, /text:\s*kv\.value;[\s\S]*?\bwrap:\s*char-wrap;/);
+  assert.doesNotMatch(colorCard, /text:\s*kv\.value;[\s\S]{0,260}\bwrap:\s*word-wrap;/);
+});
+
+test("REG-01 & REG-05: history-preview.slint renders complete translations and exposes Local + Online buttons", () => {
+  const preview = readRepoFile("apps/slint/ui/history-preview.slint");
+
+  assert.match(preview, /img-scroll\s*:=\s*ScrollView[\s\S]{0,160}\bcontent-width:\s*img-scroll\.visible-width;/);
+  assert.match(preview, /text-scroll\s*:=\s*ScrollView[\s\S]{0,160}\bcontent-width:\s*text-scroll\.visible-width;/);
+
+  // Every StyledText inside the sidebar must keep zero minimum/preferred width to avoid stretching past 400px
+  let offset = 0;
+  let styledCount = 0;
+  while (true) {
+    const idx = preview.indexOf("StyledText {", offset);
+    if (idx < 0) break;
+    const block = extractBalancedBlock(preview.slice(idx), "StyledText");
+    assert.match(block, /\bmin-width:\s*0px;/, `StyledText at offset ${idx} missing min-width: 0px`);
+    assert.match(block, /\bpreferred-width:\s*0px;/, `StyledText at offset ${idx} missing preferred-width: 0px`);
+    styledCount += 1;
+    offset = idx + "StyledText {".length;
+  }
+  assert.ok(styledCount >= 3, `Expected at least 3 StyledText blocks in history-preview.slint, found ${styledCount}`);
+
+  // No hard 110px clamp cutting off multi-line translations
+  assert.doesNotMatch(preview, /height:\s*min\(\s*110px\s*,/);
+
+  // Both Image OCR and Text sidebar preview expose Local + Online translation triggers
+  const localCalls = preview.match(/root\.translate\(/g) ?? [];
+  const cloudCalls = preview.match(/root\.translate-cloud\(/g) ?? [];
+  assert.ok(localCalls.length >= 2, "Expected root.translate(...) in both image and text previews");
+  assert.ok(cloudCalls.length >= 2, "Expected root.translate-cloud(...) in both image and text previews");
+  assert.match(preview, /if root\.cloud-translation-available:/);
+});
+
+test("REG-06: zh-CN .po translation catalog has zero duplicate msgids, complete @tr coverage, and matching placeholders", () => {
+  const poSource = readRepoFile("apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po");
+  const entries = parsePoEntries(poSource);
+
+  const poMap = new Map();
+  const duplicates = [];
+  for (const entry of entries) {
+    if (!entry.id) continue;
+    if (poMap.has(entry.id)) {
+      duplicates.push(entry.id);
+    }
+    poMap.set(entry.id, entry.str);
+  }
+  assert.deepEqual(duplicates, [], `Duplicate msgids in clippy-slint.po: ${duplicates.join(", ")}`);
+
+  const uiDir = path.join(REPO_ROOT, "apps/slint/ui");
+  const slintFiles = readdirSync(uiDir).filter((name) => name.endsWith(".slint")).sort();
+  const missingTr = [];
+  for (const file of slintFiles) {
+    const content = readFileSync(path.join(uiDir, file), "utf8").replace(/\r\n/g, "\n");
+    for (const match of content.matchAll(/@tr\(\s*"((?:[^"\\]|\\.)*)"/g)) {
+      const key = unescapeQuoted(match[1]);
+      const translated = poMap.get(key);
+      if (!translated || !translated.trim()) {
+        missingTr.push(`${file}: ${JSON.stringify(key)}`);
+      }
+    }
+  }
+  assert.deepEqual(missingTr, [], `Missing/untranslated @tr strings in clippy-slint.po:\n${missingTr.join("\n")}`);
+
+  const placeholderMismatches = [];
+  const extractPlaceholders = (text) => Array.from(new Set(text.match(/\{\d+\}/g) ?? [])).sort();
+  for (const [msgid, msgstr] of poMap.entries()) {
+    if (!msgstr.trim()) continue;
+    const expected = extractPlaceholders(msgid);
+    const actual = extractPlaceholders(msgstr);
+    if (expected.join(",") !== actual.join(",")) {
+      placeholderMismatches.push(`${JSON.stringify(msgid)} expects [${expected.join(", ")}], got [${actual.join(", ")}]`);
+    }
+  }
+  assert.deepEqual(
+    placeholderMismatches,
+    [],
+    `Placeholder mismatches in clippy-slint.po:\n${placeholderMismatches.join("\n")}`
+  );
+});
+
+test("regression catalog and shared golden fixtures stay well-formed", () => {
+  const catalog = readRepoFile("docs/regression-catalog.md");
+  for (const id of ["REG-01", "REG-02", "REG-03", "REG-04", "REG-05", "REG-06"]) {
+    assert.ok(catalog.includes(id), `docs/regression-catalog.md missing ${id}`);
+  }
+
+  const directionCorpus = JSON.parse(readRepoFile("tests/fixtures/translate-direction-corpus.json"));
+  assert.ok(Array.isArray(directionCorpus) && directionCorpus.length >= 12);
+
+  const previewCorpus = JSON.parse(readRepoFile("tests/fixtures/preview-edge-cases.json"));
+  assert.ok(Array.isArray(previewCorpus) && previewCorpus.length >= 10);
+});

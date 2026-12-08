@@ -2,6 +2,11 @@
 
 ## 未发布
 
+- **纯代码层防回归目录、跨端统一语料与 UI/i18n 静态契约门禁**：
+  - 新增标准回归目录 [docs/regression-catalog.md](docs/regression-catalog.md)（归纳 `REG-01` ~ `REG-06` 不变量及 Bug 修复闭环要求）并在 [docs/feature-lifecycle.md](docs/feature-lifecycle.md) 补充纯代码层回归约束。
+  - 新增跨 Rust 与 Cloudflare Worker 共享黄金语料 [tests/fixtures/translate-direction-corpus.json](tests/fixtures/translate-direction-corpus.json) 与富文档边界语料 [tests/fixtures/preview-edge-cases.json](tests/fixtures/preview-edge-cases.json)；同步修复 [workers/cf-translate/src/language.js](workers/cf-translate/src/language.js) 对中英混排技术笔记的误判（对齐 Rust [direction.rs](crates/clippy-translate/src/direction.rs)），并在 [apps/translate-worker/src/main.rs](apps/translate-worker/src/main.rs)、[apps/slint/src/app/preview_document.rs](apps/slint/src/app/preview_document.rs) 与 [apps/slint/src/app/preview.rs](apps/slint/src/app/preview.rs) 补充无损分段及双引擎路由单元测试。
+  - 新增零桌面依赖静态契约检查 [scripts/check-slint-ui-contracts.test.mjs](scripts/check-slint-ui-contracts.test.mjs)（校验 `StyledText` 防溢出、`char-wrap`、译文不截断、Local/Online 双按钮接线及 `clippy-slint.po` 0 重复 `msgid` / 100% `@tr` 非空翻译 / `{n}` 占位符一致），并将该检查与 `workers/cf-translate` 单测统一接入 [scripts/ci-local.sh](scripts/ci-local.sh) 及 `.github/workflows/build.yml` 三平台检查步骤。
+
 - **侧边栏预览排版溢出修复、紧凑双引擎翻译按钮与中英混排离线翻译修复**：
   - 修复剪贴板侧边栏预览长链接 / `kv-card` / `RichDocumentView` 内容向右溢出并裁切右侧边框与 `Copy` 按钮的问题（`apps/slint/ui/rich-document.slint`）：提取 `RichDocumentContent`、约束 `DocumentText` 与 `StyledText` 最小/首选宽度并在 `kv-card`/`color-card` 字段值使用 `char-wrap`，保持表格独立横向滚动。
   - 重构剪贴板侧边栏翻译交互与结果显示（`apps/slint/ui/history-preview.slint`、`app-window.slint`、`preview.rs`、`settings.rs`、`app.rs`、`clippy-slint.po`）：移除文字预览底部冗长占高面板与 `110px` 高度截断，统一接入外层纵向滚动区以**完整展示全部译文**；对齐图片 OCR 卡片的紧凑单排按钮样式，并同时在文本侧栏与图片 OCR 卡片直接提供「`Translate`（本地离线优先）」与「`Online`（云端在线翻译）」两个紧凑按钮（同时保留 `Ctrl+Enter` 快捷触发）。
