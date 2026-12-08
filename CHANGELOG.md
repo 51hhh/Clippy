@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- **中英文 README「开发者全能手册风」重构与 v2.0 视觉素材全面焕新**：
+  - 替换旧版顶部 Banner（[banner.png](docs/banner.png)）与 4 张 v0.1.x 截图，新增 7 张基于真实 `v2.0.0` Slint 原生界面的模拟数据实拍图（深色代码高亮、浅色原生 Markdown、侧栏双引擎翻译、多屏截图双排工具栏、独立 JWT 编解码窗、6 主题外观与 Cloudflare Workers AI 翻译设置页）；
+  - 全面重构 [README.md](README.md) 与 [docs/README.zh-CN.md](docs/README.zh-CN.md)，补充 `v0.1.x` 与 `v2.0.0+` 内存/体积/微秒级检索实测对比表、快捷键速查表、跨平台能力与签名矩阵、Mermaid 架构图与 10 Crate 结构树、完整版本演进时间树及零配置 Cloudflare Workers AI 免费网关指南。
+
 - **跨平台后台、Workers AI 网关、CI 门禁与 v2.0 文档补齐（第三批）**：
   - **设置偏好与 Workers AI 网关边界加固**（[settings.rs](apps/slint/src/app/settings.rs)、[handler.js](workers/cf-translate/src/handler.js)、[models.js](workers/cf-translate/src/models.js)、[worker.test.mjs](workers/cf-translate/test/worker.test.mjs)）：设置保存时纳入 `preferred_languages` 变更判断以触发语言配置重算；网关 `readJsonBody` 补齐 `Content-Length` 与流式字节上限控制，严格校验 `messages` 结构与 `temperature` `[0, 2]` 范围（仅 `temperature === 0` 时复用 Edge Cache），并将 `unwrapSourceTextTag` 改为外层切片以保留正文内的字面关闭标签。
   - **macOS 音频、Windows 子进程与 OCR 缓存键修复**（[audio.rs](crates/clippy-platform/src/capture/macos/audio.rs)、[enhanced.rs](crates/clippy-vision/src/enhanced.rs)、[native.rs](crates/clippy-vision/src/native.rs)）：macOS `AudioStream` 锁改用 poison-safe 处理、`stop` 异常时仍清空队列并在 `Drop` 中移除流输出；Windows 外部进程启动附加 `CREATE_NO_WINDOW`；`models_cache_tag()` 改用 `bundle::model_pins()` 全量 5 个模型文件元数据摘要。
