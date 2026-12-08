@@ -631,11 +631,11 @@ impl App {
                     .clipboard
                     .submit(clipboard::Request::Paste { target, generation })
                 {
-                    self.complete(format!("Copied. {error}"));
+                    self.complete(message("Copied. {0}", &[&error]));
                 }
             }
             Event::Copied(Ok(_)) => self.complete_silent(),
-            Event::Copied(Err(error)) => self.complete(format!("Could not copy: {error}")),
+            Event::Copied(Err(error)) => self.complete(message("Could not copy: {0}", &[&error])),
             #[cfg(target_os = "linux")]
             Event::ForegroundClipboard(ticket, result, finish) => {
                 clipboard::foreground::publish(ticket, result, finish);
@@ -643,22 +643,22 @@ impl App {
             Event::Pasted(Ok(())) => self.complete_silent(),
             Event::Pasted(Err(error)) => {
                 eprintln!("Copied. Auto paste unavailable: {error}");
-                self.complete(format!("Copied. Auto paste unavailable: {error}"));
+                self.complete(message("Copied. Auto paste unavailable: {0}", &[&error]));
             }
             Event::Permission(result, clipboard) => {
                 self.paste_permission = self.clipboard.permission_state();
                 settings::sync_overview(self);
                 if self.window.as_ref().is_some_and(|w| w.get_show_settings()) {
-                    self.finish_settings_permission(
-                        result.map_err(|error| {
-                            anyhow::anyhow!("Paste permission unavailable: {error}")
-                        }),
-                    );
+                    self.finish_settings_permission(result.map_err(|error| {
+                        anyhow::anyhow!(message("Paste permission unavailable: {0}", &[&error]))
+                    }));
                 } else {
                     self.complete(match result {
-                        Ok(()) if clipboard => "Wayland clipboard permission is ready".to_owned(),
-                        Ok(()) => "Paste permission is ready".to_owned(),
-                        Err(error) => format!("Paste permission unavailable: {error}"),
+                        Ok(()) if clipboard => {
+                            tr("Wayland clipboard permission is ready").to_owned()
+                        }
+                        Ok(()) => tr("Paste permission is ready").to_owned(),
+                        Err(error) => message("Paste permission unavailable: {0}", &[&error]),
                     });
                 }
             }
@@ -674,7 +674,7 @@ impl App {
                     self.finish_settings_permission(result);
                 } else {
                     self.complete(match result {
-                        Ok(()) => "Saved paste permission removed".to_owned(),
+                        Ok(()) => tr("Saved paste permission removed").to_owned(),
                         Err(error) => error.to_string(),
                     });
                 }
@@ -690,7 +690,7 @@ impl App {
                     })
                 });
                 if let Err(error) = result {
-                    self.complete(format!("Could not capture tmux pane: {error}"));
+                    self.complete(message("Could not capture tmux pane: {0}", &[&error]));
                 }
             }
             Event::Settings(message) => self.settings_message(message),
@@ -702,7 +702,7 @@ impl App {
             Event::Thumbnails(message) => self.thumbnails_message(message),
             Event::Changed(result) => {
                 if let Err(error) = result {
-                    self.status(format!("Could not update history: {error}"));
+                    self.status(message("Could not update history: {0}", &[&error]));
                 }
                 self.refresh_loaded_history();
             }
@@ -732,7 +732,7 @@ impl App {
                 }) {
                     Ok(selection) => self.capture_selection = Some(selection),
                     Err(error) if error.is::<ScreenSharingCancelled>() => {
-                        self.complete("Screenshot cancelled");
+                        self.complete(tr("Screenshot cancelled"));
                     }
                     Err(error) => self.capture_error(error),
                 }
@@ -823,7 +823,7 @@ impl App {
                             image: Arc::new(image),
                             finish: Box::new(move |result| {
                                 post(Event::CaptureFinished(
-                                    result.map(|()| "Screenshot copied".to_owned()),
+                                    result.map(|()| tr("Screenshot copied").to_owned()),
                                     started,
                                 ))
                             }),
@@ -849,7 +849,8 @@ impl App {
                     }
                     Err(error) if foreground => {
                         eprintln!("Screenshot copy unavailable: {error:#}");
-                        self.complete(format!("Screenshot copy unavailable: {error:#}"));
+                        let detail = format!("{error:#}");
+                        self.complete(message("Screenshot copy unavailable: {0}", &[&detail]));
                     }
                     Err(error) => self.capture_error(error),
                 }
@@ -1396,7 +1397,7 @@ impl App {
             |result| post(Event::Changed(result)),
         );
         if let Err(error) = result {
-            self.status(format!("Could not update history: {error}"));
+            self.status(message("Could not update history: {0}", &[&error]));
         }
     }
 
@@ -1423,7 +1424,7 @@ impl App {
     fn save_config(&self, config: &AppConfig) -> Result<()> {
         anyhow::ensure!(
             self.settings_save_pending.is_none(),
-            "Wait for the shortcut save to finish"
+            tr("Wait for the shortcut save to finish").to_owned()
         );
         Self::write_config(&self.paths.config_file, config)
     }

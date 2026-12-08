@@ -57,13 +57,14 @@ export component RecordingLibrary inherits Window {
     preferred-height: 620px;
     min-width: 440px;
     min-height: 340px;
+    forward-focus: root-keys;
     init => { ClippyTheme.sync-native-palette(); }
 
     public pure function titlebar-contains(x: length, y: length) -> bool {
         return ClippyTheme.library-titlebar-contains(x, y, root.width, root.resize-border-width);
     }
 
-    FocusScope {
+    root-keys := FocusScope {
         x: 0px; y: 0px; width: root.width; height: root.height;
         focus-on-click: false;
         capture-key-pressed(event) => {
@@ -225,7 +226,7 @@ export component RecordingLibrary inherits Window {
                                 HorizontalLayout {
                                     spacing: 7px; padding-top: 5px; padding-bottom: 4px;
                                     VerticalLayout {
-                                        alignment: center; spacing: 3px; horizontal-stretch: 1;
+                                        alignment: center; spacing: 3px; horizontal-stretch: 1; min-width: 0px;
                                         Text { text: file.title; font-size: 13px; font-weight: 650; color: ClippyTheme.foreground; overflow: elide; }
                                         Text { text: file.detail; font-size: 11px; color: ClippyTheme.subtle; overflow: elide; }
                                     }
@@ -261,7 +262,7 @@ export component RecordingLibrary inherits Window {
                 spacing: 7px; height: 32px;
                 Text {
                     text: root.audio-status; color: ClippyTheme.subtle; font-size: 11px;
-                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                    vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; overflow: elide;
                 }
                 if root.recordings.length == 0: SurfaceButton {
                     label: @tr("Refresh audio devices"); caption: @tr("Refresh");
@@ -270,7 +271,7 @@ export component RecordingLibrary inherits Window {
                 }
                 Text { text: @tr("Next recording"); color: ClippyTheme.subtle; font-size: 11px; vertical-alignment: center; }
                 ComboBox {
-                    width: 224px;
+                    width: root.compact ? 176px : 224px;
                     model: root.audio-options; current-value <=> root.audio-value;
                     accessible-label: @tr("Audio for the next recording");
                 }

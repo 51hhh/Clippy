@@ -18,6 +18,7 @@ export component EditorWindow inherits ClippyWindow {
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <bool> output-ready: true;
+    in property <bool> ocr-enabled: true;
     in-out property <int> selected-tool: 0;
     in-out property <int> selected-color: 0;
     in-out property <float> stroke-value: 4;
@@ -57,12 +58,13 @@ export component EditorWindow inherits ClippyWindow {
     heading-subtitle: "" + root.picture.width + " × " + root.picture.height + " · PNG";
     heading-icon: "M3 4h18v16H3Z M3 16l6-5 4 4 4-2 4 3 M15 8h1";
     dismiss-window => { root.close-editor(); }
+    forward-focus: viewer;
     preferred-width: 1000px;
     preferred-height: 720px;
-    min-width: 420px;
-    min-height: 380px;
+    min-width: viewer.drawing ? 564px : 420px;
+    min-height: viewer.drawing ? 460px : 380px;
 
-    ViewerPane {
+    viewer := ViewerPane {
         picture: root.picture;
         source-width: root.source-width;
         source-height: root.source-height;
@@ -92,6 +94,7 @@ export component EditorWindow inherits ClippyWindow {
         can-undo: root.can-undo;
         can-redo: root.can-redo;
         output-ready: root.output-ready;
+        ocr-enabled: root.ocr-enabled;
         editable-save-available: root.editable-save-available;
         status: root.status;
         tool-changed(tool) => { root.tool-changed(tool); }
@@ -109,5 +112,6 @@ export component EditorWindow inherits ClippyWindow {
         recognize => { root.recognize(); }
         scan-code => { root.scan-code(); }
         pin => { root.pin(); }
+        close-requested => { root.close-editor(); }
     }
 }

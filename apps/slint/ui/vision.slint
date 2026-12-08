@@ -1,4 +1,5 @@
 import { ListView, TextEdit, VerticalBox } from "std-widgets.slint";
+import { CanvasIcons } from "canvas-tools.slint";
 import { ClippyTheme, EmptyState, SelectableCard, SurfaceButton, ToggleRow } from "components.slint";
 import { ClippyWindow } from "window.slint";
 
@@ -74,7 +75,7 @@ export component CodeMatchList inherits ListView {
             }
             payload := Text {
                 x: 8px; y: 23px; width: parent.width - 84px; height: self.preferred-height;
-                text: code.text; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.foreground;
+                text: code.text; wrap: char-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.foreground;
             }
             SurfaceButton {
                 x: parent.width - self.width - 8px; y: (parent.height - self.height) / 2; width: 64px; height: 32px;
@@ -164,6 +165,7 @@ export component ImageTextWindow inherits ClippyWindow {
     title: root.scan-mode ? @tr("Clippy Code Scan") : @tr("Clippy Image Text");
     heading: root.scan-mode ? @tr("Scan code") : @tr("Image Text");
     dismiss-window => { root.dismiss(); }
+    forward-focus: root-keys;
     preferred-width: 1000px;
     preferred-height: 640px;
     min-width: 500px;
@@ -349,7 +351,7 @@ export component ImageTextWindow inherits ClippyWindow {
             }
             if !root.scan-mode && root.paragraphs.length == 0: EmptyState {
                 vertical-stretch: 1;
-                icon: "M4 7V5h2m12 0h2v2M4 17v2h2m12 0h2v-2 M7 9h10M7 12h8M7 15h6";
+                icon: CanvasIcons.recognize;
                 title: root.busy ? @tr("Recognizing text…") : @tr("No text detected");
                 description: root.busy ? "" : @tr("Try capturing a clearer or higher-contrast area.");
             }
@@ -395,7 +397,7 @@ export component ImageTextWindow inherits ClippyWindow {
             }
             if root.scan-mode && root.code-matches.length == 0: EmptyState {
                 vertical-stretch: 1;
-                icon: "M4 4h6v6H4Z M14 4h6v6h-6Z M4 14h6v6H4Z M15 14v3h3m2-3v6h-6";
+                icon: CanvasIcons.scan;
                 title: root.busy ? @tr("Scanning for codes…") : @tr("No codes detected");
                 description: root.busy ? "" : @tr("Try selecting an area with a clearer QR code or barcode.");
             }
@@ -438,12 +440,8 @@ export component ImageTextWindow inherits ClippyWindow {
                 label: @tr("Show translation on image");
                 checked <=> root.show-translation;
             }
-            HorizontalLayout {
+            if !root.scan-mode && (root.service != "" || root.cloud-translation-available): HorizontalLayout {
                 spacing: 7px;
-                SurfaceButton {
-                    outlined: true; label: root.scan-mode ? @tr("Copy all") : @tr("Copy");
-                    enabled: root.original != ""; clicked => { root.copy-result(); }
-                }
                 SurfaceButton {
                     primary: true;
                     label: root.has-multi-selection
@@ -453,16 +451,25 @@ export component ImageTextWindow inherits ClippyWindow {
                             : @tr("Translate Paragraph");
                     accessible-description: @tr("Translate with {0}", root.service);
                     horizontal-stretch: 1;
-                    visible: !root.scan-mode && root.service != "";
+                    min-width: 0px;
+                    visible: root.service != "";
                     enabled: !root.busy && (root.selected-paragraph >= 0 || root.selected-line >= 0 || root.has-multi-selection);
                     clicked => { root.translate(); }
                 }
-                if !root.scan-mode && root.cloud-translation-available: SurfaceButton {
+                if root.cloud-translation-available: SurfaceButton {
                     outlined: true;
                     label: @tr("Online");
                     enabled: !root.busy && (root.selected-paragraph >= 0 || root.selected-line >= 0 || root.has-multi-selection);
                     clicked => { root.translate-cloud(); }
                 }
+            }
+            HorizontalLayout {
+                spacing: 7px;
+                SurfaceButton {
+                    outlined: true; label: root.scan-mode ? @tr("Copy all") : @tr("Copy");
+                    enabled: root.original != ""; clicked => { root.copy-result(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
                 SurfaceButton { outlined: true; label: @tr("Close"); clicked => { root.dismiss(); } }
             }
         }

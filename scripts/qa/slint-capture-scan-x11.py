@@ -125,7 +125,10 @@ def run(binary, root):
         assert not codes["find_color"](QR_AREA, BLUE), "scan read pixels hidden by the mosaic"
         wait_for(lambda: codes["find_color"](BAR_AREA, BLUE), "the uncovered Code 39 was lost")
         desktop.keys("Escape")
-        wait_for(lambda: not qa["titled_window"](qa["CAPTURE_TITLE"]), "Escape did not close the scanner and capture")
+        wait_for(lambda: not codes["find_color"](BAR_AREA, BLUE), "First Escape did not close the scanner popup")
+        assert qa["titled_window"](qa["CAPTURE_TITLE"]), "First Escape should keep the capture overlay open"
+        desktop.keys("Escape")
+        wait_for(lambda: not qa["titled_window"](qa["CAPTURE_TITLE"]), "Second Escape did not close the capture")
         print("PASS direct scan reads the annotated pixels and leaves hidden QR content out of the results", flush=True)
 
         tray.activate("Quit")
