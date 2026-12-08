@@ -1,0 +1,90 @@
+[
+  {
+    "name": "long_unbroken_cf_worker_url",
+    "mode": "text_classified",
+    "input": "https://translate.ziyourufeng.eu.org/s/clippy_3eaa330fe19b6eeaeaa4f5ceb4c533ad31d492fd13b1e8d2/v1?model=gemma4&lang=zh-CN",
+    "expected_badge": "URL",
+    "expected_first_block": "kv-card",
+    "must_contain_raw_text": true
+  },
+  {
+    "name": "jwt_token",
+    "mode": "text_classified",
+    "input": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkNsaXBweSIsImlhdCI6MTcwMDAwMDAwMH0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+    "expected_badge": "JWT",
+    "expected_first_block": "code",
+    "must_contain_raw_text": false
+  },
+  {
+    "name": "hex_color_card",
+    "mode": "text_classified",
+    "input": "#5b6cff",
+    "expected_badge": "COLOR",
+    "expected_first_block": "color-card",
+    "must_contain_raw_text": false
+  },
+  {
+    "name": "json_payload",
+    "mode": "text_classified",
+    "input": "{\"provider\":\"openai_compatible\",\"model\":\"gemma4\",\"enabled\":true}",
+    "expected_badge": "JSON",
+    "expected_first_block": "code",
+    "must_contain_raw_text": false
+  },
+  {
+    "name": "fenceless_markdown",
+    "mode": "text_classified",
+    "input": "## Release Notes\n\n- Added **Markdown**\n- Fixed overflow",
+    "expected_badge": "MARKDOWN",
+    "expected_first_block": "heading",
+    "must_contain_raw_text": false
+  },
+  {
+    "name": "python_hash_comments_not_markdown",
+    "mode": "text_classified",
+    "input": "# Initialize configuration\ndef load_config(path: str) -> dict:\n    return {\"path\": path}",
+    "expected_badge": "PYTHON",
+    "expected_first_block": "code",
+    "must_contain_raw_text": false
+  },
+  {
+    "name": "shell_hash_comments_not_markdown",
+    "mode": "text_classified",
+    "input": "#!/usr/bin/env bash\n# Build script\nset -euo pipefail\necho \"$HOME\"",
+    "expected_badge": "SCRIPT",
+    "expected_first_block": "code",
+    "must_contain_raw_text": false
+  },
+  {
+    "name": "es_module_snippet",
+    "mode": "text_classified",
+    "input": "import { test } from \"node:test\";\nexport function runCheck(x) {\n  return x > 0;\n}",
+    "expected_badge": "JAVASCRIPT",
+    "expected_first_block": "code",
+    "must_contain_raw_text": false
+  },
+  {
+    "name": "decimal_only_not_hex_card",
+    "mode": "text_classified",
+    "input": "12345678",
+    "expected_badge": null,
+    "expected_first_block": null,
+    "must_contain_raw_text": false
+  },
+  {
+    "name": "ascii_art_banner_not_table",
+    "mode": "text_classified",
+    "input": "+-------+-------+\n| Box A | Box B |\n+-------+-------+",
+    "expected_badge": null,
+    "expected_first_block": null,
+    "must_contain_raw_text": false
+  },
+  {
+    "name": "quote_followed_by_list_empty_link_and_image_inert",
+    "mode": "markdown_inert",
+    "input": "> [!TIP]\n> Context\n\n- Item ![img](https://example.test/a.png)\n- [](https://example.test/b)",
+    "expected_badge": null,
+    "expected_first_block": "quote",
+    "must_contain_raw_text": false
+  }
+]

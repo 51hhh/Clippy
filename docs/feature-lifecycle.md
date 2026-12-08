@@ -96,6 +96,8 @@ Codex 自动化分支使用 `codex/<slug>`，仍需满足“一分支一件事�
 
 每个逻辑完整的改动作为一个 commit，遵循 Git Commit 规范（见 `AGENTS.md`）。
 
+**Bug 修复回归闭环（不可跳过）：** 凡修复用户可复现 Bug，须同步归类或追加条目至 [docs/regression-catalog.md](regression-catalog.md)（`REG-xx`），并附带零桌面/零外网依赖的纯代码层回归用例（单元单测、共享 `tests/fixtures/` 语料或静态契约检查）。
+
 ### 2.3 质量检查 `[required · repeatable]`
 
 ```bash

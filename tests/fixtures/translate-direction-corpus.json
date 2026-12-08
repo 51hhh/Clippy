@@ -1,0 +1,122 @@
+[
+  {
+    "name": "mixed_chinese_sdk_notes",
+    "text": "1. SDK数据生产与开机提升层(argos-sdk!451)\n\neis_capture_promote_pending.sh (开机严格 Schema v3 校验提升配置)\n\ncapture/eis_capture_plan.h (零依赖严格解析，off 态零开销)\n\nFlowstateWrapper + SdkAdapter (帧时序/配置+实际 Mesh +回灌对照正反向Mesh)\n\nSHIIMUSensor + ImuPublisher (六轴IMU+温度，代次与休眠增量快照)\n\nV\n\n/dev/shm 无锁共享内存环\n\n• md_camera_imu_metadata\n• md_eis_capture_{lv,vd}_events\n• md_eis_capture_{lv,vd}_{mesh,replay_mesh}_v1\n• md_eis_homography (常驻 LV Tracking)",
+    "expected_detected": "zh",
+    "zh_first_target": "en",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "en"
+  },
+  {
+    "name": "mixed_chinese_with_camel_case",
+    "text": "React 中的 useEffect 怎么用",
+    "expected_detected": "zh",
+    "zh_first_target": "en",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "en"
+  },
+  {
+    "name": "chinese_with_inline_code",
+    "text": "这是一个测试，包含 `foo_bar` 代码块",
+    "expected_detected": "zh",
+    "zh_first_target": "en",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "en"
+  },
+  {
+    "name": "pure_technical_english",
+    "text": "Fix FlowstateWrapper in eis_capture_plan.h",
+    "expected_detected": "en",
+    "zh_first_target": "zh",
+    "en_first_target": "zh",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "pure_technical_identifiers",
+    "text": "FlowstateWrapper + SdkAdapter",
+    "expected_detected": "en",
+    "zh_first_target": "zh",
+    "en_first_target": "zh",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "english_prose_with_few_chinese_terms",
+    "text": "Translate this English paragraph about 中文 support and rendering.",
+    "expected_detected": "en",
+    "zh_first_target": "zh",
+    "en_first_target": "zh",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "english_prose",
+    "text": "Clippy translates clipboard text with low latency.",
+    "expected_detected": "en",
+    "zh_first_target": "zh",
+    "en_first_target": "zh",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "japanese_mixed_kanji_and_kana",
+    "text": "日本語のテキストを翻訳する。",
+    "expected_detected": "ja",
+    "zh_first_target": "zh",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "korean",
+    "text": "클립보드 기록을 번역합니다.",
+    "expected_detected": "ko",
+    "zh_first_target": "zh",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "french",
+    "text": "Bonjour le monde, merci pour votre aide.",
+    "expected_detected": "fr",
+    "zh_first_target": "zh",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "german",
+    "text": "Guten Morgen Welt, danke für das Paket.",
+    "expected_detected": "de",
+    "zh_first_target": "zh",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "spanish",
+    "text": "Hola mundo, muchas gracias por todo.",
+    "expected_detected": "es",
+    "zh_first_target": "zh",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "russian",
+    "text": "Привет мир",
+    "expected_detected": "ru",
+    "zh_first_target": "zh",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "arabic",
+    "text": "مرحبا بالعالم",
+    "expected_detected": "ar",
+    "zh_first_target": "zh",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "zh-CN"
+  },
+  {
+    "name": "pure_numbers_and_symbols",
+    "text": "42 :-)",
+    "expected_detected": null,
+    "zh_first_target": "zh",
+    "en_first_target": "en",
+    "zh_cn_explicit_target": "zh-CN"
+  }
+]

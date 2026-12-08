@@ -50,6 +50,8 @@ jobs:
           node scripts/verify-recording-codec-supply-chain.mjs
           node scripts/verify-xcap-patch.mjs
           node --test scripts/slint-release.test.mjs
+          node --test scripts/check-slint-ui-contracts.test.mjs
+          node --test workers/cf-translate/test/worker.test.mjs
           python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Verify shared release script Vitest suites
@@ -187,6 +189,8 @@ jobs:
           node scripts/verify-recording-codec-supply-chain.mjs
           node scripts/verify-xcap-patch.mjs
           node --test scripts/slint-release.test.mjs
+          node --test scripts/check-slint-ui-contracts.test.mjs
+          node --test workers/cf-translate/test/worker.test.mjs
           if [ "$RUNNER_OS" = Windows ]; then
             python -B -m unittest discover -s scripts -p 'test_*.py' -v
           else

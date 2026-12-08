@@ -1342,4 +1342,84 @@ mod tests {
         assert!(html("<table><tr><td rowspan=2>a</td></tr></table>").is_none());
         assert!(html("<table><tr><td><table></table></td></tr></table>").is_none());
     }
+
+    #[test]
+    fn shared_preview_edge_case_corpus_enforces_classification_and_safety_invariants() {
+        let root: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/preview-edge-cases.json"
+        ))
+        .expect("preview-edge-cases.json is valid JSON");
+        let cases = root.as_array().expect("corpus must be a JSON array");
+
+        let block_kind_name = |block: &Block| match block {
+            Block::Text { .. } => "text",
+            Block::Heading { .. } => "heading",
+            Block::Quote { .. } => "quote",
+            Block::ListItem { .. } => "list-item",
+            Block::Divider => "divider",
+            Block::Code { .. } => "code",
+            Block::Table { .. } => "table",
+            Block::KvCard { .. } => "kv-card",
+            Block::ColorCard { .. } => "color-card",
+        };
+
+        for case in cases {
+            let name = case["name"].as_str().expect("case name");
+            let mode = case["mode"].as_str().expect("case mode");
+            let input = case["input"].as_str().expect("case input");
+            let expected_badge = case["expected_badge"].as_str();
+            let expected_first_block = case["expected_first_block"].as_str();
+            let must_contain_raw_text = case["must_contain_raw_text"].as_bool().unwrap_or(false);
+
+            match mode {
+                "text_classified" => {
+                    let result = text_classified(input);
+                    let actual_badge = result.as_ref().map(|(badge, _)| *badge);
+                    assert_eq!(actual_badge, expected_badge, "badge mismatch for {name}");
+                    if let Some(expected_block) = expected_first_block {
+                        let (_, doc) = result.expect("expected structured document");
+                        let first = doc.blocks.first().expect("at least one block");
+                        assert_eq!(
+                            block_kind_name(first),
+                            expected_block,
+                            "block kind mismatch for {name}"
+                        );
+                        if must_contain_raw_text {
+                            match first {
+                                Block::KvCard { raw_text, .. } => {
+                                    assert_eq!(
+                                        raw_text, input,
+                                        "raw_text truncated or modified for {name}"
+                                    );
+                                }
+                                other => panic!(
+                                    "expected kv-card for raw_text check on {name}, got {}",
+                                    block_kind_name(other)
+                                ),
+                            }
+                        }
+                    } else {
+                        assert!(result.is_none(), "expected fallback plain text for {name}");
+                    }
+                }
+                "markdown_inert" => {
+                    let doc = markdown(input).expect("markdown renders safely");
+                    if let Some(expected_block) = expected_first_block {
+                        assert_eq!(
+                            block_kind_name(doc.blocks.first().expect("first block")),
+                            expected_block,
+                            "markdown first block mismatch for {name}"
+                        );
+                    }
+                    assert!(
+                        doc.blocks
+                            .iter()
+                            .any(|b| matches!(b, Block::ListItem { .. })),
+                        "quote-followed-by-list lost list items for {name}"
+                    );
+                }
+                other => panic!("unsupported corpus mode: {other}"),
+            }
+        }
+    }
 }
