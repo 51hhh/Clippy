@@ -4,15 +4,13 @@
 Clippy 是跨平台轻量剪贴板管理器。自 **v2.0.0** 起主应用已正式切换为 **Slint 1.19.0 + Rust** 原生桌面实现（[apps/slint/](apps/slint/)），内置基于独立进程 [apps/ocr-worker/](apps/ocr-worker/) 的 PP-OCRv6 离线识字，并与 [crates/](crates/) 下的 10 个共享 Rust crate 解耦分层；`apps/legacy-tauri/` 仅作为 `v0.1.x` 冻结维护线保留。
 详细架构与数据流见 [CLAUDE.md](CLAUDE.md)；设计文档见 [docs/superpowers/specs/](docs/superpowers/specs/)。
 
-> ⚠️ 本仓库包含两个独立项目：根目录的 **Clippy** 和 `fxxkDJTU/` 下的发票工具（Vue + TS）。二者无代码依赖。
-
 ## 常用命令
 ```bash
 cargo run -p clippy-slint                  # 当前 v2.0 Slint 原生应用
 TMPDIR=/tmp ./scripts/ci-local.sh          # 本地完整门禁（core + Slint，NTFS/FUSE 宿主环境传 TMPDIR=/tmp）
 ./scripts/ci-local.sh --segment legacy --quick # 维护旧版 v0.1.x 时检查 legacy（跳过生产构建）
 ./scripts/ci-windows.ps1                   # 原生 Windows 默认门禁，Linux smoke 另验
-./scripts/ci-windows.ps1 -RecordingQa      # 追加 legacy Windows 录屏 QA feature 门禁
+./scripts/ci-windows.ps1 -Segment Legacy -RecordingQa # 追加 legacy Windows 录屏 QA feature 门禁
 cargo clippy --locked -p clippy-slint --all-targets -- -D warnings # Slint 应用 Lint
 cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings # OCR worker Lint
 cargo clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings # 翻译 worker Lint
@@ -36,9 +34,10 @@ cd apps/legacy-tauri/frontend && npx vitest run # legacy 前端 & 共享脚本 V
 | 快捷键 | X11/Win/macOS: `global-hotkey` / 原生事件; GNOME Wayland: XDG Portal (`ashpd`) |
 
 ## 关键约定
-- **前端 XSS 防护**：用户纯文本用 `textContent`；富文本 `innerHTML` 仅限
+- **Slint UI 与多语言契约**：新增或修改 Slint 窗口/控件/文案时，须同步维护 `apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po` 并通过 `node --test scripts/check-slint-ui-contracts.test.mjs`
+- **legacy (`apps/legacy-tauri/`) XSS 防护**：用户纯文本用 `textContent`；富文本 `innerHTML` 仅限
   `scripts/check-html-sinks.mjs` 登记且经 DOMPurify 清洗的渲染点
-- **IPC 封装**：业务代码只从 `api.ts` 导入；只有 `scripts/frontend-api-boundary.mjs`
+- **legacy (`apps/legacy-tauri/`) IPC 封装**：业务代码只从 `api.ts` 导入；只有 `scripts/frontend-api-boundary.mjs`
   登记的 `api/*.ts` 领域模块可导入 `@tauri-apps/*` 或直接访问 `window.__TAURI__`
 - **语言**：代码注释 / commit 中文，前端 UI 英文
 - **构建目标**：Linux x64（deb、AppImage）、Windows x64（NSIS、MSI）、macOS Intel/Apple Silicon（DMG、updater bundle）

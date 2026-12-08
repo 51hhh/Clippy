@@ -85,8 +85,14 @@ struct OutputState {
 
 impl OutputState {
     fn fail(&self, message: String) {
-        self.failure.lock().unwrap().get_or_insert(message);
-        self.stream_clock.lock().unwrap().take();
+        self.failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert(message);
+        self.stream_clock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
     }
 
     fn capture(&self, stream_clock: &CMClock, sample: &CMSampleBuffer) -> Result<()> {
@@ -133,7 +139,11 @@ define_class!(
         unsafe fn did_output(&self, _stream: &NSObject, sample: &CMSampleBuffer, kind: isize) {
             let state = self.ivars();
             if kind == state.kind {
-                let clock = state.stream_clock.lock().unwrap().clone();
+                let clock = state
+                    .stream_clock
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 let Some(clock) = clock else { return };
                 autoreleasepool(|_| {
                     if let Err(error) = state.capture(&clock, sample) {
@@ -219,13 +229,23 @@ impl AudioStream {
             clock.context("ScreenCaptureKit audio clock unavailable")
         })?;
         let started = Instant::now();
-        *self.output.ivars().stream_clock.lock().unwrap() = Some(clock);
+        *self
+            .output
+            .ivars()
+            .stream_clock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(clock);
         self.check_failure()?;
         Ok(started)
     }
 
     pub fn pause(&mut self) -> Result<Instant> {
-        self.output.ivars().stream_clock.lock().unwrap().take();
+        self.output
+            .ivars()
+            .stream_clock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         let paused = Instant::now();
         self.stop()?;
         self.packets.try_iter().for_each(drop);
@@ -234,13 +254,19 @@ impl AudioStream {
 
     pub fn stop(&mut self) -> Result<()> {
         if self.running {
-            autoreleasepool(|_| {
+            let stopped = autoreleasepool(|_| {
                 request_running(&self.stream, false, Instant::now() + STOP_TIMEOUT)
-            })?;
-            // 停止确认后排空已提交的原生回调，正常结束才能消费最后一批 PCM。
+            });
+            // 停止确认后排空已提交的原生回调；即便停止失败也清理时钟与运行状态，避免悬空状态。
             self.queue.exec_sync(|| {});
-            self.output.ivars().stream_clock.lock().unwrap().take();
+            self.output
+                .ivars()
+                .stream_clock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             self.running = false;
+            stopped?;
         }
         self.check_failure()
     }
@@ -258,7 +284,14 @@ impl AudioStream {
     }
 
     fn check_failure(&self) -> Result<()> {
-        if let Some(message) = self.output.ivars().failure.lock().unwrap().as_ref() {
+        if let Some(message) = self
+            .output
+            .ivars()
+            .failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             bail!("ScreenCaptureKit audio: {message}");
         }
         if let Some(device) = &self.microphone {
@@ -273,8 +306,21 @@ impl AudioStream {
 
 impl Drop for AudioStream {
     fn drop(&mut self) {
-        self.output.ivars().stream_clock.lock().unwrap().take();
+        self.output
+            .ivars()
+            .stream_clock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         let _ = self.stop();
+        autoreleasepool(|_| unsafe {
+            let _: bool = msg_send![
+                &*self.stream,
+                removeStreamOutput: &*self.output,
+                type: self.output.ivars().kind,
+                error: std::ptr::null_mut::<*mut NSError>()
+            ];
+        });
     }
 }
 

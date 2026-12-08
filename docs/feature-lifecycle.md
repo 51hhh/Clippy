@@ -104,12 +104,11 @@ Codex 自动化分支使用 `codex/<slug>`，仍需满足“一分支一件事�
 ./scripts/ci-local.sh
 ```
 
-检查项见 `docs/CI.md` 与 Wiki 的「质量门禁」。核心是：
+检查项见 `docs/CI.md` 与 Wiki 的「质量门禁」。默认 `current` 路径的核心是：
 
-- `cargo fmt` / `cargo clippy --all-targets -- -D warnings` / `cargo test`
-- TypeScript 类型检查、Vitest
-- DOM/Xvfb smoke、Canvas 与布局像素 smoke
-- Vite 生产构建
+- `cargo fmt` / `cargo clippy --all-targets -- -D warnings` / `cargo test`（共享 crates + `clippy-slint` + `clippy-ocr-worker` + `clippy-translate-worker`）
+- 供应链、打包契约、Slint UI/i18n 契约（`check-slint-ui-contracts.test.mjs`）、Cloudflare Workers AI 网关测试、`scripts/test_*.py` 与共享发布脚本 Vitest
+- Xvfb 无头 X11 Slint 核心/长截图/扫码/图标交互回归（`--segment legacy` 或 `--segment all` 时另跑 legacy DOM/Canvas/像素 smoke 与 Vite 生产构建）
 
 本地脚本的所有必需步骤必须通过才能进入 Phase 3。涉及平台条件分支时，还要在 PR 的同一 SHA 上
 取得 Ubuntu、Windows、macOS 原生 CI 成功；本地结果不能替代远程原生 runner。

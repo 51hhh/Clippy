@@ -233,15 +233,24 @@ fn model_files_present(models_dir: &Path) -> bool {
 }
 
 fn models_cache_tag(models_dir: &Path) -> String {
-    let Ok(metadata) = std::fs::metadata(models_dir.join(bundle::DOCUMENT_ORIENTATION)) else {
-        return "missing".into();
-    };
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |duration| duration.as_nanos());
-    format!("{}:{modified}", metadata.len())
+    let mut hasher = Sha256::new();
+    for pin in bundle::model_pins() {
+        let Ok(metadata) = std::fs::metadata(models_dir.join(pin.name)) else {
+            return "missing".into();
+        };
+        if !metadata.is_file() {
+            return "missing".into();
+        }
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |duration| duration.as_nanos());
+        hasher.update(pin.name.as_bytes());
+        hasher.update(metadata.len().to_le_bytes());
+        hasher.update(modified.to_le_bytes());
+    }
+    format!("{:x}", hasher.finalize())
 }
 
 async fn supervise(
@@ -624,5 +633,25 @@ mod tests {
             .unwrap();
         assert_eq!(recovered.document_orientation, Some(Rotation::Ccw90));
         reap(&mut Some(worker)).await;
+    }
+
+    #[test]
+    fn models_cache_tag_tracks_all_pinned_model_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for pin in bundle::model_pins() {
+            std::fs::write(dir.path().join(pin.name), b"model-v1").unwrap();
+        }
+        let baseline = models_cache_tag(dir.path());
+        assert_ne!(baseline, "missing");
+
+        // 修改非方向模型（Recognizer）也必须失效缓存标记。
+        let rec_path = dir.path().join(bundle::RECOGNIZER);
+        std::fs::remove_file(&rec_path).unwrap();
+        assert_eq!(models_cache_tag(dir.path()), "missing");
+
+        std::fs::write(&rec_path, b"model-v2-updated").unwrap();
+        let updated = models_cache_tag(dir.path());
+        assert_ne!(updated, "missing");
+        assert_ne!(updated, baseline);
     }
 }

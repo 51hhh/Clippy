@@ -19,41 +19,33 @@ cargo run -p clippy-slint --bin clippy-slint-qa --features qa-build,recording-pl
 cargo install cargo-packager --version 0.11.8 --locked
 skia_env=$(bash scripts/prepare-slint-skia.sh "${XDG_CACHE_HOME:-$HOME/.cache}/clippy/skia")
 export "$skia_env"
+bash scripts/prepare-slint-appimage-runtime.sh
 cargo build --locked --release -p clippy-slint --bin clippy-slint-qa --no-default-features \
   --features qa-build,linux-release
 cargo build --locked --release --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
-python3 -B scripts/prepare-slint-ocr.py --worker target/release/clippy-ocr-worker
+python3 -B scripts/prepare-slint-ocr.py --worker target/release/clippy-ocr-worker --runtime-only
+cargo build --locked --release --manifest-path apps/translate-worker/Cargo.toml --target-dir target
+python3 -B scripts/prepare-slint-translate.py --worker target/release/clippy-translate-worker --runtime-only
 cargo-packager --config apps/slint/Packager.qa.toml --formats deb,appimage
 ```
 
-Linux 构建机用 Python 3 准备模型和运行库，用 `patchelf` 固定 AppImage 与 deb 共用的加载路径。
+Linux 构建机用 Python 3 准备 OCR 与离线翻译运行库，用 `patchelf` 固定 AppImage 与 deb 共用的加载路径。
 Linux 构建需安装 `libpulse-dev`。deb 声明 `libpulse0` 依赖，AppImage 包含 `libpulse.so.0`
-及对应的运行库。朗读和有声回放都连接系统 PulseAudio 或 PipeWire-Pulse 服务。
+及对应的运行库（并使用宿主 PipeWire 运行时）。朗读和有声回放都连接系统 PulseAudio 或 PipeWire-Pulse 服务。
 Packager 配置直接读取已经构建的二进制和资源目录。Windows 的 Rust 编译同样在打包前执行，避免
 shell hook 在扩展长度工作目录下把路径解析为 UNC。
 
 QA 与正式版本有独立的数据目录、单实例和快捷键身份。Linux 使用 GNOME Mutter/PipeWire 或 X11
-截图。安装包自带 PP-OCRv6 Small 检测和识别、PP-LCNet 行方向与整图方向模型，以及 CPU 运行库。
+截图。安装包默认采用 `runtime-only` 分发：随包携带 `clippy-ocr-worker`（ONNX Runtime CPU 运行库）
+与 `clippy-translate-worker`（CTranslate2 运行库）；PP-OCRv6 Small 检测/识别与行方向/整图方向模型
+以及 Argos `en ↔ zh` 离线翻译模型按需在设置页下载到固定用户目录并校验 SHA-256（覆盖升级保留、卸载时按目录清理）。
 检测输入长边上限为 1280 px，源图长边达到 1920 px 时用 1600 px 上限。原图裁片每批识别两行，CPU 会话关闭内存池。
-整图分类只在首批文字框出现一致的旋转信号时执行。运行时无需 Python。显式配置的增强引擎继续生效，
-直接从源码运行时仍可用本机 Tesseract。正式包与 QA 包在录屏库原生播放
-VP9 WebM 和 Clippy 旧版生成的 MJPEG AVI。文本发音使用内置原生音频播放。
-真实平台验收以同一 SHA 上的 [Slint 真机 QA 记录](../../docs/native-qa.md#slint-v02-安装包验收)为准。
+整图分类只在首批文字框出现一致的旋转信号时执行。运行时无需 Python，也不包含 Tesseract fallback（源码调试如未下载 PP-OCRv6 模型且存在本机配置时另按设置页状态提示）。
+正式包与 QA 包在录屏库原生播放 VP9 WebM 和 Clippy 旧版生成的 MJPEG AVI。文本发音使用内置原生音频播放。
+真实平台验收以同一 SHA 上的 [Slint 真机 QA 记录](../../docs/native-qa.md#slint-v20-安装包验收)为准。
 
-在应用数据目录中放置 `ocr-edge.json`，可让 Rust worker 使用本机已有使用权的四输入 EdgeGNN ONNX。
-默认正式身份数据目录：Linux 为 `~/.local/share/com.clippy.app`，Windows 为 `%APPDATA%\com.clippy.app`，macOS 为 `~/Library/Application Support/com.clippy.desktop`。配置示例中的路径和摘要需替换为实际值。
-
-```json
-{
-  "path": "/absolute/local-models/paragraph_recognition.onnx",
-  "sha256": "REPLACE_WITH_THE_FILE_SHA256"
-}
-```
-
-重启应用后打开图片文字工具。结果显示 `ppocrv6-small-rust-v3+edgegnn` 时，表示本次执行了 EdgeGNN 推理。
-原生排版主要依据缩进、标题和行距分段。模型只在同栏两侧都是连续同组的文字时辅助判断较弱的段距。
-本地模型读取、校验或推理失败时，识别结果会说明原因，文字与段落仍可复制。设置页分别显示随包 OCR 和本地模型的状态。
-本地权重独立于公开资源包。资源固定版本与摘要见 [模型清单](../../crates/clippy-ocr-protocol/models.json)。
+默认正式身份数据目录：Linux 为 `~/.local/share/com.clippy.app`，Windows 为 `%APPDATA%\com.clippy.app`，macOS 为 `~/Library/Application Support/com.clippy.desktop`。
+本地下载与校验的 OCR 模型固定版本与摘要见 [模型清单](../../crates/clippy-ocr-protocol/models.json)；本地离线翻译模型摘要固定在 `crates/clippy-translate`。
 
 Native QA 工作流使用 `linux-release` 复现正式包的渲染器、录屏和回放特性。Linux x64 可选 `linux_renderer_ab` 额外编入 FemtoVG。
 对照包的 `QA-BUILD.txt` 标记

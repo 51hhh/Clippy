@@ -6,9 +6,10 @@ const bundle = process.argv[2];
 const runtime = new Set([...CRT_FILES, "onnxruntime.dll", "onnxruntime_providers_shared.dll"]);
 const libraries = new Map();
 for (const entry of readdirSync(bundle)) {
-  if (!entry.toLowerCase().endsWith(".dll")) continue;
-  if (!runtime.has(entry)) throw new Error(`Unexpected OCR DLL: ${entry}`);
-  libraries.set(entry, inspectPe(readFileSync(join(bundle, entry))));
+  const normalized = entry.toLowerCase();
+  if (!normalized.endsWith(".dll")) continue;
+  if (!runtime.has(normalized)) throw new Error(`Unexpected OCR DLL: ${entry}`);
+  libraries.set(normalized, inspectPe(readFileSync(join(bundle, entry))));
 }
 for (const name of ["onnxruntime.dll", "onnxruntime_providers_shared.dll"]) {
   if (!libraries.has(name)) throw new Error(`Missing OCR DLL: ${name}`);

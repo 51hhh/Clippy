@@ -261,10 +261,55 @@ function cacheTtlSeconds(env) {
 }
 
 async function readJsonBody(request, limitBytes) {
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).length > limitBytes) {
-    return { error: errorResponse(413, "Request payload exceeds MAX_INPUT_BYTES.", "payload_too_large") };
+  const declaredLength = request.headers.get("Content-Length");
+  if (declaredLength !== null) {
+    const parsedLength = Number(declaredLength);
+    if (Number.isFinite(parsedLength) && parsedLength > limitBytes) {
+      return {
+        error: errorResponse(413, "Request payload exceeds MAX_INPUT_BYTES.", "payload_too_large"),
+      };
+    }
   }
+
+  let raw;
+  if (request.body && typeof request.body.getReader === "function") {
+    const reader = request.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (value && value.byteLength > 0) {
+          totalBytes += value.byteLength;
+          if (totalBytes > limitBytes) {
+            await reader.cancel().catch(() => {});
+            return {
+              error: errorResponse(413, "Request payload exceeds MAX_INPUT_BYTES.", "payload_too_large"),
+            };
+          }
+          chunks.push(value);
+        }
+      }
+    } catch {
+      return { error: errorResponse(400, "Malformed JSON request body.", "invalid_json") };
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    raw = new TextDecoder().decode(merged);
+  } else {
+    raw = await request.text();
+    if (new TextEncoder().encode(raw).length > limitBytes) {
+      return { error: errorResponse(413, "Request payload exceeds MAX_INPUT_BYTES.", "payload_too_large") };
+    }
+  }
+
   try {
     return { body: JSON.parse(raw) };
   } catch {
@@ -467,8 +512,39 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
     if (body?.stream === true) {
       return errorResponse(400, "Streaming responses are not enabled on this gateway.", "stream_not_supported");
     }
-    if (!Array.isArray(body?.messages) || body.messages.length === 0) {
-      return errorResponse(400, "Expected non-empty messages array.", "invalid_messages");
+    const validMessage = (msg) =>
+      msg !== null &&
+      typeof msg === "object" &&
+      !Array.isArray(msg) &&
+      typeof msg.role === "string" &&
+      msg.role.trim().length > 0 &&
+      (typeof msg.content === "string" || Array.isArray(msg.content));
+    if (
+      !Array.isArray(body?.messages) ||
+      body.messages.length === 0 ||
+      !body.messages.every(validMessage)
+    ) {
+      return errorResponse(
+        400,
+        "Expected non-empty messages array with role and content.",
+        "invalid_messages"
+      );
+    }
+    let temperature = 0;
+    if (body?.temperature !== undefined) {
+      if (
+        typeof body.temperature !== "number" ||
+        !Number.isFinite(body.temperature) ||
+        body.temperature < 0 ||
+        body.temperature > 2
+      ) {
+        return errorResponse(
+          400,
+          "Invalid temperature; expected a finite number between 0 and 2.",
+          "invalid_temperature"
+        );
+      }
+      temperature = body.temperature;
     }
     const modelSpec = resolveModel(body?.model, env);
     if (!modelSpec) {
@@ -483,13 +559,14 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       priority,
       defaultPriority: env?.LANGUAGE_PRIORITY,
       maxTokens,
+      temperature,
     });
 
     if (!prepared.sourceText.trim()) {
       return errorResponse(400, "Translation input is empty.", "empty_input");
     }
 
-    const allowCache = body?.temperature === undefined || Number(body.temperature) === 0;
+    const allowCache = temperature === 0;
     const result = await executeTranslation({
       env,
       ctx,
@@ -506,6 +583,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
           priority,
           defaultPriority: env?.LANGUAGE_PRIORITY,
           maxTokens,
+          temperature,
         }),
     });
 

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createGatewayStateHandler, handleRequest } from "../src/handler.js";
 import { detectLanguage, parsePriorityList, resolveDirection } from "../src/language.js";
-import { cleanTranslatedOutput, MODEL_CATALOG, resolveModel } from "../src/models.js";
+import { cleanTranslatedOutput, MODEL_CATALOG, resolveModel, unwrapSourceTextTag } from "../src/models.js";
 
 function createMemoryCache() {
   const store = new Map();
@@ -456,4 +456,80 @@ test("shared direction corpus matches Rust clippy-translate expectations", () =>
       `zh_cn_explicit mismatch for ${item.name}`
     );
   }
+});
+
+test("POST /v1/chat/completions validates messages/temperature, preserves literal closing source_text tags, and enforces MAX_INPUT_BYTES via streaming", async () => {
+  let capturedPayload = null;
+  let calls = 0;
+  const cache = createMemoryCache();
+  const env = baseEnv({
+    MAX_INPUT_BYTES: "256",
+    AI: {
+      async run(_modelId, payload) {
+        calls += 1;
+        capturedPayload = payload;
+        return { choices: [{ message: { content: "ok" } }] };
+      },
+    },
+  });
+  const initHtml = await (await handleRequest(new Request("https://worker.test/"), env)).text();
+  const token = initHtml.match(/(clippy_[a-f0-9]{48})/)[1];
+
+  // Literal </source_text> inside user text must not truncate remaining text
+  assert.equal(
+    unwrapSourceTextTag("<source_text>\nalpha </source_text> beta\n</source_text>"),
+    "alpha </source_text> beta"
+  );
+
+  // Invalid message elements must return 400
+  for (const badMessages of [[null], [{ role: 123, content: "hi" }], [{ role: "user", content: { bad: true } }]]) {
+    const res = await handleRequest(
+      new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: badMessages }),
+      }),
+      env
+    );
+    assert.equal(res.status, 400);
+  }
+
+  // Oversized streamed body without Content-Length header must stop with 413
+  const encoder = new TextEncoder();
+  const oversizedStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('{"messages":[{"role":"user","content":"'));
+      controller.enqueue(encoder.encode("a".repeat(300)));
+      controller.enqueue(encoder.encode('"}]}'));
+      controller.close();
+    },
+  });
+  const largeRes = await handleRequest(
+    new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: oversizedStream,
+      duplex: "half",
+    }),
+    env
+  );
+  assert.equal(largeRes.status, 413);
+
+  // Explicit temperature is passed through to AI payload and bypasses Edge Cache
+  const makeTempReq = () =>
+    new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        temperature: 0.7,
+        messages: [{ role: "user", content: "<source_text>\nHello\n</source_text>" }],
+      }),
+    });
+  const t1 = await handleRequest(makeTempReq(), env, {}, { cache });
+  const t2 = await handleRequest(makeTempReq(), env, {}, { cache });
+  assert.equal(t1.status, 200);
+  assert.equal(t2.status, 200);
+  assert.equal(capturedPayload.temperature, 0.7);
+  assert.equal(t2.headers.get("X-Clippy-Cache"), "MISS");
+  assert.equal(calls, 2);
 });
