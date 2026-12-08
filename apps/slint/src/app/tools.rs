@@ -36,6 +36,7 @@ pub(super) enum Message {
     Preview(i64),
     PreviewReady(u64, Result<ClipItem>),
     Run(i32, String),
+    TranslateCloud(String),
     SourceChanged(String),
     ActionChanged(i32),
     Copy(String),
@@ -64,8 +65,7 @@ pub(super) struct Tools {
     #[cfg(target_os = "linux")]
     system_capture: Option<Arc<AtomicBool>>,
     clip_id: Option<i64>,
-    last_translated_source: Option<String>,
-    last_translated_provider: Option<TranslationProvider>,
+    translation_memory: vision::CloudRetranslateMemory,
 }
 
 impl Drop for Tools {
@@ -89,17 +89,20 @@ impl Tools {
         }
     }
 
-    fn show(&mut self, theme: i32) -> Result<()> {
+    fn show(&mut self, theme: i32, has_cloud: bool) -> Result<()> {
         if let Some(window) = &self.window {
             window.global::<ClippyTheme>().set_index(theme);
+            window.set_cloud_translation_available(has_cloud);
             return Ok(window.show()?);
         }
         self.serial += 1;
         let window = ToolsWindow::new()?;
         window.global::<ClippyTheme>().set_index(theme);
         window.set_busy(self.running);
+        window.set_cloud_translation_available(has_cloud);
         window.on_dismiss(|| send(Message::Close));
         window.on_run_action(|action, text| send(Message::Run(action, text.to_string())));
+        window.on_translate_cloud(|text| send(Message::TranslateCloud(text.to_string())));
         window.on_copy_text(|text| send(Message::Copy(text.to_string())));
         window.on_speak(|text| send(Message::Speak(text.to_string())));
         window.on_source_changed(|source| send(Message::SourceChanged(source.to_string())));
@@ -121,8 +124,7 @@ impl Tools {
     fn close(&mut self) {
         self.serial += 1;
         self.clip_id = None;
-        self.last_translated_source = None;
-        self.last_translated_provider = None;
+        self.translation_memory.clear();
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -149,22 +151,10 @@ impl Tools {
     }
 
     fn reset_translation_state(&mut self) {
-        self.last_translated_source = None;
-        self.last_translated_provider = None;
+        self.translation_memory.clear();
         if let Some(window) = &self.window {
             window.set_can_cloud_retranslate(false);
             window.set_translation_provider(Default::default());
-        }
-    }
-
-    pub(super) fn attempt_for(&self, source: &str, has_cloud: bool) -> vision::TranslationAttempt {
-        if has_cloud
-            && self.last_translated_provider == Some(TranslationProvider::LocalOffline)
-            && self.last_translated_source.as_deref() == Some(source)
-        {
-            vision::TranslationAttempt::CloudOnly
-        } else {
-            vision::TranslationAttempt::Default
         }
     }
 
@@ -174,13 +164,12 @@ impl Tools {
         languages_changed: bool,
     ) {
         if languages_changed {
-            self.last_translated_source = None;
-            self.last_translated_provider = None;
+            self.translation_memory.clear();
         }
-        let can_cloud = vision::has_cloud_translation(config)
-            && self.last_translated_provider == Some(TranslationProvider::LocalOffline)
-            && self.last_translated_source.is_some();
+        let has_cloud = vision::has_cloud_translation(config);
+        let can_cloud = self.translation_memory.can_retranslate(has_cloud);
         if let Some(window) = &self.window {
+            window.set_cloud_translation_available(has_cloud);
             window.set_can_cloud_retranslate(can_cloud);
         }
     }
@@ -306,10 +295,13 @@ impl App {
                 self.tools.close();
                 self.schedule_idle_reclaim();
             }
-            Message::Show => self.tools.show(theme)?,
+            Message::Show => self
+                .tools
+                .show(theme, vision::has_cloud_translation(&self.config))?,
             Message::ShowWithSource { source, op_index } => {
                 self.tools.close();
-                self.tools.show(theme)?;
+                self.tools
+                    .show(theme, vision::has_cloud_translation(&self.config))?;
                 if let Some(window) = &self.tools.window {
                     let index = op_index.unwrap_or(0);
                     window.set_action_index(index);
@@ -364,7 +356,8 @@ impl App {
             }
             Message::Preview(id) => {
                 self.tools.close();
-                self.tools.show(theme)?;
+                self.tools
+                    .show(theme, vision::has_cloud_translation(&self.config))?;
                 let current = self.tools.serial;
                 self.storage.client().execute(
                     move |storage| storage.get_clip_detail_by_id(id),
@@ -389,7 +382,12 @@ impl App {
                     ));
                 }
             }
-            Message::Run(action, source) => self.run_text_action(action, source)?,
+            Message::Run(action, source) => {
+                self.run_text_action(action, source, vision::TranslationAttempt::Default)?
+            }
+            Message::TranslateCloud(source) => {
+                self.run_text_action(0, source, vision::TranslationAttempt::CloudOnly)?
+            }
             Message::SourceChanged(source) => {
                 self.tools.reset_translation_state();
                 if let Some(window) = &self.tools.window {
@@ -474,8 +472,9 @@ impl App {
                                 has_cloud && provider == TranslationProvider::LocalOffline;
                             let provider_label =
                                 vision::translation_provider_label(provider, &self.config);
-                            self.tools.last_translated_source = output.translation_source;
-                            self.tools.last_translated_provider = Some(provider);
+                            if let Some(source) = output.translation_source {
+                                self.tools.translation_memory.record(source, provider);
+                            }
                             if let Some(window) = &self.tools.window {
                                 window.set_can_cloud_retranslate(can_cloud);
                                 window.set_translation_provider(provider_label.as_str().into());
@@ -514,7 +513,12 @@ impl App {
         Ok(())
     }
 
-    fn run_text_action(&mut self, action: i32, source: String) -> Result<()> {
+    fn run_text_action(
+        &mut self,
+        action: i32,
+        source: String,
+        attempt: vision::TranslationAttempt,
+    ) -> Result<()> {
         ensure!(
             !self.tools.running,
             tr("Wait for the current action").to_owned()
@@ -527,9 +531,6 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         if action == 0 {
-            let attempt = self
-                .tools
-                .attempt_for(&source, vision::has_cloud_translation(&self.config));
             let requests = vision::translation_requests(
                 &self.config,
                 self.identity.channel,
@@ -623,42 +624,44 @@ mod tests {
     fn tools_second_click_uses_cloud_only_for_same_local_source() {
         let mut tools = Tools::default();
         assert_eq!(
-            tools.attempt_for("hello", true),
+            tools.translation_memory.attempt_for("hello", true),
             vision::TranslationAttempt::Default
         );
 
-        tools.last_translated_source = Some("hello".into());
-        tools.last_translated_provider = Some(TranslationProvider::LocalOffline);
+        tools
+            .translation_memory
+            .record("hello".into(), TranslationProvider::LocalOffline);
         assert_eq!(
-            tools.attempt_for("hello", true),
+            tools.translation_memory.attempt_for("hello", true),
             vision::TranslationAttempt::CloudOnly
         );
         assert_eq!(
-            tools.attempt_for("hello", false),
+            tools.translation_memory.attempt_for("hello", false),
             vision::TranslationAttempt::Default
         );
         assert_eq!(
-            tools.attempt_for("edited", true),
+            tools.translation_memory.attempt_for("edited", true),
             vision::TranslationAttempt::Default
         );
 
         tools.reset_translation_state();
         assert_eq!(
-            tools.attempt_for("hello", true),
+            tools.translation_memory.attempt_for("hello", true),
             vision::TranslationAttempt::Default
         );
 
-        tools.last_translated_source = Some("hello".into());
-        tools.last_translated_provider = Some(TranslationProvider::LocalOffline);
+        tools
+            .translation_memory
+            .record("hello".into(), TranslationProvider::LocalOffline);
         let config = clippy_core::config::AppConfig::default();
         tools.sync_translation_config(&config, false);
         assert_eq!(
-            tools.attempt_for("hello", true),
+            tools.translation_memory.attempt_for("hello", true),
             vision::TranslationAttempt::CloudOnly
         );
         tools.sync_translation_config(&config, true);
         assert_eq!(
-            tools.attempt_for("hello", true),
+            tools.translation_memory.attempt_for("hello", true),
             vision::TranslationAttempt::Default
         );
     }

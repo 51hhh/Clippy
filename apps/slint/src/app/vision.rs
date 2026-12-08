@@ -59,6 +59,7 @@ pub(super) enum Message {
     SelectCode(u64, i32),
     Copy(u64, Option<i32>),
     Translate,
+    TranslateCloud,
     Translated(u64, Selection, String, Result<TranslationResult>),
     Status(u64, String),
     Close,
@@ -78,6 +79,41 @@ pub(super) enum Selection {
 pub(super) enum TranslationAttempt {
     Default,
     CloudOnly,
+}
+
+#[derive(Default)]
+pub(super) struct CloudRetranslateMemory {
+    last_source: Option<String>,
+    last_provider: Option<TranslationProvider>,
+}
+
+impl CloudRetranslateMemory {
+    pub(super) fn clear(&mut self) {
+        self.last_source = None;
+        self.last_provider = None;
+    }
+
+    pub(super) fn record(&mut self, source: String, provider: TranslationProvider) {
+        self.last_source = Some(source);
+        self.last_provider = Some(provider);
+    }
+
+    pub(super) fn attempt_for(&self, source: &str, has_cloud: bool) -> TranslationAttempt {
+        if has_cloud
+            && self.last_provider == Some(TranslationProvider::LocalOffline)
+            && self.last_source.as_deref() == Some(source)
+        {
+            TranslationAttempt::CloudOnly
+        } else {
+            TranslationAttempt::Default
+        }
+    }
+
+    pub(super) fn can_retranslate(&self, has_cloud: bool) -> bool {
+        has_cloud
+            && self.last_provider == Some(TranslationProvider::LocalOffline)
+            && self.last_source.is_some()
+    }
 }
 
 impl Selection {
@@ -521,7 +557,9 @@ impl Vision {
             }
             view.window
                 .set_service(settings::format_translation_destination(config).into());
-            view.sync_cloud_retranslate(has_cloud_translation(config));
+            let has_cloud = has_cloud_translation(config);
+            view.window.set_cloud_translation_available(has_cloud);
+            view.sync_cloud_retranslate(has_cloud);
         }
     }
 
@@ -627,6 +665,7 @@ impl View {
         window.set_busy(true);
         window.set_status(tr("Reading image…").into());
         window.set_service(settings::format_translation_destination(config).into());
+        window.set_cloud_translation_available(has_cloud_translation(config));
 
         let ctrl_click = Arc::clone(&ctrl_held);
         window.on_click_image(move |x, y| {
@@ -665,6 +704,7 @@ impl View {
         window.on_copy_code(move |code| send(Message::Copy(id, Some(code))));
         window.on_copy_result(move || send(Message::Copy(id, None)));
         window.on_translate(|| send(Message::Translate));
+        window.on_translate_cloud(|| send(Message::TranslateCloud));
         window.on_dismiss(|| send(Message::Close));
         window.window().on_close_requested(|| {
             send(Message::Close);
@@ -1236,18 +1276,14 @@ impl App {
                     }),
                 })?;
             }
-            Message::Translate if !self.vision.translation_running => {
+            Message::Translate | Message::TranslateCloud if !self.vision.translation_running => {
                 let selection = view
                     .selection()
                     .context(tr("Select a line, paragraph, or region").to_owned())?;
                 let text = view
                     .selection_source_text(&selection)
                     .context(tr("Select a line, paragraph, or region").to_owned())?;
-                let has_cloud = has_cloud_translation(&self.config);
-                let attempt = if has_cloud
-                    && view.translated_providers.get(&selection)
-                        == Some(&TranslationProvider::LocalOffline)
-                {
+                let attempt = if matches!(message, Message::TranslateCloud) {
                     TranslationAttempt::CloudOnly
                 } else {
                     TranslationAttempt::Default
