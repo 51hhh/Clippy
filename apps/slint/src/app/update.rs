@@ -1,4 +1,4 @@
-use super::{post, use_app, App, Event};
+use super::{post, preview_document, use_app, App, Event};
 use crate::{locale::message, AppWindow, UpdateView};
 use clippy_platform::identity::{DeploymentIdentity, DistributionChannel};
 use clippy_update::{Error, Release, Version};
@@ -99,6 +99,14 @@ pub(super) enum Message {
 pub(super) struct Available {
     release: Release,
     target: Option<install::Target>,
+    notes_document: Option<preview_document::Document>,
+}
+
+fn prepare_release_notes(notes: &str) -> (String, Option<preview_document::Document>) {
+    (
+        crate::truncate_preview(notes, preview_document::MAX_MARKUP_BYTES),
+        preview_document::markdown_with_links(notes),
+    )
 }
 
 #[derive(Default)]
@@ -126,6 +134,9 @@ impl State {
         view.failed = matches!(self.check, Check::Failed);
         view.available = Default::default();
         view.notes = Default::default();
+        view.notes_document = Default::default();
+        view.notes_plain = Default::default();
+        view.notes_prose_count = 0;
         view.install_status = Default::default();
         view.can_download = false;
         view.can_cancel = false;
@@ -134,13 +145,14 @@ impl State {
         view.release_url = "https://github.com/51hhh/Clippy/releases/latest".into();
         if let Check::Available(available) = &self.check {
             let release = &available.release;
+            let (notes_text, _) = prepare_release_notes(release.notes());
             view.available = message("Clippy {0} is available", &[release.version()]).into();
-            view.notes = release
-                .notes()
-                .chars()
-                .take(1600)
-                .collect::<String>()
-                .into();
+            view.notes = notes_text.into();
+            if let Some(doc) = &available.notes_document {
+                view.notes_plain = doc.plain_text().into();
+                view.notes_prose_count = doc.prose_block_count();
+                view.notes_document = doc.clone().into_model();
+            }
         }
         self.install.show(
             &mut view,
@@ -183,9 +195,11 @@ impl App {
                     Version::parse(env!("CARGO_PKG_VERSION")).expect("应用版本是合法 SemVer");
                 let result = clippy_update::check(&current).map(|release| {
                     release.map(|release| {
+                        let notes_document = preview_document::markdown_with_links(release.notes());
                         Box::new(Available {
                             release,
                             target: install::Target::detect(identity),
+                            notes_document,
                         })
                     })
                 });
@@ -222,5 +236,28 @@ impl App {
         if let Some(window) = &self.window {
             self.update.show(window, self.identity);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_changelog_renders_without_1600_char_truncation() {
+        let mut long_notes = String::from("# Clippy v2.1.0\n\n> [!NOTE]\n> Streaming notes.\n\n");
+        for idx in 1..=60 {
+            long_notes.push_str(&format!(
+                "- Item **{idx}**: release entry with [docs](https://github.com/51hhh/Clippy) and [unsafe](javascript:alert(1))\n"
+            ));
+        }
+        assert!(long_notes.chars().count() > 3000);
+
+        let (plain_fallback, doc) = prepare_release_notes(&long_notes);
+        assert!(plain_fallback.contains("Item **60**"));
+        let doc = doc.expect("changelog markdown should parse into rich document");
+        assert!(doc.plain_text().contains("Item 60:"));
+        assert!(!doc.plain_text().contains("javascript:"));
+        assert!(doc.prose_block_count() > 50);
     }
 }

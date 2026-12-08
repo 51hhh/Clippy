@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- **Slint 原生 Markdown 与统一富文档渲染器（剪贴板侧边栏预览 + 设置页更新日志）**：
+  - 升级 `apps/slint/ui/rich-document.slint` 与 `apps/slint/src/app/preview_document.rs`，在保留原有 `RichBlock` 表格与语法着色兼容性的基础上新增标题层级（`H1–H6`，`H1/H2` 柔和下划线）、引用与 GitHub Alerts（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION` 彩色左侧指示条）、有序/无序多级缩进列表与任务列表（`☑`/`☐`）、删除线、水平分隔线、代码块语言角标与一键复制按钮、键值对卡片及色卡容器，并区分侧边栏紧凑排版与更新日志/工作台宽排版，加入 32 条文档级 LRU 缓存与嵌套深度/块数上限保护；`ProseBlockText` 使多段落 Markdown 仍支持 `Ctrl+A` → `Ctrl+C` 整段复制且保持代码块/表格单元格独立选区复制。
+  - **剪贴板侧边栏富预览与「原文 / 渲染」切换**（`apps/slint/src/app/preview_document/{code,classify}.rs`、`preview.rs`、`history-preview.slint`）：补齐与 `v0.1.x` 一致的本地类型嗅探与渲染能力——无围栏 Markdown 评分识别（防 Python/Shell/YAML `#` 注释误判）、20+ 编程语言语法高亮与防抖采样（`32 KiB` 边界安全采样）、21 类开发与日常结构化卡片（URL 解析、预算内 JSON 格式化高亮、JWT Header/Payload/Claims 解析、HEX/RGB/HSL 色卡与对比度建议、URL/HTML 实体/Unicode/Base64/Hex 可逆解码、MD5/SHA/bcrypt/Argon2 哈希标识、PGP/OpenSSL AES 提示、Unix 时间戳、UUID 版本、IP/CIDR 作用域、Email、MAC/OUI、Cron 计划表、日期、SemVer、前缀进制转换、数据体积、正则与 Unix 路径防误判、经纬度 DMS、MIME 类型、HTTP 状态码）；为带 HTML 外壳的代码/JSON/网址优先智能分类同时保留 HTML 表格原生横向滚动；侧边栏顶栏新增即时切换 `Source / Preview` 按钮。
+  - **设置页更新日志 Markdown 渲染**（`apps/slint/src/app/update.rs`、`settings.rs`、`ui/settings.slint`）：移除 `1600` 字符硬截断，使用滚动式 `RichDocumentView` 渲染完整版本说明与代码块复制，并安全放行可点击的 `https://` 发布外链（`data-action(13, ...)` 增加严格 HTTPS scheme 校验，剪贴板预览保持链接惰性）。
+  - **验证覆盖**：本机 Linux x86_64 已补充并通过 `preview_document`、`code`、`classify`、`preview` 与 `update` 单元测试，完成全量 `./scripts/ci-local.sh`（格式检查、Clippy `-D warnings`、工作区单元测试、翻译校验及 Slint X11 桌面 UI 回归）；Windows / macOS 原生编译与交互待同一 SHA 的远端 Native CI 核验。
+
 - **OCR 智能段落/表格版面重建与识字窗 Ctrl 多选 / 拖拉框选**：
   - 在 `crates/clippy-vision/src/layout_rules.rs` 新增并导出统一的 OCR 版面聚类与格式重建引擎（[规则文档](docs/ocr-layout-rules.md)），替换原生 `native_layout` 对单框碎片的拆分策略，消除侧栏大量零散单句碎片。
   - 默认空间模式按**从左到右、从上到下**排序，并基于中位行高动态容错 `px` 级微抖动（`y_jitter`/`x_jitter`）；支持同行空格/引号/标点拆框合并（中英混排空格与直引号配对）、自然折行段落合并（英文软连字符回接 `implemen-\ntation` → `implementation`、中文无多余空格衔接）、大间距/等列对齐网格**自动渲染为 GFM Markdown 表格**（同时保护双栏散文不误判成表）、无序/有序列表悬挂续行合并、代码块缩进还原、堆叠键值对保留及混合页表格子切片。

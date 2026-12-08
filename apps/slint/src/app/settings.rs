@@ -1475,6 +1475,10 @@ impl App {
             13 => {
                 let url = path.trim();
                 if !url.is_empty() {
+                    ensure!(
+                        super::preview_document::is_safe_https_url(url),
+                        "Blocked non-HTTPS external link"
+                    );
                     open::that_detached(url).map_err(|e| {
                         anyhow::anyhow!(message("Could not open release page: {0}", &[&e]))
                     })?;
@@ -1496,6 +1500,23 @@ impl App {
                 }
             }
             15 => sync_overview(self),
+            16 if !path.is_empty() => {
+                if let Some(window) = &self.window {
+                    self.clipboard.submit_from(
+                        super::clipboard::Request::WriteText {
+                            text: path.to_owned(),
+                            finish: Box::new(|result| {
+                                let status = result.map_or_else(
+                                    |error| error.to_string(),
+                                    |()| tr("Copied").into(),
+                                );
+                                post(Event::ClipboardStatus(status));
+                            }),
+                        },
+                        window.window(),
+                    )?;
+                }
+            }
             _ => {}
         }
         Ok(())
