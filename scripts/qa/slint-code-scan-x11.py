@@ -175,7 +175,7 @@ def run(binary, root):
         run_action("pin image")
         pin_id, (x, y, w, _) = window(qa["PIN_TITLE"])
         desktop.focus(pin_id)
-        desktop.click(x + w - round(31 * SCALE), y + round(323 * SCALE))
+        desktop.click(x + w - round(31 * SCALE), y + round(353 * SCALE))
         scan_id, bounds = window(SCAN_TITLE)
         lower = wait_for(lambda: marker(bounds, blue, lower=True), "pin barcode marker missing")
         desktop.click(*lower)

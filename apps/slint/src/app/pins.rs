@@ -440,6 +440,12 @@ impl Pins {
         }
     }
 
+    pub(super) fn set_ocr_enabled(&self, enabled: bool) {
+        for view in self.views.values() {
+            view.window.set_ocr_enabled(enabled);
+        }
+    }
+
     fn next_revision_generation(&mut self, id: i64) -> u64 {
         let entry = self.revision_generations.entry(id).or_insert(0);
         *entry += 1;
@@ -696,12 +702,14 @@ impl Pins {
         prepared: Prepared,
         theme: i32,
         editable_save_available: bool,
+        ocr_enabled: bool,
     ) -> Result<()> {
         let id = prepared.id;
         if let Some(view) = self.views.get_mut(&id) {
             view.window.global::<ClippyTheme>().set_index(theme);
             view.window
                 .set_editable_save_available(editable_save_available);
+            view.window.set_ocr_enabled(ocr_enabled);
             if prepared.start_editing {
                 if let Content::Image { project, .. } = &view.content {
                     if view.editor.is_none() {
@@ -727,6 +735,7 @@ impl Pins {
         window.global::<ClippyTheme>().set_index(theme);
         window.set_window_title(pin_window_title(id).into());
         window.set_editable_save_available(editable_save_available);
+        window.set_ocr_enabled(ocr_enabled);
         window.set_tools(editor::tool_labels());
         window.set_text_tool_index(editor::text_tool_index() as i32);
         window.set_object_tool_index(editor::OBJECT_TOOL as i32);
@@ -1112,7 +1121,7 @@ fn pin_layout(
     let min_h = if editing && show_adjustments {
         470.0
     } else {
-        383.0
+        413.0
     };
     let max_w = monitor_logical_size
         .map(|(w, _)| (w - 16.0).max(min_w))
@@ -1427,7 +1436,9 @@ impl App {
             Message::Created(request, result) => {
                 self.pins.writing = false;
                 let editable = self.config.storage_mode != "memory";
-                let result = result.and_then(|prepared| self.pins.show(prepared, theme, editable));
+                let ocr = self.config.ocr_enabled;
+                let result =
+                    result.and_then(|prepared| self.pins.show(prepared, theme, editable, ocr));
                 match request {
                     PinRequest::Editor(id) => self.editor_output(
                         id,
@@ -1452,7 +1463,8 @@ impl App {
             }
             Message::Ready(result) => {
                 let editable = self.config.storage_mode != "memory";
-                self.pins.show(result?, theme, editable)?;
+                self.pins
+                    .show(result?, theme, editable, self.config.ocr_enabled)?;
                 self.refresh_pins();
             }
             Message::PinClip(id) => self.storage.client().execute(
@@ -1477,7 +1489,8 @@ impl App {
             Message::ClipReady(id, result) => match result? {
                 PinInput::Text(pin) => {
                     let editable = self.config.storage_mode != "memory";
-                    self.pins.show(*pin, theme, editable)?;
+                    self.pins
+                        .show(*pin, theme, editable, self.config.ocr_enabled)?;
                     self.refresh_pins();
                 }
                 PinInput::Image => self.handle_pins(Message::History(id, ImageDestination::Pin))?,
@@ -2086,7 +2099,7 @@ mod tests {
             false,
             Some((1920.0, 1200.0)),
         );
-        assert_eq!((normal.width, normal.height), (396.0, 383.0));
+        assert_eq!((normal.width, normal.height), (396.0, 413.0));
         assert_eq!(normal.content_scale, 1.0);
 
         let zoomed_200 = pin_layout(
@@ -2110,7 +2123,7 @@ mod tests {
             false,
             Some((1920.0, 1200.0)),
         );
-        assert_eq!((shrunk.width, shrunk.height), (330.0, 383.0));
+        assert_eq!((shrunk.width, shrunk.height), (330.0, 413.0));
         assert_eq!(shrunk.desired_width, 80.0);
 
         let text = pin_layout(

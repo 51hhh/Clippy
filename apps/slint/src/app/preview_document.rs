@@ -1229,10 +1229,11 @@ mod tests {
         let deep = format!("{}leaf", "> ".repeat(MAX_NESTING + 5));
         assert!(markdown(&deep).is_none());
 
-        let doc = markdown("## Cached heading\n\nBody text").unwrap();
+        let sample = "## Cached heading\n\nBody text";
+        let doc = markdown(sample).unwrap();
         assert_eq!(doc.blocks.len(), 2);
         trim_cache();
-        assert!(DOC_CACHE.lock().unwrap().is_empty());
+        assert!(cache_get(CacheKind::Markdown, false, sample).is_none());
     }
 
     #[test]

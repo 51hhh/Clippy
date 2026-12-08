@@ -77,6 +77,7 @@ export component PinnedWindow inherits Window {
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <bool> editable-save-available;
+    in property <bool> ocr-enabled: true;
     in property <bool> copied-feedback;
     in property <float> source-width: 1;
     in property <float> source-height: 1;
@@ -139,7 +140,7 @@ export component PinnedWindow inherits Window {
     preferred-height: 440px;
     min-width: root.editing ? 600px : 330px;
     min-height: root.has-image
-        ? (root.editing && root.show-adjustments ? 470px : 383px)
+        ? (root.editing && root.show-adjustments ? 470px : 413px)
         : 293px;
     background: transparent;
     forward-focus: keys;
@@ -552,7 +553,7 @@ export component PinnedWindow inherits Window {
             VerticalLayout {
                 alignment: start;
                 Rectangle {
-                    height: root.has-image ? 357px : 267px;
+                    height: root.has-image ? 387px : 267px;
                     background: ClippyTheme.elevated;
                     border-radius: ClippyTheme.control-radius; border-width: 1px; border-color: ClippyTheme.border;
                     drop-shadow-color: ClippyTheme.floating-shadow-color;
@@ -562,7 +563,7 @@ export component PinnedWindow inherits Window {
                         padding: 4px; spacing: 2px; alignment: start;
                         IconToolButton {
                             width: 28px; height: 28px;
-                            label: @tr("Zoom in"); icon: "M5 12h14m-7-7v14";
+                            label: @tr("Zoom in"); icon: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13M20 20l-4.5-4.5M10.5 7.5v6M7.5 10.5h6";
                             enabled: root.zoom < 4 && !root.locked;
                             clicked => { root.resize-pin(min(4, root.zoom + 0.1)); }
                         }
@@ -573,7 +574,7 @@ export component PinnedWindow inherits Window {
                         }
                         IconToolButton {
                             width: 28px; height: 28px;
-                            label: @tr("Zoom out"); icon: "M5 12h14";
+                            label: @tr("Zoom out"); icon: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13M20 20l-4.5-4.5M7.5 10.5h6";
                             enabled: root.zoom > 0.25 && !root.locked;
                             clicked => { root.resize-pin(max(0.25, root.zoom - 0.1)); }
                         }
@@ -581,27 +582,27 @@ export component PinnedWindow inherits Window {
                         IconToolButton {
                             width: 28px; height: 28px;
                             label: root.above ? @tr("Unpin top") : @tr("Keep on top"); selected: root.above;
-                            icon: "M9 4h6v3l-1 1v4l3 3v2H7v-2l3-3V8L9 7Z M12 17v5";
+                            icon: CanvasIcons.pin;
                             clicked => { root.above = !root.above; root.update-pin(); }
                         }
                         IconToolButton {
                             width: 28px; height: 28px;
                             label: root.locked ? @tr("Unlock size") : @tr("Lock size"); selected: root.locked;
-                            icon: root.locked ? "M5 10h14v10H5Z M8 10V7a4 4 0 0 1 8 0v3 M12 14v2"
-                                : "M5 10h14v10H5Z M8 10V7a4 4 0 0 1 7.5-2 M12 14v2";
+                            icon: root.locked ? "M6 11a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2Z M9 9V7a3 3 0 0 1 6 0v2"
+                                : "M6 11a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2Z M9 9V7a3 3 0 0 1 5.6-1.5";
                             clicked => { root.locked = !root.locked; root.update-pin(); }
                         }
                         if root.has-image: IconToolButton {
                             width: 28px; height: 28px;
                             label: root.editing ? @tr("Finish editing") : @tr("Edit");
-                            icon: "M4 16v4h4L20 8l-4-4Z M14 6l4 4";
+                            icon: CanvasIcons.edit;
                             selected: root.editing;
                             enabled: !root.busy;
                             clicked => { root.edit-pin(); }
                         }
                         IconToolButton {
                             width: 28px; height: 28px;
-                            label: @tr("Opacity"); icon: "M4 7h16m-16 10h16M9 4v6m6 4v6"; selected: root.opacity-open;
+                            label: @tr("Opacity"); icon: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 3v18 M12 8h7.5 M12 12h9 M12 16h7.5"; selected: root.opacity-open;
                             clicked => {
                                 root.opacity-open = !root.opacity-open;
                                 if !root.opacity-open {
@@ -611,29 +612,35 @@ export component PinnedWindow inherits Window {
                         }
                         IconToolButton {
                             width: 28px; height: 28px;
-                            label: @tr("Pinned Workspace"); icon: "M6 4h12v16l-6-4-6 4Z M9 10l2 2 4-4";
+                            label: @tr("Pinned Workspace"); icon: "M12 3L3 8l9 5 9-5-9-5Z M3 13l9 5 9-5 M3 17.5l9 4.5 9-4.5";
                             clicked => { root.workspace(); }
                         }
                         if root.has-image: IconToolButton {
                             width: 28px; height: 28px;
-                            label: @tr("Save PNG"); icon: "M5 4h11l4 4v12H4V4Z M8 4v6h8V4M8 20v-6h8v6";
+                            label: @tr("Save PNG"); icon: CanvasIcons.save;
                             enabled: !root.busy;
                             clicked => { root.save-pin(); }
                         }
                         IconToolButton {
                             width: 28px; height: 28px;
                             label: @tr("Copy");
-                            icon: root.copied-feedback ? CanvasIcons.check : "M9 8h11v13H9ZM6 16H4V3h11v2";
+                            icon: root.copied-feedback ? CanvasIcons.check : CanvasIcons.copy;
                             enabled: !root.busy;
                             clicked => { root.copy-pin(); }
                         }
                         if root.has-image: IconToolButton {
                             width: 28px; height: 28px;
-                            label: @tr("Scan code"); icon: "M3 3h6v6H3Z M15 3h6v6h-6Z M3 15h6v6H3Z M15 15h3v3h-3Z M21 15v6h-6";
+                            label: @tr("Recognize text"); icon: CanvasIcons.recognize;
+                            enabled: !root.busy && root.ocr-enabled;
+                            clicked => { root.recognize-pin(); }
+                        }
+                        if root.has-image: IconToolButton {
+                            width: 28px; height: 28px;
+                            label: @tr("Scan code"); icon: CanvasIcons.scan;
                             enabled: !root.busy;
                             clicked => { root.scan-pin(); }
                         }
-                        IconToolButton { width: 28px; height: 28px; label: @tr("Hide"); icon: "M6 6l12 12m0-12L6 18"; danger: true; clicked => { root.close-pin(); } }
+                        IconToolButton { width: 28px; height: 28px; label: @tr("Hide"); icon: CanvasIcons.cancel; danger: true; clicked => { root.close-pin(); } }
                     }
                 }
             }
@@ -731,7 +738,7 @@ export component PinnedWindow inherits Window {
             }
             if root.has-image: PinMenuRow {
                 label: @tr("Recognize text");
-                enabled: !root.busy;
+                enabled: !root.busy && root.ocr-enabled;
                 triggered => { root.recognize-pin(); root.dismiss-context-menu(); }
             }
             if root.has-image: PinMenuRow {

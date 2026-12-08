@@ -208,35 +208,35 @@ export component CaptureWindow inherits Window {
             ? root.toolbar-y - root.chip-height - 4px
             : min(root.height - root.chip-height - root.gap, root.toolbar-y + root.toolbar-height + 4px);
     private property <[ToolButton]> tools: [
-        { label: @tr("Select"), tool: CaptureTool.select, drawing: "M4 8h12v12M8 4v12h12" },
-        { label: @tr("Rectangle"), tool: CaptureTool.rectangle, drawing: "M3 5h18v14H3Z" },
-        { label: @tr("Ellipse"), tool: CaptureTool.ellipse, drawing: "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18" },
-        { label: @tr("Line"), tool: CaptureTool.line, drawing: "M4 12h16" },
-        { label: @tr("Arrow"), tool: CaptureTool.arrow, drawing: "M5 19 19 5M8 5h11v11" },
-        { label: @tr("Highlight"), tool: CaptureTool.highlight, drawing: "M4 14 15 3l5 5-11 11-5 1Z M4 14l5 5M4 22h16" },
-        { label: @tr("Pen"), tool: CaptureTool.pen, drawing: "M4 15 15 4l5 5L9 20H4Z M12 7l5 5" },
-        { label: @tr("Text"), tool: CaptureTool.text, drawing: "M4 6V4h16v2M12 4v16m-4 0h8" },
-        { label: @tr("Mosaic"), tool: CaptureTool.mosaic, drawing: "M4 4h16v16H4Z M12 4v16M4 12h16M5 5l6 6m2 2 6 6" },
+        { label: @tr("Select"), tool: CaptureTool.select, drawing: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 8v8M8 12h8" },
+        { label: @tr("Rectangle"), tool: CaptureTool.rectangle, drawing: CanvasIcons.rectangle },
+        { label: @tr("Ellipse"), tool: CaptureTool.ellipse, drawing: CanvasIcons.ellipse },
+        { label: @tr("Line"), tool: CaptureTool.line, drawing: CanvasIcons.line },
+        { label: @tr("Arrow"), tool: CaptureTool.arrow, drawing: CanvasIcons.arrow },
+        { label: @tr("Highlight"), tool: CaptureTool.highlight, drawing: CanvasIcons.highlight },
+        { label: @tr("Pen"), tool: CaptureTool.pen, drawing: CanvasIcons.pen },
+        { label: @tr("Text"), tool: CaptureTool.text, drawing: CanvasIcons.text },
+        { label: @tr("Mosaic"), tool: CaptureTool.mosaic, drawing: CanvasIcons.mosaic },
         { label: @tr("Object"), tool: CaptureTool.object, drawing: CanvasIcons.object },
         { label: @tr("Eraser"), tool: CaptureTool.eraser, drawing: CanvasIcons.eraser },
     ];
     private property <[CaptureCommand]> commands: [
-        { label: @tr("Edit image"), action: CaptureAction.edit, drawing: "M4 19l1-5L17 2l5 5L10 19Z M14 5l5 5 M3 22h18" },
-        { label: @tr("Scrolling capture"), action: CaptureAction.longshot, drawing: "M4 4h16v16H4Z M8 8h8 M8 12h5 M14 16h4 M16 14v4" },
-        { label: @tr("Record"), action: CaptureAction.record, drawing: "M3 5h13v14H3Z M16 10l5-4v12l-5-4Z" },
+        { label: @tr("Edit image"), action: CaptureAction.edit, drawing: CanvasIcons.edit },
+        { label: @tr("Scrolling capture"), action: CaptureAction.longshot, drawing: "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M9 8l3 3 3-3 M9 13l3 3 3-3" },
+        { label: @tr("Record"), action: CaptureAction.record, drawing: "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18 M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 1 1 0-7" },
         { label: @tr("Pin to desktop"), action: CaptureAction.pin, drawing: root.pin-icon },
         { label: @tr("Recognize text"), action: CaptureAction.recognize, drawing: root.recognize-icon },
     ];
-    private property <string> pin-icon: "M9 4h6v3l-1 1v4l3 3v2H7v-2l3-3V8L9 7Z M12 17v5";
-    private property <string> recognize-icon: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5 M8 9h8 M8 12h8 M8 15h5";
+    private property <string> pin-icon: CanvasIcons.pin;
+    private property <string> recognize-icon: CanvasIcons.recognize;
     private property <[OverlayInk]> inks: [
         { ink: #ff3b30, label: @tr("Red") }, { ink: #ffcf36, label: @tr("Yellow") }, { ink: #38c875, label: @tr("Green") },
         { ink: #0a84ff, label: @tr("Blue") }, { ink: #ffffff, label: @tr("White") }, { ink: #17191f, label: @tr("Black") },
     ];
-    private property <string> cancel-icon: "M5 5l14 14 M19 5L5 19";
-    private property <string> save-icon: "M4 3h13l4 4v14H3V3Z M7 3v7h10V3 M7 21v-7h10v7";
-    private property <string> copy-icon: "M5 12l4 4L19 6";
-    private property <string> scan-icon: "M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6m5-7h3v3H8Zm5 5h3v3h-3Z";
+    private property <string> cancel-icon: CanvasIcons.cancel;
+    private property <string> save-icon: CanvasIcons.save;
+    private property <string> copy-icon: CanvasIcons.check;
+    private property <string> scan-icon: CanvasIcons.scan;
 
     title: @tr("Clippy Screenshot");
     no-frame: true;
@@ -713,17 +713,17 @@ export component CaptureWindow inherits Window {
             history-actions := HorizontalLayout {
                 x: parent.width - 6px - 6 * root.tool-width; y: 42px; width: 6 * root.tool-width; height: 30px;
                 OverlayButton {
-                    label: @tr("Undo"); drawing: "M9 5l-6 6 6 6 M3 11h12a5 5 0 0 1 5 5v3";
+                    label: @tr("Undo"); drawing: CanvasIcons.undo;
                     width: root.tool-width; enabled: root.can-undo-marks && !root.entering-text && !root.mosaic-pending;
                     clicked => { root.undo-mark(); keys.focus(); }
                 }
                 OverlayButton {
-                    label: @tr("Redo"); drawing: "M15 5l6 6-6 6 M21 11H9a5 5 0 0 0-5 5v3";
+                    label: @tr("Redo"); drawing: CanvasIcons.redo;
                     width: root.tool-width; enabled: root.can-redo-marks && !root.entering-text && !root.mosaic-pending;
                     clicked => { root.redo-mark(); keys.focus(); }
                 }
                 OverlayButton {
-                    label: @tr("Clear marks"); drawing: "M4 6h16m-6 0V3h-4v3M6 6l1 15h10l1-15M10 10v7m4-7v7";
+                    label: @tr("Clear marks"); drawing: CanvasIcons.remove;
                     width: root.tool-width;
                     enabled: (root.marks.length > 0 || root.can-undo-marks || root.can-redo-marks) && !root.entering-text && !root.mosaic-pending;
                     clicked => { root.clear-marks(); keys.focus(); }
