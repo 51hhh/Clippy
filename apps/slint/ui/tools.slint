@@ -20,9 +20,11 @@ export component ToolsWindow inherits ClippyWindow {
     in property <string> suggested-label;
     in property <int> reverse-action: -1;
     in property <bool> can-cloud-retranslate;
+    in property <bool> cloud-translation-available;
     in property <string> translation-provider;
     in-out property <int> action-index;
     callback run-action(int, string);
+    callback translate-cloud(string);
     callback copy-text(string);
     callback speak(string);
     callback source-changed(string);
@@ -178,19 +180,26 @@ export component ToolsWindow inherits ClippyWindow {
                     color: ClippyTheme.foreground;
                     font-weight: 600;
                 }
-                if root.result-fields.length > 0: ScrollView {
+                if root.result-fields.length > 0: fields-scroll := ScrollView {
                     vertical-stretch: 1;
+                    horizontal-scrollbar-policy: always-off;
+                    content-width: fields-scroll.visible-width;
                     VerticalLayout {
+                        width: fields-scroll.visible-width;
+                        max-width: fields-scroll.visible-width;
                         spacing: 6px;
                         padding: 2px;
                         for field in root.result-fields: SelectableCard {
                             interactive: false;
                             VerticalLayout {
+                                min-width: 0px;
                                 padding: 8px;
                                 spacing: 4px;
                                 HorizontalLayout {
+                                    min-width: 0px;
                                     spacing: 6px;
                                     Text {
+                                        min-width: 0px;
                                         text: field.label;
                                         color: ClippyTheme.accent;
                                         font-size: 11px;
@@ -209,10 +218,11 @@ export component ToolsWindow inherits ClippyWindow {
                                     }
                                 }
                                 Text {
+                                    min-width: 0px;
                                     text: field.value;
                                     color: ClippyTheme.foreground;
                                     font-size: 12px;
-                                    wrap: word-wrap;
+                                    wrap: char-wrap;
                                 }
                             }
                         }
@@ -285,12 +295,16 @@ export component ToolsWindow inherits ClippyWindow {
                 }
             }
             SurfaceButton {
-                label: root.action-index != 0 ? @tr("Run")
-                    : root.can-cloud-retranslate ? @tr("Use Cloud")
-                    : @tr("Translate");
+                label: root.action-index != 0 ? @tr("Run") : @tr("Translate");
                 primary: true;
                 enabled: !root.busy && !root.source.is-empty;
                 clicked => { root.run-action(root.action-index, root.source); }
+            }
+            if root.action-index == 0 && root.cloud-translation-available: SurfaceButton {
+                label: @tr("Online");
+                outlined: true;
+                enabled: !root.busy && !root.source.is-empty;
+                clicked => { root.translate-cloud(root.source); }
             }
             SurfaceButton {
                 label: @tr("Reverse");

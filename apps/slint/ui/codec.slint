@@ -476,19 +476,24 @@ export component CodecWindow inherits ClippyWindow {
                                         width: parent.width;
                                         height: parent.height;
                                         horizontal-scrollbar-policy: always-off;
+                                        content-width: fields-scroll.visible-width;
                                         VerticalLayout {
                                             width: fields-scroll.visible-width;
+                                            max-width: fields-scroll.visible-width;
                                             padding: 12px;
                                             spacing: 8px;
                                             alignment: start;
                                             for field in root.result-fields: SelectableCard {
                                                 interactive: false;
                                                 VerticalLayout {
+                                                    min-width: 0px;
                                                     padding: 10px;
                                                     spacing: 4px;
                                                     HorizontalLayout {
+                                                        min-width: 0px;
                                                         spacing: 8px;
                                                         Text {
+                                                            min-width: 0px;
                                                             text: field.label;
                                                             color: ClippyTheme.accent;
                                                             font-size: 11px;
@@ -506,10 +511,11 @@ export component CodecWindow inherits ClippyWindow {
                                                         }
                                                     }
                                                     Text {
+                                                        min-width: 0px;
                                                         text: field.value;
                                                         color: ClippyTheme.foreground;
                                                         font-size: 12px;
-                                                        wrap: word-wrap;
+                                                        wrap: char-wrap;
                                                     }
                                                 }
                                             }
@@ -535,12 +541,16 @@ export component CodecWindow inherits ClippyWindow {
                                         width: parent.width;
                                         height: parent.height;
                                         horizontal-scrollbar-policy: always-off;
+                                        content-width: result-scroll.visible-width;
                                         mouse-drag-pan-enabled: false;
                                         VerticalLayout {
                                             width: result-scroll.visible-width;
+                                            max-width: result-scroll.visible-width;
                                             padding: 12px;
                                             alignment: start;
                                             StyledText {
+                                                min-width: 0px;
+                                                preferred-width: 0px;
                                                 selectable: true;
                                                 text: root.result-styled;
                                                 default-font-family: root.code-font;
