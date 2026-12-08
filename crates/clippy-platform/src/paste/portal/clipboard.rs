@@ -11,7 +11,7 @@ use std::{
     io::ErrorKind,
     os::fd::OwnedFd,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender},
         Arc,
     },
@@ -24,23 +24,39 @@ const READ_TIME: Duration = Duration::from_secs(2);
 const SIGNAL_TIME: Duration = Duration::from_secs(1);
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
+fn has_concealed_mime(mimes: &[String]) -> bool {
+    mimes
+        .iter()
+        .any(|mime| mime.eq_ignore_ascii_case("x-kde-passwordManagerHint"))
+}
+
 #[derive(Clone)]
 pub(crate) struct Client {
     commands: Sender<Command>,
     generation: Arc<AtomicU64>,
+    concealed: Arc<AtomicBool>,
 }
 
 impl Client {
-    pub(super) fn new(commands: Sender<Command>, generation: Arc<AtomicU64>) -> Self {
+    pub(super) fn new(
+        commands: Sender<Command>,
+        generation: Arc<AtomicU64>,
+        concealed: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             commands,
             generation,
+            concealed,
         }
     }
 
     pub(crate) fn generation(&self) -> Option<u64> {
         let value = self.generation.load(Ordering::Acquire);
         (value != 0).then_some(value)
+    }
+
+    pub(crate) fn is_concealed(&self) -> bool {
+        self.concealed.load(Ordering::Acquire)
     }
 
     pub(crate) fn read(&self) -> Result<Option<Content>> {
@@ -132,6 +148,7 @@ pub(super) struct Binding {
     closed: SignalStream<'static>,
     path: OwnedObjectPath,
     generation: Arc<AtomicU64>,
+    concealed: Arc<AtomicBool>,
     selection: Selection,
 }
 
@@ -140,18 +157,21 @@ impl Binding {
         connection: zbus::Connection,
         session: &Session<RemoteDesktop>,
         generation: Arc<AtomicU64>,
+        concealed: Arc<AtomicBool>,
     ) -> Result<Self> {
         let proxy = Clipboard::with_connection(connection.clone()).await?;
         let (path, closed) = super::subscribe_session_closed(&connection, session).await?;
         // 在 Start 前订阅，保留系统报告的初始所有者。
         let events = proxy.receive_all_signals().await?;
         proxy.request(session, Default::default()).await?;
+        concealed.store(false, Ordering::Release);
         Ok(Self {
             proxy,
             events,
             closed,
             path,
             generation,
+            concealed,
             selection: Selection::External(Vec::new()),
         })
     }
@@ -169,9 +189,15 @@ impl Binding {
 
     pub(super) async fn observe(&mut self, session: &Session<RemoteDesktop>, event: Event) {
         match event {
-            Event::Closed => self.generation.store(0, Ordering::Release),
+            Event::Closed => {
+                self.concealed.store(false, Ordering::Release);
+                self.generation.store(0, Ordering::Release);
+            }
             Event::Owner(owner) if owner.session_is_owner() != Some(true) => {
-                self.selection = Selection::External(owner.mime_types().to_vec());
+                let mimes = owner.mime_types().to_vec();
+                self.concealed
+                    .store(has_concealed_mime(&mimes), Ordering::Release);
+                self.selection = Selection::External(mimes);
                 self.advance();
             }
             Event::Owner(_) => {}
@@ -235,10 +261,12 @@ impl Binding {
             loop {
                 match self.next().await {
                     Event::Closed => {
+                        self.concealed.store(false, Ordering::Release);
                         self.generation.store(0, Ordering::Release);
                         bail!("Wayland clipboard permission is closed");
                     }
                     Event::Owner(owner) if owner.session_is_owner() == Some(true) => {
+                        self.concealed.store(false, Ordering::Release);
                         self.selection = Selection::Local(Arc::new(payload));
                         self.advance();
                         return Ok(());

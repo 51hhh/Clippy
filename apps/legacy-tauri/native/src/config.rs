@@ -193,8 +193,19 @@ mod tests {
         assert_eq!(loaded.global_shortcut, config.global_shortcut);
         assert_eq!(loaded.pin_shortcut, config.pin_shortcut);
         assert_eq!(loaded.capture_shortcut, config.capture_shortcut);
+        // `enhanced_ocr_manifest_path` 在核心配置中标记了 skip_serializing，不再随 config.json 写出。
+        assert_eq!(loaded.enhanced_ocr_manifest_path, "");
+
+        let legacy_json = serde_json::json!({
+            "version": 3,
+            "max_history": 200,
+            "storage_mode": "disk",
+            "theme": "light",
+            "enhanced_ocr_manifest_path": "/opt/clippy-ocr/manifest.json"
+        });
+        fs::write(&config_path, serde_json::to_string(&legacy_json).unwrap()).unwrap();
         assert_eq!(
-            loaded.enhanced_ocr_manifest_path,
+            load_config(&config_path).enhanced_ocr_manifest_path,
             "/opt/clippy-ocr/manifest.json"
         );
     }

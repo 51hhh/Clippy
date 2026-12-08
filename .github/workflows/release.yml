@@ -749,7 +749,7 @@ jobs:
           - DEB 包：[下载](${DL}/Clippy_${APP_VERSION}_linux-x64.deb)
           - AppImage（支持自动更新）：[下载](${DL}/Clippy_${APP_VERSION}_amd64.AppImage)
 
-          > 安装包内置 PP-OCRv6 Small 离线识别模型与 CPU 运行库，无需额外安装 Tesseract。
+          > 安装包内置 PP-OCRv6 CPU 运行库与 CTranslate2 离线翻译运行库；离线 OCR 与中英互译模型可在“设置 → 模型”中按需下载。
 
           ### Windows 10/11（x64）
           - NSIS 安装程序（支持自动更新）：[下载](${DL}/Clippy_${APP_VERSION}_x64-setup.exe)

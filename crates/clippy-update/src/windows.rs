@@ -90,6 +90,12 @@ pub enum InstallOutcome {
     RestartWindows,
 }
 
+fn normalize_windows_installer_path(path: &Path) -> PathBuf {
+    PathBuf::from(crate::strip_windows_verbatim_prefix(
+        &path.to_string_lossy(),
+    ))
+}
+
 impl CurrentWindows {
     pub fn detect() -> Option<Self> {
         Self::at(&env::current_exe().ok()?).ok().flatten()
@@ -133,13 +139,16 @@ impl CurrentWindows {
         package: &Path,
         expected: WindowsVersion,
     ) -> Result<InstallOutcome, InstallError> {
-        let directory = self.executable.parent().expect("登记的应用路径有父目录");
+        let package = normalize_windows_installer_path(package);
+        let directory = normalize_windows_installer_path(
+            self.executable.parent().expect("登记的应用路径有父目录"),
+        );
         let code = match self.kind {
             Kind::Nsis => {
                 // NSIS 将 /D= 后的全部字符解释为目录，须在最后并保留路径中的空格。
                 let mut location = OsString::from("/D=");
-                location.push(directory);
-                Command::new(package)
+                location.push(&directory);
+                Command::new(&package)
                     .args(["/P", "/NS"])
                     .raw_arg(location)
                     .status()?
@@ -148,12 +157,12 @@ impl CurrentWindows {
             }
             Kind::Msi => {
                 let mut properties = OsString::from("REBOOT=ReallySuppress INSTALLDIR=\"");
-                properties.push(directory);
+                properties.push(&directory);
                 properties.push("\"");
                 // 原程序已退出，安装器可用自己的进度、取消和系统授权窗口。
                 unsafe {
                     MsiSetInternalUI(INSTALLUILEVEL_BASIC, null_mut());
-                    MsiInstallProductW(wide(package).as_ptr(), wide(properties).as_ptr())
+                    MsiInstallProductW(wide(&package).as_ptr(), wide(properties).as_ptr())
                 }
             }
         };

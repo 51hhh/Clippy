@@ -26,12 +26,16 @@ impl Mp3 {
         let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
         let packets = MpaReader::try_new(source, Default::default())
             .map_err(|error| format!("Could not read speech MP3: {error}"))?;
-        let params = packets.tracks()[0]
-            .codec_params
-            .as_ref()
+        let params = packets
+            .tracks()
+            .first()
+            .and_then(|track| track.codec_params.as_ref())
             .and_then(|params| params.audio())
-            .expect("MPEG 音频轨含编解码参数");
-        let sample_rate_hz = params.sample_rate.expect("MPEG 音频头含采样率");
+            .ok_or_else(|| "Could not read speech MP3 audio parameters".to_string())?;
+        let sample_rate_hz = params
+            .sample_rate
+            .filter(|&rate| rate > 0)
+            .ok_or_else(|| "Could not read speech MP3 sample rate".to_string())?;
         let decoder = MpaDecoder::try_new(params, &Default::default())
             .map_err(|error| format!("Could not open speech MP3 decoder: {error}"))?;
         Ok(Self {
@@ -57,16 +61,29 @@ impl Mp3 {
             .decode(&packet)
             .map_err(|error| format!("Could not decode speech MP3: {error}"))?
         else {
-            unreachable!("MP3 解码器交付 F32 PCM");
+            return Err("Speech MP3 decoded to unsupported sample format".to_string());
         };
-        let left = decoded.plane(0).expect("MPEG 音轨至少有一声道");
+        let channel_count = decoded.spec().channels().count();
+        if channel_count == 0 {
+            return Err("Speech MP3 contained no audio channels".to_string());
+        }
+        let left = decoded
+            .plane(0)
+            .ok_or_else(|| "Speech MP3 missing primary audio channel".to_string())?;
         let right = decoded
-            .plane(decoded.spec().channels().count() - 1)
-            .expect("MPEG 音轨声道与解码缓冲匹配");
-        for (frame, (&left, &right)) in frames.iter_mut().zip(left.iter().zip(right)) {
+            .plane(channel_count - 1)
+            .ok_or_else(|| "Speech MP3 missing secondary audio channel".to_string())?;
+        let frame_count = decoded.frames();
+        if frame_count > frames.len() || frame_count > left.len() || frame_count > right.len() {
+            return Err("Speech MP3 packet exceeded expected frame size".to_string());
+        }
+        for (frame, (&left, &right)) in frames[..frame_count]
+            .iter_mut()
+            .zip(left[..frame_count].iter().zip(&right[..frame_count]))
+        {
             *frame = [left, right];
         }
-        Ok(Some(decoded.frames()))
+        Ok(Some(frame_count))
     }
 
     fn fill(
@@ -170,5 +187,17 @@ mod tests {
             &AtomicBool::new(false),
         );
         assert!(result.unwrap_err().starts_with("Could not read speech MP3"));
+    }
+
+    #[test]
+    fn malformed_or_truncated_mp3_bytes_fail_without_panicking() {
+        for invalid in [
+            Vec::new(),
+            b"not an mp3 payload at all".to_vec(),
+            MONO_MP3[..12.min(MONO_MP3.len())].to_vec(),
+        ] {
+            let result = play_mp3(invalid, &AtomicBool::new(false));
+            assert!(result.is_err());
+        }
     }
 }

@@ -24,7 +24,11 @@ struct SnapshotWaiters(Mutex<Vec<Waiter>>);
 
 impl SnapshotWaiters {
     fn has_consumers(&self) -> bool {
-        self.0.lock().unwrap().iter().any(Waiter::active)
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .any(Waiter::active)
     }
 }
 
@@ -178,7 +182,10 @@ impl OcrRuntime {
     }
 
     pub(super) fn retire_abandoned_snapshot(&self, key: &str) -> bool {
-        let mut flights = self.snapshots.lock().unwrap();
+        let mut flights = self
+            .snapshots
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if flights
             .get(key)
             .is_some_and(|waiters| waiters.has_consumers())
@@ -192,7 +199,10 @@ impl OcrRuntime {
 
     #[cfg(all(test, unix))]
     pub(super) fn snapshots_are_empty(&self) -> bool {
-        self.snapshots.lock().unwrap().is_empty()
+        self.snapshots
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_empty()
     }
 
     pub(super) async fn run_structured<F, Fut>(
@@ -228,7 +238,7 @@ impl OcrRuntime {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
             if let Some(snapshot) = flights.get(&key) {
-                let mut waiters = snapshot.0.lock().unwrap();
+                let mut waiters = snapshot.0.lock().unwrap_or_else(|error| error.into_inner());
                 waiters.retain(|waiter| !waiter.result.is_closed());
                 if waiters.len() >= 64 {
                     return Err("OCR 等待者超过上限".into());
@@ -249,37 +259,26 @@ impl OcrRuntime {
         if let Some(admission) = admission {
             tokio::spawn(async move {
                 let _admission = admission;
+                let mut flight = SnapshotFlightGuard {
+                    runtime: self,
+                    key,
+                    snapshot,
+                    permit: None,
+                    finished: false,
+                };
                 let permit = self.permits.acquire().await;
-                let result = match &permit {
+                let result = match permit {
                     Err(_) => Err("OCR 并发控制器已关闭".to_string()),
-                    Ok(_) => {
-                        if snapshot.has_consumers() {
+                    Ok(permit) => {
+                        flight.permit = Some(permit);
+                        if flight.snapshot.has_consumers() {
                             work().await
                         } else {
                             Err("OCR 排队请求已取消".into())
                         }
                     }
                 };
-                {
-                    let mut flights = self.snapshots.lock().unwrap();
-                    if flights
-                        .get(&key)
-                        .is_some_and(|active| Arc::ptr_eq(active, &snapshot))
-                    {
-                        flights.remove(&key);
-                    }
-                }
-                let waiters = std::mem::take(&mut *snapshot.0.lock().unwrap());
-                for waiter in waiters {
-                    let result = if waiter.cancelled() {
-                        Err("OCR 请求已取消".into())
-                    } else {
-                        result.clone()
-                    };
-                    let _ = waiter.result.send(result);
-                }
-                // 登记清理与结果发布属于同一个并发槽，避免新任务并入已结束的旧 key。
-                drop(permit);
+                flight.finish(result);
             });
         } else {
             // 合并消费者不持有它自己那一份大 PNG 到识别结束。
@@ -288,6 +287,63 @@ impl OcrRuntime {
         receiver
             .await
             .unwrap_or_else(|_| Err("OCR 任务意外结束".into()))
+    }
+}
+
+struct SnapshotFlightGuard {
+    runtime: &'static OcrRuntime,
+    key: String,
+    snapshot: Arc<SnapshotWaiters>,
+    permit: Option<tokio::sync::SemaphorePermit<'static>>,
+    finished: bool,
+}
+
+impl SnapshotFlightGuard {
+    fn complete(&mut self, result: StructuredResult) {
+        {
+            let mut flights = self
+                .runtime
+                .snapshots
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if flights
+                .get(&self.key)
+                .is_some_and(|active| Arc::ptr_eq(active, &self.snapshot))
+            {
+                flights.remove(&self.key);
+            }
+        }
+        let waiters = std::mem::take(
+            &mut *self
+                .snapshot
+                .0
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+        );
+        for waiter in waiters {
+            let result = if waiter.cancelled() {
+                Err("OCR 请求已取消".into())
+            } else {
+                result.clone()
+            };
+            let _ = waiter.result.send(result);
+        }
+    }
+
+    fn finish(mut self, result: StructuredResult) {
+        self.finished = true;
+        self.complete(result);
+        // 登记清理与结果发布属于同一个并发槽，避免新任务并入已结束的旧 key。
+        drop(self.permit.take());
+    }
+}
+
+impl Drop for SnapshotFlightGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.complete(Err("OCR 任务异常终止".into()));
+            drop(self.permit.take());
+        }
     }
 }
 
@@ -583,5 +639,32 @@ mod tests {
         assert_eq!(jobs.pop().unwrap().await.unwrap().unwrap().text, "shared");
         wait_for_empty(runtime).await;
         assert_eq!(loads.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn panicking_structured_job_cleans_up_snapshot_and_allows_retry() {
+        let runtime: &'static OcrRuntime = Box::leak(Box::new(OcrRuntime::new(1)));
+        let failed = runtime
+            .run_structured("panic-key".into(), || async {
+                panic!("simulated worker panic");
+            })
+            .await;
+        assert!(failed.is_err());
+        assert!(
+            runtime
+                .snapshots
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_empty(),
+            "任务 panic 后必须释放 in-flight 槽位"
+        );
+
+        let retried = runtime
+            .run_structured("panic-key".into(), || async {
+                Ok(StructuredOcr::tesseract(1, 1, "recovered".into(), None))
+            })
+            .await
+            .unwrap();
+        assert_eq!(retried.text, "recovered");
     }
 }

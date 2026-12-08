@@ -330,6 +330,27 @@ fn verify_to_disk(
     })
 }
 
+#[cfg(any(windows, test))]
+pub(crate) fn strip_windows_verbatim_prefix(raw: &str) -> String {
+    if let Some(rest) = raw
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| raw.strip_prefix(r"\\?\unc\"))
+    {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return rest.to_owned();
+        }
+    }
+    raw.to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,5 +496,21 @@ mod tests {
         });
         assert!(matches!(cancellation, Err(Error::Cancelled)));
         assert_eq!(target.read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn strip_windows_verbatim_prefix_removes_extended_path_markers() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\C:\Users\alice\Clippy.msi"),
+            r"C:\Users\alice\Clippy.msi"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\UNC\server\share\Clippy.msi"),
+            r"\\server\share\Clippy.msi"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"C:\Users\alice\Clippy.msi"),
+            r"C:\Users\alice\Clippy.msi"
+        );
     }
 }

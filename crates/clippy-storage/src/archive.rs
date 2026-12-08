@@ -357,6 +357,10 @@ impl StorageEngine {
                         id
                     ],
                 )?;
+                if clip.is_sensitive {
+                    self.conn
+                        .execute("DELETE FROM clips_fts WHERE rowid = ?1", params![id])?;
+                }
                 summary.clips_merged += 1;
                 id
             } else {
@@ -381,10 +385,14 @@ impl StorageEngine {
                     ],
                 )?;
                 let id = self.conn.last_insert_rowid();
-                self.conn.execute(
-                    "INSERT INTO clips_fts(rowid, text_content) VALUES (?1, ?2)",
-                    params![id, clip.text_content],
-                )?;
+                if !clip.is_sensitive {
+                    if let Some(text) = clip.text_content.as_deref() {
+                        self.conn.execute(
+                            "INSERT INTO clips_fts(rowid, text_content) VALUES (?1, ?2)",
+                            params![id, text],
+                        )?;
+                    }
+                }
                 summary.clips_added += 1;
                 id
             };

@@ -407,15 +407,18 @@ fn watch(
                         previous = None;
                     }
                     generation = current;
+                    let pre_concealed = system.is_concealed();
                     retry = match system.snapshot() {
                         Ok(Some(snapshot)) => {
                             let now = system.generation();
                             if current.is_some() && current != now {
                                 true
                             } else {
+                                let concealed = pre_concealed || system.is_concealed();
                                 match store_snapshot(
                                     &storage,
                                     snapshot,
+                                    concealed,
                                     &mut previous,
                                     limit.load(Ordering::Relaxed),
                                 ) {
@@ -584,9 +587,14 @@ enum Fingerprint {
     PublishedPng(String),
 }
 
+fn snapshot_is_sensitive(concealed: bool, text: Option<&str>, html: Option<&str>) -> bool {
+    concealed || text.is_some_and(is_sensitive_text) || html.is_some_and(is_sensitive_text)
+}
+
 fn store_snapshot(
     storage: &StorageClient,
     snapshot: Snapshot,
+    concealed: bool,
     previous: &mut Option<Fingerprint>,
     limit: u32,
 ) -> Result<()> {
@@ -666,7 +674,7 @@ fn store_snapshot(
             )
         }
     };
-    let sensitive = text.as_deref().is_some_and(is_sensitive_text);
+    let sensitive = snapshot_is_sensitive(concealed, text.as_deref(), html.as_deref());
     query(storage, move |database| {
         database.insert_clip(
             &kind,
@@ -705,5 +713,25 @@ mod tests {
         };
         let existing = encode_png(&pixels, size as u32, size as u32).unwrap();
         assert_eq!(published.as_slice(), existing.as_slice());
+    }
+}
+
+#[cfg(test)]
+mod sensitivity_tests {
+    use super::*;
+
+    #[test]
+    fn html_secrets_and_concealed_clipboard_markers_trigger_sensitivity() {
+        assert!(snapshot_is_sensitive(true, Some("benign text"), None));
+        assert!(snapshot_is_sensitive(
+            false,
+            Some("Copy link"),
+            Some("<a href=\"https://example.test/?token=sk-1234567890abcdefghij\">Copy link</a>")
+        ));
+        assert!(!snapshot_is_sensitive(
+            false,
+            Some("Copy link"),
+            Some("<a href=\"https://example.test/docs\">Copy link</a>")
+        ));
     }
 }

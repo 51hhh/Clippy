@@ -63,6 +63,10 @@ impl StorageError {
             Self::PinWorkspaceInvariant(_) => "pin_workspace_invariant",
         }
     }
+
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::Database(rusqlite::Error::QueryReturnedNoRows))
+    }
 }
 
 pub struct StorageEngine {
@@ -143,7 +147,20 @@ pub fn sanitize_upgrade_backup(path: &Path) -> Result<(), StorageError> {
         )?;
     }
     if has_table("clips_fts")? {
-        tx.execute("INSERT INTO clips_fts(clips_fts) VALUES ('rebuild')", [])?;
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS clips_fts;
+             CREATE VIRTUAL TABLE clips_fts USING fts5(text_content);",
+        )?;
+        if has_sensitive_flag {
+            rebuild_fts_index(&tx)?;
+        } else {
+            tx.execute(
+                "INSERT INTO clips_fts(rowid, text_content)
+                 SELECT id, text_content FROM clips
+                 WHERE text_content IS NOT NULL",
+                [],
+            )?;
+        }
     }
     tx.commit()?;
     // 普通 DELETE 即便启用 secure_delete，也无法清掉早先留在空闲页的字节。
@@ -274,9 +291,7 @@ impl StorageEngine {
             );
 
             CREATE VIRTUAL TABLE IF NOT EXISTS clips_fts USING fts5(
-                text_content,
-                content='clips',
-                content_rowid='id'
+                text_content
             );
 
             CREATE INDEX IF NOT EXISTS idx_clips_created_at ON clips(created_at DESC);
@@ -352,7 +367,7 @@ impl StorageEngine {
                 ON translation_history(created_at DESC);",
         )?;
 
-        self.rebuild_fts_once("search_v2")?;
+        self.rebuild_fts_once("search_v3_no_sensitive")?;
 
         Ok(())
     }
@@ -475,12 +490,17 @@ impl StorageEngine {
             .optional()?;
 
         if current.as_deref() != Some(version) {
-            self.conn
-                .execute("INSERT INTO clips_fts(clips_fts) VALUES ('rebuild')", [])?;
-            self.conn.execute(
+            let tx = self.conn.unchecked_transaction()?;
+            tx.execute_batch(
+                "DROP TABLE IF EXISTS clips_fts;
+                 CREATE VIRTUAL TABLE clips_fts USING fts5(text_content);",
+            )?;
+            rebuild_fts_index(&tx)?;
+            tx.execute(
                 "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, ?2)",
                 params![key, version],
             )?;
+            tx.commit()?;
             self.shrink_memory();
         }
 
@@ -566,6 +586,7 @@ impl StorageEngine {
                     content_hash, is_favorite, created_at, byte_size, is_sensitive
              FROM clips
              WHERE is_favorite = 1
+               AND COALESCE(is_sensitive, 0) = 0
                AND (text_content LIKE ?1 ESCAPE '\\' OR ocr_text LIKE ?1 ESCAPE '\\')
              ORDER BY use_order DESC, id DESC
              LIMIT ?2 OFFSET ?3"
@@ -573,7 +594,8 @@ impl StorageEngine {
             "SELECT id, content_type, substr(text_content, 1, 2048), NULL, NULL,
                     content_hash, is_favorite, created_at, byte_size, is_sensitive
              FROM clips
-             WHERE text_content LIKE ?1 ESCAPE '\\' OR ocr_text LIKE ?1 ESCAPE '\\'
+             WHERE COALESCE(is_sensitive, 0) = 0
+               AND (text_content LIKE ?1 ESCAPE '\\' OR ocr_text LIKE ?1 ESCAPE '\\')
              ORDER BY use_order DESC, id DESC
              LIMIT ?2 OFFSET ?3"
         };
@@ -599,6 +621,7 @@ impl StorageEngine {
                     content_hash, is_favorite, created_at, byte_size, is_sensitive
              FROM clips
              WHERE is_favorite = 1
+               AND COALESCE(is_sensitive, 0) = 0
                AND (
                     id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
                     OR text_content LIKE ?2 ESCAPE '\\'
@@ -610,9 +633,12 @@ impl StorageEngine {
             "SELECT id, content_type, substr(text_content, 1, 2048), NULL, NULL,
                     content_hash, is_favorite, created_at, byte_size, is_sensitive
              FROM clips
-             WHERE id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
-                OR text_content LIKE ?2 ESCAPE '\\'
-                OR ocr_text LIKE ?2 ESCAPE '\\'
+             WHERE COALESCE(is_sensitive, 0) = 0
+               AND (
+                    id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
+                    OR text_content LIKE ?2 ESCAPE '\\'
+                    OR ocr_text LIKE ?2 ESCAPE '\\'
+               )
              ORDER BY use_order DESC, id DESC
              LIMIT ?3 OFFSET ?4"
         };
@@ -643,7 +669,8 @@ impl StorageEngine {
         self.query_clip_counts(
             "SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0)
              FROM clips
-             WHERE text_content LIKE ?1 ESCAPE '\\' OR ocr_text LIKE ?1 ESCAPE '\\'",
+             WHERE COALESCE(is_sensitive, 0) = 0
+               AND (text_content LIKE ?1 ESCAPE '\\' OR ocr_text LIKE ?1 ESCAPE '\\')",
             params![pattern],
         )
     }
@@ -653,9 +680,12 @@ impl StorageEngine {
         self.query_clip_counts(
             "SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0)
              FROM clips
-             WHERE id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
-                OR text_content LIKE ?2 ESCAPE '\\'
-                OR ocr_text LIKE ?2 ESCAPE '\\'",
+             WHERE COALESCE(is_sensitive, 0) = 0
+               AND (
+                    id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
+                    OR text_content LIKE ?2 ESCAPE '\\'
+                    OR ocr_text LIKE ?2 ESCAPE '\\'
+               )",
             params![fts_query, pattern],
         )
     }
@@ -762,19 +792,25 @@ impl StorageEngine {
             ],
         )?;
 
-        let id: i64 = self.conn.query_row(
-            "SELECT id FROM clips WHERE content_hash = ?1",
+        let (id, row_is_sensitive): (i64, bool) = self.conn.query_row(
+            "SELECT id, COALESCE(is_sensitive, 0) != 0 FROM clips WHERE content_hash = ?1",
             params![content_hash],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
+        let inserted_new = self.conn.last_insert_rowid() == id;
         self.link_clip_revision_for_hash(id, content_hash)?;
 
-        // 新插入时同步 FTS 索引（last_insert_rowid 仅在真正 INSERT 时更新为新行 id）
-        if self.conn.last_insert_rowid() == id {
-            self.conn.execute(
-                "INSERT OR IGNORE INTO clips_fts(rowid, text_content) VALUES (?1, ?2)",
-                params![id, text_content],
-            )?;
+        // 敏感内容不写入 FTS 索引；冲突升级为敏感时主动清理旧 FTS 行。
+        if row_is_sensitive {
+            self.conn
+                .execute("DELETE FROM clips_fts WHERE rowid = ?1", params![id])?;
+        } else if inserted_new {
+            if let Some(text) = text_content {
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO clips_fts(rowid, text_content) VALUES (?1, ?2)",
+                    params![id, text],
+                )?;
+            }
         }
 
         tx.commit()?;
@@ -1070,24 +1106,19 @@ impl StorageEngine {
     pub fn delete_clip(&self, id: i64) -> Result<(), StorageError> {
         let tx = self.conn.unchecked_transaction()?;
 
-        // 先确认条目存在并取出 text_content
-        let text_content: Option<String> = match self.conn.query_row(
-            "SELECT text_content FROM clips WHERE id = ?1",
+        // 先确认条目存在
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM clips WHERE id = ?1)",
             params![id],
             |row| row.get(0),
-        ) {
-            Ok(text) => text,
-            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(()),
-            Err(e) => return Err(StorageError::Database(e)),
-        };
-
-        // 从 FTS 删除
-        if text_content.is_some() {
-            self.conn.execute(
-                "INSERT INTO clips_fts(clips_fts, rowid, text_content) VALUES ('delete', ?1, ?2)",
-                params![id, text_content],
-            )?;
+        )?;
+        if !exists {
+            return Ok(());
         }
+
+        // 从 FTS 删除（敏感条目不在 FTS 中时同样安全幂等）
+        self.conn
+            .execute("DELETE FROM clips_fts WHERE rowid = ?1", params![id])?;
 
         // 删除主表记录
         self.conn
@@ -1121,14 +1152,24 @@ impl StorageEngine {
         let tx = self.conn.unchecked_transaction()?;
         self.conn
             .execute("DELETE FROM clips WHERE is_favorite = 0", [])?;
-        // 重建 FTS 虚拟表
-        self.conn
-            .execute("INSERT INTO clips_fts(clips_fts) VALUES ('rebuild')", [])?;
+        // 重建独立 FTS 虚拟表（仅保留非敏感条目）
+        rebuild_fts_index(&tx)?;
         self.purge_orphan_translations()?;
         tx.commit()?;
         self.reclaim_freelist(None, true);
         Ok(())
     }
+}
+
+fn rebuild_fts_index(conn: &Connection) -> Result<(), StorageError> {
+    conn.execute("DELETE FROM clips_fts", [])?;
+    conn.execute(
+        "INSERT INTO clips_fts(rowid, text_content)
+         SELECT id, text_content FROM clips
+         WHERE COALESCE(is_sensitive, 0) = 0 AND text_content IS NOT NULL",
+        [],
+    )?;
+    Ok(())
 }
 
 /// 将 rusqlite 行映射到 ClipItem（供多处复用）
