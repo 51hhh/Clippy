@@ -89,10 +89,22 @@ export function installVersions(tag) {
 export function checkVersions(tag) {
   const release = resolveReleaseBackend(tag);
   if (release.backend !== "slint") throw new Error("Expected a Slint tag");
-  for (const path of ["apps/slint/Cargo.toml", packagerTemplate]) {
-    const version = /^version = "([^"]+)"$/m.exec(read(path))?.[1];
+  const crateManifests = readdirSync(absolute("crates"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => `crates/${entry.name}/Cargo.toml`)
+    .sort();
+  const manifests = [
+    "apps/slint/Cargo.toml",
+    packagerTemplate,
+    qaPackagerTemplate,
+    "apps/ocr-worker/Cargo.toml",
+    "apps/translate-worker/Cargo.toml",
+    ...crateManifests,
+  ];
+  for (const manifestPath of manifests) {
+    const version = /^version = "([^"]+)"$/m.exec(read(manifestPath))?.[1];
     if (version !== release.version) {
-      throw new Error(`${path} version ${version ?? "(missing)"} does not match tag ${tag}`);
+      throw new Error(`${manifestPath} version ${version ?? "(missing)"} does not match tag ${tag}`);
     }
   }
   installVersions(tag);

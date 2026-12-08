@@ -2,19 +2,21 @@
 
 ## 概览
 
-本项目使用 GitHub Actions 进行持续集成、真机 QA 产物交付和正式发布。共有三个 workflow：
+本项目使用 GitHub Actions 进行持续集成、真机 QA 产物交付和正式发布。仓库共有五个 workflow 文件（含两个可复用子 workflow）：
 
 | Workflow | 文件 | 触发条件 | 用途 |
 |----------|------|----------|------|
-| CI Check | `.github/workflows/build.yml` | push/PR 到 `dev`/`main` | 代码质量检查 |
+| CI Check | `.github/workflows/build.yml` | push/PR 到 `dev`/`main` | 代码质量检查与 X11 回归 |
 | Native QA Packages | `.github/workflows/native-qa.yml` | 手动触发 | 四架构 QA 包与 Ubuntu 24 运行证据 |
-| Release  | `.github/workflows/release.yml` | push `v*.*.*` 标签 | 构建四个 updater 目标 + 发布 |
+| Package Slint macOS QA | `.github/workflows/slint-macos-qa.yml` | `workflow_call` | `native-qa.yml` 复用的 macOS Slint QA 打包 |
+| Slint Release Package Worker | `.github/workflows/slint-release-package.yml` | `workflow_call` | `release.yml` 复用的三平台 Slint 正式打包 |
+| Release  | `.github/workflows/release.yml` | push `v*.*.*` 标签 | v2.0 Slint / legacy 发布打包、验签与 Draft |
 
 ### 四层验证证据
 
 | 层级 | 入口 | 覆盖 | 明确不覆盖 |
 |---|---|---|---|
-| 本地完整门禁 | `./scripts/ci-local.sh` | 当前宿主 core/platform/storage/Slint v0.2 路径 | legacy 维护兼容、非宿主 `cfg` 分支和真实目标桌面 |
+| 本地完整门禁 | `./scripts/ci-local.sh` | 当前宿主 core/platform/storage/Slint v2.0 路径（含契约测试、共享 Vitest、workers 网关与 X11 回归） | legacy 维护兼容、非宿主 `cfg` 分支和真实目标桌面 |
 | 可选交叉检查 | `CLIPPY_CROSS_CHECK=1 ./scripts/ci-local.sh` | 工具链可达的非宿主编译期问题 | 目标平台测试、原生 API 运行和桌面行为 |
 | 同 SHA 原生 CI | `.github/workflows/build.yml` | Ubuntu、Windows、macOS 原生 check/clippy/test | 安装包、签名信任、权限和混合 DPI |
 | Native/人工 QA | `.github/workflows/native-qa.yml` + [`native-qa.md`](native-qa.md) | QA 包、运行 smoke 和真实桌面场景 | 单元测试与静态合同门禁 |
@@ -33,26 +35,25 @@ CI；只有真实安装包和桌面交互可以关闭 Native/人工 QA 项。
 
 | 步骤 | 命令 | 说明 |
 |------|------|------|
-| Rust 格式检查 | `cargo fmt`（core/platform/storage/Slint） | 只检查 v0.2 当前路径 |
-| Rust 编译检查 | `cargo check --all-targets`（指定新版 package） | 检查共享层与 Slint 本机 target |
-| Rust Lint | `cargo clippy --all-targets -- -D warnings`（指定新版 package） | 所有 warning 视为 error |
-| Rust 单元测试 | `cargo test`（指定新版 package） | 共享层与 Slint host 测试 |
+| 脚本与网关契约 | `verify-recording-codec-supply-chain.mjs` / `verify-xcap-patch.mjs` / `node --test` | 核对录屏供应链、xcap patch、Slint 发布与 UI/i18n 契约、`workers/cf-translate` 网关及 `scripts/test_*.py` |
+| 共享发布脚本 Vitest | `apps/legacy-tauri/frontend` (`npm ci` + 5 个 Vitest 用例) | 验证 `windows-qa-runtime`、`qa-build-info`、`release-backend`、`slint-workspace`、`toolchain-pinning` |
+| Rust 格式与静态检查 | `cargo fmt` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` | 检查共享 crates、`apps/slint` 与 `apps/ocr-worker` / `apps/translate-worker`，所有 warning 视为 error |
+| Rust 单元测试与 X11 回归 | `cargo test` + `xvfb-run` Slint X11 测试 | 共享层、双独立 Worker 与无头 X11 Slint 交互回归 |
 | Rust 依赖审计 | `cargo-audit 0.22.2` | 固定工具版本，以进程退出码拒绝 RustSec vulnerability；warning 保持可见 |
-| Slint 入口 | `cargo check/clippy/test -p clippy-slint` | 检查固定 Slint 1.19.0 的 v0.2 应用 |
-| 原生平台检查 | Rust check/clippy/test | Windows 与 macOS 原生 runner 编译、平台 API 与测试门禁 |
-| legacy 录屏原型 | 手动 `legacy_recording_prototype=true` | 仅维护旧原型时编译，不属于 v0.2 默认门禁 |
+| 原生平台检查 | Windows & macOS `cargo check/clippy/test` | Windows 另跑 `slint-release.test.mjs`、`check-slint-ui-contracts.test.mjs`、`worker.test.mjs`、`test_*.py` 与 OCR 质量契约 |
+| legacy 录屏原型 | 手动 `legacy_recording_prototype=true` | 仅维护旧原型时编译，不属于 v2.0 默认门禁 |
 
 ### 环境
 - **Runner**: Linux 使用 `ubuntu-22.04` 作为最低构建基线；原生编译门禁使用 `windows-latest` 与 `macos-latest`
-- **系统依赖**: 默认 Linux 只安装 Slint/winit/FemtoVG 所需的构建、fontconfig、xkbcommon、Wayland、
-  XCB 与 EGL/OpenGL 开发包，不安装 WebKit/GTK/PipeWire legacy 依赖
+- **系统依赖**: Linux 安装 Slint/winit 所需的构建工具、fontconfig/freetype、xkbcommon、Wayland/XCB/EGL/OpenGL、`libclang-dev`、`libpipewire-0.3-dev`、`libpulse-dev`、`libgbm-dev`、`libdrm-dev`、`patchelf` 及无头 X11 回归所需的 `xvfb`/`xauth`/`xclip`/`ffmpeg` 等开发测试包；默认不再安装 `libwebkit2gtk` 等 Tauri legacy 依赖
+- **Node.js 24**: 用 `apps/legacy-tauri/frontend/package-lock.json` 恢复共享 Vitest 与脚本依赖，不编译 legacy Tauri 前端，也不打包 WebView
 - **Rust**: `rust-toolchain.toml` 固定的 1.98.0（含 clippy + rustfmt 组件）；升级需在同一提交中验证格式、三平台原生门禁与打包链路
-- **缓存**: `Swatinem/rust-cache@v2`（加速 Rust 编译）
+- **缓存**: `Swatinem/rust-cache@v2`（同时缓存 `.`、`apps/ocr-worker` 与 `apps/translate-worker` 的 `target`）
 
-普通 CI 不安装 legacy Node 前端，也不编译 Tauri/WebView。Windows 与 macOS 保留既有 required-check
-名称，但内容改为 core/platform/storage/Slint 原生 Rust 检查；legacy 维护证据必须从显式维护入口单独记录。
-安装包构建移入独立 Native QA workflow，避免每次 push 重复生成约 190 MB
-测试产物，也避免普通 CI 在界面上与正式发布混淆。
+普通 CI 不构建 `apps/legacy-tauri/`。Windows 与 macOS 保留既有 required-check
+名称，内容均为 core/platform/storage/Slint 与双 Worker 原生 Rust 检查；legacy 维护证据须从显式维护入口单独记录。
+安装包构建仍在独立 Native QA / Release workflow 中执行，避免每次 push 重复生成约 190 MB
+测试产物。
 
 `Recording Codec Prototype` 保留旧版 VP9 原型矩阵，但只在手动 workflow 勾选
 `legacy_recording_prototype` 时运行。它使用 `ubuntu-22.04`、`windows-latest`、
@@ -62,7 +63,7 @@ GitHub 当前定义为 arm64 的 `macos-15`，以及 `macos-15-intel` runner。U
 绑定、第三方许可证、feature Clippy、VP9/Opus mux、单轨分段和可恢复双轨 session 测试；Windows
 目标使用 `recording-windows-av-qa`，同时编译 WGC/WASAPI 产品接线。会话测试还会强制终止独立
 子进程，验证已提交 WebM 前缀可恢复、未提交尾段被清理。该结果只服务 legacy 维护，不能计为 Slint
-v0.2 录屏接入证据。
+v2.0 录屏接入证据。
 Windows 源构建使用 MSYS2 make/diffutils/Perl/NASM 和 MSBuild；Intel 安装 NASM，两者均由 Rust
 `llvm-tools` 完成静态库符号重写。
 runner 架构以
@@ -161,33 +162,33 @@ cd apps/legacy-tauri/native && cargo test
 cd apps/legacy-tauri/frontend && npx vitest run
 ```
 
-`ci-local.sh` 默认 `current` 运行 core/platform/storage 与 Slint 的 fmt/check/clippy/test，构成 v0.2 当前宿主完整
+`ci-local.sh` 默认 `current` 运行 core/platform/storage、Slint（`apps/slint`）、双独立 Worker（`apps/ocr-worker` / `apps/translate-worker`）、`workers/cf-translate` 网关测试、Slint 发布与 UI/i18n 契约、OCR/翻译打包 Python 单测、共享 Vitest 套件与 X11 桌面回归，构成 v2.0 当前宿主完整
 门禁。legacy 段仍保留 Cargo、X11/GNOME、IPC/HTML、Node、DOM/Canvas/布局与 Vite 检查，但只有
 `--segment legacy` 或 `--segment all` 才执行；`--quick` 也只适用于这两种旧版维护模式。
 
 ## Release（release.yml）
 
 ### 触发条件
-- push 符合 `v*.*.*` 格式的 tag（如 `v0.1.4`）
-- `scripts/resolve-release-backend.mjs` 负责唯一的 SemVer 路由：低于 v0.2.0 选择 Tauri 2.12.4，
-  v0.2.0 预发布及以上选择 Slint 1.19.0。当前 Slint 打包 job 尚未启用，因此 Slint tag 会在
-  `check-version` 明确失败，不能误发 legacy 安装包。
+- push 符合 `v*.*.*` 格式的 tag（例如 `v2.0.0`）
+- `scripts/resolve-release-backend.mjs` 负责唯一的 SemVer 路由：低于 `v0.2.0` 选择 `legacy-tauri`（Tauri 2.12.4），
+  `v0.2.0` 预发布及以上（含 `v2.0.0`）选择 `slint`（Slint 1.19.0），并由 `scripts/slint-release.mjs` 与 `.github/workflows/slint-release-package.yml` 执行多平台正式打包。
 
 ### 流程
 
 ```
-check-version → release-preflight ─┬→ build-linux ──────┐
-                                   ├→ build-windows ────┤
-                                   ├→ build-macos ARM ──┼→ update-release
-                                   └→ build-macos Intel ┘
+v2.0+ (Slint):
+check-version → release-preflight ─┬→ build-slint (linux-x64 / windows-x64 / macos-aarch64) ─┐
+                                   └→ prepare-slint-intel-ocr → build-slint-macos-intel ────┴→ update-slint-release (draft + minisign feed)
+
+< v0.2.0 (legacy Tauri):
+check-version → release-preflight ─┬→ build-linux / build-windows / build-macos ─→ update-release
 ```
 
 #### 1. check-version
-- 使用受测脚本校验 SemVer tag，并输出 version、backend、framework 与 framework version
-- legacy 路径验证 tag、`apps/legacy-tauri/native/tauri.conf.json`、
-  `apps/legacy-tauri/native/Cargo.toml` 三处版本完全一致；Slint 路径在打包 job 完成前 fail closed
-- 验证 `CHANGELOG.md` 存在精确的 `## vX.Y.Z` 标题
-- 验证 tag commit 可从 `main` 或 `dev` 到达；不满足时停止发布，不再只给 warning
+- 使用受测脚本 `scripts/resolve-release-backend.mjs` 校验 SemVer tag，并输出 version、backend、framework 与 framework version
+- **Slint 路径**（`>= v0.2.0`）：运行 `node scripts/slint-release.mjs check "v$TAG_VERSION"`，校验 `apps/slint/Cargo.toml`、`apps/slint/Packager.toml`、`apps/slint/Packager.qa.toml`、`apps/ocr-worker/Cargo.toml`、`apps/translate-worker/Cargo.toml` 及所有 `crates/*/Cargo.toml` 版本与 tag 一致
+- **legacy 路径**（`< v0.2.0`）：验证 tag、`apps/legacy-tauri/native/tauri.conf.json`、`apps/legacy-tauri/native/Cargo.toml` 三处版本完全一致
+- 验证 `CHANGELOG.md` 存在精确的 `## vX.Y.Z` 标题，且 tag commit 可从 `main` 或 `dev` 到达
 
 #### 2. release-preflight
 - 使用完整 tag SHA 核对 `CI Check` 的 Ubuntu、Windows、macOS 三项原生门禁均为成功
@@ -216,33 +217,28 @@ check-version → release-preflight ─┬→ build-linux ──────┐
 - 上传前用 `lipo` 核对可执行文件与矩阵目标架构一致；产物不做 Developer ID 签名或 Apple 公证
 - 产出两个架构的 DMG，以及 updater 使用的 `.app.tar.gz` 和签名
 
-#### 6. update-release
-- 等待四个目标构建完成并汇总原生产物
-- 所有目标成功后才创建 GitHub Release draft
-- 从 `CHANGELOG.md` 提取当前版本的变更记录
-- 生成包含下载链接的 Release Body
-- 生成固定包含 Linux x64、Windows x64、macOS ARM64/Intel 的 `latest.json`
-- 将 Release 从 draft 改为正式发布
+#### 6. 发布汇总与更新清单（`update-slint-release` / legacy `update-release`）
+- **Slint 正式路径**：`update-slint-release` 汇总 `linux-x64`（deb/AppImage）、`windows-x64`（NSIS/MSI）、`macos-aarch64` / `macos-x64`（DMG/`.app.tar.gz`）产物，使用 `minisign` 校验证书签名与构建账本（`node scripts/slint-release.mjs verify-draft`），生成包含离线按需模型说明（`runtime-only`）与更新源文件的 GitHub Release Draft；
+- **legacy 路径**：等待四个目标构建完成并汇总原生产物，从 `CHANGELOG.md` 提取变更记录，生成包含固定四平台目标的 `latest.json` 后发布。
 
 ### 发版检查清单
 
 > **每次发版前必须确认以下事项：**
 
-1. **版本号三处一致**：
-   - `apps/legacy-tauri/native/tauri.conf.json` → `"version": "x.y.z"`
-   - `apps/legacy-tauri/native/Cargo.toml` → `version = "x.y.z"`
+1. **版本号全仓一致**：
+   - Slint v2.0+ 通过 `node scripts/slint-release.mjs check "vX.Y.Z"` 校验 `apps/slint/Cargo.toml`、`Packager.toml`、`Packager.qa.toml`、`apps/ocr-worker/Cargo.toml`、`apps/translate-worker/Cargo.toml` 与所有 `crates/*/Cargo.toml` 均为 `x.y.z`（legacy 发版另外检查 `apps/legacy-tauri/native/{tauri.conf.json,Cargo.toml}`）
    - Git tag → `vx.y.z`
 2. **CHANGELOG.md** 包含 `## vx.y.z` 章节
 3. **同一 commit SHA 的 CI Check 通过**（release preflight 会再次调用 GitHub check-runs API）
 4. **Updater Secrets 已配置**：
-   - `TAURI_SIGNING_PRIVATE_KEY`
+   - `TAURI_SIGNING_PRIVATE_KEY`（及 `minisign` 签名私钥配置）
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
 5. **macOS 签名限制已确认**：
    - Intel 与 Apple Silicon 均固定构建，不需要 Apple Secrets。
-   - `signingIdentity: "-"` 只提供 Ad-Hoc 代码签名，不提供 Developer ID 身份、公证或 Gatekeeper 信任。
+   - `signingIdentity: "-"` / Ad-Hoc 代码签名只提供完整性标识，不提供 Developer ID 身份、公证或 Gatekeeper 信任。
    - 首次打开时用户可能需要在“系统设置 → 隐私与安全性”中手动允许；发布说明必须保留该警告。
 6. **Windows 代码签名模式已确认**：
-   - Tauri updater 的 `.sig` 只验证更新包完整性，不是 Windows Authenticode 签名。
+   - updater 签名只验证更新包完整性，不是 Windows Authenticode 签名。
    - `WINDOWS_CERTIFICATE`（含代码签名私钥的 `.pfx` Base64）
    - `WINDOWS_CERTIFICATE_PASSWORD`（PFX 导出密码）
    - 两项都没有时，release 生成临时自签名代码签名证书；它只能验证文件签名完整性，不建立公共信任，
@@ -255,10 +251,11 @@ check-version → release-preflight ─┬→ build-linux ──────┐
 ### 发版命令
 
 ```bash
-# 1. 更新版本号（tauri.conf.json + Cargo.toml）
-# 2. 更新 CHANGELOG.md
+# 1. 统一更新版本（crates/*/Cargo.toml + apps/{slint,ocr-worker,translate-worker}/Cargo.toml + apps/slint/Packager*.toml）
+node scripts/slint-release.mjs check "vX.Y.Z"
+# 2. 更新 CHANGELOG.md（确保存在精确的 "## vX.Y.Z" 章节）
 # 3. 显式暂存本次版本文件和 CHANGELOG，避免带入无关工作区文件
-git add apps/legacy-tauri/native/tauri.conf.json apps/legacy-tauri/native/Cargo.toml CHANGELOG.md
+git add CHANGELOG.md crates apps/slint apps/ocr-worker apps/translate-worker
 git commit -m "release: vX.Y.Z"
 
 # 4. 打 tag
@@ -284,24 +281,16 @@ git push origin vx.y.z
 
 ### 自动更新
 
-发布流程根据本次真实存在的 Tauri v2 产物显式生成 `latest.json`：Linux 使用 AppImage、Windows 使用
-NSIS，macOS 使用两个 `.app.tar.gz`。DEB、MSI 和 DMG 是人工安装入口，不写入 updater manifest；
-任何一个目标缺少产物或签名都会阻止整次发布，避免生成死链接。
-签名文件内容直接嵌入 manifest，不能写成签名文件 URL。
-
-`scripts/generate-updater-manifest.mjs` 是 manifest 的唯一生成入口。它把四个 `OS-ARCH` key、平台
-Tauri bundle target、标准化 artifact 名和签名文件名绑定在同一份受测契约中，并拒绝缺签名、错误
-SemVer、非 UTC RFC 3339 时间或非 HTTPS 下载地址。release workflow 只负责汇总构建产物和调用该
-生成器，不再在 YAML 中维护第二份平台映射。
+发布流程由 [`scripts/generate-updater-manifest.mjs`](../scripts/generate-updater-manifest.mjs) 与 [`scripts/slint-release.mjs`](../scripts/slint-release.mjs) 生成经过 `minisign` 签名验证的 `latest.json`：Slint 正式包与 legacy 维护线沿用同一套 `OS-ARCH` 目标路由与签名摘要校验，避免生成死链接或缺失签名（具体目标矩阵见 `scripts/slint-release.mjs` 与 `scripts/generate-updater-manifest.mjs`）。
 
 ## 常见 CI 失败原因
 
 | 错误 | 原因 | 修复 |
 |------|------|------|
-| `cargo fmt -- --check` 失败 | 代码未格式化 | `cd apps/legacy-tauri/native && cargo fmt` |
-| `cargo clippy` 失败 | 代码有 warning | 按 clippy 提示修复 |
-| Release 版本验证失败 | tag 不是 SemVer、三处版本不一致、CHANGELOG 缺章节或 tag 不在发布分支 | 修正版本、变更日志或 tag 来源后重新创建 tag |
-| vitest 失败 | 前端测试不通过 | `cd apps/legacy-tauri/frontend && npx vitest run` 本地复现 |
+| `cargo fmt -- --check` 失败 | 代码未格式化 | 根目录及 `apps/{ocr-worker,translate-worker}` 执行 `cargo fmt` |
+| `cargo clippy` 失败 | 代码有 warning | 按 clippy 提示修复（含 `apps/slint` 与双独立 worker） |
+| Release 版本验证失败 | tag 不是 SemVer、`slint-release.mjs check` 发现清单版本不一致、CHANGELOG 缺章节或 tag 不在发布分支 | 同步所有 Crate/Packager 版本、CHANGELOG 或 tag 来源 |
+| UI 契约 / 网关 / Vitest 失败 | Slint `.slint`/PO 映射缺漏、Workers 网关或发布脚本单测不通过 | 本地执行 `node --test scripts/*.test.mjs workers/cf-translate/test/worker.test.mjs` 或共享 Vitest 套件复现 |
 | 默认依赖图缺少 `pipewire v` 或 vendored `libspa` | GNOME Wayland 快路径被裁掉或 Jammy 兼容补丁失效 | 恢复非可选 PipeWire 依赖，并在 Ubuntu 22/24 重跑编译和真机性能验证 |
 | macOS Ad-Hoc 校验失败 | `.app` 没有严格签名、不是 `Signature=adhoc` 或架构不匹配 | 检查 macOS 覆盖配置、目标 triple 与 Tauri bundle 输出 |
 | NSIS/macOS `.sig` 缺失 | Tauri updater 私钥未配置或构建未生成 updater artifact | 检查 `TAURI_SIGNING_PRIVATE_KEY*` 与 `createUpdaterArtifacts` |

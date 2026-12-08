@@ -118,7 +118,7 @@ $scope = if ($FrontendOnly) {
 } elseif ($Segment -eq 'All') {
     'core + legacy + Slint'
 } elseif ($Segment -eq 'Current') {
-    'core + Slint (v0.2 current)'
+    'core + Slint (v2.0 current)'
 } else {
     "$($Segment.ToLowerInvariant()) only (partial)"
 }
@@ -147,12 +147,12 @@ if ($runSlint -or ($runLegacy -and -not $FrontendOnly)) {
 
 if ($runLegacy -and -not $FrontendOnly) {
     Invoke-Check 'OCR quality contract' $repository {
-        & python.exe -m unittest discover -s apps/legacy-tauri/native/ocr-sidecar -p 'test_quality*.py' -v
+        & python.exe -B -m unittest discover -s apps/legacy-tauri/native/ocr-sidecar -p 'test_quality*.py' -v
     }
     Invoke-Check 'OCR visual paragraph fallback' $repository {
-        & python.exe -m unittest discover -s apps/legacy-tauri/native/ocr-sidecar -p test_visual_paragraphs.py -v
+        & python.exe -B -m unittest discover -s apps/legacy-tauri/native/ocr-sidecar -p test_visual_paragraphs.py -v
     }
-    Invoke-Check 'Smart erase feasibility evidence' $repository { & python.exe scripts/smart-erase/verify_evidence.py }
+    Invoke-Check 'Smart erase feasibility evidence' $repository { & python.exe -B scripts/smart-erase/verify_evidence.py }
     Invoke-Check 'Legacy Rust format' $repository { & cargo.exe fmt -p clippy-app -p arboard -- --check }
     Invoke-Check 'Vendored xcap format' $backend { & cargo.exe fmt --manifest-path vendor/xcap/Cargo.toml -- --check }
     Invoke-Check 'Native Rust check' $backend { & cargo.exe check --locked --all-targets }
@@ -240,6 +240,8 @@ if ($runSlint) {
     Invoke-Check 'Translate worker clippy' $repository { & cargo.exe clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings }
     Invoke-Check 'Translate worker tests' $repository { & cargo.exe test --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target }
     Invoke-Check 'Slint release contract tests' $repository { & node.exe --test scripts/slint-release.test.mjs }
+    Invoke-Check 'Slint UI & i18n contracts' $repository { & node.exe --test scripts/check-slint-ui-contracts.test.mjs }
+    Invoke-Check 'CF Translate Worker tests' $repository { & node.exe --test workers/cf-translate/test/worker.test.mjs }
     Invoke-Check 'Recording codec supply chain' $repository { & node.exe scripts/verify-recording-codec-supply-chain.mjs }
     Invoke-Check 'Vendored xcap patch' $repository { & node.exe scripts/verify-xcap-patch.mjs }
     Invoke-Check 'Slint Python script tests' $repository { & python.exe -B -m unittest discover -s scripts -p 'test_*.py' -v }

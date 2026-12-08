@@ -210,8 +210,22 @@ Rules:
 
 export function unwrapSourceTextTag(text) {
   const raw = String(text ?? "");
-  const match = raw.match(/<source_text>\s*([\s\S]*?)\s*<\/source_text>/i);
-  return match ? match[1] : raw;
+  const trimmed = raw.trim();
+  const openMatch = trimmed.match(/^<source_text>/i);
+  const closeMatch = trimmed.match(/<\/source_text>$/i);
+  if (openMatch && closeMatch && openMatch[0].length + closeMatch[0].length <= trimmed.length) {
+    return trimmed.slice(openMatch[0].length, trimmed.length - closeMatch[0].length).trim();
+  }
+  const firstOpen = raw.search(/<source_text>/i);
+  if (firstOpen < 0) {
+    return raw;
+  }
+  const afterOpen = firstOpen + "<source_text>".length;
+  const lastClose = raw.toLowerCase().lastIndexOf("</source_text>");
+  if (lastClose < afterOpen) {
+    return raw;
+  }
+  return raw.slice(afterOpen, lastClose).trim();
 }
 
 export function cleanTranslatedOutput(raw) {
@@ -249,18 +263,37 @@ export function extractAiText(result) {
   return "";
 }
 
+function messageTextContent(content) {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part === "string" ? part : String(part?.text ?? "")))
+      .join("");
+  }
+  return "";
+}
+
 /**
  * 把 OpenAI Chat Completions 的 messages 归一到翻译方向、原文和 LLM/NMT 载荷。
  */
-export function prepareMessagesForModel({ messages, modelSpec, priority, defaultPriority, maxTokens }) {
+export function prepareMessagesForModel({
+  messages,
+  modelSpec,
+  priority,
+  defaultPriority,
+  maxTokens,
+  temperature = 0,
+}) {
   const list = Array.isArray(messages) ? messages : [];
   const lastUserIndex = list.findLastIndex((msg) => msg?.role === "user");
-  const rawUserContent = lastUserIndex >= 0 ? String(list[lastUserIndex].content ?? "") : "";
+  const rawUserContent = lastUserIndex >= 0 ? messageTextContent(list[lastUserIndex].content) : "";
   const sourceText = unwrapSourceTextTag(rawUserContent);
 
   const systemText = list
     .filter((msg) => msg?.role === "system")
-    .map((msg) => String(msg?.content ?? ""))
+    .map((msg) => messageTextContent(msg?.content))
     .join("\n");
 
   const parsedHint = parsePromptDirectionHints(systemText);
@@ -293,7 +326,7 @@ export function prepareMessagesForModel({ messages, modelSpec, priority, default
   // 若调用方未带 system 提示词，或优先级换向改变了目标语，则按真实目标语重建规范化翻译提示词。
   const normalizedMessages =
     systemText.trim().length > 0 && !targetWasSwapped
-      ? list.map((msg) => ({ role: msg.role, content: String(msg.content ?? "") }))
+      ? list.map((msg) => ({ role: msg.role, content: messageTextContent(msg.content) }))
       : buildTranslationMessages({
           text: sourceText,
           source: direction.detectedSource ?? direction.source,
@@ -305,7 +338,7 @@ export function prepareMessagesForModel({ messages, modelSpec, priority, default
     sourceText,
     aiPayload: {
       messages: normalizedMessages,
-      temperature: 0,
+      temperature,
       max_tokens: resolveMaxTokens(maxTokens),
       ...(modelSpec.disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
     },

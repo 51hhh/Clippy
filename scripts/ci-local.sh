@@ -8,7 +8,7 @@
 #
 # 用法: ./scripts/ci-local.sh [--quick] [--segment current|all|core|legacy|slint]
 #   --quick: 仅与 legacy/all 搭配，跳过 legacy 生产构建
-#   --segment: 默认 current，只运行 v0.2 的 core + Slint；legacy 仅按需显式执行
+#   --segment: 默认 current，只运行 v2.0 的 core + Slint；legacy 仅按需显式执行
 #
 # 可选环境变量:
 #   CLIPPY_CROSS_CHECK=1   额外跑非宿主平台的交叉 lint（见下方步骤）。只能发现"编译期"
@@ -143,6 +143,7 @@ check_prerequisites() {
   fi
   if "$RUN_SLINT"; then
     require_cmd node "Node.js >= 22.12: https://nodejs.org"
+    require_cmd npx "随 Node.js 一同安装"
     require_cmd python3 "Python 3（发布与 OCR 脚本单元测试）"
   fi
   if "$RUN_SLINT" && [[ "$(uname -s)" == "Linux" ]]; then
@@ -186,12 +187,12 @@ printf "${YELLOW} 仅验证当前宿主平台：%s${NC}\n" "$HOST_PLATFORM"
 printf "${YELLOW} Windows / macOS 的条件编译代码不在本机编译图内，通过此门禁不代表三平台 CI 通过。${NC}\n"
 printf "${YELLOW} 执行分段：%s${NC}\n" "$SEGMENT"
 if [[ "$RUN_CORE" == true && "$RUN_SLINT" == true ]]; then
-  printf "${GREEN} 证据级别：完整 v0.2 本地主机门禁。${NC}\n"
+  printf "${GREEN} 证据级别：完整 v2.0 本地主机门禁。${NC}\n"
   if [[ "$RUN_LEGACY" == true ]]; then
     printf "${YELLOW} 兼容范围：额外包含 legacy v0.1.x；新版开发默认不执行。${NC}\n"
   fi
 else
-  printf "${YELLOW} 证据级别：部分证据；不能作为 v0.2 合入前完整本地门禁。${NC}\n"
+  printf "${YELLOW} 证据级别：部分证据；不能作为 v2.0 合入前完整本地门禁。${NC}\n"
 fi
 echo ""
 
@@ -222,6 +223,11 @@ run_slint_segment() {
   run_step "Recording codec supply chain" node scripts/verify-recording-codec-supply-chain.mjs
   run_step "Windows WGC 光标补丁" node scripts/verify-xcap-patch.mjs
   run_step "Slint Python script tests" python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
+  if [[ -d apps/legacy-tauri/frontend/node_modules ]]; then
+    run_step "Shared release script Vitest" bash -c "cd apps/legacy-tauri/frontend && npx --no-install vitest run tests/windows-qa-runtime.test.js tests/qa-build-info.test.js tests/release-backend.test.js tests/slint-workspace.test.js tests/toolchain-pinning.test.js"
+  else
+    run_step "Shared release script Vitest" bash -c "cd apps/legacy-tauri/frontend && npm ci --prefer-offline --no-audit --no-fund && npx vitest run tests/windows-qa-runtime.test.js tests/qa-build-info.test.js tests/release-backend.test.js tests/slint-workspace.test.js tests/toolchain-pinning.test.js"
+  fi
   run_step "Shared A/V tests" cargo test --locked -p clippy-media --features recording-opus-webm,recording-linux-audio,recording-macos-resampling,speech-playback-native -- --test-threads=1
   if [[ "$(uname -s)" == "Linux" ]]; then
     run_step "Slint X11 桌面回归" bash scripts/test-slint-x11.sh
@@ -231,11 +237,11 @@ run_slint_segment() {
 run_legacy_segment() {
 # --- OCR quality contract (pure stdlib; no model or third-party wheel) ---
 run_step "OCR 质量合同" \
-  python3 -m unittest discover -s apps/legacy-tauri/native/ocr-sidecar -p 'test_quality*.py' -v
+  python3 -B -m unittest discover -s apps/legacy-tauri/native/ocr-sidecar -p 'test_quality*.py' -v
 run_step "OCR 视觉段落回退" \
-  python3 -m unittest discover -s apps/legacy-tauri/native/ocr-sidecar -p test_visual_paragraphs.py -v
+  python3 -B -m unittest discover -s apps/legacy-tauri/native/ocr-sidecar -p test_visual_paragraphs.py -v
 run_step "智能擦除可行性证据" \
-  python3 scripts/smart-erase/verify_evidence.py
+  python3 -B scripts/smart-erase/verify_evidence.py
 
 # --- Rust ---
 run_step "Legacy cargo fmt --check" cargo fmt -p clippy-app -p arboard -- --check
@@ -341,7 +347,7 @@ printf " 覆盖范围: 仅 %s；跳过的步骤不计为通过。\n" "$HOST_PLAT
 if [[ "$RUN_CORE" == false || "$RUN_SLINT" == false ]]; then
   printf " 证据级别: ${YELLOW}部分证据（segment=%s, quick=%s）${NC}\n" "$SEGMENT" "$QUICK"
 else
-  printf " 证据级别: ${GREEN}完整 v0.2 本地主机门禁${NC}\n"
+  printf " 证据级别: ${GREEN}完整 v2.0 本地主机门禁${NC}\n"
 fi
 echo "=========================================="
 

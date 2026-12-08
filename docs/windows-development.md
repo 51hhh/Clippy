@@ -38,13 +38,13 @@ unwind 时保留自己的临时目录，测试输出中的 `CLIPPY_RECORDING_TES
 ./scripts/ci-windows.ps1
 
 # 最新分支音频/设备选择等录屏 QA 实现：追加非默认 feature 编译、lint 和全量测试
-./scripts/ci-windows.ps1 -RecordingQa
+./scripts/ci-windows.ps1 -Segment Legacy -RecordingQa
 
-# 尚未安装 Rust/MSVC 时只验证前端；明确属于部分门禁
-./scripts/ci-windows.ps1 -FrontendOnly
+# 尚未安装 Rust/MSVC 时只验证 legacy 前端；明确属于部分门禁
+./scripts/ci-windows.ps1 -Segment Legacy -FrontendOnly
 
-# 跳过生产构建；不能作为完整门禁证据
-./scripts/ci-windows.ps1 -Quick
+# 跳过 legacy 生产构建；不能作为完整门禁证据
+./scripts/ci-windows.ps1 -Segment Legacy -Quick
 
 # 开发期分段定位；任一子集都只能形成部分证据
 ./scripts/ci-windows.ps1 -Segment Core
@@ -105,7 +105,7 @@ Windows Native CI 同样显式执行；上游显示器测试保留过滤，不�
 3. 安装 LLVM 的 Windows x64 `libclang.dll`，供 VP9 bindgen 使用；`LIBCLANG_PATH` 指向其所在目录。
    Rust 的 `llvm-tools-preview` 只提供符号处理工具，不能替代 libclang。
 4. 执行 `rustup component add llvm-tools-preview`。
-5. 运行 `./scripts/ci-windows.ps1 -RecordingQa`；libvpx 首次源码构建可能明显慢于默认检查。
+5. 运行 `./scripts/ci-windows.ps1 -Segment Legacy -RecordingQa`；libvpx 首次源码构建可能明显慢于默认检查。
 
 已安装工具但当前终端 PATH 尚未刷新时，可在本次会话补齐（MSYS2 如使用自定义目录，应调整路径）：
 
@@ -118,7 +118,7 @@ $msbuildDirectory = Join-Path $vsInstallation 'MSBuild\Current\Bin\amd64'
 $cmakeDirectory = Join-Path $vsInstallation 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
 $env:Path = "$msbuildDirectory;$cmakeDirectory;$env:Path"
 $env:LIBCLANG_PATH = Join-Path $env:ProgramFiles 'LLVM\bin'
-./scripts/ci-windows.ps1 -RecordingQa
+./scripts/ci-windows.ps1 -Segment Legacy -RecordingQa
 ```
 
 工具版本与原生流程参考 `.github/workflows/build.yml` 的 Windows Recording Codec Prototype，

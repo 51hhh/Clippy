@@ -64,3 +64,27 @@ updates:
       ocr-worker-rust:
         patterns:
           - "*"
+
+  - package-ecosystem: cargo
+    directory: /apps/translate-worker
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "ct2rs"
+      - dependency-name: "sentencepiece"
+    groups:
+      translate-worker-rust:
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /workers/cf-translate
+    schedule:
+      interval: weekly
+    groups:
+      cf-translate-js:
+        patterns:
+          - "*"
