@@ -89,6 +89,12 @@ impl Tools {
         }
     }
 
+    pub(super) fn refresh_language(&self) {
+        if let Some(window) = &self.window {
+            sync_suggested_action(window, window.get_source().as_str());
+        }
+    }
+
     fn show(&mut self, theme: i32, has_cloud: bool) -> Result<()> {
         if let Some(window) = &self.window {
             window.global::<ClippyTheme>().set_index(theme);

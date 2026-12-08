@@ -479,7 +479,7 @@ pub(super) fn connect(window: &AppWindow, config: &AppConfig, paths: &AppPaths) 
                 }
             }
             #[cfg(not(target_os = "linux"))]
-            app.set_settings_error("Manage paste access in your system privacy settings.");
+            app.set_settings_error(tr("Manage paste access in your system privacy settings."));
         })
     });
     window.on_set_autostart(|enabled| {
@@ -1038,11 +1038,11 @@ fn language(value: &str, optional: bool) -> Result<String> {
                 .split('-')
                 .all(|part| !part.is_empty()
                     && part.bytes().all(|byte| byte.is_ascii_alphanumeric())),
-        "Enter a language code such as en or zh-Hans"
+        tr("Enter a language code such as en or zh-Hans").to_owned()
     );
     ensure!(
         optional || !value.eq_ignore_ascii_case("auto"),
-        "Select a target language"
+        tr("Select a target language").to_owned()
     );
     Ok(value.to_owned())
 }
@@ -1199,7 +1199,7 @@ impl App {
             let shortcuts = shortcuts.expect("只有本地管理的快捷键可以编辑");
             ensure!(
                 self.settings_save_pending.is_none(),
-                "Wait for the shortcut save to finish"
+                tr("Wait for the shortcut save to finish").to_owned()
             );
             let path = self.paths.config_file.clone();
             let config = next.clone();
@@ -1207,9 +1207,9 @@ impl App {
                 .shortcuts
                 .as_mut()
                 .context(if backend == platform_shortcuts::Backend::Gnome {
-                    "GNOME global shortcuts are unavailable"
+                    tr("GNOME global shortcuts are unavailable").to_owned()
                 } else {
-                    "Global shortcuts are unavailable on this desktop"
+                    tr("Global shortcuts are unavailable on this desktop").to_owned()
                 })?
                 .rebind(
                     shortcuts,
@@ -1255,6 +1255,8 @@ impl App {
             self.launcher.refresh_language();
             self.recordings.refresh_language();
             self.pins.refresh_language();
+            self.codec.refresh_language();
+            self.tools.refresh_language();
             #[cfg(target_os = "linux")]
             if let Some(window) = &self.window {
                 show_portal_shortcuts(window, &self.portal_shortcuts);
@@ -1267,6 +1269,10 @@ impl App {
         self.pins
             .set_editable_save_available(next.storage_mode != "memory");
         self.pins.set_ocr_enabled(next.ocr_enabled);
+        if let Some(editor) = self.editor.as_ref() {
+            editor.set_ocr_enabled(next.ocr_enabled);
+        }
+        self.launcher.set_ocr_enabled(next.ocr_enabled);
         self.config = next;
         self.sync_open_window_themes(theme_index(&self.config.theme));
         if let Some(owner) = self.window.as_ref().map(ComponentHandle::as_weak) {
@@ -1484,7 +1490,7 @@ impl App {
                 if !url.is_empty() {
                     ensure!(
                         super::preview_document::is_safe_https_url(url),
-                        "Blocked non-HTTPS external link"
+                        tr("Blocked non-HTTPS external link").to_owned()
                     );
                     open::that_detached(url).map_err(|e| {
                         anyhow::anyhow!(message("Could not open release page: {0}", &[&e]))
@@ -1729,7 +1735,7 @@ impl App {
                         text.len() <= MAX_CLIPBOARD_TEXT_BYTES,
                         "tmux pane exceeds the clipboard limit"
                     );
-                    ensure!(status.success(), "No active tmux pane");
+                    ensure!(status.success(), tr("No active tmux pane").to_owned());
                     Ok(text)
                 })();
                 post(Event::TmuxCaptured(result));

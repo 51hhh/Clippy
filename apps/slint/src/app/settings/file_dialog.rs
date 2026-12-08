@@ -12,14 +12,17 @@ const ARCHIVE_SUFFIX: &str = ".clippy.zip";
 pub(super) fn start(app: &mut App, kind: FileChoice, path: &str) -> Result<()> {
     ensure!(
         !app.file_dialog_pending,
-        "Close the current file chooser first"
+        tr("Close the current file chooser first").to_owned()
     );
     if kind == FileChoice::OpenImage {
         ensure!(
             app.editor.is_none(),
-            "Close the current image before opening another one"
+            tr("Close the current image before opening another one").to_owned()
         );
-        ensure!(!app.editor_import_pending, "An image is already opening");
+        ensure!(
+            !app.editor_import_pending,
+            tr("An image is already opening").to_owned()
+        );
     }
     let window = app.window.as_ref().expect("文件选择器的父窗口已打开");
     let requester = window.as_weak();
@@ -117,12 +120,15 @@ pub(super) fn completed(
 }
 
 fn selected_path(kind: FileChoice, mut path: PathBuf) -> Result<String> {
-    ensure!(path.is_absolute(), "Choose an absolute local path");
+    ensure!(
+        path.is_absolute(),
+        tr("Choose an absolute local path").to_owned()
+    );
     if kind == FileChoice::ExportArchive {
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
-            .context("Choose an archive filename")?;
+            .context(tr("Choose an archive filename").to_owned())?;
         if !name.ends_with(ARCHIVE_SUFFIX) {
             let stem = name.strip_suffix(".zip").unwrap_or(name);
             path.set_file_name(format!("{stem}{ARCHIVE_SUFFIX}"));
@@ -130,15 +136,15 @@ fn selected_path(kind: FileChoice, mut path: PathBuf) -> Result<String> {
     }
     let value = path
         .to_str()
-        .context("The selected path is not valid UTF-8")?;
+        .context(tr("The selected path is not valid UTF-8").to_owned())?;
     match kind {
         FileChoice::ScreenshotDirectory => ensure!(
             value == value.trim_end(),
-            "Choose a directory without trailing whitespace"
+            tr("Choose a directory without trailing whitespace").to_owned()
         ),
         FileChoice::ImportArchive => ensure!(
             value.ends_with(ARCHIVE_SUFFIX),
-            "Choose a .clippy.zip archive"
+            tr("Choose a .clippy.zip archive").to_owned()
         ),
         FileChoice::ExportArchive | FileChoice::OpenImage => {}
     }

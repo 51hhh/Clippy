@@ -310,11 +310,63 @@ export component CaptureWindow inherits Window {
         return true;
     }
 
-    Rectangle {
+    keys := FocusScope {
+        x: 0px;
+        y: 0px;
         width: root.width;
         height: root.height;
-        background: root.portal-stream ? #161616 : transparent;
-        visible: !root.blank;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if root.owns-selection && root.entering-text && !root.desktop-preview.active {
+                return reject;
+            }
+            if event.text == Key.Escape {
+                if root.scan-visible {
+                    root.invalidate-scan();
+                    keys.focus();
+                } else {
+                    root.cancel();
+                }
+                return accept;
+            }
+            if root.scan-visible {
+                return reject;
+            }
+            if root.desktop-preview.active && event.text == Key.Return {
+                if root.desktop-valid {
+                    root.confirm-desktop(CaptureAction.copy);
+                }
+                return accept;
+            }
+            if root.ready && root.selected-mark.active && !root.mosaic-pending
+                && (event.text == Key.Delete || event.text == Key.Backspace) {
+                root.delete-selected-mark();
+                return accept;
+            }
+            if root.ready && event.text == Key.Return {
+                root.commit(CaptureAction.copy);
+                return accept;
+            }
+            if root.ready && !root.mosaic-pending && (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt {
+                let z = event.text == "z" || event.text == "Z";
+                if z && !event.modifiers.shift && root.can-undo-marks {
+                    root.undo-mark();
+                    return accept;
+                }
+                let redo = (z && event.modifiers.shift) || event.text == "y" || event.text == "Y";
+                if redo && root.can-redo-marks {
+                    root.redo-mark();
+                    return accept;
+                }
+            }
+            reject
+        }
+
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: root.portal-stream ? #161616 : transparent;
+            visible: !root.blank;
 
         Image {
             width: parent.width;
@@ -867,43 +919,6 @@ export component CaptureWindow inherits Window {
                 horizontal-alignment: center; vertical-alignment: center;
             }
         }
-
-        keys := FocusScope {
-            focus-on-click: false;
-            key-pressed(event) => {
-                if event.text == Key.Escape {
-                    root.cancel();
-                    return accept;
-                }
-                if root.desktop-preview.active && event.text == Key.Return {
-                    if root.desktop-valid {
-                        root.confirm-desktop(CaptureAction.copy);
-                    }
-                    return accept;
-                }
-                if root.ready && root.selected-mark.active && !root.mosaic-pending
-                    && (event.text == Key.Delete || event.text == Key.Backspace) {
-                    root.delete-selected-mark();
-                    return accept;
-                }
-                if root.ready && event.text == Key.Return {
-                    root.commit(CaptureAction.copy);
-                    return accept;
-                }
-                if root.ready && !root.mosaic-pending && (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt {
-                    let z = event.text == "z" || event.text == "Z";
-                    if z && !event.modifiers.shift && root.can-undo-marks {
-                        root.undo-mark();
-                        return accept;
-                    }
-                    let redo = (z && event.modifiers.shift) || event.text == "y" || event.text == "Y";
-                    if redo && root.can-redo-marks {
-                        root.redo-mark();
-                        return accept;
-                    }
-                }
-                reject
-            }
         }
     }
 }

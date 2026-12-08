@@ -76,6 +76,26 @@ impl CodecState {
         }
     }
 
+    pub(super) fn refresh_language(&mut self) {
+        let Some(window) = self.window.as_ref() else {
+            return;
+        };
+        window.set_source_meta(source_meta_text(&self.doc.source).into());
+        sync_filtered_ops(&self.doc, window);
+        sync_selected_op(&self.doc, window);
+        sync_hints(&self.doc, window);
+        if self.doc.source.is_empty() {
+            window.set_note(Default::default());
+        } else if self.doc.source.len() <= AUTO_EVAL_LIMIT
+            || !self.doc.result.is_empty()
+            || self.doc.has_error
+        {
+            evaluate(&mut self.doc, window);
+        } else {
+            window.set_note(tr("Large input — press Run or Ctrl+Enter.").into());
+        }
+    }
+
     pub(super) fn close(&mut self) {
         self.doc.serial += 1;
         self.doc.clip_id = None;

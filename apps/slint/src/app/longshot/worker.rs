@@ -47,9 +47,9 @@ pub(super) fn run(
     let (target, ready) = match scroll::for_region(&region) {
         Ok(Some(target)) => (
             Some(target),
-            "Move the pointer or use the tray to stop automatic scrolling".to_owned(),
+            tr("Move the pointer or use the tray to stop automatic scrolling").to_owned(),
         ),
-        Ok(None) => (None, "Ready for the next frame".to_owned()),
+        Ok(None) => (None, tr("Ready for the next frame").to_owned()),
         Err(error) => (None, format!("{error:#}")),
     };
     if defer_window {

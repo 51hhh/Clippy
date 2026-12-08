@@ -81,6 +81,7 @@ struct View {
     window: LauncherWindow,
     selection: Selection,
     system_capture: bool,
+    ocr_enabled: bool,
 }
 
 #[derive(Default)]
@@ -101,6 +102,19 @@ impl Launcher {
         }
     }
 
+    pub(super) fn set_ocr_enabled(&mut self, enabled: bool) {
+        if let Some(view) = &mut self.view {
+            view.ocr_enabled = enabled;
+            view.window
+                .set_actions(ModelRc::new(VecModel::from(filtered_actions(
+                    view.window.get_query().as_str(),
+                    view.selection,
+                    view.system_capture,
+                    view.ocr_enabled,
+                ))));
+        }
+    }
+
     pub(super) fn close(&mut self) {
         self.generation += 1;
         if let Some(view) = self.view.take() {
@@ -115,6 +129,7 @@ impl Launcher {
                     view.window.get_query().as_str(),
                     view.selection,
                     view.system_capture,
+                    view.ocr_enabled,
                 ))));
             if !view.window.get_source_title().is_empty() {
                 let title = view.selection.source_title().expect("已显示的来源有标题");
@@ -127,7 +142,7 @@ impl Launcher {
         self.view.as_ref().filter(|_| self.generation == generation)
     }
 
-    fn open(&mut self, selection: Selection, theme: i32) -> Result<()> {
+    fn open(&mut self, selection: Selection, theme: i32, ocr_enabled: bool) -> Result<()> {
         if let Some(view) = &self.view {
             view.window.window().with_winit_window(|window| {
                 window.set_minimized(false);
@@ -142,6 +157,7 @@ impl Launcher {
             "",
             selection,
             system_capture,
+            ocr_enabled,
         ))));
         window
             .on_search(|value| super::handle(Event::Launcher(Message::Search(value.to_string()))));
@@ -157,6 +173,7 @@ impl Launcher {
             window,
             selection,
             system_capture,
+            ocr_enabled,
         });
         Ok(())
     }
@@ -251,12 +268,18 @@ fn image_action(action: LauncherAction) -> bool {
     matches!(action, EditImage | Recognize | Scan | PinImage | SaveImage)
 }
 
-fn filtered_actions(query: &str, selection: Selection, system_capture: bool) -> Vec<LauncherRow> {
+fn filtered_actions(
+    query: &str,
+    selection: Selection,
+    system_capture: bool,
+    ocr_enabled: bool,
+) -> Vec<LauncherRow> {
     let query = query.to_lowercase();
     ACTIONS
         .iter()
         .filter(|entry| {
             (entry.action != SystemCapture || system_capture)
+                && (entry.action != Recognize || ocr_enabled)
                 && (!image_action(entry.action) || selection.image != ImageSource::Unavailable)
                 && query.split_whitespace().all(|word| {
                     entry.keywords.contains(word)
@@ -330,8 +353,11 @@ impl App {
                     };
                     Selection::history(selected_row(window))
                 };
-                self.launcher
-                    .open(selection, settings::theme_index(&self.config.theme))?;
+                self.launcher.open(
+                    selection,
+                    settings::theme_index(&self.config.theme),
+                    self.config.ocr_enabled,
+                )?;
                 if !already_open {
                     self.describe_launcher_source(selection);
                 }
@@ -360,6 +386,7 @@ impl App {
                             &query,
                             view.selection,
                             view.system_capture,
+                            view.ocr_enabled,
                         ))));
                 }
             }
@@ -437,6 +464,10 @@ impl App {
                 }
             }
             EditImage | Recognize | Scan | PinImage | SaveImage => {
+                ensure!(
+                    action != Recognize || self.config.ocr_enabled,
+                    tr("OCR is disabled in Settings").to_owned()
+                );
                 self.load_launcher_image(action, selection.image)?;
             }
             TextTools => {
@@ -470,7 +501,7 @@ impl App {
     ) -> Result<()> {
         ensure!(
             !self.launcher.image_pending,
-            "Wait for the previous image to finish loading"
+            tr("Wait for the previous image to finish loading").to_owned()
         );
         let generation = self.launcher.generation;
         self.storage.client().execute(
@@ -572,12 +603,12 @@ mod tests {
 
     #[test]
     fn commands_search_by_keywords_and_respect_the_input_source() {
-        let tray = filtered_actions("qR image", Selection::TRAY, false);
+        let tray = filtered_actions("qR image", Selection::TRAY, false, true);
         assert_eq!(tray.len(), 1);
         assert_eq!(tray[0].action, Scan);
-        assert!(filtered_actions("system screenshot", Selection::TRAY, false).is_empty());
+        assert!(filtered_actions("system screenshot", Selection::TRAY, false, true).is_empty());
         assert_eq!(
-            filtered_actions("system screenshot", Selection::TRAY, true)[0].action,
+            filtered_actions("system screenshot", Selection::TRAY, true, true)[0].action,
             SystemCapture
         );
         let text = Selection::history(Some(ClipRow {
@@ -586,14 +617,18 @@ mod tests {
             ..Default::default()
         }));
         assert_eq!(text.text, Some(12));
-        assert!(filtered_actions("ocr", text, false).is_empty());
+        assert!(filtered_actions("ocr", text, false, true).is_empty());
         let image = Selection::history(Some(ClipRow {
             id: "24".into(),
             kind: "Image".into(),
             ..Default::default()
         }));
         assert!(image.image == ImageSource::Selected(24));
-        assert_eq!(filtered_actions("ocr", image, false)[0].action, Recognize);
+        assert_eq!(
+            filtered_actions("ocr", image, false, true)[0].action,
+            Recognize
+        );
+        assert!(filtered_actions("ocr", image, false, false).is_empty());
     }
 
     #[test]

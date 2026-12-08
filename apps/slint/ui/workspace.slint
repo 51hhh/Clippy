@@ -32,6 +32,7 @@ export component WorkspaceWindow inherits Window {
     no-frame: true;
     resize-border-width: ClippyTheme.window-resize-border;
     background: ClippyTheme.background;
+    forward-focus: root-keys;
     init => { ClippyTheme.sync-native-palette(); }
 
     public pure function titlebar-contains(x: length, y: length) -> bool {
@@ -40,7 +41,7 @@ export component WorkspaceWindow inherits Window {
 
     changed group-filter => { root.confirm-group = false; }
 
-    FocusScope {
+    root-keys := FocusScope {
         x: 0px; y: 0px; width: root.width; height: root.height;
         focus-on-click: false;
         capture-key-pressed(event) => {

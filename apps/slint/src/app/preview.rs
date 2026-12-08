@@ -1,5 +1,5 @@
 use super::{clipboard, editor, post, preview_document, settings, vision, App, Event};
-use crate::{clip_metadata, truncate_preview, ClipPreview};
+use crate::{clip_metadata, locale::tr, truncate_preview, ClipPreview};
 use anyhow::Result;
 use clippy_core::{
     clipboard::strip_html_tags,
@@ -189,7 +189,7 @@ impl Details {
                 model.ocr_busy = source.is_some();
             }
             Body::Protected => model.protected = true,
-            Body::Unavailable(message) => model.status = message.into(),
+            Body::Unavailable(message) => model.status = tr(message).into(),
         }
         model
     }

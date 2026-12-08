@@ -1,7 +1,7 @@
 import { ClipRow, HistoryPane, HistoryScrollRequest } from "history.slint";
 import { ClipPreview, HistoryPreviewPane } from "history-preview.slint";
 import { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, OfflineModelItem, PortalShortcutView, SettingsPane, ShortcutField, TranslationModelPreset, TranslationSettings, UpdateView } from "settings.slint";
-import { ClippyTheme, LanguageNames, WindowFrameBorder, WindowHeader } from "components.slint";
+import { ClippyTheme, LanguageNames, StatusBanner, WindowFrameBorder, WindowHeader } from "components.slint";
 export { AlternateLanguage, FileChoice, GeneralSettings, GnomeHelperAction, GnomeHelperView, OcrStatus, OfflineModelItem, PortalShortcutView, TranslationModelPreset, TranslationSettings, UpdateView, ShortcutField, ClippyTheme, ClipRow, ClipPreview }
 export { CodecOpItem, CodecWindow } from "codec.slint";
 export { EditorWindow } from "editor.slint";
@@ -306,6 +306,12 @@ export component AppWindow inherits Window {
                     open-image => { root.edit-history-image(root.preview.clip-id); }
                 }
             }
+        }
+
+        if !root.show-settings && root.action-status != "": StatusBanner {
+            message: root.action-status;
+            dismissible: true;
+            dismiss => { root.dismiss-action-status(); }
         }
 
         if root.show-settings: SettingsPane {

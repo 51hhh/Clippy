@@ -996,9 +996,11 @@ export component SettingsPane inherits Rectangle {
 
                 page-scroll := ScrollView {
                     vertical-stretch: 1;
+                    horizontal-scrollbar-policy: always-off;
                     content-width: self.visible-width;
                     VerticalLayout {
                         width: page-scroll.visible-width;
+                        max-width: page-scroll.visible-width;
                         padding-top: 18px;
                         padding-bottom: 22px;
                         padding-left: 24px;
@@ -1348,9 +1350,14 @@ export component SettingsPane inherits Rectangle {
                                         text: @tr("OCR result action");
                                         vertical-alignment: center;
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        overflow: elide;
                                     }
                                     ComboBox {
-                                        width: 230px;
+                                        min-width: 150px;
+                                        preferred-width: 210px;
+                                        max-width: 230px;
+                                        horizontal-stretch: 1;
                                         height: 36px;
                                         model: [@tr("Show in preview panel"), @tr("Copy directly to clipboard")];
                                         current-index <=> root.ocr-result-mode-draft;
@@ -1383,6 +1390,13 @@ export component SettingsPane inherits Rectangle {
                                             enabled: root.ocr-enabled-draft && !root.ocr-status.checking;
                                             clicked => { root.data-action(8, root.ocr-enabled-draft ? "1" : "0"); }
                                         }
+                                    }
+
+                                    if root.ocr-status.can-download-models
+                                        || (root.offline-models.length > 0 && root.offline-models[0].id == "ocr" && root.offline-models[0].downloading)
+                                        || root.ocr-status.can-install-tesseract: HorizontalLayout {
+                                        alignment: start;
+                                        spacing: 8px;
                                         if root.ocr-status.can-download-models && !(root.offline-models.length > 0 && root.offline-models[0].id == "ocr" && root.offline-models[0].downloading): FormButton {
                                             height: 34px;
                                             primary: true;
@@ -1455,14 +1469,27 @@ export component SettingsPane inherits Rectangle {
                                 title: @tr("Translation Service");
                             }
                             SettingGroupCard {
-                                HorizontalLayout {
-                                    spacing: 12px;
-                                    FieldLabel {
-                                        text: @tr("Provider");
-                                        vertical-alignment: center;
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        FieldLabel {
+                                            text: @tr("Provider");
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                        }
+                                        FieldLabel {
+                                            text: @tr("Enable");
+                                            vertical-alignment: center;
+                                        }
+                                        SurfaceToggle {
+                                            label: @tr("Enable translation service");
+                                            checked <=> root.translation-enabled-draft;
+                                            enabled: !root.save-pending;
+                                            y: (parent.height - self.height) / 2;
+                                        }
                                     }
                                     ComboBox {
-                                        width: 248px;
                                         height: 36px;
                                         model: [@tr("Local Offline (CTranslate2)"), @tr("OpenAI-compatible")];
                                         current-index: root.active-provider-draft;
@@ -1480,17 +1507,6 @@ export component SettingsPane inherits Rectangle {
                                                 root.select-provider(self.current-index);
                                             }
                                         }
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                    FieldLabel {
-                                        text: @tr("Enable");
-                                        vertical-alignment: center;
-                                    }
-                                    SurfaceToggle {
-                                        label: @tr("Enable translation service");
-                                        checked <=> root.translation-enabled-draft;
-                                        enabled: !root.save-pending;
-                                        y: (parent.height - self.height) / 2;
                                     }
                                 }
 
@@ -1706,21 +1722,26 @@ export component SettingsPane inherits Rectangle {
 
                                 SettingRowDivider { }
 
-                                HorizontalLayout {
-                                    spacing: 10px;
+                                VerticalLayout {
+                                    spacing: 8px;
                                     VerticalLayout {
-                                        horizontal-stretch: 1;
                                         spacing: 2px;
                                         FieldLabel { text: @tr("Model directory"); }
-                                        SettingHint { text: root.models-dir-path; }
+                                        SettingHint {
+                                            text: root.models-dir-path;
+                                            wrap: char-wrap;
+                                            min-width: 0px;
+                                        }
                                     }
-                                    FormButton {
-                                        y: (parent.height - self.height) / 2;
-                                        height: 34px;
-                                        danger: true;
-                                        label: @tr("Clear all downloaded models");
-                                        enabled: !root.busy && !root.save-pending;
-                                        clicked => { root.model-action("clear-all", ""); }
+                                    HorizontalLayout {
+                                        alignment: end;
+                                        FormButton {
+                                            height: 34px;
+                                            danger: true;
+                                            label: @tr("Clear all downloaded models");
+                                            enabled: !root.busy && !root.save-pending;
+                                            clicked => { root.model-action("clear-all", ""); }
+                                        }
                                     }
                                 }
                             }
@@ -1947,7 +1968,8 @@ export component SettingsPane inherits Rectangle {
                                             text: root.update-view.overview.diagnostics-report;
                                             color: ClippyTheme.foreground;
                                             font-size: 11px;
-                                            wrap: word-wrap;
+                                            wrap: char-wrap;
+                                            min-width: 0px;
                                         }
                                     }
                                 }
@@ -2031,6 +2053,7 @@ export component SettingsPane inherits Rectangle {
                                         SettingHint { text: @tr("Backup scope"); vertical-alignment: center; }
                                         ComboBox {
                                             horizontal-stretch: 1;
+                                            min-width: 0px;
                                             height: 36px;
                                             model: [@tr("Full backup"), @tr("Favorites only"), @tr("Pinned workspace")];
                                             current-index <=> root.export-scope-draft;
@@ -2038,22 +2061,22 @@ export component SettingsPane inherits Rectangle {
                                                 root.data-action(14, root.scope-code(self.current-index) + "|" + (root.include-sensitive-draft ? "1" : "0"));
                                             }
                                         }
-                                        HorizontalLayout {
-                                            horizontal-stretch: 0;
-                                            spacing: 6px;
-                                            SurfaceToggle {
-                                                y: (parent.height - self.height) / 2;
-                                                label: @tr("Include sensitive");
-                                                checked <=> root.include-sensitive-draft;
-                                                toggled => {
-                                                    root.data-action(14, root.scope-code(root.export-scope-draft) + "|" + (self.checked ? "1" : "0"));
-                                                }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: 8px;
+                                        SurfaceToggle {
+                                            y: (parent.height - self.height) / 2;
+                                            label: @tr("Include sensitive");
+                                            checked <=> root.include-sensitive-draft;
+                                            toggled => {
+                                                root.data-action(14, root.scope-code(root.export-scope-draft) + "|" + (self.checked ? "1" : "0"));
                                             }
-                                            SettingHint {
-                                                text: @tr("Include sensitive");
-                                                color: ClippyTheme.foreground;
-                                                vertical-alignment: center;
-                                            }
+                                        }
+                                        SettingHint {
+                                            text: @tr("Include sensitive");
+                                            color: ClippyTheme.foreground;
+                                            vertical-alignment: center;
                                         }
                                     }
                                     HorizontalLayout {
@@ -2085,7 +2108,10 @@ export component SettingsPane inherits Rectangle {
                                                 }
                                             }
                                         }
-                                        if root.tmux-available: FormButton {
+                                    }
+                                    if root.tmux-available: HorizontalLayout {
+                                        alignment: start;
+                                        FormButton {
                                             height: 34px;
                                             label: @tr("Capture active tmux pane");
                                             enabled: !root.busy;
