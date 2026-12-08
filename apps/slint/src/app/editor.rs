@@ -561,6 +561,10 @@ impl View {
         self.window.global::<ClippyTheme>().set_index(theme);
     }
 
+    pub(super) fn set_ocr_enabled(&self, enabled: bool) {
+        self.window.set_ocr_enabled(enabled);
+    }
+
     pub(super) fn refresh_language(&self) {
         self.window.set_tools(tool_labels());
     }
@@ -611,9 +615,11 @@ impl View {
         document: Editor,
         theme: i32,
         editable_save_available: bool,
+        ocr_enabled: bool,
     ) -> Result<Self> {
         let window = EditorWindow::new()?;
         window.set_editable_save_available(editable_save_available);
+        window.set_ocr_enabled(ocr_enabled);
         let appearance = window.global::<ClippyTheme>();
         appearance.set_index(theme);
         settings::connect_window_frame(&window, appearance);
@@ -899,7 +905,7 @@ impl App {
     fn show_viewer(&mut self, image: Arc<RgbaImage>, document: Editor) -> Result<()> {
         anyhow::ensure!(
             self.editor.is_none(),
-            "Close the current image before opening another one"
+            tr("Close the current image before opening another one").to_owned()
         );
         self.editor_id += 1;
         self.editor = Some(View::open(
@@ -908,6 +914,7 @@ impl App {
             document,
             settings::theme_index(&self.config.theme),
             self.config.storage_mode != "memory",
+            self.config.ocr_enabled,
         )?);
         Ok(())
     }

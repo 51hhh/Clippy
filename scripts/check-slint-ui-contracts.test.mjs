@@ -176,7 +176,17 @@ test("REG-05: OpenAI-compatible Rust prompt and Cloudflare Worker prompt share i
   assert.ok(cfModels.includes(expectedPhrase), "workers/cf-translate/src/models.js missing unified code-identifier Rule 3");
 });
 
-test("REG-06: zh-CN .po translation catalog has zero duplicate msgids, complete @tr coverage, and matching placeholders", () => {
+function listRustFiles(dir) {
+  const files = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...listRustFiles(full));
+    else if (entry.name.endsWith(".rs")) files.push(full);
+  }
+  return files.sort();
+}
+
+test("REG-06: zh-CN .po translation catalog has zero duplicate msgids, complete @tr and Rust tr/message coverage, and matching placeholders", () => {
   const poSource = readRepoFile("apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po");
   const entries = parsePoEntries(poSource);
 
@@ -205,6 +215,23 @@ test("REG-06: zh-CN .po translation catalog has zero duplicate msgids, complete 
     }
   }
   assert.deepEqual(missingTr, [], `Missing/untranslated @tr strings in clippy-slint.po:\n${missingTr.join("\n")}`);
+
+  const srcDir = path.join(REPO_ROOT, "apps/slint/src");
+  const missingRustTr = [];
+  for (const file of listRustFiles(srcDir)) {
+    let content = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+    const cfgTest = content.indexOf("#[cfg(test)]");
+    if (cfgTest >= 0) content = content.slice(0, cfgTest);
+    const rel = path.relative(REPO_ROOT, file);
+    for (const match of content.matchAll(/\b(?:tr|message)\(\s*"((?:[^"\\]|\\.)*)"/g)) {
+      const key = unescapeQuoted(match[1]);
+      const translated = poMap.get(key);
+      if (!translated || !translated.trim()) {
+        missingRustTr.push(`${rel}: ${JSON.stringify(key)}`);
+      }
+    }
+  }
+  assert.deepEqual(missingRustTr, [], `Missing/untranslated Rust tr/message strings in clippy-slint.po:\n${missingRustTr.join("\n")}`);
 
   const placeholderMismatches = [];
   const extractPlaceholders = (text) => Array.from(new Set(text.match(/\{\d+\}/g) ?? [])).sort();
@@ -280,7 +307,50 @@ test("Capture and Pin toolbars expose Scan/OCR actions, preserve layout invarian
   const pins = readRepoFile("apps/slint/ui/pins.slint");
   assert.match(pins, /in property <bool> ocr-enabled:/);
   assert.match(pins, /root\.editing && root\.show-adjustments \? 470px : 413px/);
-  assert.match(pins, /height:\s*root\.has-image \? 387px : 267px;/);
+  assert.match(pins, /height:\s*root\.has-image \? 389px : 269px;/);
   assert.match(pins, /IconToolButton\s*\{[\s\S]*?label:\s*@tr\("Recognize text"\);\s*icon:\s*CanvasIcons\.recognize;[\s\S]*?enabled:\s*!root\.busy && root\.ocr-enabled;[\s\S]*?root\.recognize-pin\(\)/);
   assert.match(pins, /IconToolButton\s*\{[\s\S]*?label:\s*@tr\("Scan code"\);\s*icon:\s*CanvasIcons\.scan;[\s\S]*?root\.scan-pin\(\)/);
+});
+
+test("Slint windows enforce focus traps, StatusBanner wiring, Viewer OCR gating, CanvasIcons parity, and settings overflow guards", () => {
+  const appWindow = readRepoFile("apps/slint/ui/app-window.slint");
+  assert.match(appWindow, /if !root\.show-settings && root\.action-status != "": StatusBanner \{/);
+  assert.match(appWindow, /dismiss => \{ root\.dismiss-action-status\(\); \}/);
+
+  const editor = readRepoFile("apps/slint/ui/editor.slint");
+  assert.match(editor, /in property <bool> ocr-enabled:/);
+  assert.match(editor, /forward-focus:\s*viewer;/);
+
+  const viewer = readRepoFile("apps/slint/ui/viewer.slint");
+  assert.match(viewer, /in property <bool> ocr-enabled:/);
+  assert.match(viewer, /forward-focus:\s*viewer-keys;/);
+  assert.match(viewer, /enabled:\s*root\.output-ready && !root\.busy && root\.ocr-enabled;/);
+  for (const shared of ["CanvasIcons.edit", "CanvasIcons.recognize", "CanvasIcons.scan", "CanvasIcons.copy", "CanvasIcons.save", "CanvasIcons.pin"]) {
+    assert.ok(viewer.includes(shared), `viewer.slint should share ${shared}`);
+  }
+
+  const launcher = readRepoFile("apps/slint/ui/launcher.slint");
+  for (const shared of ["CanvasIcons.recognize", "CanvasIcons.pin", "CanvasIcons.save", "CanvasIcons.scan", "CanvasIcons.edit", "CanvasIcons.adjust", "CanvasIcons.cancel"]) {
+    assert.ok(launcher.includes(shared), `launcher.slint should share ${shared}`);
+  }
+
+  const workspaceGrid = readRepoFile("apps/slint/ui/workspace-grid.slint");
+  for (const shared of ["CanvasIcons.text", "CanvasIcons.remove", "CanvasIcons.pin"]) {
+    assert.ok(workspaceGrid.includes(shared), `workspace-grid.slint should share ${shared}`);
+  }
+
+  const vision = readRepoFile("apps/slint/ui/vision.slint");
+  assert.match(vision, /forward-focus:\s*root-keys;/);
+  assert.match(vision, /icon:\s*CanvasIcons\.recognize;/);
+  assert.match(vision, /icon:\s*CanvasIcons\.scan;/);
+
+  for (const winFile of ["recording.slint", "workspace.slint", "tools.slint", "capture.slint"]) {
+    const content = readRepoFile(`apps/slint/ui/${winFile}`);
+    assert.match(content, /\bforward-focus:/, `${winFile} should set forward-focus`);
+  }
+
+  const settings = readRepoFile("apps/slint/ui/settings.slint");
+  assert.match(settings, /horizontal-scrollbar-policy:\s*always-off;/);
+  assert.match(settings, /text:\s*root\.models-dir-path;[^}]*\bwrap:\s*char-wrap;/);
+  assert.match(settings, /text:\s*root\.update-view\.overview\.diagnostics-report;[^}]*\bwrap:\s*char-wrap;/);
 });

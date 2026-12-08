@@ -2,6 +2,21 @@
 
 ## 未发布
 
+- **Slint UI 交互焦点、OCR 门控、图标统一、窄屏排版与多语言补全（第二批）**：
+  - **窗口焦点与键盘快捷键修复**（[capture.slint](apps/slint/ui/capture.slint)、[viewer.slint](apps/slint/ui/viewer.slint)、[editor.slint](apps/slint/ui/editor.slint)、[vision.slint](apps/slint/ui/vision.slint)、[recording.slint](apps/slint/ui/recording.slint)、[workspace.slint](apps/slint/ui/workspace.slint)、[tools.slint](apps/slint/ui/tools.slint)）：
+    - 重构 `CaptureWindow` 的 `FocusScope` 层级使扫码弹窗不会吞掉键盘事件，并调整 `Esc` 优先级（有扫码弹窗时先关弹窗并恢复焦点）；
+    - 为 `EditorWindow`/`ViewerPane` 补齐窗口级快捷键（`Esc` 依次退出调色/绘图/关闭窗口、`Ctrl+C`、`Ctrl+S`、`Ctrl+Z/Y`、`Delete`、`+`/`-`/`0` 缩放），并修复标注输入与画布操作时的快捷键作用域；
+    - 为 `ImageTextWindow`、`RecordingLibrary`、`WorkspaceWindow`、`ToolsWindow` 补全 `forward-focus` 初始键盘焦点。
+  - **补齐 OCR 开关门控、忙碌状态保护与主面板状态条**（[app-window.slint](apps/slint/ui/app-window.slint)、[viewer.slint](apps/slint/ui/viewer.slint)、[pins.slint](apps/slint/ui/pins.slint)、[editor.rs](apps/slint/src/app/editor.rs)、[launcher.rs](apps/slint/src/app/launcher.rs)、[settings.rs](apps/slint/src/app/settings.rs)）：
+    - 在 `EditorWindow` 与 `LauncherWindow` 接入并实时同步 `ocr_enabled`，关闭 OCR 时禁用对应动作；为画布工具/调色盘/滑块补齐 `!root.busy` 防并发锁；
+    - 在 `AppWindow` 主面板恢复可关闭的 `StatusBanner` 以呈现 `action-status` 错误与操作提示。
+  - **共享图标统一与窄屏防溢出重排**（[viewer.slint](apps/slint/ui/viewer.slint)、[launcher.slint](apps/slint/ui/launcher.slint)、[workspace-grid.slint](apps/slint/ui/workspace-grid.slint)、[vision.slint](apps/slint/ui/vision.slint)、[settings.slint](apps/slint/ui/settings.slint)、[recording.slint](apps/slint/ui/recording.slint)、[pins.slint](apps/slint/ui/pins.slint)）：
+    - 将查看器、启动器、工作区与识字窗的旧版内联 SVG 统一收口到 `CanvasIcons`；
+    - 修复设置页（`page-scroll` 禁横滚、服务商切换/OCR 按钮/模型目录路径 `char-wrap`/诊断报告/归档备份）、查看器浮动工具栏 `clamp` 与最小尺寸、识字窗窄栏按钮/QR 文本、`RecordingLibrary` 音频选择器及贴图卡片确认条/侧栏高度的窄屏裁剪溢出问题。
+  - **Rust i18n 补全、动态语言刷新与静态契约加固**（[clippy-slint.po](apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po)、[codec_pane.rs](apps/slint/src/app/codec_pane.rs)、[tools.rs](apps/slint/src/app/tools.rs)、[check-slint-ui-contracts.test.mjs](scripts/check-slint-ui-contracts.test.mjs)）：
+    - 为 `app.rs`、`preview.rs`、`longshot/worker.rs`、`settings.rs`、`file_dialog.rs`、`launcher.rs`、`editor.rs` 补全 `tr()`/`message()` 包装及简体中文 `.po` 词条；切换语言时同步刷新已打开的编解码窗与文本工具窗；扩展 `REG-06` 自动校验 `apps/slint/src/**/*.rs` 的 `tr`/`message` 覆盖率。
+  - **验证覆盖与已知边界**：本机 Linux x86_64 已通过静态 UI/i18n 契约单测与全量 `./scripts/ci-local.sh`（含 X11 桌面回归）；Windows / macOS 原生面板表现待同一 SHA 三平台 Native CI 确认。
+
 - **高危安全、隐私泄露与运行时稳定性修复（第一批）**：
   - **移除误入仓库的第三方脚本**：删除根目录非本项目的 `install.sh`（涉及 `openp2p` 提权安装与 `curl -k`），消除误触发风险。
   - **Windows MSI 升级路径规范化**（[clippy-update/src/lib.rs](crates/clippy-update/src/lib.rs)、[windows.rs](crates/clippy-update/src/windows.rs)、[handoff.rs](crates/clippy-update/src/windows/handoff.rs)）：剥离 `fs::canonicalize` 在 Windows 上产生的 `\\?\` verbatim 前缀，避免 `msiexec` 静默升级因路径字面缀失败。

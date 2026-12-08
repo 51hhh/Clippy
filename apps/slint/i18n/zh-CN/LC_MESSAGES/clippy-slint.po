@@ -3071,3 +3071,90 @@ msgstr "网址"
 
 msgid "Online"
 msgstr "在线翻译"
+
+msgid "Copied. {0}"
+msgstr "已复制。{0}"
+
+msgid "Could not copy: {0}"
+msgstr "复制失败：{0}"
+
+msgid "Copied. Auto paste unavailable: {0}"
+msgstr "已复制，自动粘贴不可用：{0}"
+
+msgid "Paste permission unavailable: {0}"
+msgstr "粘贴权限不可用：{0}"
+
+msgid "Could not capture tmux pane: {0}"
+msgstr "无法捕获 tmux 窗格：{0}"
+
+msgid "Could not update history: {0}"
+msgstr "无法更新剪贴板历史：{0}"
+
+msgid "Screenshot cancelled"
+msgstr "已取消截图"
+
+msgid "Screenshot copied"
+msgstr "截图已复制"
+
+msgid "Screenshot copy unavailable: {0}"
+msgstr "无法复制截图：{0}"
+
+msgid "Wait for the shortcut save to finish"
+msgstr "请等待快捷键保存完成"
+
+msgid "Wait for the previous image to finish loading"
+msgstr "请等待上一张图片加载完成"
+
+msgid "Move the pointer or use the tray to stop automatic scrolling"
+msgstr "移动鼠标指针或通过托盘停止自动滚动"
+
+msgid "Ready for the next frame"
+msgstr "已就绪，可添加下一帧"
+
+msgid "Manage paste access in your system privacy settings."
+msgstr "请在系统隐私设置中管理粘贴权限。"
+
+msgid "Enter a language code such as en or zh-Hans"
+msgstr "请输入语言代码，例如 en 或 zh-Hans"
+
+msgid "Select a target language"
+msgstr "请选择目标语言"
+
+msgid "GNOME global shortcuts are unavailable"
+msgstr "GNOME 全局快捷键不可用"
+
+msgid "Global shortcuts are unavailable on this desktop"
+msgstr "当前桌面环境不支持全局快捷键"
+
+msgid "Blocked non-HTTPS external link"
+msgstr "已拦截非 HTTPS 外部链接"
+
+msgid "No active tmux pane"
+msgstr "未找到活动的 tmux 窗格"
+
+msgid "Close the current file chooser first"
+msgstr "请先关闭当前文件选择框"
+
+msgid "Choose an absolute local path"
+msgstr "请选择本地绝对路径"
+
+msgid "Choose an archive filename"
+msgstr "请选择归档文件名"
+
+msgid "The selected path is not valid UTF-8"
+msgstr "所选路径不是有效的 UTF-8 编码"
+
+msgid "Choose a directory without trailing whitespace"
+msgstr "请选择末尾不含空格的目录路径"
+
+msgid "Choose a .clippy.zip archive"
+msgstr "请选择 .clippy.zip 归档文件"
+
+msgid "Image too large to preview"
+msgstr "图片过大，无法预览"
+
+msgid "Could not preview image"
+msgstr "无法预览图片"
+
+msgid "Image data unavailable"
+msgstr "图片数据不可用"
