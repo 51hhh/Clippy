@@ -10,10 +10,13 @@ use super::super::types::{
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 
 const MAX_WORKER_REPLY_BYTES: u64 = 4 * 1024 * 1024;
+const WORKER_TRANSLATE_TIMEOUT: Duration = Duration::from_secs(30);
 const WORKER_BINARY: &str = if cfg!(windows) {
     "clippy-translate-worker.exe"
 } else {
@@ -27,7 +30,7 @@ struct WorkerProcess {
     models_dir: PathBuf,
     child: Child,
     stdin: BufWriter<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
+    stdout_rx: Receiver<std::io::Result<String>>,
     next_id: u64,
 }
 
@@ -70,14 +73,59 @@ impl WorkerProcess {
         }
 
         let mut child = command.spawn().map_err(|_| TranslationError::Internal)?;
-        let stdin = child.stdin.take().ok_or(TranslationError::Internal)?;
-        let stdout = child.stdout.take().ok_or(TranslationError::Internal)?;
+        let stdin = child.stdin.take().ok_or_else(|| {
+            let _ = child.kill();
+            let _ = child.wait();
+            TranslationError::Internal
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            let _ = child.kill();
+            let _ = child.wait();
+            TranslationError::Internal
+        })?;
+        let (stdout_tx, stdout_rx) = mpsc::sync_channel(1);
+        if std::thread::Builder::new()
+            .name("clippy-translate-stdout".into())
+            .spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                loop {
+                    let mut line = String::new();
+                    match (&mut reader)
+                        .take(MAX_WORKER_REPLY_BYTES + 1)
+                        .read_line(&mut line)
+                    {
+                        Ok(0) => break,
+                        Ok(read) if (read as u64) > MAX_WORKER_REPLY_BYTES => {
+                            let _ = stdout_tx.send(Err(std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                "worker reply exceeded size limit",
+                            )));
+                            break;
+                        }
+                        Ok(_) => {
+                            if stdout_tx.send(Ok(line)).is_err() {
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            let _ = stdout_tx.send(Err(error));
+                            break;
+                        }
+                    }
+                }
+            })
+            .is_err()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(TranslationError::Internal);
+        }
         Ok(Self {
             worker_path,
             models_dir,
             child,
             stdin: BufWriter::new(stdin),
-            stdout: BufReader::new(stdout),
+            stdout_rx,
             next_id: 1,
         })
     }
@@ -91,6 +139,16 @@ impl WorkerProcess {
         source: &str,
         target: &str,
         text: &str,
+    ) -> Result<ProviderTranslation, TranslationError> {
+        self.translate_with_timeout(source, target, text, WORKER_TRANSLATE_TIMEOUT)
+    }
+
+    fn translate_with_timeout(
+        &mut self,
+        source: &str,
+        target: &str,
+        text: &str,
+        timeout: Duration,
     ) -> Result<ProviderTranslation, TranslationError> {
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
@@ -107,17 +165,16 @@ impl WorkerProcess {
             .and_then(|()| self.stdin.flush())
             .map_err(|_| TranslationError::Network)?;
 
-        let mut line = String::new();
-        let read = (&mut self.stdout)
-            .take(MAX_WORKER_REPLY_BYTES + 1)
-            .read_line(&mut line)
-            .map_err(|_| TranslationError::Network)?;
-        if read == 0 {
-            return Err(TranslationError::Network);
-        }
-        if (read as u64) > MAX_WORKER_REPLY_BYTES {
-            return Err(TranslationError::InvalidResponse);
-        }
+        let line = match self.stdout_rx.recv_timeout(timeout) {
+            Ok(Ok(line)) => line,
+            Ok(Err(error)) if error.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(TranslationError::InvalidResponse);
+            }
+            Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => {
+                return Err(TranslationError::Network);
+            }
+            Err(RecvTimeoutError::Timeout) => return Err(TranslationError::Timeout),
+        };
         let reply: WorkerReply =
             serde_json::from_str(&line).map_err(|_| TranslationError::InvalidResponse)?;
         if reply.id != id {
@@ -209,11 +266,15 @@ impl ProviderClient for LocalOfflineProvider {
                         stale.shutdown();
                     }
                 }
-                Err(TranslationError::InvalidResponse) => {
+                Err(
+                    error @ (TranslationError::Network
+                    | TranslationError::Timeout
+                    | TranslationError::InvalidResponse),
+                ) => {
                     if let Some(broken) = guard.take() {
                         broken.shutdown();
                     }
-                    return Err(TranslationError::InvalidResponse);
+                    return Err(error);
                 }
                 Err(error) => return Err(error),
             }
@@ -430,5 +491,32 @@ mod tests {
             LocalOfflineProvider.translate(&request, &ProviderCredentials::default()),
             Err(TranslationError::ModelNotInstalled)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hung_worker_stdout_times_out_and_shuts_down_cleanly() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct ScriptGuard(PathBuf);
+        impl Drop for ScriptGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let script_path = std::env::temp_dir().join(format!(
+            "clippy-translate-hung-worker-{}.sh",
+            std::process::id()
+        ));
+        let _guard = ScriptGuard(script_path.clone());
+        std::fs::write(&script_path, "#!/bin/sh\nsleep 5\n").unwrap();
+        std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut worker =
+            WorkerProcess::spawn(script_path.clone(), PathBuf::from("/nonexistent")).unwrap();
+        let result = worker.translate_with_timeout("en", "zh", "Hello", Duration::from_millis(100));
+        assert_eq!(result, Err(TranslationError::Timeout));
+        worker.shutdown();
     }
 }

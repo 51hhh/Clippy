@@ -175,12 +175,14 @@ mod tests {
                 ordinary.id
             );
             assert_eq!(
-                saved
-                    .get_clips(Some("retainedfavorite"), true, 0, 10)
-                    .unwrap()[0]
-                    .id,
+                saved.get_clips(None, true, 0, 10).unwrap()[0].id,
                 favorite.id
             );
+            assert!(saved.get_clip_by_id(favorite.id).unwrap().is_sensitive);
+            assert!(saved
+                .get_clips(Some("retainedfavorite"), true, 0, 10)
+                .unwrap()
+                .is_empty());
             assert_eq!(saved.count_clips(None).unwrap().all, 2);
         }
     }

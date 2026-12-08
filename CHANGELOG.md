@@ -2,6 +2,20 @@
 
 ## 未发布
 
+- **高危安全、隐私泄露与运行时稳定性修复（第一批）**：
+  - **移除误入仓库的第三方脚本**：删除根目录非本项目的 `install.sh`（涉及 `openp2p` 提权安装与 `curl -k`），消除误触发风险。
+  - **Windows MSI 升级路径规范化**（[clippy-update/src/lib.rs](crates/clippy-update/src/lib.rs)、[windows.rs](crates/clippy-update/src/windows.rs)、[handoff.rs](crates/clippy-update/src/windows/handoff.rs)）：剥离 `fs::canonicalize` 在 Windows 上产生的 `\\?\` verbatim 前缀，避免 `msiexec` 静默升级因路径字面缀失败。
+  - **修复冻结维护线工作区编译与发布说明**（`apps/legacy-tauri/native`、[release.yml](.github/workflows/release.yml)）：补齐 `TranslationError` 新变体与 `clippy-platform` 重构后的签名漂移使 `cargo check -p clippy-app --all-targets` 恢复通过，并修正 Release Notes 对 `runtime-only`（模型按需下载）的描述。
+  - **OS 级隐藏剪贴板与敏感内容端到端隔离**（[clipboard.rs](crates/clippy-platform/src/clipboard.rs)、[portal/clipboard.rs](crates/clippy-platform/src/paste/portal/clipboard.rs)、[apps/slint/src/app/clipboard.rs](apps/slint/src/app/clipboard.rs)、[pins.rs](apps/slint/src/app/pins.rs)、[clippy-storage](crates/clippy-storage/src/lib.rs)）：
+    - 识别 Linux Wayland (`x-kde-passwordManagerHint`)、Windows (`ExcludeClipboardContentFromMonitorProcessing`) 与 macOS (`org.nspasteboard.ConcealedType` / `TransientType` / `com.agilebits.onepassword`) 密码管理器隐私标记，并将 `Content::Html` 一并纳入敏感检测；
+    - 禁止通过历史 ID 将敏感图片置入编辑/贴图预览绕过保护；
+    - 将 `clips_fts` 迁移为独立 FTS5 虚表（`search_v3_no_sensitive`）并在检索与统计查询中严格过滤 `is_sensitive = 1`，避免敏感文本写入 FTS5 影子表或被搜索命中（未过滤历史列表与掩码展示不变）。
+  - **离线翻译、语音解码与 OCR 并发稳定性加固**：
+    - 为 `clippy-translate-worker` stdout 读取增加 30 秒超时与异常清理重启（[local_offline.rs](crates/clippy-translate/src/providers/local_offline.rs)）；
+    - 移除 MP3 解码路径上的 `expect`/`unreachable`/索引与减法 panic（[speech.rs](crates/clippy-media/src/speech.rs)）；
+    - 为 OCR 单飞队列补齐 RAII panic 清理护栏与 poison-safe 锁（[runtime.rs](crates/clippy-vision/src/runtime.rs)）。
+  - **验证覆盖与已知边界**：Windows MSI `\\?\` 前缀剥离与 Windows/macOS 隐藏剪贴板原生 API 逻辑已通过静态编译/单测（Windows/macOS 条件编译分支在本机不可运行，待同一 SHA 的三平台 Native CI 实测）；Linux 本地已补充敏感 FTS 迁移、超时与 panic 回归单测。
+
 - **截图与贴图工具栏方案 B 图标重构、贴图侧栏 OCR 按钮与共享图标收口**：
   - 将 [canvas-tools.slint](apps/slint/ui/canvas-tools.slint) 中的 `CanvasIcons` 全局图标集升级为「方案 B · PixPin / 截图直觉」风格并收口通用动作图标（`edit`、`pin`、`recognize`、`scan`、`save`、`copy`、`cancel`），彻底消除自由画笔/荧光笔/高亮区/进入编辑/取色滴管多图标撞脸及选区（误用裁剪符）、长截图（误用文档加号）、马赛克（2×2 破窗感）、透明度（滑块）、贴图工作区（书签）、聚光灯（灯泡）与直尺等图标语义模糊问题，统一截图栏 [capture.slint](apps/slint/ui/capture.slint) 与贴图栏 [pins.slint](apps/slint/ui/pins.slint) 图标表现。
   - 在贴图悬浮侧栏 [pins.slint](apps/slint/ui/pins.slint) 为图片贴图补齐直接可见的 `Recognize text` OCR 快捷按钮（此前仅存在于右键菜单），同步扩展侧栏容器与窗口最小高度（`357px → 387px`、`383px → 413px`）及 `pin_layout` 布局逻辑与单测，并通过 [pins.rs](apps/slint/src/app/pins.rs) 与 [settings.rs](apps/slint/src/app/settings.rs) 为 `PinnedWindow` 实时同步 `ocr_enabled` 开关状态。

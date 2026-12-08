@@ -1509,7 +1509,7 @@ mod tests {
     fn translated_output(text: &str) -> ActionOutput {
         ActionOutput::TranslatedText(crate::translation::types::TranslationResult {
             request_id: 1,
-            provider: crate::translation::types::TranslationProvider::LibreTranslate,
+            provider: crate::translation::types::TranslationProvider::LocalOffline,
             translated_text: text.to_string(),
             detected_source_language: Some("en".to_string()),
             target_language: "zh-CN".to_string(),

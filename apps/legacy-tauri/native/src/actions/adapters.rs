@@ -94,6 +94,8 @@ fn translation_action_error_code(
         TranslationError::InvalidResponse => "action_translation_invalid_response",
         TranslationError::ProviderEndpointBroken => "action_translation_provider_endpoint_broken",
         TranslationError::StaleRequest { .. } => "action_translation_stale_request",
+        TranslationError::ModelNotInstalled => "action_translation_model_not_installed",
+        TranslationError::UnsupportedLanguagePair => "action_translation_unsupported_language_pair",
         TranslationError::Internal => "action_translation_internal",
     }
 }
@@ -602,7 +604,7 @@ mod tests {
     fn translation_result(text: &str) -> crate::translation::types::TranslationResult {
         crate::translation::types::TranslationResult {
             request_id: 1,
-            provider: crate::translation::types::TranslationProvider::LibreTranslate,
+            provider: crate::translation::types::TranslationProvider::LocalOffline,
             translated_text: text.to_string(),
             detected_source_language: Some("en".to_string()),
             target_language: "zh-CN".to_string(),

@@ -1070,44 +1070,63 @@ fn cleanup_and_sensitive_purge_roll_back_across_delete_chunks() {
     }
     // id 751 位于第二块；首块已执行 DELETE 后才注入错误，必须回滚整个外层事务。
     engine.conn.execute_batch("CREATE TRIGGER fail_second_chunk BEFORE DELETE ON clips WHEN OLD.id = 751 BEGIN SELECT RAISE(ABORT, 'second chunk failed'); END;").unwrap();
+    assert!(engine.cleanup_old_entries(100).is_err());
+    assert_eq!(
+        engine.get_clips(None, false, 0, 2_000).unwrap().len(),
+        1_105
+    );
+    assert_eq!(
+        engine
+            .get_clips(Some("needle"), false, 0, 2_000)
+            .unwrap()
+            .len(),
+        1_105
+    );
+    assert_eq!(engine.translation_history(None, 100).unwrap().len(), 3);
+    engine
+        .conn
+        .execute(
+            "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)",
+            [],
+        )
+        .unwrap();
+
     engine
         .conn
         .execute("UPDATE clips SET is_sensitive = 1, created_at = 0", [])
         .unwrap();
-    for result in [
-        engine.cleanup_old_entries(100),
-        engine.purge_expired_sensitive(1),
-    ] {
-        assert!(result.is_err());
-        assert_eq!(
-            engine.get_clips(None, false, 0, 2_000).unwrap().len(),
-            1_105
-        );
-        assert_eq!(
-            engine
-                .get_clips(Some("needle"), false, 0, 2_000)
-                .unwrap()
-                .len(),
-            1_105
-        );
-        assert_eq!(engine.translation_history(None, 100).unwrap().len(), 3);
-        engine
-            .conn
-            .execute(
-                "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)",
-                [],
-            )
-            .unwrap();
-    }
+    engine.rebuild_fts_once("rollback_sensitive_test").unwrap();
+    assert!(engine.purge_expired_sensitive(1).is_err());
+    assert_eq!(
+        engine.get_clips(None, false, 0, 2_000).unwrap().len(),
+        1_105
+    );
+    assert!(engine
+        .get_clips(Some("needle"), false, 0, 2_000)
+        .unwrap()
+        .is_empty());
+    assert_eq!(engine.translation_history(None, 100).unwrap().len(), 3);
+    engine
+        .conn
+        .execute(
+            "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)",
+            [],
+        )
+        .unwrap();
+
     engine
         .conn
         .execute_batch("DROP TRIGGER fail_second_chunk;")
         .unwrap();
     assert_eq!(engine.purge_expired_sensitive(1).unwrap().len(), 1_104);
     assert_eq!(
-        engine.get_clips(Some("needle"), false, 0, 2_000).unwrap()[0].id,
+        engine.get_clips(None, false, 0, 2_000).unwrap()[0].id,
         ids[1_104]
     );
+    assert!(engine
+        .get_clips(Some("needle"), false, 0, 2_000)
+        .unwrap()
+        .is_empty());
     assert_eq!(
         engine.translation_history(None, 100).unwrap()[0].clip_id,
         ids[1_104]
@@ -1510,4 +1529,217 @@ fn incremental_vacuum_reclaims_freelist_on_cleanup_and_clear_history() {
     let hits = engine.get_clips(Some("preserve"), true, 0, 10).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].id, fav.id);
+}
+
+#[test]
+fn sensitive_clips_are_excluded_from_fts_and_search_but_listed_unfiltered() {
+    let engine = StorageEngine::new_in_memory().unwrap();
+    let normal = insert_text(&engine, "public secretbox note", "hash-normal-secretbox");
+    let sensitive = engine
+        .insert_clip(
+            &ContentType::Text,
+            Some("secretbox hunter2 token"),
+            None,
+            None,
+            "hash-sensitive-hunter2",
+            23,
+            true,
+        )
+        .unwrap();
+    engine.toggle_favorite(sensitive.id).unwrap();
+
+    // 未过滤列表与总计数仍保留敏感条目（前端掩码展示）。
+    assert_eq!(engine.get_clips(None, false, 0, 10).unwrap().len(), 2);
+    assert_eq!(
+        engine.count_clips(None).unwrap(),
+        ClipCounts {
+            all: 2,
+            favorites: 1,
+        }
+    );
+
+    // 无论短词 LIKE 还是 >=3 字符 FTS/LIKE，敏感内容都不能被搜索命中或计入搜索总数。
+    assert!(engine
+        .get_clips(Some("hu"), false, 0, 10)
+        .unwrap()
+        .is_empty());
+    assert!(engine
+        .get_clips(Some("hunter2"), false, 0, 10)
+        .unwrap()
+        .is_empty());
+    assert!(engine
+        .get_clips(Some("hunter2"), true, 0, 10)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        engine.count_clips(Some("hunter2")).unwrap(),
+        ClipCounts::default()
+    );
+    assert_eq!(
+        engine.count_clips(Some("hu")).unwrap(),
+        ClipCounts::default()
+    );
+
+    let hits = engine.get_clips(Some("secretbox"), false, 0, 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, normal.id);
+    assert_eq!(
+        engine.count_clips(Some("secretbox")).unwrap(),
+        ClipCounts {
+            all: 1,
+            favorites: 0,
+        }
+    );
+
+    let fts_hits: i64 = engine
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM clips_fts WHERE clips_fts MATCH 'hunter2'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_hits, 0, "敏感文本不得写入 FTS5 虚表");
+}
+
+#[test]
+fn upgrading_existing_clip_to_sensitive_removes_it_from_fts_and_search() {
+    let engine = StorageEngine::new_in_memory().unwrap();
+    let normal = insert_text(&engine, "ephemeral secretphrase", "hash-upgrade-sensitive");
+    assert_eq!(
+        engine
+            .get_clips(Some("secretphrase"), false, 0, 10)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let upgraded = engine
+        .insert_clip(
+            &ContentType::Text,
+            Some("ephemeral secretphrase"),
+            None,
+            None,
+            "hash-upgrade-sensitive",
+            22,
+            true,
+        )
+        .unwrap();
+    assert_eq!(upgraded.id, normal.id);
+    assert!(upgraded.is_sensitive);
+    assert!(engine
+        .get_clips(Some("secretphrase"), false, 0, 10)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        engine.count_clips(Some("secretphrase")).unwrap(),
+        ClipCounts::default()
+    );
+    let fts_hits: i64 = engine
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM clips_fts WHERE rowid = ?1",
+            [upgraded.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_hits, 0);
+}
+
+#[test]
+fn deleting_sensitive_clip_preserves_fts_integrity() {
+    let engine = StorageEngine::new_in_memory().unwrap();
+    let sensitive = engine
+        .insert_clip(
+            &ContentType::Text,
+            Some("topsecret delete check"),
+            None,
+            None,
+            "hash-del-sensitive",
+            22,
+            true,
+        )
+        .unwrap();
+    let normal = insert_text(&engine, "normal survivor", "hash-del-normal");
+
+    engine.delete_clip(sensitive.id).unwrap();
+    let remaining = engine.get_clips(None, false, 0, 10).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, normal.id);
+    engine
+        .conn
+        .execute(
+            "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)",
+            [],
+        )
+        .unwrap();
+}
+
+#[test]
+fn migrating_legacy_external_content_fts_strips_sensitive_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("legacy-fts-sensitive.db");
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE clips (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                content_type TEXT NOT NULL,
+                text_content TEXT,
+                html_content TEXT,
+                image_data   BLOB,
+                content_hash TEXT NOT NULL UNIQUE,
+                is_favorite  INTEGER DEFAULT 0,
+                created_at   INTEGER NOT NULL,
+                byte_size    INTEGER NOT NULL,
+                ocr_text     TEXT,
+                is_sensitive INTEGER DEFAULT 0
+            );
+            CREATE VIRTUAL TABLE clips_fts USING fts5(
+                text_content,
+                content='clips',
+                content_rowid='id'
+            );
+            CREATE TABLE schema_meta (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            INSERT INTO clips(id, content_type, text_content, content_hash, created_at, byte_size, is_sensitive)
+            VALUES
+                (1, 'text', 'legacy public note', 'hash-pub', 100, 18, 0),
+                (2, 'text', 'legacy vaultpassword', 'hash-priv', 101, 20, 1);
+            INSERT INTO clips_fts(clips_fts) VALUES ('rebuild');
+            INSERT INTO schema_meta(key, value) VALUES ('fts_rebuild_version', 'search_v2');",
+        )
+        .unwrap();
+    }
+
+    let engine = StorageEngine::new(&db_path).unwrap();
+    assert_eq!(
+        engine
+            .get_clips(Some("public"), false, 0, 10)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(engine
+        .get_clips(Some("vaultpassword"), false, 0, 10)
+        .unwrap()
+        .is_empty());
+    let sensitive_in_fts: i64 = engine
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM clips_fts WHERE clips_fts MATCH 'vaultpassword'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(sensitive_in_fts, 0);
+    engine
+        .conn
+        .execute(
+            "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)",
+            [],
+        )
+        .unwrap();
 }

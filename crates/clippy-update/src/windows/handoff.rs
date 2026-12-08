@@ -1,6 +1,6 @@
 use super::{
-    signed_version, validate_package, wide, CurrentWindows, InstallError, InstallOutcome, Kind,
-    WindowsVersion, APP, MAX_PATH_UNITS,
+    normalize_windows_installer_path, signed_version, validate_package, wide, CurrentWindows,
+    InstallError, InstallOutcome, Kind, WindowsVersion, APP, MAX_PATH_UNITS,
 };
 use crate::{decode_envelope, VerifiedInstaller, Version, MAX_INSTALLER_BYTES, RELEASE_PUBLIC_KEY};
 use minisign_verify::{PublicKey, Signature};
@@ -221,8 +221,9 @@ impl UpdateHandoff {
             .share_mode(FILE_SHARE_READ)
             .open(&path)?;
         verify_payload(&file, &name, &self.job.signature)?;
-        validate_package(self.current.kind, &path, expected)?;
-        self.current.install(&path, expected)
+        let installer_path = normalize_windows_installer_path(&path);
+        validate_package(self.current.kind, &installer_path, expected)?;
+        self.current.install(&installer_path, expected)
     }
 
     pub fn finish(self, result: Result<InstallOutcome, InstallError>) -> io::Result<()> {

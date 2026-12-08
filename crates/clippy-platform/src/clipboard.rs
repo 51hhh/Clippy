@@ -166,6 +166,42 @@ impl Clipboard {
         }
     }
 
+    pub fn is_concealed(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            matches!(&self.handle, Backend::Portal(handle) if handle.is_concealed())
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::sync::OnceLock;
+            use windows_sys::Win32::System::DataExchange::{
+                IsClipboardFormatAvailable, RegisterClipboardFormatW,
+            };
+
+            static EXCLUDE_FORMAT: OnceLock<u32> = OnceLock::new();
+            let format = *EXCLUDE_FORMAT.get_or_init(|| unsafe {
+                RegisterClipboardFormatW(windows_sys::w!(
+                    "ExcludeClipboardContentFromMonitorProcessing"
+                ))
+            });
+            format != 0 && unsafe { IsClipboardFormatAvailable(format) != 0 }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_app_kit::NSPasteboard;
+            use objc2_foundation::{NSArray, NSString};
+
+            let markers = NSArray::from_retained_slice(&[
+                NSString::from_str("org.nspasteboard.ConcealedType"),
+                NSString::from_str("org.nspasteboard.TransientType"),
+                NSString::from_str("com.agilebits.onepassword"),
+            ]);
+            NSPasteboard::generalPasteboard()
+                .availableTypeFromArray(&markers)
+                .is_some()
+        }
+    }
+
     pub fn read(&mut self) -> Result<Option<Content>, Error> {
         match &mut self.handle {
             #[cfg(target_os = "linux")]

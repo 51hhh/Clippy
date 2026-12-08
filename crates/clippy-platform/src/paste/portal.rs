@@ -6,7 +6,7 @@ use ashpd::desktop::{PersistMode, ResponseError, Session};
 use futures_util::StreamExt;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicU64, AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
     Arc,
 };
 use std::thread::{self, JoinHandle};
@@ -51,7 +51,9 @@ impl Worker {
         let (commands, receiver) = mpsc::channel(2);
         let (stop, stopped) = oneshot::channel();
         let generation = Arc::new(AtomicU64::new(0));
-        let clipboard = ClipboardClient::new(commands.clone(), generation.clone());
+        let concealed = Arc::new(AtomicBool::new(false));
+        let clipboard =
+            ClipboardClient::new(commands.clone(), generation.clone(), concealed.clone());
         let thread = thread::Builder::new()
             .name("clippy-paste-portal".into())
             .spawn(move || {
@@ -60,6 +62,7 @@ impl Worker {
                     receiver,
                     stopped,
                     generation,
+                    concealed,
                     state,
                     on_state_change,
                 ))
@@ -154,6 +157,7 @@ async fn run(
     mut commands: mpsc::Receiver<Command>,
     mut stop: oneshot::Receiver<()>,
     generation: Arc<AtomicU64>,
+    concealed: Arc<AtomicBool>,
     state: Arc<AtomicU8>,
     on_state_change: Option<PermissionListener>,
 ) {
@@ -167,6 +171,7 @@ async fn run(
             event = next_session_event(&mut session) => {
                 match event {
                     SessionEvent::SessionClosed => {
+                        concealed.store(false, Ordering::Release);
                         close(&mut session, &generation, &path, &state, on_state_change.as_ref()).await;
                     }
                     SessionEvent::Clipboard(event) => {
@@ -188,9 +193,10 @@ async fn run(
             Command::Input(operation, complete) => {
                 let result = tokio::select! {
                     _ = &mut stop => break,
-                    result = execute(&mut session, &mut attempted_restore, &path, operation, &generation, &state, on_state_change.as_ref()) => result,
+                    result = execute(&mut session, &mut attempted_restore, &path, operation, &generation, &concealed, &state, on_state_change.as_ref()) => result,
                 };
                 if result.is_err() {
+                    concealed.store(false, Ordering::Release);
                     close(
                         &mut session,
                         &generation,
@@ -212,6 +218,7 @@ async fn run(
                             () = binding.command(&active.session, request) => (),
                         }
                         if generation.load(Ordering::Acquire) == 0 {
+                            concealed.store(false, Ordering::Release);
                             close(
                                 &mut session,
                                 &generation,
@@ -228,6 +235,7 @@ async fn run(
             }
         }
     }
+    concealed.store(false, Ordering::Release);
     close(
         &mut session,
         &generation,
@@ -245,6 +253,7 @@ async fn execute(
     path: &Path,
     operation: Operation,
     generation: &Arc<AtomicU64>,
+    concealed: &Arc<AtomicBool>,
     state: &AtomicU8,
     on_state_change: Option<&PermissionListener>,
 ) -> Result<()> {
@@ -295,8 +304,13 @@ async fn execute(
         )?;
         if with_clipboard {
             active.clipboard = Some(
-                clipboard::Binding::prepare(connection, &active.session, generation.clone())
-                    .await?,
+                clipboard::Binding::prepare(
+                    connection,
+                    &active.session,
+                    generation.clone(),
+                    concealed.clone(),
+                )
+                .await?,
             );
         }
         let started = proxy.start(&active.session, None, Default::default()).await;
