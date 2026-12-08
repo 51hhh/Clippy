@@ -2978,3 +2978,93 @@ msgstr "已选 1 个框 · 自动排版 · {0}"
 
 msgid "1 box · Click Order"
 msgstr "已选 1 个框 · 点击顺序"
+
+msgid "Show formatted preview"
+msgstr "显示渲染预览"
+
+msgid "Show raw source"
+msgstr "显示纯文本源码"
+
+msgid "Release notes"
+msgstr "更新日志"
+
+msgid "View on GitHub"
+msgstr "前往 GitHub 查看"
+
+msgid "View release notes on GitHub"
+msgstr "在 GitHub 查看完整更新日志"
+
+msgid "CODE"
+msgstr "代码"
+
+msgid "Dark text recommended"
+msgstr "建议使用深色文字"
+
+msgid "Light text recommended"
+msgstr "建议使用浅色文字"
+
+msgid "Decoded"
+msgstr "解码结果"
+
+msgid "Original"
+msgstr "原始内容"
+
+msgid "Algorithm"
+msgstr "算法"
+
+msgid "Irreversible hash — cannot be decoded"
+msgstr "单向哈希不可逆，无法解码"
+
+msgid "Encrypted content"
+msgstr "加密内容"
+
+msgid "Unix timestamp"
+msgstr "Unix 时间戳"
+
+msgid "Version"
+msgstr "版本"
+
+msgid "Variant"
+msgstr "变体"
+
+msgid "Scope"
+msgstr "作用域"
+
+msgid "Email address"
+msgstr "电子邮箱"
+
+msgid "Local"
+msgstr "本地"
+
+msgid "Domain"
+msgstr "域名"
+
+msgid "Cast"
+msgstr "广播类型"
+
+msgid "Cron schedule"
+msgstr "Cron 计划表达式"
+
+msgid "Date & time"
+msgstr "日期与时间"
+
+msgid "Number base"
+msgstr "进制转换"
+
+msgid "Data size"
+msgstr "数据大小"
+
+msgid "Regular expression"
+msgstr "正则表达式"
+
+msgid "Geographic coordinate"
+msgstr "地理坐标"
+
+msgid "Claims & Signature"
+msgstr "声明与签名"
+
+msgid "Signature (not verified)"
+msgstr "签名（未验签）"
+
+msgid "URL"
+msgstr "网址"

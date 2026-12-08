@@ -2,27 +2,143 @@ import { ScrollView } from "std-widgets.slint";
 import { ClippyTheme } from "theme.slint";
 
 export enum RichAlignment { start, left, center, right }
+export enum RichBlockKind { text, heading, code, table, quote, list-item, divider, kv-card, color-card }
 export struct RichTableCell { body: styled-text, span: int, heading: bool, alignment: RichAlignment }
 export struct RichTableRow { cells: [RichTableCell] }
+export struct RichKeyValue { label: string, value: string }
 export struct RichBlock {
+    kind: RichBlockKind,
+    level: int,
     body: styled-text,
     dark-code: styled-text,
     code-font: string,
+    label: string,
+    raw-text: string,
+    accent-color: color,
+    accent-light-text: bool,
+    hint: string,
     columns: int,
     rows: [RichTableRow],
+    fields: [RichKeyValue],
 }
 
 component DocumentText inherits StyledText {
+    in property <bool> allow-links: false;
+    callback open-link(string);
+
     selectable: true;
     default-color: ClippyTheme.foreground;
     default-font-size: 13px;
+    link-color: ClippyTheme.accent;
     selection-foreground-color: ClippyTheme.foreground;
     selection-background-color: ClippyTheme.selected;
+    link-clicked(link) => {
+        if root.allow-links {
+            root.open-link(link);
+        }
+    }
+}
+
+component DocumentCopyPill inherits Rectangle {
+    in property <string> label: @tr("Copy");
+    callback clicked();
+
+    preferred-width: pill-text.preferred-width + 12px;
+    height: 18px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: touch.has-hover ? ClippyTheme.highlight : ClippyTheme.border;
+    background: touch.pressed ? ClippyTheme.selected
+        : touch.has-hover ? ClippyTheme.hover
+        : ClippyTheme.background;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    pill-text := Text {
+        text: root.label;
+        color: touch.has-hover ? ClippyTheme.foreground : ClippyTheme.muted;
+        font-size: 10px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ProseBlockText inherits FocusScope {
+    in property <styled-text> text;
+    in property <length> font-size: 13px;
+    in property <color> text-color: ClippyTheme.foreground;
+    in property <bool> allow-links: false;
+    in property <bool> multi-block: false;
+    in property <bool> all-selected: false;
+    callback activate-select-all();
+    callback clear-select-all();
+    callback copy-all();
+    callback open-link(string);
+
+    focus-on-click: false;
+    min-width: 0px;
+    preferred-height: body-layout.preferred-height;
+    min-height: body-layout.min-height;
+
+    changed has-focus => {
+        if !self.has-focus && root.all-selected {
+            root.clear-select-all();
+        }
+    }
+
+    capture-key-pressed(event) => {
+        if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt && !event.modifiers.shift {
+            if event.text == "a" || event.text == "A" {
+                if root.multi-block {
+                    root.activate-select-all();
+                }
+                return reject;
+            }
+            if event.text == "c" || event.text == "C" {
+                if root.all-selected {
+                    root.copy-all();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        if event.text == Key.Escape && root.all-selected {
+            root.clear-select-all();
+            return reject;
+        }
+        reject
+    }
+
+    body-layout := VerticalLayout {
+        width: parent.width;
+        body := DocumentText {
+            text: root.text;
+            default-font-size: root.font-size;
+            default-color: root.text-color;
+            allow-links: root.allow-links;
+            open-link(url) => { root.open-link(url); }
+            changed has-selection => {
+                if !self.has-selection && root.all-selected {
+                    root.clear-select-all();
+                }
+            }
+        }
+    }
 }
 
 component DocumentTable inherits ScrollView {
     in property <int> columns;
     in property <[RichTableRow]> rows;
+    in property <bool> compact: false;
+    in property <bool> allow-links: false;
+    callback open-link(string);
     private property <length> column-width: max(96px, root.width / root.columns);
 
     min-width: 0px;
@@ -38,17 +154,22 @@ component DocumentTable inherits ScrollView {
 
     grid := VerticalLayout {
         width: root.content-width;
-        for row in root.rows: HorizontalLayout {
+        for row[row-idx] in root.rows: HorizontalLayout {
             alignment: start;
             for cell in row.cells: Rectangle {
                 width: root.column-width * cell.span;
-                background: cell.heading ? ClippyTheme.hover : ClippyTheme.surface;
+                background: cell.heading ? ClippyTheme.hover
+                    : (row-idx >= 2 && Math.mod(row-idx, 2) == 0) ? ClippyTheme.background
+                    : ClippyTheme.surface;
                 border-width: 1px;
                 border-color: ClippyTheme.border;
                 VerticalLayout {
                     padding: 8px;
                     DocumentText {
                         text: cell.body;
+                        default-font-size: root.compact ? 12px : 12.5px;
+                        allow-links: root.allow-links;
+                        open-link(url) => { root.open-link(url); }
                         horizontal-alignment: cell.alignment == RichAlignment.right ? right
                             : cell.alignment == RichAlignment.center ? center
                             : cell.alignment == RichAlignment.left ? left : start;
@@ -61,6 +182,34 @@ component DocumentTable inherits ScrollView {
 
 export component RichDocumentView inherits ScrollView {
     in property <[RichBlock]> blocks;
+    in property <bool> compact: false;
+    in property <string> plain-text;
+    in property <int> prose-block-count;
+    in property <bool> allow-links: false;
+    callback copy-text(string);
+    callback open-link(string);
+
+    private property <bool> all-selected: false;
+    changed blocks => { root.all-selected = false; }
+
+    pure function heading-size(level: int) -> length {
+        if level == 1 { return root.compact ? 18px : 20px; }
+        if level == 2 { return root.compact ? 16px : 17.5px; }
+        if level == 3 { return root.compact ? 14.5px : 15.5px; }
+        if level == 4 { return root.compact ? 13.5px : 14px; }
+        if level == 5 { return root.compact ? 13px : 13.5px; }
+        return root.compact ? 12.5px : 13px;
+    }
+
+    pure function quote-accent(level: int) -> color {
+        if level == 1 { return ClippyTheme.accent; }
+        if level == 2 { return ClippyTheme.success; }
+        if level == 3 { return ClippyTheme.dark ? #c084fc : #7c3aed; }
+        if level == 4 { return ClippyTheme.warning; }
+        if level == 5 { return ClippyTheme.danger; }
+        return ClippyTheme.muted;
+    }
+
     min-height: 0px;
     vertical-stretch: 1;
     horizontal-scrollbar-policy: always-off;
@@ -70,21 +219,326 @@ export component RichDocumentView inherits ScrollView {
         width: root.visible-width;
         alignment: start;
         padding: 12px;
-        spacing: 8px;
+        spacing: root.compact ? 8px : 10px;
         for block in root.blocks: VerticalLayout {
-            if block.columns > 0: DocumentTable { columns: block.columns; rows: block.rows; }
-            if block.columns == 0 && block.code-font == "": DocumentText { text: block.body; }
-            if block.code-font != "": Rectangle {
+            if block.kind == RichBlockKind.heading: VerticalLayout {
+                spacing: 4px;
+                ProseBlockText {
+                    text: block.body;
+                    font-size: root.heading-size(block.level);
+                    allow-links: root.allow-links;
+                    multi-block: root.prose-block-count > 1 && root.plain-text != "";
+                    all-selected: root.all-selected;
+                    activate-select-all => { root.all-selected = true; }
+                    clear-select-all => { root.all-selected = false; }
+                    copy-all => { if root.plain-text != "" { root.copy-text(root.plain-text); } }
+                    open-link(url) => { root.open-link(url); }
+                }
+                if block.level <= 2: Rectangle {
+                    height: 1px;
+                    // 使用半透明分割线，避免与代码框实色边框混淆，保持标题下划线柔和可读。
+                    background: ClippyTheme.border.with-alpha(0.55);
+                }
+            }
+
+            if block.kind == RichBlockKind.text: ProseBlockText {
+                text: block.body;
+                font-size: root.compact ? 13px : 13.5px;
+                allow-links: root.allow-links;
+                multi-block: root.prose-block-count > 1 && root.plain-text != "";
+                all-selected: root.all-selected;
+                activate-select-all => { root.all-selected = true; }
+                clear-select-all => { root.all-selected = false; }
+                copy-all => { if root.plain-text != "" { root.copy-text(root.plain-text); } }
+                open-link(url) => { root.open-link(url); }
+            }
+
+            if block.kind == RichBlockKind.quote: Rectangle {
+                clip: true;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: block.level == 0 ? ClippyTheme.border
+                    : root.quote-accent(block.level).with-alpha(ClippyTheme.dark ? 0.34 : 0.24);
+                background: block.level == 0 ? ClippyTheme.surface
+                    : root.quote-accent(block.level).with-alpha(ClippyTheme.dark ? 0.14 : 0.06);
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 3px;
+                    height: parent.height;
+                    background: root.quote-accent(block.level);
+                }
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 4px;
+                    if block.label != "": Text {
+                        text: block.label;
+                        color: block.level == 0 ? ClippyTheme.muted : root.quote-accent(block.level);
+                        font-size: 11px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                    ProseBlockText {
+                        text: block.body;
+                        font-size: root.compact ? 12.5px : 13px;
+                        text-color: block.level == 0 ? ClippyTheme.muted : ClippyTheme.foreground;
+                        allow-links: root.allow-links;
+                        multi-block: root.prose-block-count > 1 && root.plain-text != "";
+                        all-selected: root.all-selected;
+                        activate-select-all => { root.all-selected = true; }
+                        clear-select-all => { root.all-selected = false; }
+                        copy-all => { if root.plain-text != "" { root.copy-text(root.plain-text); } }
+                        open-link(url) => { root.open-link(url); }
+                    }
+                }
+            }
+
+            if block.kind == RichBlockKind.list-item: HorizontalLayout {
+                padding-left: min(6, max(0, block.level)) * 14px;
+                spacing: 6px;
+                alignment: start;
+                Text {
+                    min-width: 16px;
+                    text: block.label != "" ? block.label : "•";
+                    color: block.label == "☑" ? ClippyTheme.accent : ClippyTheme.muted;
+                    font-size: root.compact ? 13px : 13.5px;
+                    font-weight: 600;
+                    vertical-alignment: top;
+                }
+                ProseBlockText {
+                    horizontal-stretch: 1;
+                    text: block.body;
+                    font-size: root.compact ? 13px : 13.5px;
+                    allow-links: root.allow-links;
+                    multi-block: root.prose-block-count > 1 && root.plain-text != "";
+                    all-selected: root.all-selected;
+                    activate-select-all => { root.all-selected = true; }
+                    clear-select-all => { root.all-selected = false; }
+                    copy-all => { if root.plain-text != "" { root.copy-text(root.plain-text); } }
+                    open-link(url) => { root.open-link(url); }
+                }
+            }
+
+            if block.kind == RichBlockKind.divider: VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                Rectangle {
+                    height: 1px;
+                    background: ClippyTheme.border.with-alpha(0.75);
+                }
+            }
+
+            if block.kind == RichBlockKind.code: Rectangle {
+                clip: true;
                 background: ClippyTheme.surface;
                 border-color: ClippyTheme.border;
                 border-width: 1px;
                 border-radius: 6px;
                 VerticalLayout {
-                    padding: 10px;
-                    DocumentText {
-                        text: ClippyTheme.dark ? block.dark-code : block.body;
-                        default-font-family: block.code-font;
-                        default-font-size: 12px;
+                    if block.label != "" || block.raw-text != "": VerticalLayout {
+                        Rectangle {
+                            height: 24px;
+                            background: ClippyTheme.background.with-alpha(0.6);
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 6px;
+                                spacing: 8px;
+                                Text {
+                                    text: block.label != "" ? block.label : @tr("CODE");
+                                    font-family: block.code-font;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    color: ClippyTheme.muted;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                if block.raw-text != "": DocumentCopyPill {
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.copy-text(block.raw-text); }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            height: 1px;
+                            background: ClippyTheme.border.with-alpha(0.6);
+                        }
+                    }
+                    VerticalLayout {
+                        padding: 10px;
+                        DocumentText {
+                            text: ClippyTheme.dark ? block.dark-code : block.body;
+                            default-font-family: block.code-font;
+                            default-font-size: 12px;
+                        }
+                    }
+                }
+            }
+
+            if block.kind == RichBlockKind.table && block.columns > 0: DocumentTable {
+                columns: block.columns;
+                rows: block.rows;
+                compact: root.compact;
+                allow-links: root.allow-links;
+                open-link(url) => { root.open-link(url); }
+            }
+
+            if block.kind == RichBlockKind.kv-card: Rectangle {
+                clip: true;
+                background: ClippyTheme.surface;
+                border-color: block.level == 1 ? ClippyTheme.highlight.with-alpha(0.55) : ClippyTheme.border;
+                border-width: 1px;
+                border-radius: 8px;
+                if block.level == 1: Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 3px;
+                    height: parent.height;
+                    background: ClippyTheme.highlight;
+                }
+                VerticalLayout {
+                    padding-left: block.level == 1 ? 13px : 11px;
+                    padding-right: 11px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+                    if block.label != "" || block.raw-text != "": HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: block.label;
+                            color: block.level == 1 ? ClippyTheme.accent : ClippyTheme.muted;
+                            font-size: 11px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        if block.raw-text != "": DocumentCopyPill {
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.copy-text(block.raw-text); }
+                        }
+                    }
+                    if block.raw-text != "": Rectangle {
+                        background: ClippyTheme.background;
+                        border-color: ClippyTheme.border;
+                        border-width: 1px;
+                        border-radius: 6px;
+                        VerticalLayout {
+                            padding: 8px;
+                            DocumentText {
+                                text: block.dark-code;
+                                default-font-family: block.code-font;
+                                default-font-size: 12px;
+                            }
+                        }
+                    }
+                    if block.fields.length > 0: VerticalLayout {
+                        spacing: 5px;
+                        for kv in block.fields: HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                width: root.compact ? 84px : 108px;
+                                text: kv.label;
+                                color: ClippyTheme.muted;
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: kv.value;
+                                color: ClippyTheme.foreground;
+                                font-family: block.code-font;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
+                            DocumentCopyPill {
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.copy-text(kv.value); }
+                            }
+                        }
+                    }
+                    if block.hint != "": Text {
+                        text: block.hint;
+                        color: ClippyTheme.muted;
+                        font-size: 11.5px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if block.kind == RichBlockKind.color-card: Rectangle {
+                clip: true;
+                background: ClippyTheme.surface;
+                border-color: ClippyTheme.border;
+                border-width: 1px;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    Rectangle {
+                        height: 76px;
+                        border-radius: 7px;
+                        border-width: 1px;
+                        border-color: ClippyTheme.border;
+                        background: block.accent-color;
+                        Text {
+                            text: block.label;
+                            color: block.accent-light-text ? #f5f6fa : #1c1d22;
+                            font-size: 12px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if block.raw-text != "": HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: block.raw-text;
+                            color: ClippyTheme.foreground;
+                            font-family: block.code-font;
+                            font-size: 14px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        DocumentCopyPill {
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.copy-text(block.raw-text); }
+                        }
+                    }
+                    if block.fields.length > 0: VerticalLayout {
+                        spacing: 5px;
+                        for kv in block.fields: HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                width: 56px;
+                                text: kv.label;
+                                color: ClippyTheme.muted;
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: kv.value;
+                                color: ClippyTheme.foreground;
+                                font-family: block.code-font;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
+                            DocumentCopyPill {
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.copy-text(kv.value); }
+                            }
+                        }
                     }
                 }
             }

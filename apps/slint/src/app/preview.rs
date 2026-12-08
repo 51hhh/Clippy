@@ -10,7 +10,7 @@ use clippy_storage::{
 };
 use clippy_translate::types::{TranslationProvider, TranslationResult};
 use image::{DynamicImage, ImageError, ImageFormat, ImageReader, RgbaImage};
-use slint::{ComponentHandle, LogicalSize, Model};
+use slint::{ComponentHandle, LogicalSize};
 use std::{
     io::Cursor,
     sync::{
@@ -168,18 +168,21 @@ impl Details {
         };
         match self.body {
             Body::Text(text, document) => {
-                let model_doc = document
-                    .map(preview_document::Document::into_model)
-                    .unwrap_or_default();
-                let plain_body = if model_doc.row_count() == 0 {
-                    preview_document::plain_styled(&text).unwrap_or_default()
-                } else {
-                    Default::default()
+                let (model_doc, doc_plain, doc_prose_count) = match document {
+                    Some(doc) => {
+                        let plain = doc.plain_text().to_owned();
+                        let count = doc.prose_block_count();
+                        (doc.into_model(), plain, count)
+                    }
+                    None => Default::default(),
                 };
-                model.plain_body = plain_body;
+                // 预先保留源码 StyledText，切换"原文 / 渲染"视图时无需二次后台读取。
+                model.plain_body = preview_document::plain_styled(&text).unwrap_or_default();
                 model.plain_font = preview_document::code_font().into();
                 model.content = text.into();
                 model.document = model_doc;
+                model.document_plain = doc_plain.into();
+                model.prose_block_count = doc_prose_count;
             }
             Body::Image {
                 picture,
@@ -536,19 +539,34 @@ fn prepare(
     } else {
         match clip.content_type {
             ContentType::Text | ContentType::Html => {
-                let document = if let Some(doc) = clip
+                let html_has_table = clip
                     .html_content
                     .as_deref()
-                    .and_then(preview_document::html)
-                {
-                    badge = "HTML";
-                    Some(doc)
+                    .is_some_and(html_contains_table);
+                let document = if html_has_table {
+                    if let Some(doc) = clip
+                        .html_content
+                        .as_deref()
+                        .and_then(preview_document::html)
+                    {
+                        badge = "HTML";
+                        Some(doc)
+                    } else {
+                        None
+                    }
                 } else if let Some((detected, doc)) = clip
                     .text_content
                     .as_deref()
                     .and_then(preview_document::text_classified)
                 {
                     badge = detected;
+                    Some(doc)
+                } else if let Some(doc) = clip
+                    .html_content
+                    .as_deref()
+                    .and_then(preview_document::html)
+                {
+                    badge = "HTML";
                     Some(doc)
                 } else {
                     None
@@ -594,6 +612,12 @@ fn prepare(
         badge,
         body,
     }
+}
+
+fn html_contains_table(html: &str) -> bool {
+    html.as_bytes()
+        .windows(6)
+        .any(|w| w.eq_ignore_ascii_case(b"<table"))
 }
 
 pub(super) fn thumbnail(bytes: &[u8], edge: u32) -> Result<RgbaImage, ImageError> {
@@ -738,5 +762,73 @@ mod tests {
             preview.attempt_for("hello", true),
             vision::TranslationAttempt::Default
         );
+    }
+
+    #[test]
+    fn classifies_fenceless_markdown_colors_json_and_html_wrapping_code() {
+        use slint::Model;
+        let base_clip = |id, ct, text: Option<&str>, html: Option<&str>| ClipItem {
+            id,
+            content_type: ct,
+            text_content: text.map(str::to_owned),
+            html_content: html.map(str::to_owned),
+            image_data: None,
+            content_hash: format!("hash-{id}"),
+            is_favorite: false,
+            created_at: 0,
+            byte_size: 128,
+            is_sensitive: false,
+        };
+
+        let md = prepare(
+            base_clip(
+                1,
+                ContentType::Text,
+                Some("## Release Notes\n\n- Added **Markdown**\n- Fixed parser"),
+                None,
+            ),
+            None,
+            false,
+            None,
+        );
+        assert_eq!(md.badge, "MARKDOWN");
+        let md_model = md.into_model(1);
+        assert!(md_model.document.row_count() >= 2);
+        assert_ne!(md_model.plain_body, Default::default());
+
+        let color = prepare(
+            base_clip(2, ContentType::Text, Some("#5b6cff"), None),
+            None,
+            false,
+            None,
+        );
+        assert_eq!(color.badge, "COLOR");
+        assert_eq!(color.into_model(2).document.row_count(), 1);
+
+        let wrapped_code = prepare(
+            base_clip(
+                3,
+                ContentType::Html,
+                Some("pub fn hello(name: &str) {\n    println!(\"{name}\");\n}"),
+                Some("<pre><span>pub fn hello...</span></pre>"),
+            ),
+            None,
+            false,
+            None,
+        );
+        assert_eq!(wrapped_code.badge, "RUST");
+
+        let html_table = prepare(
+            base_clip(
+                4,
+                ContentType::Html,
+                Some("a b"),
+                Some("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>"),
+            ),
+            None,
+            false,
+            None,
+        );
+        assert_eq!(html_table.badge, "HTML");
     }
 }

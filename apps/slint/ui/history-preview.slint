@@ -11,6 +11,8 @@ export struct ClipPreview {
     plain-body: styled-text,
     plain-font: string,
     document: [RichBlock],
+    document-plain: string,
+    prose-block-count: int,
     image: image,
     recognized: string,
     ocr-busy: bool,
@@ -47,6 +49,7 @@ export component HistoryPreviewPane inherits Rectangle {
     callback open-image();
     callback focus-history();
 
+    private property <bool> show-raw: false;
     private property <bool> ready: root.selected-id != "" && root.preview.clip-id == root.selected-id;
     private property <bool> sensitive: root.selected-sensitive || (root.ready && root.preview.protected);
     private property <bool> has-item: root.ready && !root.sensitive && root.preview.kind != "";
@@ -61,6 +64,7 @@ export component HistoryPreviewPane inherits Rectangle {
     horizontal-stretch: 1;
     background: ClippyTheme.background;
 
+    changed selected-id => { root.show-raw = false; }
     changed focus-request => { preview_keys.focus(); }
 
     Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: ClippyTheme.border; }
@@ -114,6 +118,15 @@ export component HistoryPreviewPane inherits Rectangle {
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
+                    }
+                    if root.has-item && !root.is-image && root.preview.document.length > 0: SurfaceButton {
+                        y: (parent.height - self.height) / 2;
+                        height: 24px;
+                        outlined: true;
+                        horizontal-padding: 8px;
+                        caption: root.show-raw ? @tr("Preview") : @tr("Source");
+                        label: root.show-raw ? @tr("Show formatted preview") : @tr("Show raw source");
+                        clicked => { root.show-raw = !root.show-raw; }
                     }
                     IconToolButton {
                         y: (parent.height - self.height) / 2;
@@ -263,14 +276,19 @@ export component HistoryPreviewPane inherits Rectangle {
 
             if root.has-item && root.message == "" && !root.is-image: Rectangle {
                 vertical-stretch: 1;
-                if root.preview.document.length > 0: RichDocumentView {
+                if root.preview.document.length > 0 && !root.show-raw: RichDocumentView {
                     x: 0px;
                     y: 0px;
                     width: parent.width;
                     height: parent.height;
+                    compact: true;
                     blocks: root.preview.document;
+                    plain-text: root.preview.document-plain;
+                    prose-block-count: root.preview.prose-block-count;
+                    allow-links: false;
+                    copy-text(text) => { root.copy-text(text); }
                 }
-                if root.preview.document.length == 0: plain-scroll := ScrollView {
+                if root.preview.document.length == 0 || root.show-raw: plain-scroll := ScrollView {
                     x: 0px;
                     y: 0px;
                     width: parent.width;

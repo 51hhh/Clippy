@@ -1,4 +1,5 @@
 import { AboutSlint, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { RichBlock, RichDocumentView } from "rich-document.slint";
 import {
     ActionFooterBar,
     ClippyIcon,
@@ -135,6 +136,9 @@ export struct UpdateView {
     failed: bool,
     available: string,
     notes: string,
+    notes-document: [RichBlock],
+    notes-plain: string,
+    notes-prose-count: int,
     operation-pending: bool,
     can-download: bool,
     can-cancel: bool,
@@ -1849,11 +1853,56 @@ export component SettingsPane inherits Rectangle {
                                         if root.update-view.failed: SettingHint { text: @tr("Could not check for updates"); color: ClippyTheme.danger; }
                                         if root.update-view.available != "": SettingHint { text: root.update-view.available; color: ClippyTheme.foreground; }
                                         if root.update-view.install-status != "": SettingHint { text: root.update-view.install-status; }
-                                        if root.update-view.notes != "": SurfaceCard {
+                                        if root.update-view.notes != "" || root.update-view.notes-document.length > 0: SurfaceCard {
+                                            clip: true;
                                             background: ClippyTheme.settings-canvas;
                                             VerticalLayout {
-                                                padding: 10px;
-                                                SettingHint { text: root.update-view.notes; color: ClippyTheme.foreground; }
+                                                padding: 0px;
+                                                Rectangle {
+                                                    height: 32px;
+                                                    HorizontalLayout {
+                                                        padding-left: 12px;
+                                                        padding-right: 8px;
+                                                        spacing: 8px;
+                                                        Text {
+                                                            text: @tr("Release notes");
+                                                            color: ClippyTheme.muted;
+                                                            font-size: 11px;
+                                                            font-weight: 700;
+                                                            vertical-alignment: center;
+                                                            horizontal-stretch: 1;
+                                                        }
+                                                        if root.update-view.release-url != "": SurfaceButton {
+                                                            y: (parent.height - self.height) / 2;
+                                                            height: 22px;
+                                                            outlined: true;
+                                                            horizontal-padding: 8px;
+                                                            caption: @tr("View on GitHub");
+                                                            label: @tr("View release notes on GitHub");
+                                                            clicked => { root.data-action(13, root.update-view.release-url); }
+                                                        }
+                                                    }
+                                                    Rectangle {
+                                                        y: parent.height - 1px;
+                                                        width: parent.width;
+                                                        height: 1px;
+                                                        background: ClippyTheme.border;
+                                                    }
+                                                }
+                                                if root.update-view.notes-document.length > 0: RichDocumentView {
+                                                    height: 300px;
+                                                    compact: false;
+                                                    blocks: root.update-view.notes-document;
+                                                    plain-text: root.update-view.notes-plain;
+                                                    prose-block-count: root.update-view.notes-prose-count;
+                                                    allow-links: true;
+                                                    copy-text(text) => { root.data-action(16, text); }
+                                                    open-link(url) => { root.data-action(13, url); }
+                                                }
+                                                if root.update-view.notes-document.length == 0 && root.update-view.notes != "": VerticalLayout {
+                                                    padding: 12px;
+                                                    SettingHint { text: root.update-view.notes; color: ClippyTheme.foreground; }
+                                                }
                                             }
                                         }
                                     }
