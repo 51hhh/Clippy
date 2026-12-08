@@ -811,7 +811,9 @@ fn render_markdown(source: &str, allow_links: bool) -> Option<Document> {
     let mut document = Builder::default();
     let mut highlighter = code::Highlighter::default();
     let mut list_stack: Vec<Option<u64>> = Vec::new();
-    let mut link_stack: Vec<Option<String>> = Vec::new();
+    let mut link_stack: Vec<(Option<String>, usize)> = Vec::new();
+    let mut image_depth: usize = 0;
+    let mut image_plain_start: Option<usize> = None;
     let mut code_block: Option<(String, String)> = None;
     let mut nesting: usize = 0;
 
@@ -882,10 +884,8 @@ fn render_markdown(source: &str, allow_links: bool) -> Option<Document> {
                         });
                     }
                     Tag::List(start) => {
-                        // 子列表开始前先提交父列表项已有文本，防止嵌套项覆盖父项。
-                        if document.list_item.is_some() {
-                            document.flush_text();
-                        }
+                        // 开始任何列表（含引用块后接列表或嵌套子列表）前先提交已有文本。
+                        document.flush_text();
                         list_stack.push(start);
                     }
                     Tag::Item => {
@@ -933,7 +933,18 @@ fn render_markdown(source: &str, allow_links: bool) -> Option<Document> {
                         if safe.is_some() {
                             document.markup.push('[');
                         }
-                        link_stack.push(safe);
+                        let start = document.markup.len();
+                        link_stack.push((safe, start));
+                    }
+                    Tag::Image { .. } => {
+                        if image_depth == 0 {
+                            document.markup.push_str("🖼 ");
+                            if document.table.is_none() {
+                                document.plain.push_str("🖼 ");
+                            }
+                            image_plain_start = Some(document.markup.len());
+                        }
+                        image_depth += 1;
                     }
                     _ => {}
                 }
@@ -985,7 +996,7 @@ fn render_markdown(source: &str, allow_links: bool) -> Option<Document> {
                     TagEnd::Paragraph => {
                         if document.table.is_none()
                             && document.list_item.is_none()
-                            && document.quotes.is_none_or_empty()
+                            && document.quotes.is_empty()
                         {
                             document.flush_text();
                         }
@@ -998,10 +1009,29 @@ fn render_markdown(source: &str, allow_links: bool) -> Option<Document> {
                     TagEnd::Emphasis => document.markup.push('*'),
                     TagEnd::Strikethrough => document.markup.push_str("~~"),
                     TagEnd::Link => {
-                        if let Some(Some(url)) = link_stack.pop() {
+                        if let Some((Some(url), label_start)) = link_stack.pop() {
+                            if document.markup.len() == label_start {
+                                escape(&url, &mut document.markup);
+                                if document.table.is_none() {
+                                    document.plain.push_str(&url);
+                                }
+                            }
                             document.markup.push_str("](<");
                             document.markup.push_str(&url.replace(['<', '>', '\\'], ""));
                             document.markup.push_str(">)");
+                        }
+                    }
+                    TagEnd::Image => {
+                        image_depth = image_depth.saturating_sub(1);
+                        if image_depth == 0
+                            && image_plain_start
+                                .take()
+                                .is_some_and(|start| document.markup.len() == start)
+                        {
+                            document.markup.push_str("Image");
+                            if document.table.is_none() {
+                                document.plain.push_str("Image");
+                            }
                         }
                     }
                     _ => {}
@@ -1050,16 +1080,6 @@ fn render_markdown(source: &str, allow_links: bool) -> Option<Document> {
     let doc = document.finish()?;
     cache_put(CacheKind::Markdown, allow_links, source, "MARKDOWN", &doc);
     Some(doc)
-}
-
-trait QuoteStackExt {
-    fn is_none_or_empty(&self) -> bool;
-}
-
-impl QuoteStackExt for Vec<QuoteFrame> {
-    fn is_none_or_empty(&self) -> bool {
-        self.is_empty()
-    }
 }
 
 fn heading_level_u8(level: pulldown_cmark::HeadingLevel) -> u8 {
@@ -1240,6 +1260,29 @@ mod tests {
         ));
         assert!(text("[A plain checklist]").is_none());
         assert!(!has_code_hint("Let's call later."));
+    }
+
+    #[test]
+    fn quote_followed_by_list_empty_link_and_inert_images_render_cleanly() {
+        let doc = markdown_with_links(concat!(
+            "> [!NOTE]\n> Important context.\n\n",
+            "- First item with ![shot](https://example.test/a.png)\n",
+            "- Second item with ![]() and [](https://github.com/51hhh/Clippy)\n",
+        ))
+        .unwrap();
+
+        assert!(matches!(
+            &doc.blocks[0],
+            Block::Quote { alert_kind: 1, title, plain, .. } if title == "NOTE" && plain == "Important context."
+        ));
+        assert!(matches!(
+            &doc.blocks[1],
+            Block::ListItem { marker, plain, .. } if marker == "•" && plain.contains("🖼 shot")
+        ));
+        assert!(matches!(
+            &doc.blocks[2],
+            Block::ListItem { marker, plain, .. } if marker == "•" && plain.contains("🖼 Image") && plain.contains("https://github.com/51hhh/Clippy")
+        ));
     }
 
     #[test]
