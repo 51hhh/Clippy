@@ -123,7 +123,7 @@ impl Engine {
             )
         })?;
         let translator = self.translator_for(pair)?;
-        translate_preserving_lines(translator, text)
+        translate_preserving_lines(translator, pair, text)
             .map_err(|error| ("internal", error.to_string()))
     }
 
@@ -198,21 +198,24 @@ fn resolve_model_paths(pair_dir: &Path) -> Option<(PathBuf, PathBuf)> {
 
 fn translate_preserving_lines(
     translator: &Translator<ArgosTokenizer>,
+    pair: &str,
     text: &str,
 ) -> Result<String, String> {
     let normalized = text.replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
-    let mut positions = Vec::new();
+    let segmented: Vec<Vec<LineSegment<'_>>> =
+        lines.iter().map(|line| segment_line(line, pair)).collect();
+
     let mut batch = Vec::new();
-    for (idx, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            positions.push(idx);
-            batch.push(trimmed);
+    for segments in &segmented {
+        for segment in segments {
+            if let LineSegment::Translate(piece) = segment {
+                batch.push(*piece);
+            }
         }
     }
     if batch.is_empty() {
-        return Err("Translation input is empty".to_string());
+        return Ok(lines.join("\n"));
     }
 
     let options = TranslationOptions {
@@ -224,15 +227,449 @@ fn translate_preserving_lines(
     let translated = translator
         .translate_batch(&batch, &options, None)
         .map_err(|error| error.to_string())?;
-    if translated.len() != positions.len() {
+    if translated.len() != batch.len() {
         return Err("Unexpected translation batch output length".to_string());
     }
 
-    let mut output_lines: Vec<String> = lines.iter().map(|line| (*line).to_string()).collect();
-    for (idx, (piece, _score)) in positions.into_iter().zip(translated) {
-        output_lines[idx] = clean_decoded_text(&piece);
+    let mut translated_iter = translated
+        .into_iter()
+        .map(|(piece, _score)| clean_decoded_text(&piece));
+    let mut output_lines = Vec::with_capacity(segmented.len());
+    for segments in segmented {
+        let mut out = String::new();
+        for segment in segments {
+            match segment {
+                LineSegment::Literal(lit) => out.push_str(lit),
+                LineSegment::Translate(_) => {
+                    if let Some(piece) = translated_iter.next() {
+                        out.push_str(&piece);
+                    }
+                }
+            }
+        }
+        output_lines.push(out);
     }
     Ok(output_lines.join("\n"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineSegment<'a> {
+    Literal(&'a str),
+    Translate(&'a str),
+}
+
+fn is_han(ch: char) -> bool {
+    matches!(ch as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff)
+}
+
+fn is_latin_letter(ch: char) -> bool {
+    matches!(ch as u32, 0x41..=0x5a | 0x61..=0x7a | 0xc0..=0x24f)
+}
+
+fn is_protected_identifier(token: &str) -> bool {
+    if !token.chars().any(|ch| ch.is_ascii_alphanumeric()) {
+        return false;
+    }
+    if token
+        .chars()
+        .any(|ch| matches!(ch, '_' | '/' | '\\' | '{' | '}' | '!' | '@' | '#' | '='))
+        || token.contains("::")
+    {
+        return true;
+    }
+
+    let bytes = token.as_bytes();
+    if bytes
+        .windows(3)
+        .any(|w| w[1] == b'.' && w[0].is_ascii_alphanumeric() && w[2].is_ascii_alphanumeric())
+    {
+        return true;
+    }
+
+    let chars: Vec<char> = token.chars().collect();
+    chars
+        .windows(2)
+        .any(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase())
+        || chars.windows(3).any(|triple| {
+            triple[0].is_ascii_uppercase()
+                && triple[1].is_ascii_uppercase()
+                && triple[2].is_ascii_lowercase()
+        })
+}
+
+fn is_translatable_slice(text: &str, pair: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if pair == "zh-en" {
+        trimmed.chars().any(is_han)
+    } else {
+        has_english_prose(trimmed)
+    }
+}
+
+fn has_english_prose(text: &str) -> bool {
+    let is_token_char = |ch: char| {
+        is_latin_letter(ch)
+            || ch.is_ascii_digit()
+            || matches!(
+                ch,
+                '_' | '/'
+                    | '\\'
+                    | '{'
+                    | '}'
+                    | '!'
+                    | '@'
+                    | '#'
+                    | '$'
+                    | '%'
+                    | '='
+                    | '<'
+                    | '>'
+                    | ':'
+                    | '.'
+                    | '-'
+            )
+    };
+
+    let check = |slice: &str| {
+        let trimmed = slice.trim_matches(|c: char| matches!(c, '.' | ':' | '!' | '?' | '-'));
+        trimmed.chars().any(is_latin_letter) && !is_protected_identifier(trimmed)
+    };
+
+    let mut start = None;
+    for (idx, ch) in text.char_indices() {
+        if is_token_char(ch) {
+            start.get_or_insert(idx);
+        } else if let Some(begin) = start.take()
+            && check(&text[begin..idx])
+        {
+            return true;
+        }
+    }
+    start.is_some_and(|begin| check(&text[begin..]))
+}
+
+fn split_leading_prefix(line: &str) -> (&str, &str) {
+    let ws_end = line
+        .char_indices()
+        .find(|(_, ch)| !ch.is_whitespace())
+        .map_or(line.len(), |(idx, _)| idx);
+    let after_ws = &line[ws_end..];
+    if let Some(first) = after_ws.chars().next() {
+        if matches!(first, '•' | '◦' | '▪' | '-' | '*' | '>') {
+            let after_marker = &after_ws[first.len_utf8()..];
+            let space_len = after_marker
+                .char_indices()
+                .find(|(_, ch)| *ch != ' ' && *ch != '\t')
+                .map_or(after_marker.len(), |(idx, _)| idx);
+            if space_len > 0 || after_marker.is_empty() {
+                let split = ws_end + first.len_utf8() + space_len;
+                return (&line[..split], &line[split..]);
+            }
+        } else if first.is_ascii_digit() {
+            let digit_len = after_ws
+                .bytes()
+                .take_while(|byte| byte.is_ascii_digit())
+                .count();
+            let after_digits = &after_ws[digit_len..];
+            if after_digits.starts_with('.') || after_digits.starts_with(')') {
+                let after_punct = &after_digits[1..];
+                let space_len = after_punct
+                    .char_indices()
+                    .find(|(_, ch)| *ch != ' ' && *ch != '\t')
+                    .map_or(after_punct.len(), |(idx, _)| idx);
+                if space_len > 0 {
+                    let split = ws_end + digit_len + 1 + space_len;
+                    return (&line[..split], &line[split..]);
+                }
+            }
+        }
+    }
+    (&line[..ws_end], after_ws)
+}
+
+fn find_protected_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut idx = 0usize;
+    while idx < text.len() {
+        let slice = &text[idx..];
+        let ch = slice.chars().next().expect("non-empty slice");
+        if ch == '`' {
+            if let Some(rel_end) = slice[1..].find('`') {
+                let end = idx + 1 + rel_end + 1;
+                spans.push((idx, end));
+                idx = end;
+                continue;
+            }
+            idx += 1;
+            continue;
+        }
+        if slice.starts_with("http://") || slice.starts_with("https://") {
+            let mut rel_end = slice
+                .char_indices()
+                .find(|(_, c)| {
+                    c.is_whitespace()
+                        || matches!(
+                            c,
+                            ')' | ']' | '>' | '"' | '\'' | '，' | '。' | '）' | '】' | '；'
+                        )
+                })
+                .map_or(slice.len(), |(pos, _)| pos);
+            while rel_end > 0 {
+                let last = slice[..rel_end].chars().next_back().unwrap_or_default();
+                if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') {
+                    rel_end -= last.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            if rel_end > "https://".len() {
+                let end = idx + rel_end;
+                spans.push((idx, end));
+                idx = end;
+                continue;
+            }
+        }
+        if ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '~') {
+            let mut brace_depth = 0usize;
+            let mut rel_end = 0usize;
+            for (pos, c) in slice.char_indices() {
+                let is_tok = c.is_ascii_alphanumeric()
+                    || matches!(
+                        c,
+                        '_' | '/'
+                            | '\\'
+                            | '-'
+                            | '.'
+                            | '!'
+                            | '@'
+                            | '#'
+                            | '$'
+                            | '%'
+                            | '='
+                            | '<'
+                            | '>'
+                            | ':'
+                            | '{'
+                            | '}'
+                            | '~'
+                    )
+                    || (brace_depth > 0 && c == ',');
+                if !is_tok {
+                    break;
+                }
+                if c == '{' {
+                    brace_depth += 1;
+                } else if c == '}' {
+                    brace_depth = brace_depth.saturating_sub(1);
+                }
+                rel_end = pos + c.len_utf8();
+            }
+            let mut end = idx + rel_end;
+            while end > idx {
+                let last = text[idx..end].chars().next_back().unwrap_or_default();
+                if matches!(last, '.' | ':' | '!' | '?' | '-' | ',') {
+                    end -= last.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            if end > idx && is_protected_identifier(&text[idx..end]) {
+                spans.push((idx, end));
+                idx = end;
+                continue;
+            }
+            idx += rel_end.max(ch.len_utf8());
+            continue;
+        }
+        idx += ch.len_utf8();
+    }
+    spans
+}
+
+fn unmatched_counts(text: &str, open: char, close: char) -> (usize, usize) {
+    let mut excess_open = 0usize;
+    let mut unmatched_close = 0usize;
+    for ch in text.chars() {
+        if ch == open {
+            excess_open += 1;
+        } else if ch == close {
+            if excess_open > 0 {
+                excess_open -= 1;
+            } else {
+                unmatched_close += 1;
+            }
+        }
+    }
+    (excess_open, unmatched_close)
+}
+
+fn push_gap_segments<'a>(gap: &'a str, pair: &str, out: &mut Vec<LineSegment<'a>>) {
+    if !is_translatable_slice(gap, pair) {
+        if !gap.is_empty() {
+            out.push(LineSegment::Literal(gap));
+        }
+        return;
+    }
+
+    let mut start = 0usize;
+    let mut end = gap.len();
+    loop {
+        let mut changed = false;
+        let inner = &gap[start..end];
+        if let (Some(first), Some(last)) = (inner.chars().next(), inner.chars().next_back()) {
+            let matching_pair = matches!(
+                (first, last),
+                ('(', ')') | ('（', '）') | ('[', ']') | ('【', '】')
+            );
+            if matching_pair && closes_only_at_end(inner, first, last) {
+                start += first.len_utf8();
+                end -= last.len_utf8();
+                changed = true;
+            }
+        }
+        let inner = &gap[start..end];
+        if let Some(first) = inner.chars().next() {
+            let is_unmatched_open = match first {
+                '(' => unmatched_counts(inner, '(', ')').0 > 0,
+                '（' => unmatched_counts(inner, '（', '）').0 > 0,
+                '[' => unmatched_counts(inner, '[', ']').0 > 0,
+                '【' => unmatched_counts(inner, '【', '】').0 > 0,
+                _ => false,
+            };
+            if first.is_whitespace()
+                || matches!(
+                    first,
+                    '+' | '|'
+                        | ','
+                        | '，'
+                        | ';'
+                        | '；'
+                        | ':'
+                        | '：'
+                        | '•'
+                        | '·'
+                        | ')'
+                        | '）'
+                        | ']'
+                        | '】'
+                )
+                || is_unmatched_open
+            {
+                start += first.len_utf8();
+                changed = true;
+            }
+        }
+        let inner = &gap[start..end];
+        if let Some(last) = inner.chars().next_back() {
+            let is_unmatched_close = match last {
+                ')' => unmatched_counts(inner, '(', ')').1 > 0,
+                '）' => unmatched_counts(inner, '（', '）').1 > 0,
+                ']' => unmatched_counts(inner, '[', ']').1 > 0,
+                '】' => unmatched_counts(inner, '【', '】').1 > 0,
+                _ => false,
+            };
+            if last.is_whitespace()
+                || matches!(
+                    last,
+                    '+' | '|'
+                        | ','
+                        | '，'
+                        | ';'
+                        | '；'
+                        | ':'
+                        | '：'
+                        | '•'
+                        | '·'
+                        | '('
+                        | '（'
+                        | '['
+                        | '【'
+                )
+                || is_unmatched_close
+            {
+                end -= last.len_utf8();
+                changed = true;
+            }
+        }
+        if !changed || start >= end {
+            break;
+        }
+    }
+
+    let inner = &gap[start..end];
+    if !is_translatable_slice(inner, pair) {
+        out.push(LineSegment::Literal(gap));
+        return;
+    }
+    if start > 0 {
+        out.push(LineSegment::Literal(&gap[..start]));
+    }
+    out.push(LineSegment::Translate(inner));
+    if end < gap.len() {
+        out.push(LineSegment::Literal(&gap[end..]));
+    }
+}
+
+fn closes_only_at_end(text: &str, open: char, close: char) -> bool {
+    let mut depth = 0usize;
+    let mut chars = text.char_indices().peekable();
+    while let Some((_, ch)) = chars.next() {
+        if ch == open {
+            depth += 1;
+        } else if ch == close {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return chars.peek().is_none();
+            }
+        }
+    }
+    false
+}
+
+fn segment_line<'a>(line: &'a str, pair: &str) -> Vec<LineSegment<'a>> {
+    let (prefix, rest) = split_leading_prefix(line);
+    if !is_translatable_slice(rest, pair) {
+        return if line.is_empty() {
+            Vec::new()
+        } else {
+            vec![LineSegment::Literal(line)]
+        };
+    }
+
+    let spans = find_protected_spans(rest);
+    if spans.is_empty() {
+        let trimmed = rest.trim_end();
+        let trailing_len = trimmed.len();
+        let mut segments = Vec::new();
+        if !prefix.is_empty() {
+            segments.push(LineSegment::Literal(prefix));
+        }
+        segments.push(LineSegment::Translate(trimmed));
+        if trailing_len < rest.len() {
+            segments.push(LineSegment::Literal(&rest[trailing_len..]));
+        }
+        return segments;
+    }
+
+    let mut segments = Vec::new();
+    if !prefix.is_empty() {
+        segments.push(LineSegment::Literal(prefix));
+    }
+    let mut cursor = 0usize;
+    for (start, end) in spans {
+        if start > cursor {
+            push_gap_segments(&rest[cursor..start], pair, &mut segments);
+        }
+        segments.push(LineSegment::Literal(&rest[start..end]));
+        cursor = end;
+    }
+    if cursor < rest.len() {
+        push_gap_segments(&rest[cursor..], pair, &mut segments);
+    }
+    segments
 }
 
 fn clean_decoded_text(text: &str) -> String {
@@ -415,5 +852,128 @@ mod tests {
     #[test]
     fn clean_decoded_text_strips_sentencepiece_control_tokens() {
         assert_eq!(clean_decoded_text("<s> 你好，世界 </s>"), "你好，世界");
+    }
+
+    #[test]
+    fn segment_line_preserves_technical_tokens_in_zh_to_en() {
+        assert_eq!(
+            segment_line("1. SDK数据生产与开机提升层(argos-sdk!451)", "zh-en"),
+            vec![
+                LineSegment::Literal("1. "),
+                LineSegment::Translate("SDK数据生产与开机提升层"),
+                LineSegment::Literal("("),
+                LineSegment::Literal("argos-sdk!451"),
+                LineSegment::Literal(")"),
+            ]
+        );
+        assert_eq!(
+            segment_line(
+                "eis_capture_promote_pending.sh (开机严格 Schema v3 校验提升配置)",
+                "zh-en"
+            ),
+            vec![
+                LineSegment::Literal("eis_capture_promote_pending.sh"),
+                LineSegment::Literal(" ("),
+                LineSegment::Translate("开机严格 Schema v3 校验提升配置"),
+                LineSegment::Literal(")"),
+            ]
+        );
+        assert_eq!(
+            segment_line(
+                "capture/eis_capture_plan.h (零依赖严格解析，off 态零开销)",
+                "zh-en"
+            ),
+            vec![
+                LineSegment::Literal("capture/eis_capture_plan.h"),
+                LineSegment::Literal(" ("),
+                LineSegment::Translate("零依赖严格解析，off 态零开销"),
+                LineSegment::Literal(")"),
+            ]
+        );
+        assert_eq!(
+            segment_line(
+                "FlowstateWrapper + SdkAdapter (帧时序/配置+实际 Mesh +回灌对照正反向Mesh)",
+                "zh-en"
+            ),
+            vec![
+                LineSegment::Literal("FlowstateWrapper"),
+                LineSegment::Literal(" + "),
+                LineSegment::Literal("SdkAdapter"),
+                LineSegment::Literal(" ("),
+                LineSegment::Translate("帧时序/配置+实际 Mesh +回灌对照正反向Mesh"),
+                LineSegment::Literal(")"),
+            ]
+        );
+        assert_eq!(
+            segment_line(
+                "SHIIMUSensor + ImuPublisher (六轴IMU+温度，代次与休眠增量快照)",
+                "zh-en"
+            ),
+            vec![
+                LineSegment::Literal("SHIIMUSensor"),
+                LineSegment::Literal(" + "),
+                LineSegment::Literal("ImuPublisher"),
+                LineSegment::Literal(" ("),
+                LineSegment::Translate("六轴IMU+温度，代次与休眠增量快照"),
+                LineSegment::Literal(")"),
+            ]
+        );
+        assert_eq!(segment_line("V", "zh-en"), vec![LineSegment::Literal("V")]);
+        assert_eq!(
+            segment_line("/dev/shm 无锁共享内存环", "zh-en"),
+            vec![
+                LineSegment::Literal("/dev/shm"),
+                LineSegment::Literal(" "),
+                LineSegment::Translate("无锁共享内存环"),
+            ]
+        );
+        assert_eq!(
+            segment_line("• md_camera_imu_metadata", "zh-en"),
+            vec![LineSegment::Literal("• md_camera_imu_metadata")]
+        );
+        assert_eq!(
+            segment_line("• md_eis_capture_{lv,vd}_{mesh,replay_mesh}_v1", "zh-en"),
+            vec![LineSegment::Literal(
+                "• md_eis_capture_{lv,vd}_{mesh,replay_mesh}_v1"
+            )]
+        );
+        assert_eq!(
+            segment_line("• md_eis_homography (常驻 LV Tracking)", "zh-en"),
+            vec![
+                LineSegment::Literal("• "),
+                LineSegment::Literal("md_eis_homography"),
+                LineSegment::Literal(" ("),
+                LineSegment::Translate("常驻 LV Tracking"),
+                LineSegment::Literal(")"),
+            ]
+        );
+    }
+
+    #[test]
+    fn segment_line_preserves_tokens_in_en_to_zh_and_keeps_prose_intact() {
+        assert_eq!(
+            segment_line(
+                "capture/eis_capture_plan.h (zero-dependency parser)",
+                "en-zh"
+            ),
+            vec![
+                LineSegment::Literal("capture/eis_capture_plan.h"),
+                LineSegment::Literal(" ("),
+                LineSegment::Translate("zero-dependency parser"),
+                LineSegment::Literal(")"),
+            ]
+        );
+        assert_eq!(
+            segment_line("• md_eis_capture_{lv,vd}_events", "en-zh"),
+            vec![LineSegment::Literal("• md_eis_capture_{lv,vd}_events")]
+        );
+        assert_eq!(
+            segment_line("Hello world (this is a test)", "en-zh"),
+            vec![LineSegment::Translate("Hello world (this is a test)")]
+        );
+        assert_eq!(
+            segment_line("你好，世界", "zh-en"),
+            vec![LineSegment::Translate("你好，世界")]
+        );
     }
 }
