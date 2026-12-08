@@ -65,11 +65,9 @@ fn provider_options(service: &TranslationServiceConfig) -> ProviderOptions {
 
     ProviderOptions {
         endpoint: service.endpoint.trim().to_string(),
-        // web 回退端点不开放给用户配置，始终用 provider 内置默认值。
-        web_endpoint: String::new(),
         model: non_empty(&service.model),
-        region: non_empty(&service.region),
-        project: non_empty(&service.project),
+        models_dir: None,
+        worker_path: None,
     }
 }
 
@@ -570,29 +568,30 @@ mod tests {
 
     #[test]
     fn all_enabled_services_participate_in_the_default_selection() {
-        let config = config_with(&["libretranslate", "deepl", "youdao"]);
+        let config = config_with(&["local_offline", "openai_compatible"]);
         let selected = selected_services(&config, &[]).unwrap();
         let providers: Vec<&str> = selected
             .iter()
             .map(|(provider, _)| provider.as_str())
             .collect();
         // 顺序跟随配置顺序，结果卡的排列才是稳定的。
-        assert_eq!(providers, ["libretranslate", "deepl", "youdao"]);
+        assert_eq!(providers, ["local_offline", "openai_compatible"]);
     }
 
     #[test]
     fn a_provider_filter_narrows_the_selection_to_one_service() {
-        let config = config_with(&["libretranslate", "deepl"]);
-        let selected = selected_services(&config, &[TranslationProvider::DeepL]).unwrap();
+        let config = config_with(&["local_offline", "openai_compatible"]);
+        let selected =
+            selected_services(&config, &[TranslationProvider::OpenAiCompatible]).unwrap();
         assert_eq!(selected.len(), 1);
-        assert_eq!(selected[0].0, TranslationProvider::DeepL);
+        assert_eq!(selected[0].0, TranslationProvider::OpenAiCompatible);
     }
 
     #[test]
     fn filtering_a_disabled_service_reports_no_service_enabled() {
-        let config = config_with(&["libretranslate"]);
+        let config = config_with(&["local_offline"]);
         assert_eq!(
-            selected_services(&config, &[TranslationProvider::Bing]),
+            selected_services(&config, &[TranslationProvider::OpenAiCompatible]),
             Err(TranslationError::NoServiceEnabled)
         );
         assert_eq!(
@@ -603,7 +602,7 @@ mod tests {
 
     #[test]
     fn unknown_service_names_are_skipped_instead_of_failing_the_batch() {
-        let mut config = config_with(&["libretranslate"]);
+        let mut config = config_with(&["local_offline"]);
         config
             .translation_services
             .push(TranslationServiceConfig::new(
@@ -612,7 +611,7 @@ mod tests {
             ));
         let selected = selected_services(&config, &[]).unwrap();
         assert_eq!(selected.len(), 1);
-        assert_eq!(selected[0].0, TranslationProvider::LibreTranslate);
+        assert_eq!(selected[0].0, TranslationProvider::LocalOffline);
     }
 
     /// 命令级请求构造必须复用方向解析，不能在不同入口再猜一次源语言。
@@ -624,7 +623,7 @@ mod tests {
     ) -> TranslationRequest {
         request_from_config(
             config,
-            TranslationProvider::LibreTranslate,
+            TranslationProvider::LocalOffline,
             ProviderOptions::default(),
             TranslationInputs {
                 text: text.to_string(),
@@ -638,7 +637,7 @@ mod tests {
 
     #[test]
     fn auto_latin_requests_keep_the_configured_target_instead_of_assuming_english() {
-        let mut config = config_with(&["libretranslate"]);
+        let mut config = config_with(&["local_offline"]);
         config.translation_source_language = "auto".to_string();
         config.translation_target_language = "en".to_string();
         config.preferred_languages = vec!["en".to_string(), "zh".to_string()];
@@ -657,7 +656,7 @@ mod tests {
 
     #[test]
     fn explicit_english_requests_can_switch_to_the_preferred_counterpart() {
-        let mut config = config_with(&["libretranslate"]);
+        let mut config = config_with(&["local_offline"]);
         config.translation_target_language = "en".to_string();
         config.preferred_languages = vec!["en".to_string(), "zh".to_string()];
         // 设置源语言与单次调用显式源语言都必须参与命令级换向。
@@ -677,7 +676,7 @@ mod tests {
 
     #[test]
     fn known_chinese_requests_keep_the_existing_direction_rules() {
-        let mut config = config_with(&["libretranslate"]);
+        let mut config = config_with(&["local_offline"]);
         config.translation_source_language = "auto".to_string();
         config.translation_target_language = "zh".to_string();
         config.preferred_languages = vec!["zh".to_string(), "en".to_string()];
@@ -701,8 +700,15 @@ mod tests {
     #[test]
     fn provider_names_from_the_frontend_are_validated() {
         assert_eq!(
-            parse_providers(Some(vec!["deepl".to_string(), "microsoft".to_string()])).unwrap(),
-            [TranslationProvider::DeepL, TranslationProvider::Bing]
+            parse_providers(Some(vec![
+                "local_offline".to_string(),
+                "openai_compatible".to_string(),
+            ]))
+            .unwrap(),
+            [
+                TranslationProvider::LocalOffline,
+                TranslationProvider::OpenAiCompatible,
+            ]
         );
         assert!(parse_providers(None).unwrap().is_empty());
         assert!(parse_providers(Some(vec!["not-a-service".to_string()])).is_err());

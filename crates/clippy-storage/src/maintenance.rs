@@ -47,25 +47,13 @@ impl StorageEngine {
 
         let tx = self.conn.unchecked_transaction()?;
 
-        let mut delete_fts = self.conn.prepare_cached(
-            "INSERT INTO clips_fts(clips_fts, rowid, text_content) VALUES ('delete', ?1, ?2)",
-        )?;
         // 无限历史切回有限上限可能一次删除数万条。每条 SQL 控制在 500 个参数，
         // 同时兼容旧 SQLite 的 999 上限；所有分块仍共享同一个事务，不能部分提交。
         for chunk in ids.chunks(500) {
             let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-            let select_fts = format!(
-                "SELECT id, text_content FROM clips WHERE id IN ({placeholders}) AND text_content IS NOT NULL"
-            );
-            let mut select = self.conn.prepare(&select_fts)?;
-            let fts_entries = select
-                .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<SqlResult<Vec<_>>>()?;
-            for (id, text) in fts_entries {
-                delete_fts.execute(params![id, text])?;
-            }
+            let delete_fts = format!("DELETE FROM clips_fts WHERE rowid IN ({placeholders})");
+            self.conn
+                .execute(&delete_fts, rusqlite::params_from_iter(chunk.iter()))?;
             let delete_clips = format!("DELETE FROM clips WHERE id IN ({placeholders})");
             self.conn
                 .execute(&delete_clips, rusqlite::params_from_iter(chunk.iter()))?;

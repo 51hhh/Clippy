@@ -1496,15 +1496,36 @@ impl App {
                 PinInput::Image => self.handle_pins(Message::History(id, ImageDestination::Pin))?,
             },
             Message::History(id, destination) => {
+                enum HistoryLookup {
+                    Sensitive,
+                    Missing,
+                    Revision(StoredImageRevision),
+                    Snapshot(clippy_storage::BoundedImageSnapshot),
+                }
                 self.storage.client().execute(
                     move |db| {
-                        if let Some(revision) = db.get_image_revision_for_clip(id)? {
-                            return Ok(Ok(revision));
+                        let detail = match db.get_clip_detail_by_id(id) {
+                            Ok(item) => item,
+                            Err(error) if error.is_not_found() => {
+                                return Ok(HistoryLookup::Missing);
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        if detail.is_sensitive {
+                            return Ok(HistoryLookup::Sensitive);
                         }
-                        Ok(Err(db.get_bounded_image_snapshot(
-                            id,
-                            project::MAX_SOURCE_PNG_BYTES,
-                        )?))
+                        if let Some(revision) = db.get_image_revision_for_clip(id)? {
+                            return Ok(HistoryLookup::Revision(revision));
+                        }
+                        Ok(
+                            match db
+                                .get_bounded_image_snapshot(id, project::MAX_SOURCE_PNG_BYTES)?
+                            {
+                                Some(snapshot) if snapshot.is_sensitive => HistoryLookup::Sensitive,
+                                Some(snapshot) => HistoryLookup::Snapshot(snapshot),
+                                None => HistoryLookup::Missing,
+                            },
+                        )
                     },
                     move |result| {
                         if let Err(error) = thread::Builder::new()
@@ -1513,8 +1534,14 @@ impl App {
                                 let result =
                                     result.map_err(anyhow::Error::from).and_then(|snapshot| {
                                         match snapshot {
-                                            Ok(revision) => decode_revision(revision),
-                                            Err(Some(snapshot)) => {
+                                            HistoryLookup::Sensitive => Err(anyhow!(tr(
+                                                "Protected clipboard item"
+                                            )
+                                            .to_owned())),
+                                            HistoryLookup::Revision(revision) => {
+                                                decode_revision(revision)
+                                            }
+                                            HistoryLookup::Snapshot(snapshot) => {
                                                 let BoundedImageData::Bytes(bytes) = snapshot.image
                                                 else {
                                                     return Err(anyhow!(tr(
@@ -1532,7 +1559,7 @@ impl App {
                                                 );
                                                 Ok((source.clone(), Editor::new(source).snapshot()))
                                             }
-                                            Err(None) => {
+                                            HistoryLookup::Missing => {
                                                 Err(anyhow!(tr("Clipboard image no longer exists")
                                                     .to_owned()))
                                             }

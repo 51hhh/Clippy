@@ -147,7 +147,7 @@ mod tests {
             "recognized locally".to_string(),
             TranslationResult {
                 request_id: 8,
-                provider: TranslationProvider::LibreTranslate,
+                provider: TranslationProvider::LocalOffline,
                 translated_text: "translated remotely".to_string(),
                 detected_source_language: Some("en".to_string()),
                 target_language: "zh".to_string(),
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(json["requestId"], 8);
         assert_eq!(json["sourceText"], "recognized locally");
         assert_eq!(json["translatedText"], "translated remotely");
-        assert_eq!(json["provider"], "libretranslate");
+        assert_eq!(json["provider"], "local_offline");
         assert!(json.get("pngBase64").is_none());
         assert!(json.get("image").is_none());
     }
