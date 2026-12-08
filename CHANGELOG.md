@@ -2,6 +2,11 @@
 
 ## 未发布
 
+- **全端翻译引擎统一收敛与防溢出/契约加固**：
+  - 修复 [local_offline.rs](crates/clippy-translate/src/providers/local_offline.rs) 仅检测非拉丁脚本导致的法/德/西语未回退云端问题（统一改用 `detect_text_language`），并统一对齐 [openai_compatible.rs](crates/clippy-translate/src/providers/openai_compatible.rs) 与 Cloudflare 网关 [models.js](workers/cf-translate/src/models.js) 的系统提示词 Rule 3（明确原样保留 `snake_case`、`CamelCase`、花括号展开与纯代码行）；优化 `translate-worker` `zh-en` 在英文短语与 `(` 间补充单空格拼接。
+  - 在 `apps/slint/src/app/vision.rs` 抽取共享 `CloudRetranslateMemory` 消除 [preview.rs](apps/slint/src/app/preview.rs) 与 [tools.rs](apps/slint/src/app/tools.rs) 重复状态，并将直接可见的 `Online` 在线翻译按钮从侧栏统一扩展至 [tools.slint](apps/slint/ui/tools.slint) 与识字窗 [vision.slint](apps/slint/ui/vision.slint)。
+  - 补齐 [codec.slint](apps/slint/ui/codec.slint) 与 [tools.slint](apps/slint/ui/tools.slint) 的 `content-width` / `char-wrap` / `StyledText` `min-width: 0px` 防溢出护栏，并在 [check-slint-ui-contracts.test.mjs](scripts/check-slint-ui-contracts.test.mjs) 增加覆盖校验。
+
 - **纯代码层防回归目录、跨端统一语料与 UI/i18n 静态契约门禁**：
   - 新增标准回归目录 [docs/regression-catalog.md](docs/regression-catalog.md)（归纳 `REG-01` ~ `REG-06` 不变量及 Bug 修复闭环要求）并在 [docs/feature-lifecycle.md](docs/feature-lifecycle.md) 补充纯代码层回归约束。
   - 新增跨 Rust 与 Cloudflare Worker 共享黄金语料 [tests/fixtures/translate-direction-corpus.json](tests/fixtures/translate-direction-corpus.json) 与富文档边界语料 [tests/fixtures/preview-edge-cases.json](tests/fixtures/preview-edge-cases.json)；同步修复 [workers/cf-translate/src/language.js](workers/cf-translate/src/language.js) 对中英混排技术笔记的误判（对齐 Rust [direction.rs](crates/clippy-translate/src/direction.rs)），并在 [apps/translate-worker/src/main.rs](apps/translate-worker/src/main.rs)、[apps/slint/src/app/preview_document.rs](apps/slint/src/app/preview_document.rs) 与 [apps/slint/src/app/preview.rs](apps/slint/src/app/preview.rs) 补充无损分段及双引擎路由单元测试。

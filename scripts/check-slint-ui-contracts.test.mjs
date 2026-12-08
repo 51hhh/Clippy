@@ -143,6 +143,39 @@ test("REG-01 & REG-05: history-preview.slint renders complete translations and e
   assert.match(preview, /if root\.cloud-translation-available:/);
 });
 
+test("REG-01 & REG-05: codec, tools, and vision windows keep anti-overflow guards and dual translation wiring", () => {
+  const codec = readRepoFile("apps/slint/ui/codec.slint");
+  const codecFieldsScroll = extractBalancedBlock(codec, "fields-scroll := ScrollView");
+  assert.match(codecFieldsScroll, /\bcontent-width:\s*fields-scroll\.visible-width;/);
+  assert.match(codecFieldsScroll, /text:\s*field\.value;[\s\S]*?\bwrap:\s*char-wrap;/);
+
+  const codecResultScroll = extractBalancedBlock(codec, "result-scroll := ScrollView");
+  assert.match(codecResultScroll, /\bcontent-width:\s*result-scroll\.visible-width;/);
+  const codecStyled = extractBalancedBlock(codecResultScroll, "StyledText");
+  assert.match(codecStyled, /\bmin-width:\s*0px;/);
+  assert.match(codecStyled, /\bpreferred-width:\s*0px;/);
+
+  const tools = readRepoFile("apps/slint/ui/tools.slint");
+  const toolsFieldsScroll = extractBalancedBlock(tools, "fields-scroll := ScrollView");
+  assert.match(toolsFieldsScroll, /\bcontent-width:\s*fields-scroll\.visible-width;/);
+  assert.match(toolsFieldsScroll, /text:\s*field\.value;[\s\S]*?\bwrap:\s*char-wrap;/);
+  assert.match(tools, /cloud-translation-available/);
+  assert.match(tools, /root\.translate-cloud\(/);
+
+  const vision = readRepoFile("apps/slint/ui/vision.slint");
+  assert.match(vision, /cloud-translation-available/);
+  assert.match(vision, /root\.translate-cloud\(/);
+});
+
+test("REG-05: OpenAI-compatible Rust prompt and Cloudflare Worker prompt share identical technical-token preservation rules", () => {
+  const rustPrompt = readRepoFile("crates/clippy-translate/src/providers/openai_compatible.rs");
+  const cfModels = readRepoFile("workers/cf-translate/src/models.js");
+  const expectedPhrase =
+    "code identifiers (snake_case, CamelCase, brace globs, symbol/issue references), inline code";
+  assert.ok(rustPrompt.includes(expectedPhrase), "openai_compatible.rs missing unified code-identifier Rule 3");
+  assert.ok(cfModels.includes(expectedPhrase), "workers/cf-translate/src/models.js missing unified code-identifier Rule 3");
+});
+
 test("REG-06: zh-CN .po translation catalog has zero duplicate msgids, complete @tr coverage, and matching placeholders", () => {
   const poSource = readRepoFile("apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po");
   const entries = parsePoEntries(poSource);

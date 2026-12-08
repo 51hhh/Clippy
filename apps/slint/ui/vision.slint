@@ -125,6 +125,7 @@ export component ImageTextWindow inherits ClippyWindow {
     in property <int> selected-code: -1;
     in-out property <bool> show-translation: true;
     in property <bool> can-cloud-retranslate;
+    in property <bool> cloud-translation-available;
     in property <bool> has-multi-selection;
     in property <bool> click-order-active;
     in property <string> selection-summary;
@@ -149,6 +150,7 @@ export component ImageTextWindow inherits ClippyWindow {
     callback copy-code(int);
     callback copy-result();
     callback translate();
+    callback translate-cloud();
     callback dismiss();
 
     function clamped-x(px: length) -> float {
@@ -444,22 +446,22 @@ export component ImageTextWindow inherits ClippyWindow {
                 }
                 SurfaceButton {
                     primary: true;
-                    label: root.can-cloud-retranslate
-                        ? (root.has-multi-selection
-                            ? @tr("Cloud Translate Selection")
-                            : root.selected-line >= 0
-                                ? @tr("Cloud Translate Line")
-                                : @tr("Cloud Translate Paragraph"))
-                        : (root.has-multi-selection
-                            ? @tr("Translate Selection")
-                            : root.selected-line >= 0
-                                ? @tr("Translate Line")
-                                : @tr("Translate Paragraph"));
+                    label: root.has-multi-selection
+                        ? @tr("Translate Selection")
+                        : root.selected-line >= 0
+                            ? @tr("Translate Line")
+                            : @tr("Translate Paragraph");
                     accessible-description: @tr("Translate with {0}", root.service);
                     horizontal-stretch: 1;
                     visible: !root.scan-mode && root.service != "";
                     enabled: !root.busy && (root.selected-paragraph >= 0 || root.selected-line >= 0 || root.has-multi-selection);
                     clicked => { root.translate(); }
+                }
+                if !root.scan-mode && root.cloud-translation-available: SurfaceButton {
+                    outlined: true;
+                    label: @tr("Online");
+                    enabled: !root.busy && (root.selected-paragraph >= 0 || root.selected-line >= 0 || root.has-multi-selection);
+                    clicked => { root.translate-cloud(); }
                 }
                 SurfaceButton { outlined: true; label: @tr("Close"); clicked => { root.dismiss(); } }
             }

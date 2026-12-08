@@ -236,20 +236,43 @@ fn translate_preserving_lines(
         .map(|(piece, _score)| clean_decoded_text(&piece));
     let mut output_lines = Vec::with_capacity(segmented.len());
     for segments in segmented {
-        let mut out = String::new();
-        for segment in segments {
-            match segment {
-                LineSegment::Literal(lit) => out.push_str(lit),
-                LineSegment::Translate(_) => {
-                    if let Some(piece) = translated_iter.next() {
-                        out.push_str(&piece);
-                    }
-                }
-            }
-        }
-        output_lines.push(out);
+        output_lines.push(assemble_line(pair, &segments, &mut translated_iter));
     }
     Ok(output_lines.join("\n"))
+}
+
+fn assemble_line(
+    pair: &str,
+    segments: &[LineSegment<'_>],
+    translated_iter: &mut impl Iterator<Item = String>,
+) -> String {
+    let mut out = String::new();
+    let mut last_was_translated = false;
+    for segment in segments {
+        match segment {
+            LineSegment::Literal(lit) => {
+                if pair == "zh-en"
+                    && last_was_translated
+                    && lit.starts_with('(')
+                    && out
+                        .chars()
+                        .next_back()
+                        .is_some_and(|ch| ch.is_ascii_alphanumeric())
+                {
+                    out.push(' ');
+                }
+                out.push_str(lit);
+                last_was_translated = false;
+            }
+            LineSegment::Translate(_) => {
+                if let Some(piece) = translated_iter.next() {
+                    out.push_str(&piece);
+                }
+                last_was_translated = true;
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1044,6 +1067,20 @@ mod tests {
         assert_eq!(
             segment_line("---", "en-zh"),
             vec![LineSegment::Literal("---")]
+        );
+
+        let spaced = segment_line("1. SDK数据生产与开机提升层(argos-sdk!451)", "zh-en");
+        let mut iter = ["SDK data production and start-up upgrades".to_string()].into_iter();
+        assert_eq!(
+            assemble_line("zh-en", &spaced, &mut iter),
+            "1. SDK data production and start-up upgrades (argos-sdk!451)"
+        );
+
+        let already_spaced = segment_line("eis_capture_promote_pending.sh (开机严格校验)", "zh-en");
+        let mut iter = ["Boot-up strict verification".to_string()].into_iter();
+        assert_eq!(
+            assemble_line("zh-en", &already_spaced, &mut iter),
+            "eis_capture_promote_pending.sh (Boot-up strict verification)"
         );
     }
 }
