@@ -608,4 +608,53 @@ V
             "zh"
         );
     }
+
+    #[test]
+    fn shared_direction_corpus_matches_cross_engine_expectations() {
+        #[derive(serde::Deserialize)]
+        struct CorpusCase {
+            name: String,
+            text: String,
+            expected_detected: Option<String>,
+            zh_first_target: String,
+            en_first_target: String,
+            zh_cn_explicit_target: String,
+        }
+
+        let cases: Vec<CorpusCase> = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/translate-direction-corpus.json"
+        ))
+        .expect("translate-direction-corpus.json is valid JSON");
+
+        let zh_first = config("auto", "en", &["zh", "en"]);
+        let en_first = config("auto", "zh", &["en", "zh"]);
+        let zh_cn_explicit = config("auto", "zh-CN", &[]);
+
+        for case in cases {
+            assert_eq!(
+                detect_text_language(&case.text),
+                case.expected_detected.as_deref(),
+                "corpus detected mismatch for {}",
+                case.name
+            );
+            assert_eq!(
+                resolve_direction(&zh_first, &case.text, None, None).target,
+                case.zh_first_target,
+                "zh_first mismatch for {}",
+                case.name
+            );
+            assert_eq!(
+                resolve_direction(&en_first, &case.text, None, None).target,
+                case.en_first_target,
+                "en_first mismatch for {}",
+                case.name
+            );
+            assert_eq!(
+                resolve_direction(&zh_cn_explicit, &case.text, None, None).target,
+                case.zh_cn_explicit_target,
+                "zh_cn_explicit mismatch for {}",
+                case.name
+            );
+        }
+    }
 }

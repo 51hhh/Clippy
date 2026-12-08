@@ -976,4 +976,74 @@ mod tests {
             vec![LineSegment::Translate("你好，世界")]
         );
     }
+
+    fn assert_lossless_segments(line: &str, pair: &str) {
+        let segments = segment_line(line, pair);
+        let reconstructed: String = segments
+            .iter()
+            .map(|seg| match seg {
+                LineSegment::Literal(lit) | LineSegment::Translate(lit) => *lit,
+            })
+            .collect();
+        assert_eq!(reconstructed, line, "lossless mismatch for {line:?}");
+    }
+
+    #[test]
+    fn segment_line_lossless_invariants_and_edge_cases() {
+        let zh_cases = [
+            "1. SDK数据生产与开机提升层(argos-sdk!451)",
+            "请查看 `eis_capture_plan.h` 中的说明",
+            "请访问 https://translate.ziyourufeng.eu.org/s/clippy_abc/v1 查看状态",
+            "eis_capture_promote_pending.sh（开机严格 Schema v3 校验）",
+            "说明：((内部子项) 与 FlowstateWrapper 对齐)",
+            "• md_eis_capture_{lv,vd}_{mesh,replay_mesh}_v1",
+            "   ",
+            "---",
+        ];
+        for line in zh_cases {
+            assert_lossless_segments(line, "zh-en");
+        }
+
+        let en_cases = [
+            "Inspect capture/eis_capture_plan.h and `md_eis_homography` carefully.",
+            "FlowstateWrapper + SdkAdapter (frame timing & mesh verification)",
+            "• md_camera_imu_metadata",
+            "Visit https://translate.ziyourufeng.eu.org/s/clippy_abc/v1 for details.",
+        ];
+        for line in en_cases {
+            assert_lossless_segments(line, "en-zh");
+        }
+
+        assert_eq!(
+            segment_line("请查看 `eis_capture_plan.h` 中的说明", "zh-en"),
+            vec![
+                LineSegment::Translate("请查看"),
+                LineSegment::Literal(" "),
+                LineSegment::Literal("`eis_capture_plan.h`"),
+                LineSegment::Literal(" "),
+                LineSegment::Translate("中的说明"),
+            ]
+        );
+        assert_eq!(
+            segment_line(
+                "请访问 https://translate.ziyourufeng.eu.org/s/clippy_abc/v1 查看状态",
+                "zh-en"
+            ),
+            vec![
+                LineSegment::Translate("请访问"),
+                LineSegment::Literal(" "),
+                LineSegment::Literal("https://translate.ziyourufeng.eu.org/s/clippy_abc/v1"),
+                LineSegment::Literal(" "),
+                LineSegment::Translate("查看状态"),
+            ]
+        );
+        assert_eq!(
+            segment_line("   ", "zh-en"),
+            vec![LineSegment::Literal("   ")]
+        );
+        assert_eq!(
+            segment_line("---", "en-zh"),
+            vec![LineSegment::Literal("---")]
+        );
+    }
 }

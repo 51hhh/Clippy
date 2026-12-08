@@ -217,6 +217,8 @@ run_slint_segment() {
   run_step "Translate worker clippy" cargo clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
   run_step "Translate worker test" cargo test --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target
   run_step "Slint release contract tests" node --test scripts/slint-release.test.mjs
+  run_step "Slint UI & i18n contracts" node --test scripts/check-slint-ui-contracts.test.mjs
+  run_step "CF Translate Worker tests" node --test workers/cf-translate/test/worker.test.mjs
   run_step "Recording codec supply chain" node scripts/verify-recording-codec-supply-chain.mjs
   run_step "Windows WGC 光标补丁" node scripts/verify-xcap-patch.mjs
   run_step "Slint Python script tests" python3 -B -m unittest discover -s scripts -p 'test_*.py' -v

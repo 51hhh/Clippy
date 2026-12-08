@@ -852,4 +852,85 @@ mod tests {
         );
         assert_eq!(html_table.badge, "HTML");
     }
+
+    #[test]
+    fn explicit_local_and_cloud_routing_respect_provider_configuration() {
+        use clippy_core::config::{AppConfig, TranslationServiceConfig};
+        use clippy_platform::identity::DistributionChannel;
+        use std::path::Path;
+
+        let local_only = AppConfig {
+            translation_services: vec![TranslationServiceConfig {
+                provider: TranslationProvider::LocalOffline.as_str().into(),
+                enabled: true,
+                endpoint: String::new(),
+                model: String::new(),
+                project: String::new(),
+                region: String::new(),
+            }],
+            ..AppConfig::default()
+        };
+        assert!(!vision::has_cloud_translation(&local_only));
+        let channel = DistributionChannel::Production;
+        assert!(vision::translation_requests(
+            &local_only,
+            channel,
+            Path::new("/tmp/missing-models"),
+            "测试文本".into(),
+            vision::TranslationAttempt::CloudOnly,
+        )
+        .is_err());
+
+        let dual = AppConfig {
+            translation_services: vec![
+                TranslationServiceConfig {
+                    provider: TranslationProvider::LocalOffline.as_str().into(),
+                    enabled: true,
+                    endpoint: String::new(),
+                    model: String::new(),
+                    project: String::new(),
+                    region: String::new(),
+                },
+                TranslationServiceConfig {
+                    provider: TranslationProvider::OpenAiCompatible.as_str().into(),
+                    enabled: true,
+                    endpoint: "https://translate.example.com/s/clippy_token/v1".into(),
+                    model: "gemma4".into(),
+                    project: String::new(),
+                    region: String::new(),
+                },
+            ],
+            ..AppConfig::default()
+        };
+        assert!(vision::has_cloud_translation(&dual));
+
+        let local_first = vision::translation_requests(
+            &dual,
+            channel,
+            Path::new("/tmp/missing-models"),
+            "测试文本".into(),
+            vision::TranslationAttempt::Default,
+        )
+        .unwrap();
+        assert_eq!(local_first.len(), 2);
+        assert_eq!(local_first[0].provider, TranslationProvider::LocalOffline);
+        assert_eq!(
+            local_first[1].provider,
+            TranslationProvider::OpenAiCompatible
+        );
+
+        let cloud_only = vision::translation_requests(
+            &dual,
+            channel,
+            Path::new("/tmp/missing-models"),
+            "测试文本".into(),
+            vision::TranslationAttempt::CloudOnly,
+        )
+        .unwrap();
+        assert_eq!(cloud_only.len(), 1);
+        assert_eq!(
+            cloud_only[0].provider,
+            TranslationProvider::OpenAiCompatible
+        );
+    }
 }

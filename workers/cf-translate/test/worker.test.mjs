@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createGatewayStateHandler, handleRequest } from "../src/handler.js";
 import { detectLanguage, parsePriorityList, resolveDirection } from "../src/language.js";
@@ -432,4 +433,27 @@ test("changing TOKEN_EPOCH issues a fresh one-time URL without breaking custom d
 
   const v2Models = await handleRequest(new Request(`https://translate.example.com/s/${tokenV2}/v1/models`), envV2);
   assert.equal(v2Models.status, 200);
+});
+
+test("shared direction corpus matches Rust clippy-translate expectations", () => {
+  const corpusUrl = new URL("../../../tests/fixtures/translate-direction-corpus.json", import.meta.url);
+  const corpus = JSON.parse(readFileSync(corpusUrl, "utf8"));
+  for (const item of corpus) {
+    assert.equal(detectLanguage(item.text), item.expected_detected, `detected mismatch for ${item.name}`);
+    assert.equal(
+      resolveDirection({ text: item.text, priority: ["zh", "en"] }).target,
+      item.zh_first_target,
+      `zh_first mismatch for ${item.name}`
+    );
+    assert.equal(
+      resolveDirection({ text: item.text, priority: ["en", "zh"] }).target,
+      item.en_first_target,
+      `en_first mismatch for ${item.name}`
+    );
+    assert.equal(
+      resolveDirection({ text: item.text, source: "auto", target: "zh-CN", priority: ["zh-CN", "en"] }).target,
+      item.zh_cn_explicit_target,
+      `zh_cn_explicit mismatch for ${item.name}`
+    );
+  }
 });
