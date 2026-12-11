@@ -59,7 +59,7 @@ jobs:
       - name: Install Windows source-build shell dependencies
         if: runner.os == 'Windows'
         id: slint_msys2
-        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         with:
           msystem: MSYS
           update: false
@@ -81,7 +81,7 @@ jobs:
           toolchain: 1.98.0
           components: llvm-tools-preview
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: ${{ runner.os == 'Windows' && 'v2-slint-rust' || 'v1-rust' }}
           cache-targets: ${{ runner.os != 'Windows' }}
@@ -91,7 +91,7 @@ jobs:
             apps/ocr-worker -> target
             apps/translate-worker -> target
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
 
