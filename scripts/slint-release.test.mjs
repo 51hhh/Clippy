@@ -296,6 +296,20 @@ test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks 
   assert.match(translateCargo, /sentencepiece\s*=\s*\{[^}]*"static"/, "translate-worker must statically link sentencepiece");
   const translateCargoConfig = readRepoText("../apps/translate-worker/.cargo/config.toml");
   assert.match(translateCargoConfig, /target-feature=\+crt-static/, "translate-worker must enable +crt-static on Windows MSVC");
+  const translateBundleAction = readRepoText("../.github/actions/slint-translate-bundle/action.yml");
+  assert.match(translateBundleAction, /cd apps\/translate-worker && cargo build --locked --release --target-dir \.\.\/\.\.\/target/);
+  for (const [label, text] of [
+    ["build.yml", build],
+    ["slint-translate-bundle", translateBundleAction],
+    ["ci-local.sh", ciLocal],
+    ["ci-windows.ps1", ciWindows],
+  ]) {
+    assert.doesNotMatch(
+      text,
+      /cargo(?:\.exe)?\s+(?:build|clippy|test)\b[^\n]*apps\/translate-worker\/Cargo\.toml/,
+      `${label} must run translate-worker build/clippy/test from apps/translate-worker so .cargo/config.toml applies`,
+    );
+  }
   assert.match(build, /timeout-minutes:\s*45/);
   assert.match(build, /packaged_paddle_rejects_models_changed_before_lazy_loading/);
   assert.match(build, /Slint Linux Skia Software clippy/);

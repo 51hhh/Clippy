@@ -24,7 +24,7 @@ cargo build --locked --release -p clippy-slint --bin clippy-slint-qa --no-defaul
   --features qa-build,linux-release
 cargo build --locked --release --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
 python3 -B scripts/prepare-slint-ocr.py --worker target/release/clippy-ocr-worker --runtime-only
-cargo build --locked --release --manifest-path apps/translate-worker/Cargo.toml --target-dir target
+(cd apps/translate-worker && cargo build --locked --release --target-dir ../../target)
 python3 -B scripts/prepare-slint-translate.py --worker target/release/clippy-translate-worker --runtime-only
 cargo-packager --config apps/slint/Packager.qa.toml --formats deb,appimage
 ```

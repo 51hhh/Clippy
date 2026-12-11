@@ -122,10 +122,12 @@ jobs:
         run: cargo fmt --manifest-path apps/translate-worker/Cargo.toml -- --check
 
       - name: Translate worker clippy
-        run: cargo clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
+        working-directory: apps/translate-worker
+        run: cargo clippy --locked --target-dir ../../target --all-targets -- -D warnings
 
       - name: Translate worker tests
-        run: cargo test --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target
+        working-directory: apps/translate-worker
+        run: cargo test --locked --target-dir ../../target
 
       - name: Tesseract source-build fixture
         run: cargo test --locked -p clippy-slint native_ocr_returns_readable_text_and_source_coordinates -- --ignored
@@ -288,10 +290,12 @@ jobs:
         run: cargo test --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
 
       - name: Translate worker clippy
-        run: cargo clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
+        working-directory: apps/translate-worker
+        run: cargo clippy --locked --target-dir ../../target --all-targets -- -D warnings
 
       - name: Translate worker tests
-        run: cargo test --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target
+        working-directory: apps/translate-worker
+        run: cargo test --locked --target-dir ../../target
 
   recording-codec-prototype:
     if: github.event_name == 'workflow_dispatch' && inputs.legacy_recording_prototype
