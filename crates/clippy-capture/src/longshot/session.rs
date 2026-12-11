@@ -3,8 +3,8 @@
 //! 这里不承担捕获、会话管理或 IPC 生命周期；它只把已交给它的相邻 RGBA 帧按固定
 //! 事务顺序估计并拼接。失败时最后一帧和拼接缓冲都保持可重试状态。
 
-use super::canvas::{CanvasAppend, LongshotCanvas};
-use super::overlap::{OverlapEstimate, ScrollAxis, ScrollDirection};
+use super::canvas::{CanvasAppend, LongshotCanvas, SeamMargins};
+use super::overlap::{CachedGrayFrame, OverlapEstimate, ScrollAxis, ScrollDirection};
 use super::{checked_pixel_count, overlap, CaptureError, RGBA_BYTES_PER_PIXEL};
 use image::RgbaImage;
 use std::sync::Arc;
@@ -115,7 +115,12 @@ impl LongshotSession {
             .checked_add(i64::from(estimate.delta_y))
             .ok_or(CaptureError::LongshotResourceLimit)?;
         let incoming = Arc::new(incoming);
-        let append = self.canvas.append(Arc::clone(&incoming), next_x, next_y)?;
+        let append = self.canvas.append_with_margins(
+            Arc::clone(&incoming),
+            next_x,
+            next_y,
+            SeamMargins::default(),
+        )?;
         self.last_frame = incoming;
         self.viewport_x = next_x;
         self.viewport_y = next_y;
@@ -125,6 +130,86 @@ impl LongshotSession {
             estimate,
             committed: append == CanvasAppend::Committed,
         })
+    }
+
+    pub(super) fn append_resolved_from(
+        &mut self,
+        anchor_x: i64,
+        anchor_y: i64,
+        incoming: Arc<RgbaImage>,
+        estimate: OverlapEstimate,
+        margins: SeamMargins,
+    ) -> Result<LongshotAppendOutcome, CaptureError> {
+        let next_x = anchor_x
+            .checked_add(i64::from(estimate.delta_x))
+            .ok_or(CaptureError::LongshotResourceLimit)?;
+        let next_y = anchor_y
+            .checked_add(i64::from(estimate.delta_y))
+            .ok_or(CaptureError::LongshotResourceLimit)?;
+        let append =
+            self.canvas
+                .append_with_margins(Arc::clone(&incoming), next_x, next_y, margins)?;
+        self.last_frame = incoming;
+        self.viewport_x = next_x;
+        self.viewport_y = next_y;
+        self.preferred_axis =
+            (estimate.delta_x == 0 || estimate.delta_y == 0).then_some(estimate.direction.axis());
+        Ok(LongshotAppendOutcome {
+            snapshot: self.snapshot(),
+            estimate,
+            committed: append == CanvasAppend::Committed,
+        })
+    }
+
+    pub(super) fn revisit_at(
+        &mut self,
+        x: i64,
+        y: i64,
+        incoming: Arc<RgbaImage>,
+    ) -> Result<LongshotSnapshot, CaptureError> {
+        if incoming.dimensions() != self.last_frame.dimensions() {
+            return Err(CaptureError::LongshotEstimateSizeMismatch);
+        }
+        if !self.canvas.contains_frame_origin(x, y) {
+            return Err(CaptureError::LongshotEstimateLowSimilarity);
+        }
+        self.last_frame = incoming;
+        self.viewport_x = x;
+        self.viewport_y = y;
+        self.preferred_axis = None;
+        Ok(self.snapshot())
+    }
+
+    pub(super) fn replace_last_commit(
+        &mut self,
+        incoming: Arc<RgbaImage>,
+    ) -> Result<LongshotSnapshot, CaptureError> {
+        if self.committed_view().is_none() {
+            return Err(CaptureError::LongshotEstimateNoExtension);
+        }
+        self.canvas.replace_last_commit(Arc::clone(&incoming))?;
+        self.last_frame = incoming;
+        Ok(self.snapshot())
+    }
+
+    pub(super) fn viewport_origin(&self) -> (i64, i64) {
+        (self.viewport_x, self.viewport_y)
+    }
+
+    pub(super) fn contains_frame_origin(&self, x: i64, y: i64) -> bool {
+        self.canvas.contains_frame_origin(x, y)
+    }
+
+    pub(super) fn cached_current_frame(&self) -> Result<CachedGrayFrame, CaptureError> {
+        CachedGrayFrame::from_arc(Arc::clone(&self.last_frame))
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.canvas.can_undo()
+    }
+
+    pub(super) fn preferred_axis(&self) -> Option<ScrollAxis> {
+        self.preferred_axis
     }
 
     /// 显式撤销最后一次提交；回访帧不是提交，因此不会被当作可撤销历史。
@@ -176,6 +261,19 @@ impl LongshotSession {
 
     pub fn preview_pixels(&self) -> Result<RgbaImage, CaptureError> {
         self.canvas.preview_pixels()
+    }
+
+    /// 生成恒定有界的实时 2D 视口预览像素，始终锚定当前视口而不物化完整全景缓冲。
+    pub fn preview_viewport_pixels(
+        &self,
+        max_width: u32,
+        max_height: u32,
+    ) -> Result<RgbaImage, CaptureError> {
+        self.canvas.preview_viewport_pixels(
+            (self.viewport_x, self.viewport_y),
+            max_width,
+            max_height,
+        )
     }
 
     /// 消费会话并丢弃其内存；上层 manager 负责外部清理与幂等语义。

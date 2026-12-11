@@ -4,5 +4,5 @@
   "description": "为 GNOME Wayland 上的 Clippy 提供窗口速选、贴图摆放和系统弹窗截图。Clippy 通过私有令牌与已启用的扩展通信。",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
   "url": "https://github.com/51hhh/Clippy",
-  "version": 7
+  "version": 8
 }

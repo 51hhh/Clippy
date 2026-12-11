@@ -1,109 +1,303 @@
-import { ClippyTheme, StatTile, SurfaceButton } from "components.slint";
-import { ClippyWindow } from "window.slint";
+import { CanvasIcons } from "canvas-tools.slint";
+import { ClippyTheme, IconToolButton } from "components.slint";
 
-export enum LongshotDirection { down, up, left, right }
+export enum LongshotHudState { active, warning }
 
-export component LongshotWindow inherits ClippyWindow {
-    in property <image> preview;
-    in property <bool> busy: true;
-    in property <bool> can-undo;
-    in property <bool> auto-scroll-available;
-    in property <bool> scroll-permission-required;
-    in property <int> frames;
-    in property <int> capture-width;
-    in property <int> capture-height;
-    in property <string> status: @tr("Opening the capture source…");
-    callback append();
+export component LongshotHudWindow inherits Window {
+    in property <LongshotHudState> hud-state: LongshotHudState.active;
+    in property <int> frame-count: 1;
+    in property <int> width-px: 0;
+    in property <int> height-px: 0;
+    in property <bool> has-preview: false;
+    in property <bool> preview-open: true;
+    in property <bool> can-undo: false;
+    in property <bool> busy: false;
+    in property <string> status-notice: "";
+    callback toggle-preview();
     callback undo();
-    callback finish();
     callback copy();
     callback save();
     callback pin();
+    callback finish();
     callback cancel();
-    callback authorize-scroll();
-    callback auto-scroll(LongshotDirection);
+
+    private property <bool> drawer-open: root.status-notice != "";
+    private property <string> copy-icon: "M9 9h10v11H9z M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1";
+    private property <string> preview-icon: "M4 5h16v14H4z M14 5v14";
+    private property <color> state-color: root.hud-state == LongshotHudState.warning
+        ? ClippyTheme.warning
+        : #22c55e;
 
     title: @tr("Clippy Scrolling Capture");
-    heading: @tr("Scrolling Capture");
+    no-frame: true;
     preferred-width: 400px;
-    preferred-height: 560px;
-    min-width: 340px;
-    min-height: 420px;
-    dismiss-window => { root.cancel(); }
-    init => { keys.focus(); }
+    preferred-height: root.drawer-open ? 78px : 48px;
+    min-width: 400px;
+    min-height: 48px;
+    background: transparent;
+    forward-focus: keys;
+    init => { ClippyTheme.sync-native-palette(); }
 
     keys := FocusScope {
-        vertical-stretch: 1;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
         focus-on-click: false;
         capture-key-pressed(event) => {
             if event.text == Key.Escape {
                 root.cancel();
                 return accept;
             }
+            if event.text == Key.Return && !root.busy && root.frame-count > 0 {
+                root.finish();
+                return accept;
+            }
             reject
         }
-        VerticalLayout {
-            padding: 20px;
-            spacing: 14px;
-            Text {
-                text: root.status;
-                color: ClippyTheme.muted;
-                font-size: 13px;
-                wrap: word-wrap;
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                StatTile { label: @tr("Frames"); value: "" + root.frames; }
-                StatTile { label: @tr("Width"); value: "" + root.capture-width + " px"; }
-                StatTile { label: @tr("Height"); value: "" + root.capture-height + " px"; }
-            }
-            Rectangle {
-                vertical-stretch: 1;
-                Rectangle {
-                    width: min(parent.width, 320px);
-                    height: min(parent.height, 280px);
-                    background: ClippyTheme.canvas-backdrop;
-                    border-radius: ClippyTheme.media-radius;
-                    border-width: 1px;
-                    border-color: ClippyTheme.border;
-                    clip: true;
-                    Image {
-                        width: parent.width;
-                        height: parent.height;
-                        source: root.preview;
-                        image-fit: contain;
+
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: ClippyTheme.card-radius;
+            border-width: 1px;
+            border-color: root.hud-state == LongshotHudState.warning
+                ? ClippyTheme.warning
+                : ClippyTheme.window-border;
+            background: ClippyTheme.elevated;
+
+            VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 7px;
+                padding-bottom: 7px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 4px;
+
+                    Rectangle {
+                        width: 16px;
+                        height: 32px;
+                        Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 7px;
+                            background: root.state-color.with-alpha(0.22);
+                            Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: root.state-color;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: root.hud-state == LongshotHudState.warning
+                            ? @tr("Scroll back to resume")
+                            : @tr("{}f · {} × {}", root.frame-count, root.width-px, root.height-px);
+                        color: root.hud-state == LongshotHudState.warning
+                            ? ClippyTheme.warning
+                            : ClippyTheme.foreground;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 80px;
+                        overflow: elide;
+                    }
+
+                    if root.has-preview: IconToolButton {
+                        y: (parent.height - self.height) / 2;
+                        width: 30px;
+                        height: 30px;
+                        icon-size: 15px;
+                        outlined: true;
+                        border-radius: 7px;
+                        selected: root.preview-open;
+                        label: root.preview-open ? @tr("Hide preview") : @tr("Show preview");
+                        icon: root.preview-icon;
+                        clicked => { root.toggle-preview(); }
+                    }
+
+                    IconToolButton {
+                        y: (parent.height - self.height) / 2;
+                        width: 30px;
+                        height: 30px;
+                        icon-size: 15px;
+                        outlined: true;
+                        border-radius: 7px;
+                        label: @tr("Undo last frame");
+                        icon: CanvasIcons.undo;
+                        enabled: root.can-undo && !root.busy;
+                        clicked => { root.undo(); }
+                    }
+
+                    IconToolButton {
+                        y: (parent.height - self.height) / 2;
+                        width: 30px;
+                        height: 30px;
+                        icon-size: 15px;
+                        outlined: true;
+                        border-radius: 7px;
+                        label: @tr("Copy");
+                        icon: root.copy-icon;
+                        enabled: !root.busy && root.frame-count > 0;
+                        clicked => { root.copy(); }
+                    }
+
+                    IconToolButton {
+                        y: (parent.height - self.height) / 2;
+                        width: 30px;
+                        height: 30px;
+                        icon-size: 15px;
+                        outlined: true;
+                        border-radius: 7px;
+                        label: @tr("Save PNG");
+                        icon: CanvasIcons.save;
+                        enabled: !root.busy && root.frame-count > 0;
+                        clicked => { root.save(); }
+                    }
+
+                    IconToolButton {
+                        y: (parent.height - self.height) / 2;
+                        width: 30px;
+                        height: 30px;
+                        icon-size: 15px;
+                        outlined: true;
+                        border-radius: 7px;
+                        label: @tr("Pin to desktop");
+                        icon: CanvasIcons.pin;
+                        enabled: !root.busy && root.frame-count > 0;
+                        clicked => { root.pin(); }
+                    }
+
+                    IconToolButton {
+                        y: (parent.height - self.height) / 2;
+                        width: 30px;
+                        height: 30px;
+                        icon-size: 15px;
+                        primary: true;
+                        border-radius: 7px;
+                        label: @tr("Done & edit");
+                        icon: CanvasIcons.check;
+                        enabled: !root.busy && root.frame-count > 0;
+                        clicked => { root.finish(); }
+                    }
+
+                    IconToolButton {
+                        y: (parent.height - self.height) / 2;
+                        width: 30px;
+                        height: 30px;
+                        icon-size: 15px;
+                        outlined: true;
+                        danger: true;
+                        border-radius: 7px;
+                        label: @tr("Cancel");
+                        icon: CanvasIcons.cancel;
+                        enabled: !root.busy;
+                        clicked => { root.cancel(); }
+                    }
+                }
+
+                if root.drawer-open: HorizontalLayout {
+                    height: 24px;
+                    spacing: 6px;
+
+                    Text {
+                        text: root.status-notice;
+                        color: root.hud-state == LongshotHudState.warning
+                            ? ClippyTheme.warning
+                            : ClippyTheme.subtle;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
                     }
                 }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                height: 32px;
-                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Copy"); enabled: !root.busy; clicked => { root.copy(); } }
-                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Save PNG"); enabled: !root.busy; clicked => { root.save(); } }
-                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Pin"); enabled: !root.busy; clicked => { root.pin(); } }
+        }
+    }
+}
+
+export component LongshotPreviewWindow inherits Window {
+    in property <image> preview;
+    in property <int> width-px: 0;
+    in property <int> height-px: 0;
+    in property <LongshotHudState> hud-state: LongshotHudState.active;
+
+    title: @tr("Clippy Scrolling Preview");
+    no-frame: true;
+    preferred-width: 168px;
+    preferred-height: 480px;
+    min-width: 120px;
+    min-height: 160px;
+    background: transparent;
+    init => { ClippyTheme.sync-native-palette(); }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: ClippyTheme.card-radius;
+        border-width: 1px;
+        border-color: root.hud-state == LongshotHudState.warning
+            ? ClippyTheme.warning
+            : ClippyTheme.window-border;
+        background: ClippyTheme.elevated;
+
+        VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            padding: 8px;
+            spacing: 6px;
+
+            Text {
+                height: 16px;
+                text: "" + root.width-px + " × " + root.height-px;
+                color: ClippyTheme.subtle;
+                font-size: 11px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
-            if root.scroll-permission-required: SurfaceButton {
-                outlined: true;
-                height: 32px;
-                label: @tr("Authorize scrolling");
-                enabled: !root.busy;
-                clicked => { root.authorize-scroll(); }
+
+            Rectangle {
+                vertical-stretch: 1;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: ClippyTheme.border;
+                background: ClippyTheme.surface;
+                clip: true;
+
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.preview;
+                    image-fit: contain;
+                }
             }
-            if root.auto-scroll-available: HorizontalLayout {
-                spacing: 8px;
-                height: 32px;
-                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto down"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.down); } }
-                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto up"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.up); } }
-                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto left"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.left); } }
-                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Auto right"); enabled: !root.busy; clicked => { root.auto-scroll(LongshotDirection.right); } }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                height: 32px;
-                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Add frame"); enabled: !root.busy; clicked => { root.append(); } }
-                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Undo"); enabled: !root.busy && root.can-undo; clicked => { root.undo(); } }
-                SurfaceButton { primary: true; horizontal-stretch: 1; label: @tr("Finish"); enabled: !root.busy; clicked => { root.finish(); } }
-                SurfaceButton { outlined: true; horizontal-stretch: 1; label: @tr("Cancel"); clicked => { root.cancel(); } }
+
+            if root.hud-state == LongshotHudState.warning: Text {
+                height: 16px;
+                text: @tr("Scroll back");
+                color: ClippyTheme.warning;
+                font-size: 11px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
     }

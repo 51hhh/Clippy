@@ -27,7 +27,7 @@ cd apps/legacy-tauri/frontend && npx vitest run # legacy 前端 & 共享脚本 V
 | OCR Worker | `apps/ocr-worker/` | 独立 `edition = 2024` workspace；按需动态加载 ONNX Runtime 执行 PP-OCRv6 识别（模型运行时按需下载） |
 | Translate Worker | `apps/translate-worker/` | 独立 `edition = 2024` workspace；基于 `ct2rs`（CTranslate2）加载按需下载的 Argos `en↔zh` 模型执行本地离线翻译 |
 | 共享领域 | `crates/clippy-core/` | UI 无关模型、配置与业务协议 |
-| 平台层 | `crates/clippy-platform/` | 部署身份、兼容旧版数据路径、截图/自动粘贴/自动滚动/热键多平台分发与私有文件 |
+| 平台层 | `crates/clippy-platform/` | 部署身份、兼容旧版数据路径、截图/选区外框/自动粘贴/热键多平台分发与私有文件 |
 | 存储层 | `crates/clippy-storage/` | SQLite + FTS5、迁移、真实偏移分页搜索与有界专用工作线程 |
 | 媒体/视觉/更新 | `crates/clippy-{capture,media,vision,translate,update,private-files,ocr-protocol}/` | 标注修订、VP9/Opus 录屏回放、图像解码与翻译/验签升级 |
 | legacy 维护线 | `apps/legacy-tauri/` | `v0.1.x` Tauri v2 + ES Module/React 冻结维护线（日常 CI 不构建） |

@@ -29,6 +29,7 @@ VIEWER_TITLE = "Clippy Image Viewer"
 PIN_TITLE = "Clippy Pin"
 WORKSPACE_TITLE = "Clippy Pinned Workspace"
 LONGSHOT_TITLE = "Clippy Scrolling Capture"
+LONGSHOT_PREVIEW_TITLE = "Clippy Scrolling Preview"
 RECORDING_TITLE = "Clippy Recordings"
 RECORDING_CONTROL_TITLE = "Clippy Recording Control"
 SETTINGS_TITLE = "Clippy Settings"
@@ -1451,17 +1452,22 @@ def run(binary, root):
         tray.activate("Screenshot")
         click_capture_action(select_area(), 3)
         _, (long_x, long_y, long_width, long_height) = wait_for(
-            lambda: titled_window(LONGSHOT_TITLE), "scrolling capture did not open",
+            lambda: titled_window(LONGSHOT_TITLE), "scrolling capture HUD did not open",
         )
-        check_titlebar((long_x, long_y, long_width, long_height), "longshot")
+        assert long_x + long_width <= 440 or long_x >= 580 or long_y + long_height <= 200 or long_y >= 300, (
+            long_x, long_y, long_width, long_height,
+        )
+        hud_bg = bytes.fromhex("20232a" if theme == "dark" else "ffffff")
+        wait_for(
+            lambda: (p := Gdk.pixbuf_get_from_window(
+                Gdk.get_default_root_window(), long_x + 6, long_y + 24, 1, 1
+            )) and p.get_pixels()[:3] == hud_bg,
+            "scrolling capture HUD did not paint",
+        )
         time.sleep(0.25)
         desktop.scroll_fixture(32)
-        desktop.click(long_x + 49, long_y + long_height - 29)
-        time.sleep(0.45)
-        _, (long_x, long_y, _, long_height) = wait_for(
-            lambda: titled_window(LONGSHOT_TITLE), "scrolling capture controls did not return",
-        )
-        desktop.click(long_x + 244, long_y + long_height - 29)
+        time.sleep(0.55)
+        desktop.click(long_x + long_width - 59, long_y + 23)
         viewer_id, (x, y, width, height) = wait_for(lambda: titled_window(VIEWER_TITLE), "stitched image did not open")
         desktop.click(round(x + width / 2 + 80), y + height - 97)
         stitched = output.with_name("fixture-4.png")
@@ -1474,8 +1480,11 @@ def run(binary, root):
         longshot_id, _ = wait_for(lambda: titled_window(LONGSHOT_TITLE), "scrolling cancellation fixture did not open")
         desktop.focus(longshot_id)
         desktop.keys("Escape")
-        wait_for(lambda: not titled_window(LONGSHOT_TITLE), "Escape did not cancel scrolling capture")
-        print("PASS scrolling capture uses the selected region, stitches and cancels from the keyboard", flush=True)
+        wait_for(
+            lambda: not titled_window(LONGSHOT_TITLE) and not titled_window(LONGSHOT_PREVIEW_TITLE),
+            "Escape did not cancel scrolling capture",
+        )
+        print("PASS scrolling capture uses the selected region, stitches passively and cancels from the keyboard", flush=True)
 
         tray.activate("Screenshot")
         click_capture_action(select_area(), 4)

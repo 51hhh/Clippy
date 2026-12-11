@@ -12,7 +12,7 @@ use std::{
 use zbus::{connection::Builder, zvariant::OwnedValue, Connection, Proxy};
 
 const UUID: &str = "clippy-windows@clippy.local";
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 const LEGACY_SHORTCUT_PROTOCOL_VERSION: u32 = 6;
 const METADATA: &str =
     include_str!("../../../gnome-extension/clippy-windows@clippy.local/metadata.json");
@@ -630,6 +630,41 @@ pub fn place_window(
     })
 }
 
+/// 查询当前 GNOME Shell 中正在运行的扩展协议版本。
+pub fn running_version() -> Option<u32> {
+    if !crate::session::is_gnome() || !crate::session::is_wayland() {
+        return None;
+    }
+    block_on(async {
+        let bus = connect(Duration::from_millis(150)).await?;
+        helper_version(&bus, "GetVersion").await
+    })
+    .ok()
+    .flatten()
+}
+
+/// 在 GNOME Wayland 下由 Shell 扩展绘制选区外侧纯视觉细框（D-Bus v8）。
+pub fn show_capture_border(
+    selection: crate::recording_control::PhysicalRect,
+    color: &str,
+) -> Result<bool> {
+    let Ok(width) = i32::try_from(selection.width) else {
+        return Ok(false);
+    };
+    let Ok(height) = i32::try_from(selection.height) else {
+        return Ok(false);
+    };
+    let color = color.to_owned();
+    call_bool("ShowCaptureBorder", move |token| {
+        (token, selection.x, selection.y, width, height, color)
+    })
+}
+
+/// 隐藏 GNOME Wayland 选区外侧细框（D-Bus v8）。
+pub fn hide_capture_border() -> Result<bool> {
+    call_bool("HideCaptureBorder", |token| (token,))
+}
+
 fn call_window_bool<A>(
     title: &str,
     method: &'static str,
@@ -638,7 +673,17 @@ fn call_window_bool<A>(
 where
     A: serde::Serialize + zbus::zvariant::DynamicType + Send + 'static,
 {
-    if !crate::session::is_gnome() || !crate::session::is_wayland() || title.is_empty() {
+    if title.is_empty() {
+        return Ok(false);
+    }
+    call_bool(method, build_args)
+}
+
+fn call_bool<A>(method: &'static str, build_args: impl FnOnce(String) -> A) -> Result<bool>
+where
+    A: serde::Serialize + zbus::zvariant::DynamicType + Send + 'static,
+{
+    if !crate::session::is_gnome() || !crate::session::is_wayland() {
         return Ok(false);
     }
     let Some(token) = read_token(&directory()?)? else {
@@ -807,6 +852,8 @@ mod tests {
         assert!(SCRIPT.contains(&format!("const PROTOCOL_VERSION = {VERSION};")));
         assert!(SCRIPT.contains("<method name=\"PlaceWindow\">"));
         assert!(SCRIPT.contains("<method name=\"ActivateWindow\">"));
+        assert!(SCRIPT.contains("<method name=\"ShowCaptureBorder\">"));
+        assert!(SCRIPT.contains("<method name=\"HideCaptureBorder\">"));
         assert!(SCRIPT.contains(HELPER_PATH));
         assert!(SCRIPT.contains(&format!("const TOKEN_FILE_NAME = '{TOKEN_FILE}';")));
 

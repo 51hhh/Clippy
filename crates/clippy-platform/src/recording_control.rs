@@ -110,6 +110,93 @@ pub fn plan_control_window(
     }
 }
 
+/// 为侧边实时预览条规划位于选区与控制条之外的物理位置；空间不足时返回 `None`。
+pub fn plan_side_preview(
+    selection: PhysicalRect,
+    control: Option<PhysicalRect>,
+    monitors: &[PhysicalRect],
+    size: ControlSize,
+    margin: u32,
+    capability: WindowExclusionCapability,
+) -> Option<PhysicalRect> {
+    let selection_bounds = Bounds::from_rect(selection)?;
+    if size.width == 0 || size.height == 0 {
+        return None;
+    }
+    let width = i64::from(size.width);
+    let height = i64::from(size.height);
+    let margin_i64 = i64::from(margin);
+    let control_exclusion = control
+        .and_then(Bounds::from_rect)
+        .map(|bounds| bounds.expand(margin_i64));
+    let selection_exclusion = selection_bounds.expand(margin_i64);
+
+    let monitor_bounds: Vec<_> = monitors
+        .iter()
+        .filter_map(|monitor| Bounds::from_rect(*monitor))
+        .collect();
+    if monitor_bounds.is_empty() {
+        return None;
+    }
+
+    let mut candidates = Vec::new();
+    for &monitor in &monitor_bounds {
+        if width > monitor.width() || height > monitor.height() {
+            continue;
+        }
+        let aligned_top = clamp(
+            selection_bounds.top,
+            monitor.top,
+            monitor.bottom.saturating_sub(height),
+        );
+        let right_x = selection_bounds.right.saturating_add(margin_i64);
+        let left_x = selection_bounds
+            .left
+            .saturating_sub(margin_i64)
+            .saturating_sub(width);
+        let top_y = clamp(
+            selection_bounds.center().1 - height / 2,
+            monitor.top,
+            monitor.bottom.saturating_sub(height),
+        );
+        let positions = [
+            (right_x, aligned_top, 0_i128),
+            (left_x, aligned_top, 100),
+            (right_x, top_y, 200),
+            (left_x, top_y, 300),
+            (
+                monitor
+                    .right
+                    .saturating_sub(width)
+                    .saturating_sub(margin_i64),
+                aligned_top,
+                600,
+            ),
+            (monitor.left.saturating_add(margin_i64), aligned_top, 700),
+        ];
+        for (x, y, preference) in positions {
+            let Some(cand) = candidate(selection_bounds, monitor, x, y, width, height, preference)
+            else {
+                continue;
+            };
+            if control_exclusion.is_some_and(|ctrl| cand.bounds.intersects(ctrl)) {
+                continue;
+            }
+            if capability == WindowExclusionCapability::GeometryOnly
+                && cand.bounds.intersects(selection_exclusion)
+            {
+                continue;
+            }
+            candidates.push(cand);
+        }
+    }
+
+    candidates
+        .into_iter()
+        .min_by_key(|cand| cand.score)
+        .and_then(|cand| cand.bounds.to_rect())
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     bounds: Bounds,
@@ -418,7 +505,7 @@ mod tests {
             ),
             ControlWindowPlan::TrayAndShortcutsOnly
         );
-        assert_eq!(
+        assert!(matches!(
             plan_control_window(
                 rect(0, 0, 100, 100),
                 &[rect(0, 0, 100, 100)],
@@ -430,6 +517,33 @@ mod tests {
                 WindowExclusionCapability::GeometryOnly,
             ),
             ControlWindowPlan::TrayAndShortcutsOnly
-        );
+        ));
+    }
+
+    #[test]
+    fn side_preview_places_outside_selection_and_control_or_drops_when_fullscreen() {
+        let preview_size = ControlSize {
+            width: 168,
+            height: 480,
+        };
+        let preview = plan_side_preview(
+            rect(300, 120, 600, 500),
+            Some(rect(400, 632, 460, 48)),
+            &[rect(0, 0, 1920, 1080)],
+            preview_size,
+            12,
+            WindowExclusionCapability::GeometryOnly,
+        )
+        .expect("右侧留白应可摆放侧边预览");
+        assert!(preview.x >= 912);
+        assert!(plan_side_preview(
+            rect(0, 0, 1920, 1080),
+            None,
+            &[rect(0, 0, 1920, 1080)],
+            preview_size,
+            12,
+            WindowExclusionCapability::GeometryOnly,
+        )
+        .is_none());
     }
 }

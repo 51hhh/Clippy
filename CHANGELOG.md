@@ -2,6 +2,18 @@
 
 ## 未发布
 
+- **桌面穿透被动实时流式长截图重构（`LS-PASSTHROUGH-01`）**：
+  - 详见设计规格 [2026-12-08-longshot-desktop-passthrough.md](docs/superpowers/specs/2026-12-08-longshot-desktop-passthrough.md) 与 [architecture.md](docs/architecture.md)：彻底废除阻挡桌面的 `400×560` `LongshotWindow` 模态框，选区进入长截图后立即释放遮罩与焦点，归还鼠标滚轮、触控板、滚动条与键盘控制权给底层应用；
+  - **任意上下左右 / 2D 全向拼接引擎与内存治理**（`crates/clippy-capture/src/longshot/`、`apps/slint/src/app/longshot/worker.rs`）：
+    - 新增四阶段 `LongshotStreamTracker`（Stage 1 极速差分过滤闪烁光标 → Stage 2 基于 [`registration.rs`](crates/clippy-capture/src/longshot/registration.rs) 的缓存 `LumaPlane` + 紧凑 `DiffRoi` 隔离固定边栏与高留白背景 + O(N log N) 1D 方向梯度投影 `|∂I/∂x|`/`|∂I/∂y|` 窗口化 ZNCC 峰值提取 + 2D 高通相位相关全向初搜 + 仅针对 `D(p) || D(q)` 有效变化像素的掩码分桶截尾精排与 `±4px` 副轴微偏精修，根治真实桌面 UI 水平滚动时因 `dy=0` 误覆盖与固定左栏/留白导致的左右识别失效 → Stage 3 封顶 `commit_min <= 120` 停稳尾帧补齐、防误清 `pending_tail` 及结束 `flush_pending` 立即落盘 → Stage 3.5 受回访及纵横双轴静止比例共同保护的原地懒加载刷新）；
+    - 支持 `TrackingLost` 后精确回停零位移恢复与近期/原点检查点池（最多 6 个锚点）快速自愈；
+    - 纵/横双轴独立固定边缘检测 + **邻域感知多片区中点接缝合成**（支持任意 90° 转向、2D 回环及越过原点回滚时的固定顶底/左右栏防重影与零空洞保证）、单/多轴安全窗口外历史条带渐进压缩，以及跟随当前活跃二维视口坐标的 O(1) 有界预览 `preview_viewport_pixels`（保持横向宽图可读比例）；
+  - **零 Slint 原生边框、防入镜悬浮条与全面手动滚屏（`crates/clippy-platform/`、`gnome-extension/`、`apps/slint/`）**：
+    - 在 X11（`x11rb override_redirect`）、Windows（无阴影 `WS_POPUP | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT` + `WDA_EXCLUDEFROMCAPTURE`）与 GNOME Wayland（扩展 D-Bus v8 `ShowCaptureBorder` / `HideCaptureBorder` `St.Widget`）实现选区外侧 2px 纯视觉边框；
+    - 实现 `NonActivating` Winit 窗口属性钩子与 X11 `UTILITY`/`_NET_WM_USER_TIME=0` 属性配置，提供 `LongshotHudWindow`（`400×48` 紧凑栏）与 `LongshotPreviewWindow`（`168×480`），在全屏或无安全空间场景降级为系统托盘及再按截图快捷键收尾；
+    - 彻底移除 v2.0 长截图自动滚轮注入模块（`clippy_platform::scroll`、`wayland_scroll` 与 `longshot::automatic`）及相关 UI/托盘入口，滚动全程交由用户自由操作，并补全 [clippy-slint.po](apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po) 词条。
+  - **验证覆盖与已知边界**：本机 Linux x86_64 已通过 `clippy-capture`（含 **53 项**长截图单测，覆盖 FFT ZNCC/2D 相位相关以及 IDE 固定左栏+右侧留白、固定表头+100px 周期列网格、18% 高度局部横滚、低梯度高留白微竖漂与先纵滚停顿转横滚 5 类真实桌面 UI 横向夹具）、`clippy-platform`、`clippy-slint` 单元测试、Clippy `--all-targets -- -D warnings`、静态 UI/i18n 契约校验、Xvfb 无头 X11 全四方向+同会话任意下/右/上/左 2D 手动滚轮穿透拼接 + 顶底栏零重影 + `TrackingLost` 回滚自愈完整门禁（`TMPDIR=/tmp ./scripts/ci-local.sh`），以及本地 Linux GNOME Wayland 桌面真机人工实测上下左右自由滚屏拼接；Windows Win32 外置边框 / `WDA_EXCLUDEFROMCAPTURE`、macOS `SCContentFilter` 多窗排除及真机 GNOME Shell 45–51 Wayland 扩展 v8 边框（需重登会话加载）待同一 SHA 三平台 Native CI 与真机 QA 验收。
+
 - **中英文 README「开发者全能手册风」重构与 v2.0 视觉素材全面焕新**：
   - 替换旧版顶部 Banner（[banner.png](docs/banner.png)）与 4 张 v0.1.x 截图，新增 7 张基于真实 `v2.0.0` Slint 原生界面的模拟数据实拍图（深色代码高亮、浅色原生 Markdown、侧栏双引擎翻译、多屏截图双排工具栏、独立 JWT 编解码窗、6 主题外观与 Cloudflare Workers AI 翻译设置页）；
   - 全面重构 [README.md](README.md) 与 [docs/README.zh-CN.md](docs/README.zh-CN.md)，补充 `v0.1.x` 与 `v2.0.0+` 内存/体积/微秒级检索实测对比表、快捷键速查表、跨平台能力与签名矩阵、Mermaid 架构图与 10 Crate 结构树、完整版本演进时间树及零配置 Cloudflare Workers AI 免费网关指南。

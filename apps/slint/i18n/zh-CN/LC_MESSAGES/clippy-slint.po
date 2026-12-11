@@ -3158,3 +3158,33 @@ msgstr "无法预览图片"
 
 msgid "Image data unavailable"
 msgstr "图片数据不可用"
+
+msgid "Clippy Scrolling Preview"
+msgstr "Clippy 长截图预览"
+
+msgid "Scroll back to resume"
+msgstr "请回滚页面以继续拼接"
+
+msgid "{}f · {} × {}"
+msgstr "{} 帧 · {} × {}"
+
+msgid "Hide preview"
+msgstr "隐藏预览"
+
+msgid "Show preview"
+msgstr "显示预览"
+
+msgid "Undo last frame"
+msgstr "撤销上一帧"
+
+msgid "Done & edit"
+msgstr "完成并编辑"
+
+msgid "Scroll back"
+msgstr "请回滚恢复"
+
+msgid "Finish scrolling capture"
+msgstr "完成长截图"
+
+msgid "Cancel scrolling capture"
+msgstr "取消长截图"

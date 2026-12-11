@@ -54,7 +54,7 @@ pub(super) fn with_region<T>(
             region.native_id(),
             size,
             bounds,
-            region.excluded_control,
+            &region.excluded_controls,
             cancellation,
         )?;
         return consume(&mut |demand| {
@@ -63,7 +63,7 @@ pub(super) fn with_region<T>(
         });
     }
     ensure!(
-        region.excluded_control.is_none(),
+        region.excluded_controls.is_empty(),
         "Recording control exclusion requires ScreenCaptureKit"
     );
     consume(&mut |_| {
@@ -364,17 +364,17 @@ impl ScreenStream {
         id: u32,
         source: (u32, u32),
         bounds: [f32; 4],
-        control: Option<MacControlWindow>,
+        controls: &[MacControlWindow],
         cancellation: &RegionCancellation,
     ) -> Result<Self> {
-        autoreleasepool(|_| Self::connect(id, source, bounds, control, cancellation))
+        autoreleasepool(|_| Self::connect(id, source, bounds, controls, cancellation))
     }
 
     fn connect(
         id: u32,
         source: (u32, u32),
         bounds: [f32; 4],
-        control: Option<MacControlWindow>,
+        controls: &[MacControlWindow],
         cancellation: &RegionCancellation,
     ) -> Result<Self> {
         let status_key = frame_key(c"SCStreamFrameInfoStatus")?;
@@ -383,7 +383,7 @@ impl ScreenStream {
         let display = DisplayState::current(id);
         let logical = display.bounds.size;
         let region = region_layout(source, (logical.width, logical.height), bounds)?;
-        let (filter, configuration) = display_configuration(id, control, deadline)?;
+        let (filter, configuration) = display_configuration(id, controls, deadline)?;
         cancellation.check_recording_start()?;
         unsafe {
             let [x, y, width, height] = region.points;
@@ -472,14 +472,16 @@ impl Drop for ScreenStream {
 
 fn display_configuration(
     id: u32,
-    control: Option<MacControlWindow>,
+    controls: &[MacControlWindow],
     deadline: Instant,
 ) -> Result<(Retained<NSObject>, Retained<NSObject>)> {
     framework()?;
-    let selection = request_selection(id, control, deadline)?;
-    let windows = match selection.window.as_ref() {
-        Some(window) => NSArray::from_slice(&[&**window]),
-        None => NSArray::<NSObject>::new(),
+    let selection = request_selection(id, controls, deadline)?;
+    let window_refs: Vec<&NSObject> = selection.windows.iter().map(|window| &**window).collect();
+    let windows = if window_refs.is_empty() {
+        NSArray::<NSObject>::new()
+    } else {
+        NSArray::from_slice(&window_refs)
     };
     let filter_class = class(c"SCContentFilter")?;
     let configuration_class = class(c"SCStreamConfiguration")?;
@@ -518,7 +520,7 @@ fn stream_with_output(
 
 struct ShareableSelection {
     display: Retained<NSObject>,
-    window: Option<Retained<NSObject>>,
+    windows: Vec<Retained<NSObject>>,
 }
 
 // 只交接 ScreenCaptureKit 的只读显示器与窗口快照，NSWindow 与 SCStream 各留在所属线程。
@@ -545,11 +547,13 @@ fn check_control_owner(owner: Option<i32>) -> Result<()> {
 
 fn request_selection(
     id: u32,
-    control: Option<MacControlWindow>,
+    controls: &[MacControlWindow],
     deadline: Instant,
 ) -> Result<ShareableSelection> {
     let shareable = class(c"SCShareableContent")?;
     let (sender, receiver) = mpsc::sync_channel(1);
+    let control_ids: Vec<u32> = controls.iter().map(|control| control.0.get()).collect();
+    let has_controls = !control_ids.is_empty();
     let completion = RcBlock::new(move |content: *mut NSObject, error: *mut NSError| {
         let result = autoreleasepool(|_| unsafe {
             if let Some(error) = error.as_ref() {
@@ -564,30 +568,38 @@ fn request_selection(
                     }),
                     "capture output",
                 )?;
-                let window = if let Some(control) = control {
+                let mut excluded_windows = Vec::with_capacity(control_ids.len());
+                if !control_ids.is_empty() {
                     let windows: Retained<NSArray<NSObject>> = msg_send![content, windows];
-                    let window = unique_item(
-                        windows.to_vec().into_iter().filter(|window| {
-                            let id: u32 = msg_send![&**window, windowID];
-                            id == control.0.get()
-                        }),
-                        "recording control",
-                    )?;
-                    let application: Option<Retained<NSObject>> =
-                        msg_send![&*window, owningApplication];
-                    check_control_owner(application.map(|owner| msg_send![&*owner, processID]))?;
-                    Some(window)
-                } else {
-                    None
-                };
-                Ok(ShareableSelection { display, window })
+                    let list = windows.to_vec();
+                    for target_id in &control_ids {
+                        let window = unique_item(
+                            list.iter().filter(|window| {
+                                let id: u32 = msg_send![&***window, windowID];
+                                id == *target_id
+                            }),
+                            "recording control",
+                        )?
+                        .clone();
+                        let application: Option<Retained<NSObject>> =
+                            msg_send![&*window, owningApplication];
+                        check_control_owner(
+                            application.map(|owner| msg_send![&*owner, processID]),
+                        )?;
+                        excluded_windows.push(window);
+                    }
+                }
+                Ok(ShareableSelection {
+                    display,
+                    windows: excluded_windows,
+                })
             }
         });
         let _ = sender.try_send(result);
     });
     unsafe {
-        if control.is_some() {
-            // 先选中尚未显示的窗口，录屏开始后才允许浮窗出现在桌面。
+        if has_controls {
+            // 先选中尚未显示的窗口，采集开始后才允许辅助浮窗出现在桌面。
             let _: () = msg_send![shareable, getShareableContentExcludingDesktopWindows: false,
                 onScreenWindowsOnly: false, completionHandler: &*completion];
         } else {

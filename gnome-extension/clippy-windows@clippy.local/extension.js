@@ -37,6 +37,7 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {PopupAnimation} from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -110,6 +111,19 @@ const IFACE = `
       <arg type="b" direction="in" name="above"/>
       <arg type="b" direction="out" name="activated"/>
     </method>
+    <method name="ShowCaptureBorder">
+      <arg type="s" direction="in" name="token"/>
+      <arg type="i" direction="in" name="x"/>
+      <arg type="i" direction="in" name="y"/>
+      <arg type="i" direction="in" name="width"/>
+      <arg type="i" direction="in" name="height"/>
+      <arg type="s" direction="in" name="color"/>
+      <arg type="b" direction="out" name="shown"/>
+    </method>
+    <method name="HideCaptureBorder">
+      <arg type="s" direction="in" name="token"/>
+      <arg type="b" direction="out" name="hidden"/>
+    </method>
   </interface>
 </node>`;
 
@@ -119,7 +133,7 @@ const OBJECT_PATH = '/org/gnome/Shell/Extensions/ClippyWindows';
 /// gnome-shell 只在登录时加载扩展（ReloadExtension 实测已废弃，直接报
 /// "is deprecated and does not work"），所以升级后磁盘上是新版、跑着的是旧版，
 /// 这个版本号就是区分两者的唯一依据。
-const PROTOCOL_VERSION = 7;
+const PROTOCOL_VERSION = 8;
 
 /// 截图落地目录名，挂在 XDG_RUNTIME_DIR 下（tmpfs、0700、注销即清）。
 /// 必须与 Rust 侧 shell_extension.rs 的 SCREENSHOT_DIR_NAME 一致。
@@ -141,6 +155,7 @@ export default class ClippyWindowsExtension extends Extension {
     enable() {
         this._captureKeys = new Map();
         this._captureSerial = 0;
+        this._captureBorder = [];
         this._accelerator = global.display.connect('accelerator-activated', (_display, action) => {
             for (const key of this._captureKeys.values()) {
                 if (key.action === action)
@@ -157,6 +172,7 @@ export default class ClippyWindowsExtension extends Extension {
     }
 
     disable() {
+        this._clearCaptureBorder();
         for (const key of this._captureKeys.values())
             this._releaseCapture(key);
         global.display.disconnect(this._accelerator);
@@ -675,6 +691,73 @@ export default class ClippyWindowsExtension extends Extension {
         else
             window.activate(global.get_current_time());
         return true;
+    }
+
+    /**
+     * 在选区外侧叠加 4 条非交互纯视觉 2px 细条，避免破坏底层滚动与键鼠穿透。
+     */
+    ShowCaptureBorder(token, x, y, width, height, color) {
+        if (!this._tokenMatches(token)) {
+            throw Gio.DBusError.new_for_dbus_error(
+                'org.freedesktop.DBus.Error.AccessDenied',
+                'Clippy capture border requires a matching token');
+        }
+        this._clearCaptureBorder();
+        if (!(width > 0) || !(height > 0))
+            return false;
+
+        const safeColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#22c55e';
+        const stageWidth = Math.max(0, Math.round(global.stage.width));
+        const stageHeight = Math.max(0, Math.round(global.stage.height));
+        const t = 2;
+        const raw = [
+            [x - t, y - t, width + 2 * t, t],
+            [x - t, y + height, width + 2 * t, t],
+            [x - t, y, t, height],
+            [x + width, y, t, height],
+        ];
+        for (const [rx, ry, rw, rh] of raw) {
+            const left = Math.max(0, rx);
+            const top = Math.max(0, ry);
+            const right = Math.min(stageWidth, rx + rw);
+            const bottom = Math.min(stageHeight, ry + rh);
+            if (left >= right || top >= bottom)
+                continue;
+            if (left < x + width && right > x && top < y + height && bottom > y)
+                continue;
+            const bar = new St.Widget({
+                reactive: false,
+                can_focus: false,
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+                style: `background-color: ${safeColor};`,
+            });
+            Main.uiGroup.add_child(bar);
+            this._captureBorder.push(bar);
+        }
+        return true;
+    }
+
+    HideCaptureBorder(token) {
+        if (!this._tokenMatches(token)) {
+            throw Gio.DBusError.new_for_dbus_error(
+                'org.freedesktop.DBus.Error.AccessDenied',
+                'Clippy capture border requires a matching token');
+        }
+        this._clearCaptureBorder();
+        return true;
+    }
+
+    _clearCaptureBorder() {
+        if (!this._captureBorder)
+            return;
+        for (const bar of this._captureBorder) {
+            bar.get_parent()?.remove_child(bar);
+            bar.destroy();
+        }
+        this._captureBorder = [];
     }
 
     /// 在 XDG_RUNTIME_DIR 下开一个 0600 的截图文件，返回 [路径, 输出流]。
