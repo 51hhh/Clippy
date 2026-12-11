@@ -215,8 +215,8 @@ run_slint_segment() {
   run_step "OCR worker clippy" cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
   run_step "OCR worker test" cargo test --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
   run_step "Translate worker fmt --check" cargo fmt --manifest-path apps/translate-worker/Cargo.toml -- --check
-  run_step "Translate worker clippy" cargo clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings
-  run_step "Translate worker test" cargo test --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target
+  run_step "Translate worker clippy" bash -c "cd apps/translate-worker && cargo clippy --locked --target-dir ../../target --all-targets -- -D warnings"
+  run_step "Translate worker test" bash -c "cd apps/translate-worker && cargo test --locked --target-dir ../../target"
   run_step "Slint release contract tests" node --test scripts/slint-release.test.mjs
   run_step "Slint UI & i18n contracts" node --test scripts/check-slint-ui-contracts.test.mjs
   run_step "CF Translate Worker tests" node --test workers/cf-translate/test/worker.test.mjs

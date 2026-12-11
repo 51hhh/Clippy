@@ -16,7 +16,7 @@ runs:
         TRANSLATE_CRT_MANIFEST: ${{ inputs.windows-crt-manifest }}
         TRANSLATE_MACOS_WORKER_TARGET: ${{ inputs.macos-worker-target }}
       run: |
-        cargo build --locked --release --manifest-path apps/translate-worker/Cargo.toml --target-dir target
+        (cd apps/translate-worker && cargo build --locked --release --target-dir ../../target)
         rm -rf target/packager/slint-translate
         if [ "$RUNNER_OS" = Windows ]; then
           python -B scripts/prepare-slint-translate.py --worker target/release/clippy-translate-worker.exe \

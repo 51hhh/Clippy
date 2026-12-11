@@ -13,7 +13,7 @@ TMPDIR=/tmp ./scripts/ci-local.sh          # 本地完整门禁（core + Slint�
 ./scripts/ci-windows.ps1 -Segment Legacy -RecordingQa # 追加 legacy Windows 录屏 QA feature 门禁
 cargo clippy --locked -p clippy-slint --all-targets -- -D warnings # Slint 应用 Lint
 cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings # OCR worker Lint
-cargo clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings # 翻译 worker Lint
+(cd apps/translate-worker && cargo clippy --locked --target-dir ../../target --all-targets -- -D warnings) # 翻译 worker Lint
 node --test scripts/slint-release.test.mjs # 发布契约与跨平台脚本测试
 python3 -B -m unittest discover -s scripts -p 'test_*.py' -v # OCR 与翻译打包脚本单元测试
 cargo tauri dev                            # legacy v0.1.x 热重载开发

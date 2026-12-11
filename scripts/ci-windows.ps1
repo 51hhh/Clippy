@@ -236,9 +236,10 @@ if ($runSlint) {
     Invoke-Check 'OCR worker format' $repository { & cargo.exe fmt --manifest-path apps/ocr-worker/Cargo.toml -- --check }
     Invoke-Check 'OCR worker clippy' $repository { & cargo.exe clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings }
     Invoke-Check 'OCR worker tests' $repository { & cargo.exe test --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target }
+    $translateWorkerDir = Join-Path $repository 'apps/translate-worker'
     Invoke-Check 'Translate worker format' $repository { & cargo.exe fmt --manifest-path apps/translate-worker/Cargo.toml -- --check }
-    Invoke-Check 'Translate worker clippy' $repository { & cargo.exe clippy --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target --all-targets -- -D warnings }
-    Invoke-Check 'Translate worker tests' $repository { & cargo.exe test --locked --manifest-path apps/translate-worker/Cargo.toml --target-dir target }
+    Invoke-Check 'Translate worker clippy' $translateWorkerDir { & cargo.exe clippy --locked --target-dir ../../target --all-targets -- -D warnings }
+    Invoke-Check 'Translate worker tests' $translateWorkerDir { & cargo.exe test --locked --target-dir ../../target }
     Invoke-Check 'Slint release contract tests' $repository { & node.exe --test scripts/slint-release.test.mjs }
     Invoke-Check 'Slint UI & i18n contracts' $repository { & node.exe --test scripts/check-slint-ui-contracts.test.mjs }
     Invoke-Check 'CF Translate Worker tests' $repository { & node.exe --test workers/cf-translate/test/worker.test.mjs }
