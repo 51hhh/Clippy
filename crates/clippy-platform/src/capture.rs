@@ -39,8 +39,6 @@ mod screencast_stream;
 mod wayland;
 #[cfg(target_os = "linux")]
 mod wayland_outputs;
-#[cfg(target_os = "linux")]
-pub mod wayland_scroll;
 pub mod window_pick;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -211,7 +209,7 @@ impl CaptureOutput {
             output: self,
             bounds,
             #[cfg(target_os = "macos")]
-            excluded_control: None,
+            excluded_controls: Vec::new(),
         })
     }
 }
@@ -220,7 +218,7 @@ pub struct Region {
     output: CaptureOutput,
     bounds: [f32; 4],
     #[cfg(target_os = "macos")]
-    excluded_control: Option<MacControlWindow>,
+    excluded_controls: Vec<MacControlWindow>,
 }
 
 impl Region {
@@ -248,25 +246,6 @@ impl Region {
         Ok(())
     }
 
-    /// 自动长截图会授予独立的 RemoteDesktop 会话，原来的授权不可重用。
-    #[cfg(target_os = "linux")]
-    pub fn for_new_wayland_session(&self) -> Option<Self> {
-        let output = &self.output;
-        if matches!(output.origin, Origin::X11(_)) {
-            return None;
-        }
-        Some(Self {
-            output: CaptureOutput {
-                name: output.name.clone(),
-                geometry: output.geometry,
-                size: output.size,
-                origin: output.origin.clone(),
-                handoff: None,
-            },
-            bounds: self.bounds,
-        })
-    }
-
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn native_id(&self) -> u32 {
         let Origin::Native(id) = self.output.origin;
@@ -278,17 +257,32 @@ impl Region {
         resolve_native_monitor(self.native_id(), self.geometry())
     }
 
-    #[cfg(target_os = "linux")]
-    pub(crate) fn x11_monitor(&self) -> Option<&X11Monitor> {
-        match &self.output.origin {
-            Origin::X11(monitor) => Some(monitor),
-            _ => None,
-        }
+    #[cfg(target_os = "macos")]
+    pub fn exclude_recording_control(&mut self, control: MacControlWindow) {
+        self.exclude_control_window(control);
     }
 
     #[cfg(target_os = "macos")]
-    pub fn exclude_recording_control(&mut self, control: MacControlWindow) {
-        self.excluded_control = Some(control);
+    pub fn exclude_control_window(&mut self, control: MacControlWindow) {
+        if !self.excluded_controls.contains(&control) {
+            self.excluded_controls.push(control);
+        }
+    }
+
+    pub fn is_polling_source(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            if self.output.handoff.is_some() {
+                return false;
+            }
+            match &self.output.origin {
+                Origin::X11(_) => true,
+                Origin::Mutter => false,
+                Origin::Wayland => !crate::session::is_kde(),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        false
     }
 }
 
@@ -349,6 +343,10 @@ impl RegionCancellation {
     async fn cancelled(&self) {
         let mut signal = self.signal.subscribe();
         let _ = signal.wait_for(|cancelled| *cancelled).await;
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.check_active().is_err()
     }
 
     fn check_active(&self) -> Result<()> {
@@ -421,10 +419,12 @@ pub struct RegionReader {
     cancellation: RegionCancellation,
     commands: SyncSender<RegionCommand>,
     thread: Option<JoinHandle<()>>,
+    polling: bool,
 }
 
 impl RegionReader {
     pub fn open(region: Region, cancellation: RegionCancellation) -> Result<Self> {
+        let polling = region.is_polling_source();
         let (commands, requests) = mpsc::sync_channel(1);
         let (ready, started) = mpsc::sync_channel(1);
         let registered = cancellation.register_reader(commands.clone())?;
@@ -459,7 +459,12 @@ impl RegionReader {
             cancellation,
             commands,
             thread: Some(thread),
+            polling,
         })
+    }
+
+    pub fn is_polling(&self) -> bool {
+        self.polling
     }
 
     pub fn read(&mut self) -> Result<RgbaImage> {
