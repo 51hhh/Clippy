@@ -364,10 +364,10 @@ def prepare(args):
     executable = worker_name(system)
     with tempfile.TemporaryDirectory(dir=bundle.parent) as temporary:
         stage = Path(temporary) / "staged"
-        (stage / "licenses").mkdir()
+        (stage / "licenses").mkdir(parents=True, exist_ok=True)
         shutil.copy2(args.worker, stage / executable)
         if args.with_models:
-            (stage / "models").mkdir(parents=True)
+            (stage / "models").mkdir(parents=True, exist_ok=True)
             for name, url, checksum in json.loads(MODEL_PINS.read_text(encoding="utf-8")):
                 shutil.copyfile(fetch(cache, url, checksum), stage / "models" / name)
         shutil.copyfile(fetch(cache, *PADDLE_LICENSE), stage / "licenses/PaddleOCR-Apache-2.0.txt")

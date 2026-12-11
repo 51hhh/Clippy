@@ -1,5 +1,6 @@
 """Unit tests for scripts/prepare-slint-ocr.py cache & macOS ORT recovery."""
 
+import argparse
 import hashlib
 import importlib.util
 import json
@@ -206,6 +207,42 @@ class PrepareSlintOcrTests(unittest.TestCase):
             with mock.patch.object(prepare_slint_ocr, "run", return_value=mock.Mock(stdout=bad_reply)):
                 with self.assertRaises(ValueError):
                     prepare_slint_ocr.smoke_test(bundle, "clippy-ocr-worker")
+
+    def test_prepare_creates_staged_licenses_dir_for_runtime_only_and_with_models(self):
+        for with_models in (False, True):
+            with self.subTest(with_models=with_models), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                worker = root / "clippy-ocr-worker"
+                worker.write_bytes(b"worker-bin")
+                cache = root / "cache"
+                bundle = root / "out" / "slint-ocr"
+                dummy_asset = root / "dummy-asset"
+                dummy_asset.write_text("dummy-content\n", encoding="utf-8")
+
+                args = argparse.Namespace(
+                    worker=worker,
+                    bundle=bundle,
+                    cache=cache,
+                    windows_crt=None,
+                    macos_worker_target="11.0",
+                    with_models=with_models,
+                )
+
+                with (
+                    mock.patch.object(prepare_slint_ocr, "host_platform", return_value="linux-x64"),
+                    mock.patch.object(prepare_slint_ocr, "fetch", return_value=dummy_asset),
+                    mock.patch.object(prepare_slint_ocr, "stage_rust_ocr_licenses"),
+                    mock.patch.object(prepare_slint_ocr, "stage_runtime", return_value={"archiveSha256": "0" * 64}),
+                    mock.patch.object(prepare_slint_ocr, "run"),
+                    mock.patch.object(prepare_slint_ocr, "smoke_test"),
+                    mock.patch.object(prepare_slint_ocr, "verify_bundle"),
+                ):
+                    prepare_slint_ocr.prepare(args)
+
+                self.assertTrue((bundle / "clippy-ocr-worker").is_file())
+                self.assertTrue((bundle / "licenses/PaddleOCR-Apache-2.0.txt").is_file())
+                self.assertTrue((bundle / "OCR-BUNDLE.json").is_file())
+                self.assertEqual((bundle / "models").is_dir(), with_models)
 
 
 if __name__ == "__main__":

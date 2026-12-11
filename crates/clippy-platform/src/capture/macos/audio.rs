@@ -188,7 +188,7 @@ impl AudioStream {
             };
             resolve_native_monitor(display.id, display.geometry)?;
             let (filter, configuration) =
-                display_configuration(display.id, None, Instant::now() + FIRST_FRAME_TIMEOUT)?;
+                display_configuration(display.id, &[], Instant::now() + FIRST_FRAME_TIMEOUT)?;
             let device_id = microphone
                 .as_ref()
                 .map(|device| unsafe { device.uniqueID() });
