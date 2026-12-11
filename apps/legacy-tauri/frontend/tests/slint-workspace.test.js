@@ -22,10 +22,10 @@ describe("Slint v0.2 migration workspace contract", () => {
     expect(defaults).not.toContain('"apps/legacy-tauri/native"');
   });
 
-  it("pins the new application to v2.0.0 and Slint 1.19.0", () => {
+  it("pins the new application to v2.0.1 and Slint 1.19.0", () => {
     const manifest = read("apps/slint/Cargo.toml");
     const legacyManifest = read("apps/legacy-tauri/native/Cargo.toml");
-    expect(manifest).toMatch(/^version = "2\.0\.0"$/m);
+    expect(manifest).toMatch(/^version = "2\.0\.1"$/m);
     expect(manifest).toMatch(/^slint = \{ version = "=1\.19\.0"/m);
     expect(manifest).toMatch(/^slint-build = \{ version = "=1\.19\.0"/m);
     expect(manifest).not.toMatch(/^tauri\s*=/m);

@@ -102,7 +102,7 @@ mod tests {
 
     #[test]
     fn framework_identity_is_explicit() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "2.0.0");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "2.0.1");
         assert_eq!(UI_BACKEND, "Slint");
         assert_eq!(FRAMEWORK_VERSION, "1.19.0");
         assert_eq!(clippy_core::PRODUCT_NAME, "Clippy");

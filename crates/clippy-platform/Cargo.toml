@@ -1,6 +1,6 @@
 [package]
 name = "clippy-platform"
-version = "2.0.0"
+version = "2.0.1"
 description = "Clippy 的部署身份与跨平台系统能力边界"
 edition = "2021"
 license = "MIT"

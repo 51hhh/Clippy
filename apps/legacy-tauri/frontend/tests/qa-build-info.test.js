@@ -30,7 +30,7 @@ describe("QA build metadata", () => {
       sha: sha.toUpperCase(),
       fields: ["packager=cargo-packager-0.11.8"],
     }, repositoryRoot);
-    expect(result).toContain(`commit=${sha}\nversion=2.0.0\n`);
+    expect(result).toContain(`commit=${sha}\nversion=2.0.1\n`);
     expect(result).toContain("backend=slint\nframework=Slint\nframework_version=1.19.0\n");
     expect(result).toContain("renderer=femtovg\nidentity=com.clippy.qa.slint\n");
     expect(result).toContain("data_namespace=com.clippy.qa.slint\n");
