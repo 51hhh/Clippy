@@ -5,6 +5,7 @@
 
 use crate::recording_control::PhysicalRect;
 
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
 const BORDER_THICKNESS_PX: i32 = 2;
 
 /// 长截图外侧边框语义色调。
