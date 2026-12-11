@@ -502,7 +502,9 @@ mod tests {
 
     #[test]
     fn reset_worker_leaves_engine_recoverable_unlike_shutdown() {
-        let engine = NativeOcr::new(PathBuf::from("/bundle"), PathBuf::from("/models"));
+        let bundle = tempfile::tempdir().unwrap();
+        let models = tempfile::tempdir().unwrap();
+        let engine = NativeOcr::new(bundle.path().to_path_buf(), models.path().to_path_buf());
         engine.reset_worker();
         assert!(matches!(*engine.state.lock().unwrap(), State::Idle));
 
