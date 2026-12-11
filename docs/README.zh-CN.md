@@ -197,9 +197,10 @@ apps/legacy-tauri/       # v0.1.x Tauri 2.12.4 冻结维护线（日常 CI 不�
                         │  脱离 WebView · 空闲 PSS 18–23 MiB · 贴图内联 17 工具
                         │  四向长截图 · VP9/Opus 录屏原生回放 · PP-OCRv6 离线识字
                         │
-2026-12     v2.0.x ──── ★ [当前演进] runtime-only 模型解耦（安装包减负 ~183 MB）
-                           CTranslate2 离线 + Cloudflare Workers AI 免费网关双引擎
-                           高辨识度语义图标重构 · 原生 Markdown · 敏感 FTS5 端到端隔离
+2026-12-11  v2.0.1 ── ★ [当前发布] 桌面穿透 2D 全向手动长截图（LS-PASSTHROUGH-01）
+                           runtime-only 模型解耦（安装包减负 ~183 MB）
+                           CTranslate2 离线 + CF 网关双引擎 · 原生 Markdown 富预览
+                           方案 B 语义图标重构 · OS 隐藏剪贴板与 FTS5 隐私隔离
 ```
 
 | 时间 | 版本节点 | 关键演进与技术里程碑 |
@@ -212,7 +213,7 @@ apps/legacy-tauri/       # v0.1.x Tauri 2.12.4 冻结维护线（日常 CI 不�
 | `2026-08 ~ 09` | **`v0.1.17 – v0.1.20`** | 全屏冻结截图选区、Pin 贴图画布、多屏高分屏重采样与翻译主线合流 |
 | `2026-10-19` | **`v0.1.21`** | `v0.1.x` 维护线安全封板（URL SSRF fail-closed、tmux 0600 私有备份与 DEB 修复） |
 | `2026-12-05` | **`v2.0.0`** | **Slint 1.19.0 + Rust 原生架构发布**：PSS 降至 **18–23 MiB**，交付贴图内联 17 工具、四向长截图、VP9/Opus 原生录屏回放与 PP-OCRv6 |
-| `2026-12` | **`v2.0.x`（当前）** | **`runtime-only` 模型按需解耦**、CTranslate2 + CF 网关双引擎、工具栏语义图标重构、原生 Markdown、表格版面重建、OS 敏感剪贴板与 `search_v3_no_sensitive` FTS 隔离 |
+| `2026-12-11` | **`v2.0.1`** | **桌面穿透 2D 全向手动长截图（`LS-PASSTHROUGH-01`）**、`runtime-only` 模型按需解耦、CTranslate2 + CF 网关双引擎、方案 B 语义图标、原生 Markdown、表格版面重建、OS 敏感剪贴板与 `search_v3_no_sensitive` FTS 隔离 |
 
 ---
 

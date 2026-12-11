@@ -1,6 +1,6 @@
 [package]
 name = "clippy-media"
-version = "2.0.0"
+version = "2.0.1"
 description = "Clippy 有界媒体时间线、编码与恢复"
 edition = "2021"
 license = "MIT"

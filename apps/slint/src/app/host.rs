@@ -27,19 +27,35 @@ use slint::winit_030::winit::{
     window::ActivationToken,
 };
 
-#[cfg(target_os = "linux")]
 thread_local! {
+    static NON_ACTIVATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    #[cfg(target_os = "linux")]
     static ACTIVATION_TOKEN: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) struct NonActivating {
+    previous: bool,
+}
+
+impl NonActivating {
+    pub(super) fn for_next_window() -> Self {
+        Self {
+            previous: NON_ACTIVATING.replace(true),
+        }
+    }
+}
+
+impl Drop for NonActivating {
+    fn drop(&mut self) {
+        NON_ACTIVATING.set(self.previous);
+    }
 }
 
 pub(super) fn initialize_window_backend() -> Result<()> {
     let session = session::current();
-    if !matches!(session, DesktopSession::X11 | DesktopSession::Wayland) {
-        return Ok(());
-    }
     let selector = slint::BackendSelector::new();
     #[cfg(target_os = "linux")]
-    let selector = {
+    let selector = if matches!(session, DesktopSession::X11 | DesktopSession::Wayland) {
         let mut builder = EventLoop::with_user_event();
         if session == DesktopSession::X11 {
             builder.with_x11();
@@ -47,24 +63,34 @@ pub(super) fn initialize_window_backend() -> Result<()> {
             builder.with_wayland();
         }
         selector.with_winit_event_loop_builder(builder)
+    } else {
+        selector
     };
     let selector = if session == DesktopSession::Wayland {
-        selector
-            .with_winit_custom_application_handler(capture::CaptureWindowEvents)
-            .with_winit_window_attributes_hook(wayland_window_attributes)
+        selector.with_winit_custom_application_handler(capture::CaptureWindowEvents)
     } else {
         selector
     };
     selector
+        .with_winit_window_attributes_hook(window_attributes)
         .select()
         .context("Cannot initialize the desktop event loop")
 }
 
-fn wayland_window_attributes(attributes: WindowAttributes) -> WindowAttributes {
-    let attributes = capture::wayland_window_attributes(attributes);
+fn window_attributes(attributes: WindowAttributes) -> WindowAttributes {
+    let mut attributes = if session::current() == DesktopSession::Wayland {
+        capture::wayland_window_attributes(attributes)
+    } else {
+        attributes
+    };
+    if NON_ACTIVATING.get() {
+        attributes = attributes.with_active(false);
+    }
     #[cfg(target_os = "linux")]
-    if let Some(token) = ACTIVATION_TOKEN.take() {
-        return attributes.with_activation_token(ActivationToken::from_raw(token));
+    if session::current() == DesktopSession::Wayland {
+        if let Some(token) = ACTIVATION_TOKEN.take() {
+            return attributes.with_activation_token(ActivationToken::from_raw(token));
+        }
     }
     attributes
 }

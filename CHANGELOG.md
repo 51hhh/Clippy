@@ -1,102 +1,85 @@
 # Changelog
 
-## 未发布
+## v2.0.1
 
-- **中英文 README「开发者全能手册风」重构与 v2.0 视觉素材全面焕新**：
-  - 替换旧版顶部 Banner（[banner.png](docs/banner.png)）与 4 张 v0.1.x 截图，新增 7 张基于真实 `v2.0.0` Slint 原生界面的模拟数据实拍图（深色代码高亮、浅色原生 Markdown、侧栏双引擎翻译、多屏截图双排工具栏、独立 JWT 编解码窗、6 主题外观与 Cloudflare Workers AI 翻译设置页）；
-  - 全面重构 [README.md](README.md) 与 [docs/README.zh-CN.md](docs/README.zh-CN.md)，补充 `v0.1.x` 与 `v2.0.0+` 内存/体积/微秒级检索实测对比表、快捷键速查表、跨平台能力与签名矩阵、Mermaid 架构图与 10 Crate 结构树、完整版本演进时间树及零配置 Cloudflare Workers AI 免费网关指南。
+### 核心亮点
 
-- **跨平台后台、Workers AI 网关、CI 门禁与 v2.0 文档补齐（第三批）**：
-  - **设置偏好与 Workers AI 网关边界加固**（[settings.rs](apps/slint/src/app/settings.rs)、[handler.js](workers/cf-translate/src/handler.js)、[models.js](workers/cf-translate/src/models.js)、[worker.test.mjs](workers/cf-translate/test/worker.test.mjs)）：设置保存时纳入 `preferred_languages` 变更判断以触发语言配置重算；网关 `readJsonBody` 补齐 `Content-Length` 与流式字节上限控制，严格校验 `messages` 结构与 `temperature` `[0, 2]` 范围（仅 `temperature === 0` 时复用 Edge Cache），并将 `unwrapSourceTextTag` 改为外层切片以保留正文内的字面关闭标签。
-  - **macOS 音频、Windows 子进程与 OCR 缓存键修复**（[audio.rs](crates/clippy-platform/src/capture/macos/audio.rs)、[enhanced.rs](crates/clippy-vision/src/enhanced.rs)、[native.rs](crates/clippy-vision/src/native.rs)）：macOS `AudioStream` 锁改用 poison-safe 处理、`stop` 异常时仍清空队列并在 `Drop` 中移除流输出；Windows 外部进程启动附加 `CREATE_NO_WINDOW`；`models_cache_tag()` 改用 `bundle::model_pins()` 全量 5 个模型文件元数据摘要。
-  - **CI 门禁补齐、版本校验扩展与 v2.0 文档同步**（[ci-local.sh](scripts/ci-local.sh)、[ci-windows.ps1](scripts/ci-windows.ps1)、[slint-release.mjs](scripts/slint-release.mjs)、[verify-slint-ocr-pe.mjs](scripts/verify-slint-ocr-pe.mjs)、[verify-slint-ocr-msi.ps1](scripts/verify-slint-ocr-msi.ps1)、[dependabot.yml](.github/dependabot.yml)、[.gitattributes](.gitattributes)）：
-    - `ci-local.sh` 与 `ci-windows.ps1` 统一切换为 `v2.0` 门禁命名并补齐 `check-slint-ui-contracts.test.mjs`、`workers/cf-translate` 单测及共享发布脚本 Vitest；
-    - `slint-release.mjs check` 扩展校验所有 `crates/*/Cargo.toml`、`apps/slint`、`apps/ocr-worker` 与 `apps/translate-worker` 的版本号同步，修复 PE 检查 `.dll` 大小写及 MSI 校验在未设 `$env:RUNNER_TEMP` 时的临时目录回退；
-    - 将 [README.md](README.md)、[docs/README.zh-CN.md](docs/README.zh-CN.md)、[CLAUDE.md](CLAUDE.md)、[AGENTS.md](AGENTS.md)、[apps/slint/README.md](apps/slint/README.md)、[CI.md](docs/CI.md)、[windows-development.md](docs/windows-development.md)、[architecture.md](docs/architecture.md)、[native-qa.md](docs/native-qa.md) 与 [feature-lifecycle.md](docs/feature-lifecycle.md) 更新为当前 `v2.0.0` Slint 主产品架构与 `runtime-only` 按需下载模型机制。
-  - **验证覆盖与已知边界**：本机 Linux x86_64 已通过 Workers 网关/发布/UI 契约单测与全量 `./scripts/ci-local.sh`（含共享发布脚本 Vitest 与无头 X11 回归）；macOS `audio.rs`、Windows `CREATE_NO_WINDOW` / `ci-windows.ps1` / OCR PE 与 MSI 校验脚本不在 Linux 编译/运行图内，待同一 SHA 原生 CI 验证。
+- **桌面穿透全向手动长截图（`LS-PASSTHROUGH-01`）**：彻底废除阻挡桌面的 `400×560` `LongshotWindow` 模态框并移除全部自动滚轮注入；选区进入长截图后立即释放遮罩与焦点，以零 Slint 外侧 2px 视觉边框（X11 / Windows / GNOME Shell v8）与 `NonActivating` 防入镜悬浮条将鼠标滚轮、触控板、滚动条和键盘控制权完整交还桌面，支持任意上下左右与 2D 回环自由滚动拼接，依托 Diff ROI + `O(N log N)` 1D 梯度投影 ZNCC + 2D 高通相位相关 + 掩码分桶精排，解决固定侧栏/高留白下的水平与双向滚动配准难题。
+- **`runtime-only` 模型解耦与安装包减负（~183 MB）**：移除闭源 EdgeGNN 分支及约 38 MB 预置 PP-OCRv6 权重，安装包仅保留轻量 `clippy-ocr-worker`（ONNX Runtime CPU）与 `clippy-translate-worker`（CTranslate2）运行时；OCR 与离线翻译模型改为按需流式下载、校验锁定 SHA-256，并在 `.deb`/MSI/NSIS 覆盖升级时保留、彻底卸载时自动清理。
+- **CTranslate2 离线 + Cloudflare Workers AI 零配置双引擎翻译**：精简 5 个旧翻译接口并保留 CTranslate2 离线（Argos `en↔zh`）与 OpenAI-compatible（含零配置 Cloudflare Workers AI SQLite DO 一次性随机链接网关）；双引擎启用时严格默认离线优先并支持一键云端精译与中英混排技术词分段保真。
+- **Slint 原生 Markdown 富预览与工具栏方案 B 重构**：剪贴板侧边栏与设置页更新日志升级统一 `RichDocumentView`（`H1–H6`、GitHub Alerts、任务列表、代码块一键复制、21 类结构化卡片与 `Source / Preview` 切换）；截图与贴图工具栏统一升级为「方案 B」高辨识度语义图标并在贴图侧栏直达 OCR。
+- **OS 级隐藏剪贴板与 `search_v3_no_sensitive` FTS5 隐私隔离**：端到端识别 Linux Wayland / Windows / macOS 密码管理器隐藏标记，将 `clips_fts` 迁移为严格过滤 `is_sensitive = 1` 的独立 FTS5 虚表，并修复多窗焦点、MSI 升级路径与音频/OCR 并发边界。
 
-- **Slint UI 交互焦点、OCR 门控、图标统一、窄屏排版与多语言补全（第二批）**：
-  - **窗口焦点与键盘快捷键修复**（[capture.slint](apps/slint/ui/capture.slint)、[viewer.slint](apps/slint/ui/viewer.slint)、[editor.slint](apps/slint/ui/editor.slint)、[vision.slint](apps/slint/ui/vision.slint)、[recording.slint](apps/slint/ui/recording.slint)、[workspace.slint](apps/slint/ui/workspace.slint)、[tools.slint](apps/slint/ui/tools.slint)）：
-    - 重构 `CaptureWindow` 的 `FocusScope` 层级使扫码弹窗不会吞掉键盘事件，并调整 `Esc` 优先级（有扫码弹窗时先关弹窗并恢复焦点）；
-    - 为 `EditorWindow`/`ViewerPane` 补齐窗口级快捷键（`Esc` 依次退出调色/绘图/关闭窗口、`Ctrl+C`、`Ctrl+S`、`Ctrl+Z/Y`、`Delete`、`+`/`-`/`0` 缩放），并修复标注输入与画布操作时的快捷键作用域；
-    - 为 `ImageTextWindow`、`RecordingLibrary`、`WorkspaceWindow`、`ToolsWindow` 补全 `forward-focus` 初始键盘焦点。
-  - **补齐 OCR 开关门控、忙碌状态保护与主面板状态条**（[app-window.slint](apps/slint/ui/app-window.slint)、[viewer.slint](apps/slint/ui/viewer.slint)、[pins.slint](apps/slint/ui/pins.slint)、[editor.rs](apps/slint/src/app/editor.rs)、[launcher.rs](apps/slint/src/app/launcher.rs)、[settings.rs](apps/slint/src/app/settings.rs)）：
-    - 在 `EditorWindow` 与 `LauncherWindow` 接入并实时同步 `ocr_enabled`，关闭 OCR 时禁用对应动作；为画布工具/调色盘/滑块补齐 `!root.busy` 防并发锁；
-    - 在 `AppWindow` 主面板恢复可关闭的 `StatusBanner` 以呈现 `action-status` 错误与操作提示。
-  - **共享图标统一与窄屏防溢出重排**（[viewer.slint](apps/slint/ui/viewer.slint)、[launcher.slint](apps/slint/ui/launcher.slint)、[workspace-grid.slint](apps/slint/ui/workspace-grid.slint)、[vision.slint](apps/slint/ui/vision.slint)、[settings.slint](apps/slint/ui/settings.slint)、[recording.slint](apps/slint/ui/recording.slint)、[pins.slint](apps/slint/ui/pins.slint)）：
-    - 将查看器、启动器、工作区与识字窗的旧版内联 SVG 统一收口到 `CanvasIcons`；
-    - 修复设置页（`page-scroll` 禁横滚、服务商切换/OCR 按钮/模型目录路径 `char-wrap`/诊断报告/归档备份）、查看器浮动工具栏 `clamp` 与最小尺寸、识字窗窄栏按钮/QR 文本、`RecordingLibrary` 音频选择器及贴图卡片确认条/侧栏高度的窄屏裁剪溢出问题。
-  - **Rust i18n 补全、动态语言刷新与静态契约加固**（[clippy-slint.po](apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po)、[codec_pane.rs](apps/slint/src/app/codec_pane.rs)、[tools.rs](apps/slint/src/app/tools.rs)、[check-slint-ui-contracts.test.mjs](scripts/check-slint-ui-contracts.test.mjs)）：
-    - 为 `app.rs`、`preview.rs`、`longshot/worker.rs`、`settings.rs`、`file_dialog.rs`、`launcher.rs`、`editor.rs` 补全 `tr()`/`message()` 包装及简体中文 `.po` 词条；切换语言时同步刷新已打开的编解码窗与文本工具窗；扩展 `REG-06` 自动校验 `apps/slint/src/**/*.rs` 的 `tr`/`message` 覆盖率。
-  - **验证覆盖与已知边界**：本机 Linux x86_64 已通过静态 UI/i18n 契约单测与全量 `./scripts/ci-local.sh`（含 X11 桌面回归）；Windows / macOS 原生面板表现待同一 SHA 三平台 Native CI 确认。
+### 桌面穿透全向长截图重构
 
-- **高危安全、隐私泄露与运行时稳定性修复（第一批）**：
-  - **移除误入仓库的第三方脚本**：删除根目录非本项目的 `install.sh`（涉及 `openp2p` 提权安装与 `curl -k`），消除误触发风险。
-  - **Windows MSI 升级路径规范化**（[clippy-update/src/lib.rs](crates/clippy-update/src/lib.rs)、[windows.rs](crates/clippy-update/src/windows.rs)、[handoff.rs](crates/clippy-update/src/windows/handoff.rs)）：剥离 `fs::canonicalize` 在 Windows 上产生的 `\\?\` verbatim 前缀，避免 `msiexec` 静默升级因路径字面缀失败。
-  - **修复冻结维护线工作区编译与发布说明**（`apps/legacy-tauri/native`、[release.yml](.github/workflows/release.yml)）：补齐 `TranslationError` 新变体与 `clippy-platform` 重构后的签名漂移使 `cargo check -p clippy-app --all-targets` 恢复通过，并修正 Release Notes 对 `runtime-only`（模型按需下载）的描述。
-  - **OS 级隐藏剪贴板与敏感内容端到端隔离**（[clipboard.rs](crates/clippy-platform/src/clipboard.rs)、[portal/clipboard.rs](crates/clippy-platform/src/paste/portal/clipboard.rs)、[apps/slint/src/app/clipboard.rs](apps/slint/src/app/clipboard.rs)、[pins.rs](apps/slint/src/app/pins.rs)、[clippy-storage](crates/clippy-storage/src/lib.rs)）：
-    - 识别 Linux Wayland (`x-kde-passwordManagerHint`)、Windows (`ExcludeClipboardContentFromMonitorProcessing`) 与 macOS (`org.nspasteboard.ConcealedType` / `TransientType` / `com.agilebits.onepassword`) 密码管理器隐私标记，并将 `Content::Html` 一并纳入敏感检测；
-    - 禁止通过历史 ID 将敏感图片置入编辑/贴图预览绕过保护；
-    - 将 `clips_fts` 迁移为独立 FTS5 虚表（`search_v3_no_sensitive`）并在检索与统计查询中严格过滤 `is_sensitive = 1`，避免敏感文本写入 FTS5 影子表或被搜索命中（未过滤历史列表与掩码展示不变）。
-  - **离线翻译、语音解码与 OCR 并发稳定性加固**：
-    - 为 `clippy-translate-worker` stdout 读取增加 30 秒超时与异常清理重启（[local_offline.rs](crates/clippy-translate/src/providers/local_offline.rs)）；
-    - 移除 MP3 解码路径上的 `expect`/`unreachable`/索引与减法 panic（[speech.rs](crates/clippy-media/src/speech.rs)）；
-    - 为 OCR 单飞队列补齐 RAII panic 清理护栏与 poison-safe 锁（[runtime.rs](crates/clippy-vision/src/runtime.rs)）。
-  - **验证覆盖与已知边界**：Windows MSI `\\?\` 前缀剥离与 Windows/macOS 隐藏剪贴板原生 API 逻辑已通过静态编译/单测（Windows/macOS 条件编译分支在本机不可运行，待同一 SHA 的三平台 Native CI 实测）；Linux 本地已补充敏感 FTS 迁移、超时与 panic 回归单测。
+- **交互重构与控制权归还**（[2026-12-08-longshot-desktop-passthrough.md](docs/superpowers/specs/2026-12-08-longshot-desktop-passthrough.md)、[architecture.md](docs/architecture.md)）：
+  - 废除阻挡桌面的独立长截图窗口，选区进入长截图后立刻释放遮罩与焦点，归还鼠标滚轮、触控板、滚动条与键盘操作给底层桌面应用。
+  - 彻底移除 v2.0 自动滚轮注入模块（`clippy_platform::scroll`、`wayland_scroll` 与 `longshot::automatic`）及相关 UI / 托盘入口，滚动全程由用户自由操作，并补全 [clippy-slint.po](apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po) 词条。
+- **任意上下左右 / 2D 全向拼接引擎与内存治理**（`crates/clippy-capture/src/longshot/`、`apps/slint/src/app/longshot/worker.rs`）：
+  - 新增四阶段 `LongshotStreamTracker`：Stage 1 极速差分过滤闪烁光标 → Stage 2 基于 [`registration.rs`](crates/clippy-capture/src/longshot/registration.rs) 的缓存 `LumaPlane` + 紧凑 `DiffRoi` 隔离固定边栏与高留白背景 + `O(N log N)` 1D 方向梯度投影 `|∂I/∂x|`/`|∂I/∂y|` 窗口化 ZNCC 峰值提取 + 2D 高通相位相关全向初搜 + 仅针对 `D(p) || D(q)` 有效变化像素的掩码分桶截尾精排与 `±4px` 副轴微偏精修（根治真实桌面 UI 水平滚动时因 `dy=0` 误覆盖及固定左栏/大留白导致的左右识别失效）→ Stage 3 封顶 `commit_min <= 120` 停稳尾帧补齐、防误清 `pending_tail` 及结束 `flush_pending` 立即落盘 → Stage 3.5 受回访及纵横双轴静止比例共同保护的原地懒加载刷新。
+  - 支持 `TrackingLost` 后精确回停零位移恢复与近期/原点检查点池（最多 6 个锚点）快速自愈。
+  - 纵/横双轴独立固定边缘检测 + **邻域感知多片区中点接缝合成**（支持任意 90° 转向、2D 回环及越过原点回滚时的固定顶底/左右栏防重影与零空洞保证）、单/多轴安全窗口外历史条带渐进压缩，以及跟随当前活跃二维视口坐标的 O(1) 有界预览 `preview_viewport_pixels`（保持横向宽图可读比例）。
+- **零 Slint 原生边框与防入镜悬浮条**（`crates/clippy-platform/`、`gnome-extension/`、`apps/slint/`）：
+  - 在 X11（`x11rb override_redirect`）、Windows（无阴影 `WS_POPUP | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT` + `WDA_EXCLUDEFROMCAPTURE`）与 GNOME Wayland（扩展 D-Bus v8 `ShowCaptureBorder` / `HideCaptureBorder` `St.Widget`）实现选区外侧 2px 纯视觉边框。
+  - 实现 `NonActivating` Winit 窗口属性钩子与 X11 `UTILITY`/`_NET_WM_USER_TIME=0` 属性配置，提供 `LongshotHudWindow`（`400×48` 紧凑栏）与 `LongshotPreviewWindow`（`168×480`），在全屏或无安全空间场景降级为系统托盘及再按截图快捷键收尾。
 
-- **截图与贴图工具栏方案 B 图标重构、贴图侧栏 OCR 按钮与共享图标收口**：
-  - 将 [canvas-tools.slint](apps/slint/ui/canvas-tools.slint) 中的 `CanvasIcons` 全局图标集升级为「方案 B · PixPin / 截图直觉」风格并收口通用动作图标（`edit`、`pin`、`recognize`、`scan`、`save`、`copy`、`cancel`），彻底消除自由画笔/荧光笔/高亮区/进入编辑/取色滴管多图标撞脸及选区（误用裁剪符）、长截图（误用文档加号）、马赛克（2×2 破窗感）、透明度（滑块）、贴图工作区（书签）、聚光灯（灯泡）与直尺等图标语义模糊问题，统一截图栏 [capture.slint](apps/slint/ui/capture.slint) 与贴图栏 [pins.slint](apps/slint/ui/pins.slint) 图标表现。
-  - 在贴图悬浮侧栏 [pins.slint](apps/slint/ui/pins.slint) 为图片贴图补齐直接可见的 `Recognize text` OCR 快捷按钮（此前仅存在于右键菜单），同步扩展侧栏容器与窗口最小高度（`357px → 387px`、`383px → 413px`）及 `pin_layout` 布局逻辑与单测，并通过 [pins.rs](apps/slint/src/app/pins.rs) 与 [settings.rs](apps/slint/src/app/settings.rs) 为 `PinnedWindow` 实时同步 `ocr_enabled` 开关状态。
-  - 核查并固化工具栏静态契约测试 [check-slint-ui-contracts.test.mjs](scripts/check-slint-ui-contracts.test.mjs)：确保截图主工具栏与多屏快捷栏均具备完整的 `Scan code` 与 `Recognize text` 接线、贴图侧栏同时具备 `Recognize text` / `Scan code` 且共享图标集合无重复路径撞脸。
-
-- **全端翻译引擎统一收敛与防溢出/契约加固**：
-  - 修复 [local_offline.rs](crates/clippy-translate/src/providers/local_offline.rs) 仅检测非拉丁脚本导致的法/德/西语未回退云端问题（统一改用 `detect_text_language`），并统一对齐 [openai_compatible.rs](crates/clippy-translate/src/providers/openai_compatible.rs) 与 Cloudflare 网关 [models.js](workers/cf-translate/src/models.js) 的系统提示词 Rule 3（明确原样保留 `snake_case`、`CamelCase`、花括号展开与纯代码行）；优化 `translate-worker` `zh-en` 在英文短语与 `(` 间补充单空格拼接。
-  - 在 `apps/slint/src/app/vision.rs` 抽取共享 `CloudRetranslateMemory` 消除 [preview.rs](apps/slint/src/app/preview.rs) 与 [tools.rs](apps/slint/src/app/tools.rs) 重复状态，并将直接可见的 `Online` 在线翻译按钮从侧栏统一扩展至 [tools.slint](apps/slint/ui/tools.slint) 与识字窗 [vision.slint](apps/slint/ui/vision.slint)。
-  - 补齐 [codec.slint](apps/slint/ui/codec.slint) 与 [tools.slint](apps/slint/ui/tools.slint) 的 `content-width` / `char-wrap` / `StyledText` `min-width: 0px` 防溢出护栏，并在 [check-slint-ui-contracts.test.mjs](scripts/check-slint-ui-contracts.test.mjs) 增加覆盖校验。
-
-- **纯代码层防回归目录、跨端统一语料与 UI/i18n 静态契约门禁**：
-  - 新增标准回归目录 [docs/regression-catalog.md](docs/regression-catalog.md)（归纳 `REG-01` ~ `REG-06` 不变量及 Bug 修复闭环要求）并在 [docs/feature-lifecycle.md](docs/feature-lifecycle.md) 补充纯代码层回归约束。
-  - 新增跨 Rust 与 Cloudflare Worker 共享黄金语料 [tests/fixtures/translate-direction-corpus.json](tests/fixtures/translate-direction-corpus.json) 与富文档边界语料 [tests/fixtures/preview-edge-cases.json](tests/fixtures/preview-edge-cases.json)；同步修复 [workers/cf-translate/src/language.js](workers/cf-translate/src/language.js) 对中英混排技术笔记的误判（对齐 Rust [direction.rs](crates/clippy-translate/src/direction.rs)），并在 [apps/translate-worker/src/main.rs](apps/translate-worker/src/main.rs)、[apps/slint/src/app/preview_document.rs](apps/slint/src/app/preview_document.rs) 与 [apps/slint/src/app/preview.rs](apps/slint/src/app/preview.rs) 补充无损分段及双引擎路由单元测试。
-  - 新增零桌面依赖静态契约检查 [scripts/check-slint-ui-contracts.test.mjs](scripts/check-slint-ui-contracts.test.mjs)（校验 `StyledText` 防溢出、`char-wrap`、译文不截断、Local/Online 双按钮接线及 `clippy-slint.po` 0 重复 `msgid` / 100% `@tr` 非空翻译 / `{n}` 占位符一致），并将该检查与 `workers/cf-translate` 单测统一接入 [scripts/ci-local.sh](scripts/ci-local.sh) 及 `.github/workflows/build.yml` 三平台检查步骤。
-
-- **侧边栏预览排版溢出修复、紧凑双引擎翻译按钮与中英混排离线翻译修复**：
-  - 修复剪贴板侧边栏预览长链接 / `kv-card` / `RichDocumentView` 内容向右溢出并裁切右侧边框与 `Copy` 按钮的问题（`apps/slint/ui/rich-document.slint`）：提取 `RichDocumentContent`、约束 `DocumentText` 与 `StyledText` 最小/首选宽度并在 `kv-card`/`color-card` 字段值使用 `char-wrap`，保持表格独立横向滚动。
-  - 重构剪贴板侧边栏翻译交互与结果显示（`apps/slint/ui/history-preview.slint`、`app-window.slint`、`preview.rs`、`settings.rs`、`app.rs`、`clippy-slint.po`）：移除文字预览底部冗长占高面板与 `110px` 高度截断，统一接入外层纵向滚动区以**完整展示全部译文**；对齐图片 OCR 卡片的紧凑单排按钮样式，并同时在文本侧栏与图片 OCR 卡片直接提供「`Translate`（本地离线优先）」与「`Online`（云端在线翻译）」两个紧凑按钮（同时保留 `Ctrl+Enter` 快捷触发）。
-  - 修复中英混排技术文本的语种方向判定与 CTranslate2 分段翻译失真问题（`crates/clippy-translate/src/direction.rs`、`apps/translate-worker/src/main.rs`）：`detect_script_language` 忽略路径/下划线/CamelCase/大写缩写等技术 token 中的拉丁字母，避免将中文技术笔记误判为英文；`clippy-translate-worker` 新增按行与技术标识符分段隔离策略，原样保留项目符号、Unix 路径、花括号展开与标识符并批量翻译自然语言片段，消除整段丢失与幻觉文本。
-  - **验证覆盖**：本机已补充 `direction` 与 `translate-worker` 回归单测，使用真实 `en-zh`/`zh-en` 离线模型验证中英混排样本，并通过全量 `./scripts/ci-local.sh`；Windows / macOS 原生构建待同 SHA 远端 CI 核验。
-
-- **Slint 原生 Markdown 与统一富文档渲染器（剪贴板侧边栏预览 + 设置页更新日志）**：
-  - 升级 `apps/slint/ui/rich-document.slint` 与 `apps/slint/src/app/preview_document.rs`，在保留原有 `RichBlock` 表格与语法着色兼容性的基础上新增标题层级（`H1–H6`，`H1/H2` 柔和下划线）、引用与 GitHub Alerts（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION` 彩色左侧指示条）、有序/无序多级缩进列表与任务列表（`☑`/`☐`）、删除线、水平分隔线、代码块语言角标与一键复制按钮、键值对卡片及色卡容器，并区分侧边栏紧凑排版与更新日志/工作台宽排版，加入 32 条文档级 LRU 缓存与嵌套深度/块数上限保护；`ProseBlockText` 使多段落 Markdown 仍支持 `Ctrl+A` → `Ctrl+C` 整段复制且保持代码块/表格单元格独立选区复制。
-  - **剪贴板侧边栏富预览与「原文 / 渲染」切换**（`apps/slint/src/app/preview_document/{code,classify}.rs`、`preview.rs`、`history-preview.slint`）：补齐与 `v0.1.x` 一致的本地类型嗅探与渲染能力——无围栏 Markdown 评分识别（防 Python/Shell/YAML `#` 注释误判）、20+ 编程语言语法高亮与防抖采样（`32 KiB` 边界安全采样）、21 类开发与日常结构化卡片（URL 解析、预算内 JSON 格式化高亮、JWT Header/Payload/Claims 解析、HEX/RGB/HSL 色卡与对比度建议、URL/HTML 实体/Unicode/Base64/Hex 可逆解码、MD5/SHA/bcrypt/Argon2 哈希标识、PGP/OpenSSL AES 提示、Unix 时间戳、UUID 版本、IP/CIDR 作用域、Email、MAC/OUI、Cron 计划表、日期、SemVer、前缀进制转换、数据体积、正则与 Unix 路径防误判、经纬度 DMS、MIME 类型、HTTP 状态码）；为带 HTML 外壳的代码/JSON/网址优先智能分类同时保留 HTML 表格原生横向滚动；侧边栏顶栏新增即时切换 `Source / Preview` 按钮。
-  - **设置页更新日志 Markdown 渲染**（`apps/slint/src/app/update.rs`、`settings.rs`、`ui/settings.slint`）：移除 `1600` 字符硬截断，使用滚动式 `RichDocumentView` 渲染完整版本说明与代码块复制，并安全放行可点击的 `https://` 发布外链（`data-action(13, ...)` 增加严格 HTTPS scheme 校验，剪贴板预览保持链接惰性）。
-  - **验证覆盖**：本机 Linux x86_64 已补充并通过 `preview_document`、`code`、`classify`、`preview` 与 `update` 单元测试，完成全量 `./scripts/ci-local.sh`（格式检查、Clippy `-D warnings`、工作区单元测试、翻译校验及 Slint X11 桌面 UI 回归）；Windows / macOS 原生编译与交互待同一 SHA 的远端 Native CI 核验。
-
-- **OCR 智能段落/表格版面重建与识字窗 Ctrl 多选 / 拖拉框选**：
-  - 在 `crates/clippy-vision/src/layout_rules.rs` 新增并导出统一的 OCR 版面聚类与格式重建引擎（[规则文档](docs/ocr-layout-rules.md)），替换原生 `native_layout` 对单框碎片的拆分策略，消除侧栏大量零散单句碎片。
-  - 默认空间模式按**从左到右、从上到下**排序，并基于中位行高动态容错 `px` 级微抖动（`y_jitter`/`x_jitter`）；支持同行空格/引号/标点拆框合并（中英混排空格与直引号配对）、自然折行段落合并（英文软连字符回接 `implemen-\ntation` → `implementation`、中文无多余空格衔接）、大间距/等列对齐网格**自动渲染为 GFM Markdown 表格**（同时保护双栏散文不误判成表）、无序/有序列表悬挂续行合并、代码块缩进还原、堆叠键值对保留及混合页表格子切片。
-  - 重构 `ImageTextWindow`（`apps/slint/ui/vision.slint` 与 `apps/slint/src/app/vision.rs`）支持左边图片交互式多选与翻译闭环：
-    - **鼠标左键拖拉框选**：实时绘制半透明框选矩形与高亮预览，松开后按空间顺序智能合并/生成表格或段落；
-    - **`Ctrl/Cmd + 点击` 多选**：在原图识别框及右侧段落卡片上累加/反选多段文本，框左上角显示序号角标（`1, 2, 3...`），**严格保留点击先后顺序**组装输出（邻接点击仍智能同行/续行合并），并支持点击「自动排版」一键转为空间排序、`Ctrl+A` 全选及 `Esc` 逐级取消多选；
-    - 多选内容直接接入底部文本编辑框、复制以及**本地离线优先 → 再次点击云端重译**完整翻译链路，并补充 `clippy-vision` 与 `vision.rs` 单元测试及中文本地化条目。
+### 离线 OCR 解耦、智能版面与识字窗交互升级
 
 - **移除 EdgeGNN 并解耦 PP-OCRv6 离线模型包**：
-  - 删除私有闭源的 EdgeGNN 排版分支、`edge_labels` / `edge_warning` 协议字段及设置页清单入口。
-  - 安装包不再预置约 38 MB 的 PP-OCRv6 模型文件（保留 `clippy-ocr-worker` 与 ONNX Runtime CPU 运行库）；`prepare-slint-ocr.py` 与 `.github/actions/slint-ocr-bundle` 默认切换为 `runtime-only`，仅 Ubuntu `build.yml` 保留按需 `--with-models` 真模型回归。
-  - 离线 OCR 模型改为按需流式下载、校验 SHA-256 并存放于固定用户模型目录（`~/.local/share/<app-id>/models/ocr`、`%APPDATA%\<app-id>\models\ocr`、`~/Library/Application Support/<app-id>/models/ocr`）。
-- **精简翻译引擎为 CTranslate2 离线 + OpenAI-compatible 双引擎**：
-  - 删除 `libretranslate`、`deepl`、`google`、`bing`、`youdao` 翻译接口与非官方网页抓取回退逻辑。
+  - 删除私有闭源 EdgeGNN 排版分支、`edge_labels` / `edge_warning` 协议字段及设置页清单入口；修正 `models_cache_tag()`（[enhanced.rs](crates/clippy-vision/src/enhanced.rs)、[native.rs](crates/clippy-vision/src/native.rs)）改用 `bundle::model_pins()` 全量 5 个模型文件元数据摘要。
+  - 安装包不再预置约 38 MB 的 PP-OCRv6 模型文件（仅保留 `clippy-ocr-worker` 与 ONNX Runtime CPU 运行库）；`prepare-slint-ocr.py` 与 `.github/actions/slint-ocr-bundle` 默认切换为 `runtime-only`，仅 Ubuntu `build.yml` 保留按需 `--with-models` 真模型回归；离线 OCR 模型改为按需流式下载、校验 SHA-256 并存放于固定用户模型目录（`~/.local/share/<app-id>/models/ocr`、`%APPDATA%\<app-id>\models\ocr`、`~/Library/Application Support/<app-id>/models/ocr`）。
+- **OCR 智能段落/表格版面重建**（[layout_rules.rs](crates/clippy-vision/src/layout_rules.rs)、[规则文档](docs/ocr-layout-rules.md)）：
+  - 替换原生 `native_layout` 对单框碎片的拆分策略，按默认空间顺序（从左到右、从上到下）排序，并基于中位行高动态容错 `px` 级微抖动（`y_jitter`/`x_jitter`）；支持同行空格/引号/标点拆框合并、自然折行段落合并（英文软连字符回接与中文无多余空格衔接）、大间距/等列对齐网格自动渲染为 GFM Markdown 表格（同时保护双栏散文不误判成表）、无序/有序列表悬挂续行合并、代码块缩进还原、堆叠键值对保留及混合页表格子切片。
+- **识字窗 `Ctrl/Cmd` 多选与拖拉框选**（`apps/slint/ui/vision.slint`、`apps/slint/src/app/vision.rs`）：
+  - 支持鼠标左键拖拉实时矩形框选合并/生成表格，以及 `Ctrl/Cmd + 点击` 在原图框与右侧段落卡片上按点击序号（`1, 2, 3...`）累加多选（邻接点击自动智能合并）、一键「自动排版」回空间顺序、`Ctrl+A` 全选及 `Esc` 逐级取消，并直接接入底部编辑框、复制与双引擎翻译链路。
+
+### CTranslate2 离线 + OpenAI 兼容双引擎与零配置 Cloudflare 网关
+
+- **精简翻译引擎并新增独立离线翻译运行时**：
+  - 删除 `libretranslate`、`deepl`、`google`、`bing`、`youdao` 翻译接口与非官方网页抓取回退逻辑；配置文件版本升至 `v3`，自动从 `v1`/`v2` 迁移并保留已配置的 `openai_compatible` 端点与模型；设置保存时纳入 `preferred_languages` 变更判断（[settings.rs](apps/slint/src/app/settings.rs)）。
   - 新增独立 `apps/translate-worker/`（基于 `ct2rs` + `sentencepiece`、`ruy`/`accelerate` 后端，定制 `ArgosTokenizer` 与 60s 空闲自退），以纯二进制形式打包随附，首次使用按需下载并校验 Argos `en-zh` / `zh-en` 模型包到 `<data_dir>/models/translate`。
-  - OpenAI-compatible 支持系统钥匙串密钥、Cloudflare 网关一行随机链接（`/s/<token>/v1`）免单独密钥（未手动填模型时对 `/s/<token>/v1` 端点默认路由到 `gemma4`）以及本地回环 HTTP 无密钥直连（如 Ollama），解析网关返回的 `clippy_meta.detected_source_language` 与 `/models` 定位徽章/说明，预览面板直接显示当前活跃路径与模型；设置页支持「Test & Fetch Models」实时测试连通并展示情景推荐卡片（综合推荐 `gemma4`、极致额度 `glm`、极速亚太 `sealion`、中英雅译 `qwen`、文学精译 `gemma4-deep`、欧语长文 `mistral`）；升级提示词新增第 4 条语境韵味与专业术语保真约束，并将请求超时提升至 `60s`（兼容 `gemma4-deep` 深度推敲）及完整清理 `<think>`/`<thought>` 标签。
-  - 双引擎同时启用时（**剪贴板侧边预览文本/图片 OCR 及 `Ctrl+Enter`、文本工具箱 workbench、图片 OCR 识字行/段翻译**）强制按规范顺序**默认优先本地离线 CTranslate2 翻译**，完成本地译文后界面动作按钮切换为「Use Cloud / 使用云端翻译」（OCR 窗为「Cloud Translate Line / Paragraph」），再次点击即可一键重译为云端精译并标注实际提供方；云端重译失败时保留现有本地译文并提示错误供直接重试。
-  - 新增零配置一键部署的 [Cloudflare Workers AI OpenAI 兼容翻译网关](workers/cf-translate/README.md)：通过 Free 方案 SQLite Durable Object 在首次访问时自动生成唯一随机连接 URL（仅展示一次明文、重部署持续保留；支持 `/rotate` 轮换以及修改环境变量 `TOKEN_EPOCH` 在 Cloudflare 后台无损重置并保留自定义域名），无需在部署向导中填写任何变量/密钥或锁定模型；内置语言自动识别、优先级自动互转、动态 `@cf/...` 模型切换（基于真机多维实测调优：默认 `gemma4`/`@cf/google/gemma-4-26b-a4b-it` 非思考模式，默认兜底升级为 `glm`/`@cf/zai-org/glm-4.7-flash` 非思考模式，联动 `sealion`/`qwen`/`gemma4-deep`/`mistral` 并隔离 `gemma4` 与 `gemma4-deep` Edge Cache 键，向后兼容 `fast`/`llama70b`/`m2m100`）；完善 README/中文文档的仓库导入建站、一次性链接注意事项、Cloudflare 重置方法及绑定自定义域名国内直连指南。
-  - 配置文件版本升至 `v3`，自动从 `v1`/`v2` 迁移并保留已配置的 `openai_compatible` 端点与模型。
-- **离线模型管理与跨平台升级保留 / 卸载清理**：
-  - Slint 设置页新增「Offline Models」管理卡片与 Screenshot 页快速下载入口，支持下载进度、取消、删除与一键清理全部已下载模型；应用亦支持 `--clean-models` CLI 参数。
-  - Linux `.deb`（注入 `DEBIAN/postrm`）、Windows MSI（WiX `CustomAction`）与 Windows NSIS（定制 `Section Uninstall`）实现覆盖升级时无感保留模型目录、彻底卸载时自动清理 `models/` 而不误删历史数据库与配置；macOS 与 AppImage 通过设置页按钮及 `--clean-models` 提供人工/脚本清理入口。
-- **验证覆盖与已知边界**：
-  - 本机 Linux x86_64 已验证 `cargo fmt`、`clippy -- -D warnings`、Rust 单元测试、Python 脚本单测、Node 契约/网关单测、X11 Slint UI 回归、`apps/translate-worker` 真实 `en-zh`/`zh-en` 模型推理实测、5 项共享脚本 Vitest 契约测试，以及 Cloudflare Workers AI 实机模型对比与已部署 Worker 在线往返验证。
-  - **未在本机实测边界**：Windows（MSI WiX CustomAction / NSIS `/P` 升级判定 / CRT 闭合）与 macOS（Apple Silicon & Intel `Accelerate` 后端、`codesign` 与 11.0/12.3 部署目标）原生长流程打包、`.deb` `postrm` 真机 `apt purge`/`upgrade` 生命周期演练及远端三平台同 SHA 原生 CI 均未在当前宿主实机验证。
-  - 说明：冻结维护线 `apps/legacy-tauri/` 未纳入此次精简改造（每日 CI 默认不构建 legacy）。
+- **OpenAI 兼容增强、双引擎路由与中英混排保真**：
+  - OpenAI-compatible 支持系统钥匙串密钥、Cloudflare 网关 `/s/<token>/v1` 免单独密钥（未手动填模型时默认路由 `gemma4`）及本地回环 HTTP 无密钥直连（如 Ollama）；解析 `clippy_meta.detected_source_language`、支持「Test & Fetch Models」与 6 类情景推荐卡片（`gemma4` / `glm` / `sealion` / `qwen` / `gemma4-deep` / `mistral`），提示词请求超时提升至 `60s` 并清理 `<think>`/`<thought>` 标签。
+  - 双引擎同时启用时（剪贴板侧边预览、`Ctrl+Enter`、文本工具箱及识字窗行/段翻译）严格默认优先本地离线 CTranslate2 翻译，界面直达「`Translate`（本地离线）」与「`Online` / `Use Cloud`」双按钮，重译失败保留本地译文并支持直接重试；抽取 `CloudRetranslateMemory`（`apps/slint/src/app/vision.rs`）统一侧栏、工具箱与识字窗行为，并统一使用 `detect_text_language` 让欧语文本正确回退云端（[local_offline.rs](crates/clippy-translate/src/providers/local_offline.rs)、[openai_compatible.rs](crates/clippy-translate/src/providers/openai_compatible.rs)）。
+  - 修复中英混排技术笔记语种判定（[direction.rs](crates/clippy-translate/src/direction.rs)、[language.js](workers/cf-translate/src/language.js)）与 CTranslate2 按行及技术 token 分段隔离翻译（[apps/translate-worker/src/main.rs](apps/translate-worker/src/main.rs)），完整保留 Unix 路径、`snake_case`、`CamelCase` 与花括号展开并在英文短语与 `(` 间补充单空格。
+- **零配置 Cloudflare Workers AI 翻译网关**（[workers/cf-translate/](workers/cf-translate/README.md)、[handler.js](workers/cf-translate/src/handler.js)、[models.js](workers/cf-translate/src/models.js)）：
+  - 基于 Free 方案 SQLite Durable Object 在首次访问时自动生成一次性明文随机连接 URL（重部署保留，支持 `/rotate` 轮换及 `TOKEN_EPOCH` 无损重置），无需在部署向导预先填写密钥或变量。
+  - 内置语言自动检测、优先级互转、默认 `gemma4`（`@cf/google/gemma-4-26b-a4b-it` 非思考）+ `glm` 兜底及多模型切换与隔离 Edge Cache（仅 `temperature === 0` 缓存）；加固 `readJsonBody`（`Content-Length` 与流式字节上限）、`messages` / `temperature` `[0, 2]` 校验及外层切片式 `unwrapSourceTextTag`。
+- **离线模型管理中心与跨平台升级保留 / 卸载清理**：
+  - Slint 设置页新增「Offline Models」管理卡片与 Screenshot 页快速下载入口，支持下载进度、取消、删除、一键清理与 `--clean-models` CLI 参数。
+  - Linux `.deb`（注入 `DEBIAN/postrm`）、Windows MSI（WiX `CustomAction`）与 Windows NSIS（定制 `Section Uninstall`）实现覆盖升级保留 `models/`、彻底卸载自动清理 `models/` 而不误删历史数据库与配置；macOS 与 AppImage 提供界面与 `--clean-models` 清理入口。
+
+### 原生 Markdown 富预览、工具栏视觉重构与 Slint UI 打磨
+
+- **统一富文档渲染器与剪贴板/更新日志全功能支持**（[rich-document.slint](apps/slint/ui/rich-document.slint)、[preview_document.rs](apps/slint/src/app/preview_document.rs)、[code.rs](apps/slint/src/app/preview_document/code.rs)、[classify.rs](apps/slint/src/app/preview_document/classify.rs)、[history-preview.slint](apps/slint/ui/history-preview.slint)、[preview.rs](apps/slint/src/app/preview.rs)、[update.rs](apps/slint/src/app/update.rs)）：
+  - `RichDocumentView` 新增标题层级（`H1–H6`）、引用与 GitHub Alerts、有序/无序多级列表与任务列表（`☑`/`☐`）、删除线、分隔线、代码块语言角标与一键复制、键值对卡片与色卡容器，配置 32 条文档级 LRU 缓存与嵌套深度/块数上限；`ProseBlockText` 支持整段 `Ctrl+A` → `Ctrl+C` 复制并保持代码块/表格单元格独立选区复制；修复长链接与 `kv-card` 向右溢出并移除译文 `110px` 高度截断。
+  - 侧边栏接入无围栏 Markdown 评分识别（防 Python/Shell/YAML `#` 误判）、20+ 语言高亮与 `32 KiB` 防抖采样、21 类开发与日常结构化卡片、带 HTML 外壳智能识别及顶栏 `Source / Preview` 即时切换；设置页更新日志移除 `1600` 字符截断并安全放行 `https://` 发布外链。
+- **截图与贴图工具栏方案 B 图标重构与贴图侧栏 OCR**（[canvas-tools.slint](apps/slint/ui/canvas-tools.slint)、[capture.slint](apps/slint/ui/capture.slint)、[pins.slint](apps/slint/ui/pins.slint)、[pins.rs](apps/slint/src/app/pins.rs)）：
+  - 将 `CanvasIcons` 升级为「方案 B · 截图直觉」风格并收口通用动作图标，消除画笔/荧光笔/高亮/取色等图标撞脸及选区/长截图/马赛克/透明度/工作区/聚光灯语义模糊，确保主工具栏与多屏快捷栏均含 `Scan code` / `Recognize text`；在贴图悬浮侧栏为图片贴图补齐直接可见的 `Recognize text` 按钮并扩展侧栏/窗口最小高度（`357→387px`、`383→413px`）与 `ocr_enabled` 实时同步。
+- **窗口焦点、快捷键、OCR 门控、窄屏重排与 i18n 补全**（[capture.slint](apps/slint/ui/capture.slint)、[viewer.slint](apps/slint/ui/viewer.slint)、[editor.slint](apps/slint/ui/editor.slint)、[vision.slint](apps/slint/ui/vision.slint)、[recording.slint](apps/slint/ui/recording.slint)、[workspace.slint](apps/slint/ui/workspace.slint)、[tools.slint](apps/slint/ui/tools.slint)、[codec.slint](apps/slint/ui/codec.slint)、[settings.slint](apps/slint/ui/settings.slint)、[app-window.slint](apps/slint/ui/app-window.slint)）：
+  - 重构 `CaptureWindow` `FocusScope` 层级防止扫码弹窗吞键并修复 `Esc` 优先关闭弹窗；为 `EditorWindow`/`ViewerPane` 补齐全局快捷键与 `!root.busy` 并发保护；为 `ImageTextWindow`、`RecordingLibrary`、`WorkspaceWindow`、`ToolsWindow` 补全 `forward-focus`；在 `EditorWindow`/`LauncherWindow` 实时同步 `ocr_enabled` 门控；恢复主面板可关闭 `StatusBanner`。
+  - 修复设置页、查看器浮动条、识字窗窄栏、编解码窗/文本工具箱 `char-wrap`、录屏库及贴图卡片窄屏裁切溢出；补全多模块 `tr()`/`message()` 包装与 [clippy-slint.po](apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po) 词条，并在语言切换时同步刷新已打开的编解码窗与文本工具窗。
+
+### 安全、隐私隔离、稳定性与工程门禁
+
+- **高危安全与敏感隐私端到端隔离**：
+  - 删除误入仓库的无关第三方脚本根目录 `install.sh`。
+  - 剥离 Windows `fs::canonicalize` 产生的 `\\?\` verbatim 前缀以修复 `msiexec` 静默升级失败（[clippy-update/src/lib.rs](crates/clippy-update/src/lib.rs)、[windows.rs](crates/clippy-update/src/windows.rs)、[handoff.rs](crates/clippy-update/src/windows/handoff.rs)）。
+  - 识别 Linux Wayland (`x-kde-passwordManagerHint`)、Windows (`ExcludeClipboardContentFromMonitorProcessing`) 与 macOS（`org.nspasteboard.ConcealedType` / `TransientType` / `com.agilebits.onepassword`）密码管理器隐藏标记（[clipboard.rs](crates/clippy-platform/src/clipboard.rs)、[portal/clipboard.rs](crates/clippy-platform/src/paste/portal/clipboard.rs)）；将 `Content::Html` 纳入敏感检测、禁止通过历史 ID 将敏感图片置入编辑/贴图预览绕过保护（[apps/slint/src/app/clipboard.rs](apps/slint/src/app/clipboard.rs)、[pins.rs](apps/slint/src/app/pins.rs)）；将 `clips_fts` 迁移为独立 FTS5 虚表（`search_v3_no_sensitive`）并在检索与统计中严格过滤 `is_sensitive = 1`（[clippy-storage](crates/clippy-storage/src/lib.rs)）。
+- **跨平台运行时与维护线稳定性修复**：
+  - `clippy-translate-worker` stdout 读取增加 30 秒超时与异常重启；移除 MP3 解码路径 `expect`/`unreachable`/索引与减法 panic（[speech.rs](crates/clippy-media/src/speech.rs)）；OCR 单飞队列补齐 RAII panic 清理护栏与 poison-safe 锁（[runtime.rs](crates/clippy-vision/src/runtime.rs)）。
+  - macOS `AudioStream` 改用 poison-safe 锁及 `Drop` 流输出清理（[audio.rs](crates/clippy-platform/src/capture/macos/audio.rs)）；Windows 外部进程启动附加 `CREATE_NO_WINDOW`；修复冻结维护线 `apps/legacy-tauri/native` 编译漂移及 [release.yml](.github/workflows/release.yml) `runtime-only` 说明。
+- **防回归工程体系与文档视觉全面焕新**：
+  - 新增标准回归目录 [docs/regression-catalog.md](docs/regression-catalog.md)（`REG-01`~`REG-06`）、跨端黄金语料 [translate-direction-corpus.json](tests/fixtures/translate-direction-corpus.json) / [preview-edge-cases.json](tests/fixtures/preview-edge-cases.json) 与零桌面依赖静态契约测试 [check-slint-ui-contracts.test.mjs](scripts/check-slint-ui-contracts.test.mjs)（`StyledText` 防溢出、双按钮接线、图标去重及 `.po` 100% 翻译覆盖），统一接入 [ci-local.sh](scripts/ci-local.sh)、[ci-windows.ps1](scripts/ci-windows.ps1)、[build.yml](.github/workflows/build.yml)、[slint-release.mjs](scripts/slint-release.mjs)、[verify-slint-ocr-pe.mjs](scripts/verify-slint-ocr-pe.mjs) 与 [verify-slint-ocr-msi.ps1](scripts/verify-slint-ocr-msi.ps1)。
+  - 全面重构 [README.md](README.md) 与 [docs/README.zh-CN.md](docs/README.zh-CN.md) 为「开发者全能手册风」，更新顶部 Banner（[banner.png](docs/banner.png)）与 7 张真实 `v2.0` Slint 原生界面实拍图，并同步 [CLAUDE.md](CLAUDE.md)、[AGENTS.md](AGENTS.md)、[CI.md](docs/CI.md)、[windows-development.md](docs/windows-development.md)、[native-qa.md](docs/native-qa.md) 与 [feature-lifecycle.md](docs/feature-lifecycle.md) 为 `runtime-only` 架构说明。
+
+### 验证覆盖与已知边界
+
+- **本机 Linux x86_64 已实测通过**：
+  - 完整 `TMPDIR=/tmp ./scripts/ci-local.sh`（格式检查、`cargo clippy -- -D warnings`、工作区单元测试含 **53 项**长截图全向与真实桌面 UI 横向夹具回归、`apps/ocr-worker` / `apps/translate-worker`、`check-slint-ui-contracts.test.mjs`、`slint-release.test.mjs`、`workers/cf-translate` 单测、共享脚本 Vitest，以及 Xvfb 无头 X11 全四方向+同会话任意下/右/上/左 2D 手动滚轮穿透拼接 + 顶底栏零重影 + `TrackingLost` 回滚自愈桌面 UI 回归）与 `node scripts/slint-release.mjs check v2.0.1`；
+  - 本机真机环境已实测 `apps/translate-worker` `en-zh`/`zh-en` 模型推理、Cloudflare Workers AI 在线网关往返与实机模型对比，以及本地 Linux GNOME Wayland 桌面 `clippy-slint` 上下左右自由滚屏长截图人工实测。
+- **远端发布门禁**：打标发布前须确认同一发版 SHA 在 GitHub Actions 上的 `Check (ubuntu-22.04)`、`Native Check (windows-latest)` 与 `Native Check (macos-latest)` 三项检查全部为 `success`。
+- **真机环境已知边界**：Windows（Win32 外置长截图边框 / `WDA_EXCLUDEFROMCAPTURE` / `CREATE_NO_WINDOW` / `\\?\` MSI 升级 / WiX CustomAction / NSIS `/P` / CRT PE 闭合）、macOS（`SCContentFilter` 多窗排除 / `AudioStream` / Apple Silicon & Intel `Accelerate` 后端与签名）、GNOME Shell 45–51 Wayland 扩展 v8 边框（需注销重登加载）及 `.deb` 真机 `apt purge`/`upgrade` 生命周期仍待对应真机 QA 实测验收；`apps/legacy-tauri/`（`v0.1.x`）日常 CI 默认不构建。
 
 ## v2.0.0
 

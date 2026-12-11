@@ -37,12 +37,12 @@
 |---|---|---|---|
 | Windows | 兼容 Tauri 的会话 mutex 和激活窗口，共用数据目录文件锁，更新助手安装期间也持锁 | xcap 冻结帧，持续采集使用 WGC 及冻结时的显示器 ID，取消时唤醒帧等待 | 原生全局快捷键。Win32 隐藏顶层窗口接收 `TaskbarCreated`，Slint 在事件循环恢复托盘 |
 | Ubuntu X11 | 会话 D-Bus 兼容旧版激活接口，共用数据目录文件锁 | 冻结时绑定 RandR 输出，持续采集核对身份、输出成员与区域几何 | 原生全局快捷键。通过 StatusNotifierWatcher 恢复托盘 |
-| Ubuntu Wayland | 同一会话 D-Bus 与数据目录文件锁 | 冻结选区使用 Mutter、wlroots screencopy 或 XDG ScreenCast/PipeWire。Portal 会话随选区交接，自动滚动另行授权 | GNOME 设置与扩展或 GlobalShortcuts Portal。通过 StatusNotifierWatcher 恢复托盘 |
+| Ubuntu Wayland | 同一会话 D-Bus 与数据目录文件锁 | 冻结选区使用 Mutter、wlroots screencopy 或 XDG ScreenCast/PipeWire。Portal 会话随选区交接 | GNOME 设置与扩展或 GlobalShortcuts Portal。通过 StatusNotifierWatcher 恢复托盘 |
 | macOS | 兼容 Tauri 的 Unix socket，共用数据目录文件锁 | CoreGraphics 冻结帧，ScreenCaptureKit 按 `CGDirectDisplayID` 打开持续采集，并兼容旧系统的截图接口 | 原生全局快捷键与系统菜单栏 |
 
 正式宿主先协调平台单实例，再持数据目录锁加载配置和 SQLite。当前仓库中的 Tauri 入口也持同一文件锁。已经安装的旧二进制通过原有平台协议协调，QA 使用自己的身份和数据目录。Windows 和 macOS 的显示器名称继续用于界面与诊断，重新打开持续采集时核对冻结帧的原生 ID 和几何。详细的验收范围见 [SLINT-PLATFORM-COMPAT-01](superpowers/specs/2026-12-03-native-platform-compatibility.md)。
 
-冻结帧带有可转移的 `CaptureOutput`。宿主提交归一化坐标，平台生成选区并保存原生身份及授权。录屏和长截图共用 `RegionReader`，像素和采集时间交给业务层。快捷键共用 `Shortcuts::rebind`，完成方式和注册回滚由后端决定。后台探测仅查询已在线的 Portal 接口及版本，授权由相应的交互流程发起。维护入口及测试见 [SLINT-PLATFORM-ARCH-01](superpowers/specs/2026-12-03-platform-backends.md)。
+冻结帧带有可转移的 `CaptureOutput`。宿主提交归一化坐标，平台生成选区并保存原生身份及授权。录屏和长截图共用 `RegionReader`，像素和采集时间交给业务层。长截图自 `LS-PASSTHROUGH-01` 起全面采用桌面穿透 + 用户驱动被动实时流式拼接路径（[2026-12-08-longshot-desktop-passthrough.md](superpowers/specs/2026-12-08-longshot-desktop-passthrough.md)，v2.0 已移除自动滚轮注入逻辑）：选区后立即归还桌面控制权，通过 `clippy-platform::longshot_border` 绘制零 Slint 选区外侧细框（X11 `x11rb override_redirect`、Win32 无阴影分层窗 + `WDA_EXCLUDEFROMCAPTURE`、GNOME Shell 扩展 v8 `St.Widget`），并以非激活紧凑悬浮条 `LongshotHudWindow` + O(1) 侧边视口预览 `LongshotPreviewWindow`（按 `WindowExclusionCapability::Native` / `GeometryOnly` / `TrayAndShortcutsOnly` 避让或原生排除，无安全空间时退回托盘及截图快捷键收尾）驱动 `clippy-capture` 四阶段 `LongshotStreamTracker`（`registration.rs` 紧凑 `DiffRoi` + 1D 方向梯度投影 ZNCC + 2D 相位相关 + `D(p)||D(q)` 有效变化像素掩码配准）与中点防重影接缝合成。快捷键共用 `Shortcuts::rebind`，完成方式和注册回滚由后端决定。后台探测仅查询已在线的 Portal 接口及版本，授权由相应的交互流程发起。维护入口及测试见 [SLINT-PLATFORM-ARCH-01](superpowers/specs/2026-12-03-platform-backends.md)。
 
 剪贴板与粘贴通过公共接口交给系统实现。Windows 监听 Win32 剪贴板变化并核对前台窗口，Ubuntu Wayland 复用 Portal 授权，macOS 使用 NSPasteboard 的变更计数和系统辅助功能权限。`clippy-private-files` 管理 Windows DACL、Unix 所有者权限和原子文件替换。存储直接依赖这个库。更新统一验证签名，再按 Windows MSI/NSIS、Ubuntu deb/AppImage、macOS 应用包执行安装交接。参见 [clipboard](../crates/clippy-platform/src/clipboard.rs)、[paste](../crates/clippy-platform/src/paste.rs)、[clippy-private-files](../crates/clippy-private-files/src/lib.rs) 和 [clippy-update](../crates/clippy-update/src/lib.rs)。
 

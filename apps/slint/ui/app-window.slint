@@ -7,7 +7,7 @@ export { CodecOpItem, CodecWindow } from "codec.slint";
 export { EditorWindow } from "editor.slint";
 export { PinnedWindow } from "pins.slint";
 export { WorkspaceWindow, WorkspaceRow, WorkspaceGroupRow } from "workspace.slint";
-export { LongshotWindow } from "longshot.slint";
+export { LongshotHudState, LongshotHudWindow, LongshotPreviewWindow } from "longshot.slint";
 export { ImageTextWindow, TextBox, TextParagraph } from "vision.slint";
 export { RecordingControlWindow, RecordingFile, RecordingLibrary, RecordingRow } from "recording.slint";
 export { CodecFieldRow, ToolsWindow, TranslationRow } from "tools.slint";
@@ -32,7 +32,8 @@ export component ClippyTray inherits SystemTrayIcon {
     callback recordings();
     callback recording-pause();
     callback recording-stop();
-    callback stop-scrolling();
+    callback finish-scrolling();
+    callback cancel-scrolling();
     callback quit();
 
     tooltip: root.product-name;
@@ -53,8 +54,12 @@ export component ClippyTray inherits SystemTrayIcon {
             activated => { root.recording-stop(); }
         }
         if root.scrolling : MenuItem {
-            title: @tr("Stop scrolling capture");
-            activated => { root.stop-scrolling(); }
+            title: @tr("Finish scrolling capture");
+            activated => { root.finish-scrolling(); }
+        }
+        if root.scrolling : MenuItem {
+            title: @tr("Cancel scrolling capture");
+            activated => { root.cancel-scrolling(); }
         }
         if root.recording || root.scrolling : MenuSeparator { }
 

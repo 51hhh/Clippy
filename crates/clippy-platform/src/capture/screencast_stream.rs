@@ -114,13 +114,6 @@ impl ScreenCastStream {
         Ok(first_frame)
     }
 
-    pub fn read(&mut self) -> Result<RgbaImage> {
-        Ok(self
-            .read_region(FrameDemand::Latest)?
-            .expect("读取最近共享画面")
-            .pixels)
-    }
-
     pub fn read_region(&mut self, demand: FrameDemand) -> Result<Option<RegionFrame>> {
         let (sequence, frame) = self.frames.wait(self.seen, UPDATE_WAIT)?;
         if demand == FrameDemand::New && sequence == self.seen {
@@ -135,20 +128,6 @@ impl ScreenCastStream {
                 .expect("PipeWire 已转换为紧排 RGBA"),
             time: frame.time,
         }))
-    }
-
-    pub fn check_active(&self) -> Result<()> {
-        self.frames.check_active()
-    }
-
-    pub fn matches_view(&mut self, expected: &RgbaImage) -> Result<bool> {
-        let (sequence, frame) = self.frames.wait(self.seen, UPDATE_WAIT)?;
-        let pixels = frame.pixels;
-        let matches = (pixels.width, pixels.height) == expected.dimensions()
-            && pixels.rgba.as_ref() == expected.as_raw();
-        self.frames.check_active()?;
-        self.seen = sequence;
-        Ok(matches)
     }
 }
 

@@ -304,22 +304,22 @@ test("release and CI workflows keep Intel OCR split, clean checkout, CRT checks 
   assert.match(build, /tests\/windows-qa-runtime\.test\.js/);
 });
 
-test("v2.0.0 release contracts align manifests, installer ordering and backend routing", () => {
-  assert.deepEqual(installVersions("v2.0.0-rc.1"), {
-    deb: "2.0.0~rc.1",
-    windows: "2.0.60",
-    macosShort: "2.0.0",
-    macosBuild: "2.0.60",
+test("v2.0.1 release contracts align manifests, installer ordering and backend routing", () => {
+  assert.deepEqual(installVersions("v2.0.1-rc.1"), {
+    deb: "2.0.1~rc.1",
+    windows: "2.0.160",
+    macosShort: "2.0.1",
+    macosBuild: "2.0.160",
   });
-  assert.deepEqual(installVersions("v2.0.0"), {
-    deb: "2.0.0",
-    windows: "2.0.99",
-    macosShort: "2.0.0",
-    macosBuild: "2.0.99",
+  assert.deepEqual(installVersions("v2.0.1"), {
+    deb: "2.0.1",
+    windows: "2.0.199",
+    macosShort: "2.0.1",
+    macosBuild: "2.0.199",
   });
-  assert.deepEqual(resolveReleaseBackend("v2.0.0"), {
-    tag: "v2.0.0",
-    version: "2.0.0",
+  assert.deepEqual(resolveReleaseBackend("v2.0.1"), {
+    tag: "v2.0.1",
+    version: "2.0.1",
     prerelease: null,
     build: null,
     backend: "slint",
@@ -327,8 +327,8 @@ test("v2.0.0 release contracts align manifests, installer ordering and backend r
     frameworkVersion: "1.19.0",
     excludedFramework: "Tauri",
   });
-  const checked = checkVersions("v2.0.0");
-  assert.equal(checked.version, "2.0.0");
+  const checked = checkVersions("v2.0.1");
+  assert.equal(checked.version, "2.0.1");
   assert.equal(checked.backend, "slint");
 });
 
@@ -344,7 +344,7 @@ test("buildQaBuildInfo and appendWindowsCrtResources handle Windows CRLF checkou
     { backend: "slint", platform: "windows-x64", signing: "test", sha: "a".repeat(40) },
     directory,
   );
-  for (const expected of ["version=2.0.0", "framework_version=1.19.0", "identity=com.clippy.qa.slint"]) {
+  for (const expected of ["version=2.0.1", "framework_version=1.19.0", "identity=com.clippy.qa.slint"]) {
     assert.ok(report.split("\n").includes(expected), `missing CRLF QA field ${expected}`);
   }
 

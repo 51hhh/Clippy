@@ -1,6 +1,6 @@
 name = "clippy"
 product-name = "Clippy"
-version = "2.0.0"
+version = "2.0.1"
 identifier = "com.clippy.app"
 description = "Native clipboard history, screen capture and pinned workspace"
 homepage = "https://github.com/51hhh/Clippy"

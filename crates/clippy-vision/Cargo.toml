@@ -1,6 +1,6 @@
 [package]
 name = "clippy-vision"
-version = "2.0.0"
+version = "2.0.1"
 description = "Clippy 的有界 OCR 运行时与结果协议"
 edition = "2021"
 license = "MIT"

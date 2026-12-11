@@ -1,6 +1,6 @@
 [package]
 name = "clippy-storage"
-version = "2.0.0"
+version = "2.0.1"
 description = "Clippy 的 SQLite 持久化与搜索适配器"
 edition = "2021"
 license = "MIT"

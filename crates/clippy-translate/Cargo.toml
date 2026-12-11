@@ -1,6 +1,6 @@
 [package]
 name = "clippy-translate"
-version = "2.0.0"
+version = "2.0.1"
 description = "Clippy 的翻译服务、路由与授权凭据"
 edition = "2021"
 license = "MIT"

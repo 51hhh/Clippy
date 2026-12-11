@@ -1324,7 +1324,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-capture"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1359,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-media"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "clippy-platform",
@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-ocr-protocol"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1404,7 +1404,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-platform"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1454,7 +1454,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-private-files"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
@@ -1462,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-slint"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "clippy-capture",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-storage"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "clippy-capture",
  "clippy-core",
@@ -1509,7 +1509,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-translate"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "base64 0.23.1",
  "clippy-core",
@@ -1526,7 +1526,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-update"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "base64 0.23.1",
  "dirs 7.0.0",
@@ -1549,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "clippy-vision"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "clippy-ocr-protocol",
  "image 0.25.10",

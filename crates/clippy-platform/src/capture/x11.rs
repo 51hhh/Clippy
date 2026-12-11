@@ -6,10 +6,10 @@ use anyhow::{ensure, Context, Result};
 use std::time::Instant;
 use x11rb::{
     connection::Connection,
-    image::{Image, PixelLayout},
+    image::{BitsPerPixel, Image, ImageOrder, PixelLayout, ScanlinePad},
     protocol::{
         randr::{ConnectionExt as _, MonitorInfo, Output},
-        xproto::{Atom, ConnectionExt as _, Window},
+        xproto::{Atom, ConnectionExt as _, VisualClass, Visualtype, Window},
     },
     rust_connection::RustConnection,
 };
@@ -63,28 +63,50 @@ impl Monitor {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fast32Layout {
+    Bgrx,
+    Rgbx,
+}
+
+impl Fast32Layout {
+    fn from_visual(visual: Visualtype) -> Option<Self> {
+        if visual.class != VisualClass::TRUE_COLOR && visual.class != VisualClass::DIRECT_COLOR {
+            return None;
+        }
+        match (visual.red_mask, visual.green_mask, visual.blue_mask) {
+            (0x00ff_0000, 0x0000_ff00, 0x0000_00ff) => Some(Self::Bgrx),
+            (0x0000_00ff, 0x0000_ff00, 0x00ff_0000) => Some(Self::Rgbx),
+            _ => None,
+        }
+    }
+}
+
 struct Source {
     connection: RustConnection,
     root: Window,
     layout: PixelLayout,
+    fast_rgba: Option<Fast32Layout>,
 }
 
 impl Source {
     fn open() -> Result<Self> {
         let (connection, screen) = x11rb::connect(None)?;
         let root = &connection.setup().roots[screen];
-        let visual = root
+        let visual = *root
             .allowed_depths
             .iter()
             .flat_map(|depth| &depth.visuals)
             .find(|visual| visual.visual_id == root.root_visual)
             .context("Missing X11 root visual")?;
-        let layout = PixelLayout::from_visual_type(*visual)?;
+        let layout = PixelLayout::from_visual_type(visual)?;
+        let fast_rgba = Fast32Layout::from_visual(visual);
         let root = root.root;
         Ok(Self {
             connection,
             root,
             layout,
+            fast_rgba,
         })
     }
 
@@ -106,23 +128,60 @@ impl Source {
             width,
             height,
         )?;
-        let mut rgba = Vec::with_capacity(bytes);
-        for y in 0..height {
-            for x in 0..width {
-                let (red, green, blue) = self.layout.decode(image.get_pixel(x, y));
-                rgba.extend_from_slice(&[
-                    (red >> 8) as u8,
-                    (green >> 8) as u8,
-                    (blue >> 8) as u8,
-                    255,
-                ]);
-            }
-        }
+        let rgba = decode_x11_image(&image, width, height, bytes, self.layout, self.fast_rgba);
         Ok(
             image::RgbaImage::from_raw(geometry.width, geometry.height, rgba)
                 .expect("按行输出 RGBA 像素"),
         )
     }
+}
+
+fn decode_x11_image(
+    image: &Image<'_>,
+    width: u16,
+    height: u16,
+    bytes: usize,
+    layout: PixelLayout,
+    fast_rgba: Option<Fast32Layout>,
+) -> Vec<u8> {
+    if let Some(fast) = fast_rgba.filter(|_| {
+        image.bits_per_pixel() == BitsPerPixel::B32
+            && image.byte_order() == ImageOrder::LsbFirst
+            && image.scanline_pad() == ScanlinePad::Pad32
+            && image.depth() >= 24
+            && image.data().len() >= bytes
+    }) {
+        let mut rgba = vec![255_u8; bytes];
+        let raw = &image.data()[..bytes];
+        let (dst_chunks, _) = rgba.as_chunks_mut::<4>();
+        let (src_chunks, _) = raw.as_chunks::<4>();
+        match fast {
+            Fast32Layout::Bgrx => {
+                for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+                    dst[0] = src[2];
+                    dst[1] = src[1];
+                    dst[2] = src[0];
+                }
+            }
+            Fast32Layout::Rgbx => {
+                for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+                    dst[0] = src[0];
+                    dst[1] = src[1];
+                    dst[2] = src[2];
+                }
+            }
+        }
+        return rgba;
+    }
+
+    let mut rgba = Vec::with_capacity(bytes);
+    for y in 0..height {
+        for x in 0..width {
+            let (red, green, blue) = layout.decode(image.get_pixel(x, y));
+            rgba.extend_from_slice(&[(red >> 8) as u8, (green >> 8) as u8, (blue >> 8) as u8, 255]);
+        }
+    }
+    rgba
 }
 
 pub(super) fn with_region<T>(
@@ -212,5 +271,42 @@ mod tests {
         assert!(selected
             .verify_current(&[monitor(101, 800, &[40, 41])])
             .is_err());
+    }
+
+    #[test]
+    fn fast_32bpp_decode_matches_generic_pixel_layout_bit_for_bit() {
+        use std::borrow::Cow;
+        let sample = vec![
+            10_u8, 20, 30, 99, 210, 120, 45, 0, 255, 1, 128, 77, 0, 0, 0, 128,
+        ];
+        for (fast, r_mask, g_mask, b_mask) in [
+            (Fast32Layout::Bgrx, 0x00ff_0000, 0x0000_ff00, 0x0000_00ff),
+            (Fast32Layout::Rgbx, 0x0000_00ff, 0x0000_ff00, 0x00ff_0000),
+        ] {
+            let visual = Visualtype {
+                visual_id: 1,
+                class: VisualClass::TRUE_COLOR,
+                bits_per_rgb_value: 8,
+                colormap_entries: 256,
+                red_mask: r_mask,
+                green_mask: g_mask,
+                blue_mask: b_mask,
+            };
+            let layout = PixelLayout::from_visual_type(visual).unwrap();
+            assert_eq!(Fast32Layout::from_visual(visual), Some(fast));
+            let image = Image::new(
+                2,
+                2,
+                ScanlinePad::Pad32,
+                24,
+                BitsPerPixel::B32,
+                ImageOrder::LsbFirst,
+                Cow::Borrowed(&sample),
+            )
+            .unwrap();
+            let fast_bytes = decode_x11_image(&image, 2, 2, 16, layout, Some(fast));
+            let generic_bytes = decode_x11_image(&image, 2, 2, 16, layout, None);
+            assert_eq!(fast_bytes, generic_bytes);
+        }
     }
 }
