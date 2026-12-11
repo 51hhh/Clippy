@@ -86,9 +86,14 @@ fn create_tray(product_name: &str) -> Result<ClippyTray> {
             recording::Control::Stop,
         )))
     });
-    tray.on_stop_scrolling(|| {
+    tray.on_finish_scrolling(|| {
         handle(Event::Longshot(longshot::Message::Action(
-            longshot::Action::Stop,
+            longshot::Action::Finish,
+        )))
+    });
+    tray.on_cancel_scrolling(|| {
+        handle(Event::Longshot(longshot::Message::Action(
+            longshot::Action::Cancel,
         )))
     });
     tray.on_quit(|| use_app(App::request_quit));
@@ -764,8 +769,6 @@ impl App {
                 }
             }
             Event::CaptureWindowDestroyed(id, closed) => {
-                #[cfg(target_os = "linux")]
-                self.longshot_window_destroyed(id, closed);
                 if self
                     .capture_after_close
                     .as_ref()
@@ -1485,6 +1488,13 @@ impl App {
 
     fn start_capture_with_handoff(&mut self, handoff: Option<CaptureHandoff>) {
         self.delayed_capture.stop();
+        if self.longshot.is_some() {
+            if let Some(done) = handoff {
+                done();
+            }
+            self.longshot_message(longshot::Message::Action(longshot::Action::Finish));
+            return;
+        }
         if self.busy {
             return;
         }

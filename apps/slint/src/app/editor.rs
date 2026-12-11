@@ -737,10 +737,6 @@ impl View {
         Ok(view)
     }
 
-    pub(super) fn show(&self) -> Result<()> {
-        Ok(self.window.show()?)
-    }
-
     fn set_status(&self, status: String) {
         self.window.set_status(status.into());
     }
