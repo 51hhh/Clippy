@@ -102,7 +102,16 @@ pub enum DetectedFormat {
 pub struct FormattedBlock {
     pub box_ids: Vec<u32>,
     pub text: String,
+    pub table_tsv: Option<String>,
     pub format: DetectedFormat,
+}
+
+/// 识别到的表格列/行像素网格边界与已有内容分布，供空白格补识探测复用。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableGrid {
+    pub col_tracks: Vec<(f64, f64)>,
+    pub row_bands: Vec<(f64, f64)>,
+    pub populated: Vec<Vec<bool>>,
 }
 
 /// 对一组选中框执行排序与格式重建后的完整结果。
@@ -110,21 +119,22 @@ pub struct FormattedBlock {
 pub struct FormattedSelection {
     pub ordered_ids: Vec<u32>,
     pub text: String,
+    pub table_tsv: Option<String>,
     pub format: DetectedFormat,
     pub blocks: Vec<FormattedBlock>,
 }
 
 /// 规则阈值的像素缩放基准，集中管理所有容错距离以便对比水平/垂直间距。
 #[derive(Debug, Clone, Copy)]
-struct Metrics {
-    line_height: f64,
-    y_jitter: f64,
-    x_jitter: f64,
-    row_cy_tol: f64,
+pub(crate) struct Metrics {
+    pub(crate) line_height: f64,
+    pub(crate) y_jitter: f64,
+    pub(crate) x_jitter: f64,
+    pub(crate) row_cy_tol: f64,
 }
 
 impl Metrics {
-    fn from_boxes(boxes: &[LayoutBox]) -> Self {
+    pub(crate) fn from_boxes(boxes: &[LayoutBox]) -> Self {
         let mut heights: Vec<f64> = boxes.iter().map(LayoutBox::height).collect();
         let raw_h = if heights.is_empty() {
             16.0
@@ -159,6 +169,7 @@ pub fn format_selection(boxes: &[LayoutBox], order: SelectionOrder) -> Formatted
         return FormattedSelection {
             ordered_ids: Vec::new(),
             text: String::new(),
+            table_tsv: None,
             format: DetectedFormat::Paragraph,
             blocks: Vec::new(),
         };
@@ -169,11 +180,13 @@ pub fn format_selection(boxes: &[LayoutBox], order: SelectionOrder) -> Formatted
         let block = FormattedBlock {
             box_ids: vec![b.id],
             text: text.clone(),
+            table_tsv: None,
             format: DetectedFormat::SingleLine,
         };
         return FormattedSelection {
             ordered_ids: vec![b.id],
             text,
+            table_tsv: None,
             format: DetectedFormat::SingleLine,
             blocks: vec![block],
         };
@@ -192,10 +205,16 @@ pub fn format_selection(boxes: &[LayoutBox], order: SelectionOrder) -> Formatted
                 .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
+            let tsv_parts: Vec<&str> = blocks
+                .iter()
+                .filter_map(|block| block.table_tsv.as_deref())
+                .collect();
+            let table_tsv = (!tsv_parts.is_empty()).then(|| tsv_parts.join("\n\n"));
             let format = summarize_blocks_format(&blocks);
             FormattedSelection {
                 ordered_ids,
                 text,
+                table_tsv,
                 format,
                 blocks,
             }
@@ -204,7 +223,31 @@ pub fn format_selection(boxes: &[LayoutBox], order: SelectionOrder) -> Formatted
     }
 }
 
-fn summarize_blocks_format(blocks: &[FormattedBlock]) -> DetectedFormat {
+/// 从整图结构化文本框中提取首个表格的行列像素轨道与占位矩阵，供空白格补识使用。
+pub fn extract_table_grid(boxes: &[LayoutBox]) -> Option<TableGrid> {
+    if boxes.len() < 2 {
+        return None;
+    }
+    let metrics = Metrics::from_boxes(boxes);
+    let indices: Vec<usize> = (0..boxes.len()).collect();
+    let rows = cluster_visual_rows(&indices, boxes, metrics);
+    if rows.len() < 2 {
+        return None;
+    }
+    for start in 0..rows.len() {
+        if rows[start].len() < 2 {
+            continue;
+        }
+        for end in (start + 2..=rows.len()).rev() {
+            if let Some((_, grid)) = detect_table_layout(&rows[start..end], boxes, metrics) {
+                return Some(grid);
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn summarize_blocks_format(blocks: &[FormattedBlock]) -> DetectedFormat {
     match blocks.len() {
         0 => DetectedFormat::Paragraph,
         1 => blocks[0].format,
@@ -291,10 +334,12 @@ fn format_click_sequence(boxes: &[LayoutBox]) -> FormattedSelection {
     FormattedSelection {
         ordered_ids: ordered_ids.clone(),
         text: text.clone(),
+        table_tsv: None,
         format,
         blocks: vec![FormattedBlock {
             box_ids: ordered_ids,
             text,
+            table_tsv: None,
             format,
         }],
     }
@@ -314,6 +359,7 @@ fn partition_spatial(
         blocks.push(FormattedBlock {
             box_ids: vec![b.id],
             text: b.text.trim().to_string(),
+            table_tsv: None,
             format: DetectedFormat::SingleLine,
         });
         return;
@@ -340,6 +386,23 @@ fn partition_spatial(
         }
     }
 
+    // 规则 4b 前保护：若区块中明确嵌有跨多行的规则表格（例如 标题 + 多行折行表 + 脚注），
+    // 优先先切出嵌入式表格及其上下区块，避免分栏竖切或宽松行距横切先把完整表格劈碎。
+    if rows.len() >= 3 {
+        if let Some((start, end, table)) = find_best_embedded_table(&rows, boxes, metrics) {
+            if start > 0 {
+                let before: Vec<usize> = rows[..start].iter().flatten().copied().collect();
+                partition_spatial(&before, boxes, metrics, blocks);
+            }
+            blocks.push(table);
+            if end < rows.len() {
+                let after: Vec<usize> = rows[end..].iter().flatten().copied().collect();
+                partition_spatial(&after, boxes, metrics, blocks);
+            }
+            return;
+        }
+    }
+
     // 规则 4b：优先检查多栏垂直 Gutter（左栏全读完再读右栏）；若某行之间存在大段垂直隔离也先切分。
     if let Some((before, after)) =
         split_at_gap(indices, boxes, 0, 1.5 * metrics.line_height, |l, r| {
@@ -354,6 +417,24 @@ fn partition_spatial(
 
     // 规则 9：在同一栏内部扫描可成表的连续子切片 [i..j]，支持「标题 + 正文 + 表格 + 注释」混排。
     emit_mixed_column_rows(&rows, boxes, metrics, blocks);
+}
+
+fn find_best_embedded_table(
+    rows: &[Vec<usize>],
+    boxes: &[LayoutBox],
+    metrics: Metrics,
+) -> Option<(usize, usize, FormattedBlock)> {
+    for start in 0..rows.len() {
+        if rows[start].len() < 2 {
+            continue;
+        }
+        for end in (start + 2..=rows.len()).rev() {
+            if let Some(table) = detect_markdown_table(&rows[start..end], boxes, metrics) {
+                return Some((start, end, table));
+            }
+        }
+    }
+    None
 }
 
 fn emit_mixed_column_rows(
@@ -514,6 +595,7 @@ fn emit_non_table_rows(
         blocks.push(FormattedBlock {
             box_ids: vr.box_ids.clone(),
             text: vr.text.clone(),
+            table_tsv: None,
             format: if vr.starts_with_list {
                 DetectedFormat::List
             } else if vr.is_kv_line {
@@ -737,6 +819,7 @@ fn assemble_prose_or_list_block(
         return FormattedBlock {
             box_ids,
             text: r.text.clone(),
+            table_tsv: None,
             format,
         };
     }
@@ -754,6 +837,7 @@ fn assemble_prose_or_list_block(
         return FormattedBlock {
             box_ids,
             text: items.join("\n"),
+            table_tsv: None,
             format: DetectedFormat::List,
         };
     }
@@ -768,6 +852,7 @@ fn assemble_prose_or_list_block(
         return FormattedBlock {
             box_ids,
             text,
+            table_tsv: None,
             format: DetectedFormat::KeyValue,
         };
     }
@@ -787,6 +872,7 @@ fn assemble_prose_or_list_block(
     FormattedBlock {
         box_ids,
         text,
+        table_tsv: None,
         format: DetectedFormat::Paragraph,
     }
 }
@@ -835,6 +921,7 @@ fn render_code_block(rows: &[VisualRow], metrics: Metrics) -> FormattedBlock {
     FormattedBlock {
         box_ids,
         text: lines.join("\n"),
+        table_tsv: None,
         format: DetectedFormat::CodeBlock,
     }
 }
@@ -844,27 +931,27 @@ fn render_code_block(rows: &[VisualRow], metrics: Metrics) -> FormattedBlock {
 // ============================================================================
 
 #[derive(Debug, Clone)]
-struct MergedSegment {
-    box_indices: Vec<usize>,
-    text: String,
-    left: f64,
-    top: f64,
-    right: f64,
-    bottom: f64,
+pub(crate) struct MergedSegment {
+    pub(crate) box_indices: Vec<usize>,
+    pub(crate) text: String,
+    pub(crate) left: f64,
+    pub(crate) top: f64,
+    pub(crate) right: f64,
+    pub(crate) bottom: f64,
 }
 
 impl MergedSegment {
-    fn width(&self) -> f64 {
+    pub(crate) fn width(&self) -> f64 {
         (self.right - self.left).max(1.0)
     }
 
-    fn center_x(&self) -> f64 {
+    pub(crate) fn center_x(&self) -> f64 {
         (self.left + self.right) * 0.5
     }
 }
 
 /// 聚类视觉行，兼容微小的 Y/X 像素抖动，并严格防止垂直堆叠行被误合并为一行。
-fn cluster_visual_rows(
+pub(crate) fn cluster_visual_rows(
     indices: &[usize],
     boxes: &[LayoutBox],
     metrics: Metrics,
@@ -1006,7 +1093,7 @@ fn cmp_left_to_right(a: &LayoutBox, b: &LayoutBox, metrics: Metrics) -> Ordering
 ///
 /// `strict_table_probe = true` 时采用更保守的合并阈值（避免误合并相距较近的表格两列），
 /// 普通正文排版时则采用较宽容的行内拆词合并阈值。
-fn merge_row_segments(
+pub(crate) fn merge_row_segments(
     row: &[usize],
     boxes: &[LayoutBox],
     metrics: Metrics,
@@ -1026,10 +1113,12 @@ fn merge_row_segments(
             let overlap = b.left <= last.right + metrics.x_jitter;
             let boundary = is_punct_or_quote_or_marker_boundary(&last.text, trimmed);
             let max_gap = if strict_table_probe {
+                // 表格探测阶段仅合并同一格内紧密邻接或轻微重叠的碎片；稍大间隔的同格碎片由列轨道汇聚，
+                // 避免以斜杠/标点结尾的窄列被误拉过列沟槽吞掉下一列。
                 if boundary {
-                    (1.35 * metrics.line_height).max(16.0)
+                    (0.65 * metrics.line_height).max(8.0)
                 } else {
-                    (0.85 * metrics.line_height).max(10.0)
+                    (0.55 * metrics.line_height).max(6.0)
                 }
             } else if boundary {
                 (2.20 * metrics.line_height).max(26.0)
@@ -1069,7 +1158,7 @@ fn merge_row_segments(
 }
 
 /// 智能拼接同行内的右框文本，消除因空格/引号/括号拆框造成的畸形空格。
-fn join_inline_text(
+pub(crate) fn join_inline_text(
     acc: &mut String,
     right: &str,
     dx: f64,
@@ -1266,11 +1355,11 @@ fn is_tight_connector(c: char) -> bool {
     matches!(c, '-' | '/' | '\\' | '_' | '.' | '@' | '#' | '~' | '—')
 }
 
-fn count_straight_double_quotes(s: &str) -> usize {
+pub(crate) fn count_straight_double_quotes(s: &str) -> usize {
     s.chars().filter(|&c| c == '"').count()
 }
 
-fn is_cjk_char(c: char) -> bool {
+pub(crate) fn is_cjk_char(c: char) -> bool {
     matches!(
         c as u32,
         0x4E00..=0x9FFF
@@ -1288,12 +1377,12 @@ fn is_cjk_char(c: char) -> bool {
 // ============================================================================
 
 #[derive(Debug, Clone)]
-struct ColumnTrack {
-    min_x: f64,
-    max_x: f64,
-    lefts: Vec<f64>,
-    centers: Vec<f64>,
-    rights: Vec<f64>,
+pub(crate) struct ColumnTrack {
+    pub(crate) min_x: f64,
+    pub(crate) max_x: f64,
+    pub(crate) lefts: Vec<f64>,
+    pub(crate) centers: Vec<f64>,
+    pub(crate) rights: Vec<f64>,
 }
 
 fn detect_markdown_table(
@@ -1301,6 +1390,14 @@ fn detect_markdown_table(
     boxes: &[LayoutBox],
     metrics: Metrics,
 ) -> Option<FormattedBlock> {
+    detect_table_layout(rows, boxes, metrics).map(|(block, _)| block)
+}
+
+fn detect_table_layout(
+    rows: &[Vec<usize>],
+    boxes: &[LayoutBox],
+    metrics: Metrics,
+) -> Option<(FormattedBlock, TableGrid)> {
     if rows.len() < 2 {
         return None;
     }
@@ -1311,54 +1408,48 @@ fn detect_markdown_table(
         .map(|row| merge_row_segments(row, boxes, metrics, true))
         .collect();
 
+    // 预筛时仅要求至少存在 2 个多列视觉行，不再因某列多行折行稀释占比而提前误杀。
     let multi_cell_rows = row_cells.iter().filter(|cells| cells.len() >= 2).count();
-    if multi_cell_rows < 2 || multi_cell_rows * 10 < rows.len() * 6 {
+    if multi_cell_rows < 2 {
         return None;
     }
 
-    // 检查多列单元格之间的水平间隔：应显著大于普通单词空格（或>=3列时满足等距分栏间距）。
-    let mut cell_gaps = Vec::new();
-    for cells in &row_cells {
-        for pair in cells.windows(2) {
-            cell_gaps.push((pair[1].left - pair[0].right).max(0.0));
-        }
-    }
-    if cell_gaps.is_empty() {
-        return None;
-    }
-    let median_cell_gap = median_f64(&mut cell_gaps);
-
-    // 对所有单元格做 X 轴投影聚类得到垂直列轨道。
-    let mut projected: Vec<(f64, f64)> = Vec::new();
+    // 先由多格视觉行推算基准列轨道，拦截跨多列书写的标题/脚注或全宽正文把多列误粘成单列；
+    // 同时也拦住“孤立单格顶栏 + 空隙 + 多列表头”被整块吞进表头。
     let shrink = 0.15 * metrics.line_height;
-    for cells in &row_cells {
-        for cell in cells {
-            let inset = shrink.min(cell.width() * 0.15);
-            let s = cell.left + inset;
-            let e = (cell.right - inset).max(s + 1.0);
-            projected.push((s, e));
-        }
-    }
-    projected.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
-
     let track_merge_tol = (metrics.line_height * 0.45).max(4.0);
-    let mut tracks: Vec<ColumnTrack> = Vec::new();
-    for (s, e) in projected {
-        if let Some(last) = tracks.last_mut() {
-            if s <= last.max_x + track_merge_tol {
-                last.max_x = last.max_x.max(e);
-                last.min_x = last.min_x.min(s);
-                continue;
+    let multi_rows: Vec<&[MergedSegment]> = row_cells
+        .iter()
+        .filter(|c| c.len() >= 2)
+        .map(Vec::as_slice)
+        .collect();
+    let multi_tracks =
+        cluster_x_tracks(project_cell_intervals(&multi_rows, shrink), track_merge_tol);
+    if multi_tracks.len() >= 2 {
+        for (r_idx, cells) in row_cells.iter().enumerate() {
+            if cells.len() == 1 {
+                let seg = &cells[0];
+                let touched_tracks = multi_tracks
+                    .iter()
+                    .filter(|t| (seg.right.min(t.max_x) - seg.left.max(t.min_x)) >= 4.0)
+                    .count();
+                if touched_tracks >= 2 {
+                    return None;
+                }
+                if r_idx == 0 {
+                    let g0 = (row_top(&rows[1], boxes) - row_bottom(&rows[0], boxes)).max(0.0);
+                    if g0 >= 0.70 * metrics.line_height {
+                        return None;
+                    }
+                }
             }
         }
-        tracks.push(ColumnTrack {
-            min_x: s,
-            max_x: e,
-            lefts: Vec::new(),
-            centers: Vec::new(),
-            rights: Vec::new(),
-        });
     }
+
+    // 对所有单元格做 X 轴投影聚类得到垂直列轨道（稍后再基于分列后的真实列间距校验 `min_table_gap`，
+    // 防止同格内部拆分的多个片段拉低中位数误拒整表）。
+    let all_rows: Vec<&[MergedSegment]> = row_cells.iter().map(Vec::as_slice).collect();
+    let mut tracks = cluster_x_tracks(project_cell_intervals(&all_rows, shrink), track_merge_tol);
 
     let cols = tracks.len();
     if cols < 2 {
@@ -1369,9 +1460,6 @@ fn detect_markdown_table(
     } else {
         (1.20 * metrics.line_height).max(16.0)
     };
-    if median_cell_gap < min_table_gap {
-        return None;
-    }
 
     // 校验垂直行距规律，排除跨整屏不相关区块。
     let mut row_gaps = Vec::with_capacity(rows.len() - 1);
@@ -1387,21 +1475,82 @@ fn detect_markdown_table(
         return None;
     }
 
-    // 将每行的单元格分配到列轨道，确保同一行没有两格冲突在同一轨道。
-    let mut grid: Vec<Vec<Option<String>>> = vec![vec![None; cols]; row_cells.len()];
-    let mut col_widths: Vec<Vec<f64>> = vec![Vec::new(); cols];
+    // 对每行的单元格先在水平同格容限内聚合：同行的空格/代码胶囊碎片应落入同一列轨道并拼成一体。
+    let mut cell_buckets: Vec<Vec<Vec<&MergedSegment>>> =
+        vec![vec![Vec::new(); cols]; row_cells.len()];
     for (r_idx, cells) in row_cells.iter().enumerate() {
         for cell in cells {
             let best_col = assign_column_track(cell, &tracks)?;
-            if grid[r_idx][best_col].is_some() {
-                return None;
-            }
-            grid[r_idx][best_col] = Some(cell.text.clone());
-            col_widths[best_col].push(cell.width());
-            tracks[best_col].lefts.push(cell.left);
-            tracks[best_col].centers.push(cell.center_x());
-            tracks[best_col].rights.push(cell.right);
+            cell_buckets[r_idx][best_col].push(cell);
         }
+    }
+
+    let mut grid: Vec<Vec<Option<String>>> = vec![vec![None; cols]; row_cells.len()];
+    let mut col_widths: Vec<Vec<f64>> = vec![Vec::new(); cols];
+    let mut raw_col_bounds: Vec<(f64, f64)> = vec![(f64::INFINITY, f64::NEG_INFINITY); cols];
+    let mut inter_col_gaps: Vec<f64> = Vec::new();
+
+    for (r_idx, buckets) in cell_buckets.iter().enumerate() {
+        let mut prev_right: Option<f64> = None;
+        for (c_idx, bucket) in buckets.iter().enumerate() {
+            if bucket.is_empty() {
+                continue;
+            }
+            let mut sorted = bucket.clone();
+            sorted.sort_by(|a, b| a.left.total_cmp(&b.left));
+
+            let mut combined = sorted[0].text.trim().to_string();
+            let mut quote_open = count_straight_double_quotes(&combined) % 2 == 1;
+            let mut cell_left = sorted[0].left;
+            let mut cell_right = sorted[0].right;
+            for seg in sorted.iter().skip(1) {
+                let dx = (seg.left - cell_right).max(0.0);
+                // 过滤右侧游离小标点图标噪声（如表头右端的 `⋮` 被识别为 `…`）。
+                let trailing_icon_noise = dx >= 2.2 * metrics.line_height
+                    && seg.width() <= 2.0 * metrics.line_height
+                    && seg.text.trim().chars().count() <= 3
+                    && !seg
+                        .text
+                        .trim()
+                        .chars()
+                        .any(|c| c.is_alphanumeric() || is_cjk_char(c));
+                if trailing_icon_noise {
+                    continue;
+                }
+                join_inline_text(
+                    &mut combined,
+                    &seg.text,
+                    dx,
+                    metrics.line_height,
+                    &mut quote_open,
+                );
+                cell_left = cell_left.min(seg.left);
+                cell_right = cell_right.max(seg.right);
+            }
+
+            if let Some(pr) = prev_right {
+                inter_col_gaps.push((cell_left - pr).max(0.0));
+            }
+            prev_right = Some(cell_right);
+
+            let width = (cell_right - cell_left).max(1.0);
+            let center_x = (cell_left + cell_right) * 0.5;
+            grid[r_idx][c_idx] = Some(combined);
+            col_widths[c_idx].push(width);
+            tracks[c_idx].lefts.push(cell_left);
+            tracks[c_idx].centers.push(center_x);
+            tracks[c_idx].rights.push(cell_right);
+            raw_col_bounds[c_idx].0 = raw_col_bounds[c_idx].0.min(cell_left);
+            raw_col_bounds[c_idx].1 = raw_col_bounds[c_idx].1.max(cell_right);
+        }
+    }
+
+    if inter_col_gaps.is_empty() {
+        return None;
+    }
+    let real_col_gap = median_f64(&mut inter_col_gaps);
+    if real_col_gap < min_table_gap {
+        return None;
     }
 
     // 每列至少有一个已填单元格，且对齐度符合表格特征。
@@ -1421,12 +1570,151 @@ fn detect_markdown_table(
         }
     }
 
-    // 关键边界防护：若存在多列 (>2) 但没有任何行填满列数且存在仅被 1 个孤立格占用的列，
-    // 典型场景是「错位跨栏页眉 + 下方双栏正文」，不能误判为稀疏多列表。
-    let populated_cells: usize = row_cells.iter().map(Vec::len).sum();
-    let total_slots = rows.len() * cols;
-    let header_fills_cols = row_cells[0].len() == cols;
-    let has_singleton_col = tracks.iter().any(|t| t.lefts.len() < 2);
+    // 关键边界防护：区分「双栏学术文章/对照文档」与「双列表格」。
+    if cols == 2 && is_two_column_prose(&row_cells, &col_widths, median_row_gap, metrics) {
+        return None;
+    }
+
+    // 处理表格单元内部多行折行及垂直居中行首导致的子行折叠：
+    // 1) 同单元格内部行距明显紧密（<= 0.45 H）而表行之间存在分隔留白（双峰间距）时，折叠同一逻辑行的各换行子行；
+    // 2) 当某列因垂直居中导致首子行留空而下一子行补全该列（含多列同时居中补全且至少一列延续上一子行）时，
+    //    将其折叠入同一逻辑行，防止多行折行表格在折叠前被直接判否或折裂。
+    let min_row_gap = row_gaps.iter().copied().fold(f64::INFINITY, f64::min);
+    let bimodal_gaps = min_row_gap <= 0.45 * metrics.line_height
+        && max_row_gap >= (0.65 * metrics.line_height).max(min_row_gap * 1.8);
+    let wrap_gap_limit = if bimodal_gaps {
+        (0.68 * metrics.line_height)
+            .min((min_row_gap.max(2.0) * 1.9).max(0.45 * metrics.line_height))
+    } else {
+        0.72 * metrics.line_height
+    };
+
+    let mut folded_rows: Vec<Vec<String>> = Vec::with_capacity(grid.len());
+    let mut folded_bands: Vec<(f64, f64)> = Vec::with_capacity(grid.len());
+    let mut folded_flags: Vec<bool> = Vec::with_capacity(grid.len());
+    for (r_idx, cells) in grid.into_iter().enumerate() {
+        let r_top = row_top(&rows[r_idx], boxes);
+        let r_bottom = row_bottom(&rows[r_idx], boxes);
+        let populated = cells.iter().filter(|c| c.is_some()).count();
+        let gap = row_gaps
+            .get(r_idx.saturating_sub(1))
+            .copied()
+            .unwrap_or(999.0);
+        let can_fold = if let Some(prev) = folded_rows.last() {
+            let prev_filled = prev.iter().filter(|c| !c.is_empty()).count();
+            let all_fit_existing = cells
+                .iter()
+                .enumerate()
+                .all(|(c_idx, val)| val.is_none() || !prev[c_idx].is_empty());
+            if r_idx == 1 {
+                populated < cols && all_fit_existing && gap <= 0.35 * metrics.line_height
+            } else {
+                let prev_has_empty = prev.iter().any(String::is_empty);
+                let fills_prev_empty = cells
+                    .iter()
+                    .enumerate()
+                    .any(|(c_idx, val)| val.is_some() && prev[c_idx].is_empty());
+                let continues_some_existing = cells
+                    .iter()
+                    .enumerate()
+                    .any(|(c_idx, val)| val.is_some() && !prev[c_idx].is_empty());
+                let centered_lead_continuation = prev[0].is_empty()
+                    && cells[0].is_some()
+                    && continues_some_existing
+                    && gap <= 0.60 * metrics.line_height;
+                let centered_continuation = prev_has_empty
+                    && fills_prev_empty
+                    && continues_some_existing
+                    && folded_rows.len() >= 2
+                    && gap <= 0.60 * metrics.line_height
+                    && (bimodal_gaps || prev_filled < populated);
+                let partial_wrap = populated < cols
+                    && gap <= wrap_gap_limit
+                    && (all_fit_existing || centered_continuation || centered_lead_continuation);
+                let wrap_full_row = populated == cols
+                    && folded_rows.len() >= 2
+                    && gap <= 0.48 * metrics.line_height
+                    && (bimodal_gaps
+                        || has_cell_wrap_cue(&prev[0], cells[0].as_deref().unwrap_or("")));
+                partial_wrap || centered_lead_continuation || centered_continuation || wrap_full_row
+            }
+        } else {
+            false
+        };
+        if can_fold {
+            let prev = folded_rows.last_mut().unwrap();
+            for (c_idx, val) in cells.into_iter().enumerate() {
+                if let Some(extra) = val {
+                    if prev[c_idx].is_empty() {
+                        prev[c_idx] = extra;
+                    } else {
+                        join_wrapped_prose(&mut prev[c_idx], &extra);
+                    }
+                }
+            }
+            if let Some(band) = folded_bands.last_mut() {
+                band.0 = band.0.min(r_top);
+                band.1 = band.1.max(r_bottom);
+            }
+            if let Some(flag) = folded_flags.last_mut() {
+                *flag = true;
+            }
+        } else {
+            folded_rows.push(cells.into_iter().map(|c| c.unwrap_or_default()).collect());
+            folded_bands.push((r_top, r_bottom));
+            folded_flags.push(false);
+        }
+    }
+
+    if folded_rows.len() < 2 {
+        return None;
+    }
+
+    let populated_matrix: Vec<Vec<bool>> = folded_rows
+        .iter()
+        .map(|row| row.iter().map(|cell| !cell.trim().is_empty()).collect())
+        .collect();
+
+    // 折叠后按「逻辑行」检查多列覆盖度与稀疏孤立列防护，避免多行折行单元格拉低原始视觉行占比。
+    let logical_multi_rows = populated_matrix
+        .iter()
+        .filter(|row| row.iter().filter(|&&v| v).count() >= 2)
+        .count();
+    if logical_multi_rows < 2 || logical_multi_rows * 100 < folded_rows.len() * 60 {
+        return None;
+    }
+
+    if folded_rows.len() >= 3 {
+        let last_pop = populated_matrix
+            .last()
+            .unwrap()
+            .iter()
+            .filter(|&&v| v)
+            .count();
+        let last_was_folded = *folded_flags.last().unwrap_or(&false);
+        if last_pop == 1 && !last_was_folded {
+            let last_gap =
+                (folded_bands.last().unwrap().0 - folded_bands[folded_bands.len() - 2].1).max(0.0);
+            let mut interior_gaps: Vec<f64> = folded_bands
+                .windows(2)
+                .take(folded_bands.len().saturating_sub(2))
+                .map(|pair| (pair[1].0 - pair[0].1).max(0.0))
+                .collect();
+            let interior_med = if interior_gaps.is_empty() {
+                0.0
+            } else {
+                median_f64(&mut interior_gaps)
+            };
+            if last_gap >= (1.25 * metrics.line_height).max(1.35 * interior_med) {
+                return None;
+            }
+        }
+    }
+
+    let populated_cells: usize = populated_matrix.iter().flatten().filter(|&&v| v).count();
+    let total_slots = folded_rows.len() * cols;
+    let header_fills_cols = populated_matrix[0].iter().all(|&v| v);
+    let has_singleton_col = (0..cols).any(|c| populated_matrix.iter().filter(|r| r[c]).count() < 2);
     if cols >= 3
         && has_singleton_col
         && !header_fills_cols
@@ -1435,63 +1723,111 @@ fn detect_markdown_table(
         return None;
     }
 
-    // 关键边界防护：区分「双栏学术文章/对照文档」与「双列表格」。
-    if cols == 2 && is_two_column_prose(&row_cells, &col_widths, median_row_gap, metrics) {
-        return None;
-    }
-
-    // 处理表格单元内部换行导致的部分空行折叠：
-    // 若某行仅少数列有值、紧贴上一行（dy < 0.45 * H）且该列上一行已有值，则合回上一行单元格。
-    let mut folded_rows: Vec<Vec<String>> = Vec::with_capacity(grid.len());
-    for (r_idx, cells) in grid.into_iter().enumerate() {
-        let populated = cells.iter().filter(|c| c.is_some()).count();
-        let can_fold = !folded_rows.is_empty()
-            && populated < cols
-            && row_gaps
-                .get(r_idx.saturating_sub(1))
-                .copied()
-                .unwrap_or(999.0)
-                < 0.45 * metrics.line_height
-            && cells.iter().enumerate().all(|(c_idx, val)| {
-                val.is_none() || !folded_rows.last().unwrap()[c_idx].is_empty()
-            });
-        if can_fold {
-            let prev = folded_rows.last_mut().unwrap();
-            for (c_idx, val) in cells.into_iter().enumerate() {
-                if let Some(extra) = val {
-                    join_wrapped_prose(&mut prev[c_idx], &extra);
-                }
-            }
-        } else {
-            folded_rows.push(cells.into_iter().map(|c| c.unwrap_or_default()).collect());
-        }
-    }
-
-    if folded_rows.len() < 2 {
-        return None;
-    }
-
-    // 渲染 GFM Markdown 表格。
+    // 渲染 GFM Markdown 表格与制表符分隔 TSV 文本。
     let mut md_lines = Vec::with_capacity(folded_rows.len() + 1);
     md_lines.push(format_md_row(&folded_rows[0]));
     md_lines.push(format!("|{}|", vec![" --- "; cols].join("|")));
     for row in folded_rows.iter().skip(1) {
         md_lines.push(format_md_row(row));
     }
+    let table_tsv = format_tsv_rows(&folded_rows);
 
     let box_ids: Vec<u32> = rows.iter().flatten().map(|&idx| boxes[idx].id).collect();
-
-    Some(FormattedBlock {
+    let table_grid = TableGrid {
+        col_tracks: raw_col_bounds,
+        row_bands: folded_bands,
+        populated: populated_matrix,
+    };
+    let block = FormattedBlock {
         box_ids,
         text: md_lines.join("\n"),
+        table_tsv: Some(table_tsv),
         format: DetectedFormat::MarkdownTable {
             rows: folded_rows.len(),
             cols,
         },
-    })
+    };
+    Some((block, table_grid))
 }
 
-fn assign_column_track(cell: &MergedSegment, tracks: &[ColumnTrack]) -> Option<usize> {
+fn has_cell_wrap_cue(prev_col0: &str, curr_col0: &str) -> bool {
+    let prev = prev_col0.trim();
+    let curr = curr_col0.trim();
+    if prev.is_empty() || curr.is_empty() {
+        return false;
+    }
+    if prev.ends_with(['/', '、', ',', '，', '-', ':', '：', '(', '（'])
+        || curr.starts_with([')', '）', ']', '】', '、', ',', '，', '.', '。'])
+    {
+        return true;
+    }
+    let open_parens = prev
+        .chars()
+        .filter(|&c| matches!(c, '(' | '（' | '[' | '【'))
+        .count();
+    let close_parens = prev
+        .chars()
+        .filter(|&c| matches!(c, ')' | '）' | ']' | '】'))
+        .count();
+    open_parens > close_parens
+}
+
+fn project_cell_intervals(rows: &[&[MergedSegment]], shrink: f64) -> Vec<(f64, f64)> {
+    let mut projected = Vec::new();
+    for cells in rows {
+        for cell in *cells {
+            let inset = shrink.min(cell.width() * 0.15);
+            let s = cell.left + inset;
+            let e = (cell.right - inset).max(s + 1.0);
+            projected.push((s, e));
+        }
+    }
+    projected
+}
+
+pub(crate) fn cluster_x_tracks(
+    mut projected: Vec<(f64, f64)>,
+    track_merge_tol: f64,
+) -> Vec<ColumnTrack> {
+    projected.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    let mut tracks: Vec<ColumnTrack> = Vec::new();
+    for (s, e) in projected {
+        if let Some(last) = tracks.last_mut() {
+            if s <= last.max_x + track_merge_tol {
+                last.max_x = last.max_x.max(e);
+                last.min_x = last.min_x.min(s);
+                continue;
+            }
+        }
+        tracks.push(ColumnTrack {
+            min_x: s,
+            max_x: e,
+            lefts: Vec::new(),
+            centers: Vec::new(),
+            rights: Vec::new(),
+        });
+    }
+    tracks
+}
+
+pub(crate) fn format_tsv_rows(rows: &[Vec<String>]) -> String {
+    rows.iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| {
+                    cell.trim()
+                        .replace(['\t', '\r', '\n'], " ")
+                        .trim()
+                        .to_string()
+                })
+                .collect::<Vec<_>>()
+                .join("\t")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub(crate) fn assign_column_track(cell: &MergedSegment, tracks: &[ColumnTrack]) -> Option<usize> {
     let mut best: Option<(usize, f64)> = None;
     for (idx, track) in tracks.iter().enumerate() {
         let ov = (cell.right.min(track.max_x) - cell.left.max(track.min_x)).max(0.0);
@@ -1518,7 +1854,7 @@ fn assign_column_track(cell: &MergedSegment, tracks: &[ColumnTrack]) -> Option<u
         .map(|(idx, _)| idx)
 }
 
-fn is_axis_aligned(values: &[f64], tol: f64) -> bool {
+pub(crate) fn is_axis_aligned(values: &[f64], tol: f64) -> bool {
     if values.len() < 2 {
         return true;
     }
@@ -1528,7 +1864,7 @@ fn is_axis_aligned(values: &[f64], tol: f64) -> bool {
     matches * 10 >= values.len() * 7
 }
 
-fn is_two_column_prose(
+pub(crate) fn is_two_column_prose(
     row_cells: &[Vec<MergedSegment>],
     col_widths: &[Vec<f64>],
     median_row_gap: f64,
@@ -1561,7 +1897,7 @@ fn is_short_numeric_or_metric(text: &str) -> bool {
     t.len() <= 20 && t.chars().any(|c| c.is_ascii_digit()) && !t.contains(". ") && !t.contains('。')
 }
 
-fn format_md_row(cells: &[String]) -> String {
+pub(crate) fn format_md_row(cells: &[String]) -> String {
     let escaped: Vec<String> = cells
         .iter()
         .map(|cell| cell.trim().replace('|', "\\|"))
@@ -1574,7 +1910,7 @@ fn format_md_row(cells: &[String]) -> String {
 // ============================================================================
 
 /// 合并自然换行的上下两行段落文本。
-fn join_wrapped_prose(acc: &mut String, next_line: &str) {
+pub(crate) fn join_wrapped_prose(acc: &mut String, next_line: &str) {
     let next = next_line.trim();
     if next.is_empty() {
         return;
@@ -1588,13 +1924,15 @@ fn join_wrapped_prose(acc: &mut String, next_line: &str) {
     }
 
     // 英文跨行连字符断词回接：`implemen-` + `tation` -> `implementation`
-    // 注意保护明显专有名词或全大写/数字（`UTF-` + `8` / `foo-` + `--flag`）。
+    // 仅当末尾连字符前的最后一个空白分隔 token 全为 >=2 个纯 ASCII 字母时才拆掉连字符，
+    // 保护 `UTF-8` 与 `feat/cli-eis331-1600hz-rational8` 等 kebab-case 分支/路径名。
     if acc.ends_with('-') && !acc.ends_with("--") {
-        let before_hyphen = acc[..acc.len() - 1].chars().next_back();
+        let stem = &acc[..acc.len() - 1];
+        let last_token = stem.split_whitespace().next_back().unwrap_or("");
+        let is_plain_alpha_prefix =
+            last_token.len() >= 2 && last_token.bytes().all(|b| b.is_ascii_alphabetic());
         let next_first = next.chars().next();
-        if before_hyphen.is_some_and(|c| c.is_ascii_lowercase())
-            && next_first.is_some_and(|c| c.is_ascii_lowercase())
-        {
+        if is_plain_alpha_prefix && next_first.is_some_and(|c| c.is_ascii_lowercase()) {
             acc.pop();
             acc.push_str(next);
             return;
@@ -1603,15 +1941,17 @@ fn join_wrapped_prose(acc: &mut String, next_line: &str) {
 
     let left_last = acc.chars().next_back().unwrap();
     let right_first = next.chars().next().unwrap();
-    let cjk_adjacent = is_cjk_char(left_last)
+    let both_cjk = is_cjk_char(left_last) && is_cjk_char(right_first);
+    let no_space = both_cjk
         || is_fullwidth_cjk_punct(left_last)
-        || is_cjk_char(right_first)
         || is_fullwidth_cjk_punct(right_first)
         || is_attaching_closing_punct(right_first)
         || is_opening_bracket_or_quote(left_last)
-        || (is_tight_connector(left_last) && !acc.ends_with("--"));
+        || (is_tight_connector(left_last) && !acc.ends_with("--"))
+        || (is_tight_connector(right_first) && !next.starts_with("--") && !next.starts_with("/ "))
+        || (is_cjk_char(left_last) && is_opening_bracket_or_quote(right_first));
 
-    if !cjk_adjacent {
+    if !no_space {
         acc.push(' ');
     }
     acc.push_str(next);
@@ -1915,7 +2255,7 @@ fn max_coord(indices: &[usize], boxes: &[LayoutBox], axis: usize) -> f64 {
         .fold(f64::NEG_INFINITY, f64::max)
 }
 
-fn median_f64(values: &mut [f64]) -> f64 {
+pub(crate) fn median_f64(values: &mut [f64]) -> f64 {
     debug_assert!(!values.is_empty());
     let middle = (values.len() - 1) / 2;
     *values.select_nth_unstable_by(middle, f64::total_cmp).1
@@ -2218,5 +2558,324 @@ mod tests {
         assert_eq!(result.ordered_ids, vec![2, 0, 1]);
         assert_eq!(result.format, DetectedFormat::ClickSequence);
         assert_eq!(result.text, "Tail section.\n\nFirst segment");
+    }
+
+    #[test]
+    fn preserves_three_column_multiline_table_with_centered_headers_and_inline_fragments() {
+        // 复现真实 7×3 对比表：同行代码块碎片、多行折行、以及首列垂直居中导致的子行留空。
+        let boxes = vec![
+            // Row 0: Header
+            bx(0, "维度", 20.0, 20.0, 40.0, 18.0),
+            bx(1, "ROS 2 DDS (Fast/Cyclone)", 210.0, 20.0, 180.0, 18.0),
+            bx(2, "iceoryx2 SHM (原生 POD)", 450.0, 20.0, 175.0, 18.0),
+            // Row 1: 通信范围 (Col 2 折行 2 行)
+            bx(3, "通信范围", 20.0, 56.0, 66.0, 18.0),
+            bx(4, "单机 + 跨机 (以太网 / Wi-Fi)", 210.0, 56.0, 185.0, 18.0),
+            bx(
+                5,
+                "仅限单机跨进程 (跨机需借桥接/网",
+                450.0,
+                56.0,
+                210.0,
+                18.0,
+            ),
+            bx(6, "关)", 450.0, 78.0, 26.0, 18.0),
+            // Row 2: 典型延迟与抖动 (Col 0 垂直居中停在第二子行)
+            bx(
+                7,
+                "数十 ~ 数百 μs; 高负载下易出现毫秒",
+                210.0,
+                114.0,
+                210.0,
+                18.0,
+            ),
+            bx(8, "亚微秒 ~ 数微秒; 无锁数据面,", 450.0, 114.0, 195.0, 18.0),
+            bx(9, "典型延迟与抖动", 20.0, 136.0, 108.0, 18.0),
+            bx(
+                10,
+                "级尾延迟 (内核中断、UDP 分片、重",
+                210.0,
+                136.0,
+                210.0,
+                18.0,
+            ),
+            bx(11, "P99/P999 尾延迟极其平稳", 450.0, 136.0, 175.0, 18.0),
+            bx(12, "传、锁竞争)", 210.0, 158.0, 76.0, 18.0),
+            // Row 3: 大载荷传输 (3 列全部折行，Col 1 含短碎片)
+            bx(
+                13,
+                "大载荷传输 (如双目 2.76 MB 图 /",
+                20.0,
+                194.0,
+                170.0,
+                18.0,
+            ),
+            bx(
+                14,
+                "UDP 易 IP 分片丢包、吃满 CPU 序列",
+                210.0,
+                194.0,
+                210.0,
+                18.0,
+            ),
+            bx(
+                15,
+                "传输耗时基本与载荷大小无关 (只传",
+                450.0,
+                194.0,
+                210.0,
+                18.0,
+            ),
+            bx(16, "点云)", 20.0, 216.0, 38.0, 18.0),
+            bx(17, "化与拷贝; 需调大", 210.0, 216.0, 110.0, 18.0),
+            bx(
+                18,
+                "句柄偏移), 几乎零 CPU 拷贝开销",
+                450.0,
+                216.0,
+                195.0,
+                18.0,
+            ),
+            bx(19, "rmem_max/wmem_max", 210.0, 238.0, 140.0, 18.0),
+            // Row 4: 数据类型与 ABI
+            bx(20, "数据类型与 ABI", 20.0, 274.0, 108.0, 18.0),
+            bx(21, "IDL + CDR 编码; 天然支持", 210.0, 274.0, 165.0, 18.0),
+            bx(
+                22,
+                "强要求定长 trivially_copyable",
+                450.0,
+                274.0,
+                195.0,
+                18.0,
+            ),
+            bx(23, "std::vector/std::string", 210.0, 296.0, 140.0, 18.0),
+            bx(24, "变长结", 364.0, 296.0, 44.0, 18.0),
+            bx(
+                25,
+                "standard_layout POD (或定长字节",
+                450.0,
+                296.0,
+                210.0,
+                18.0,
+            ),
+            bx(26, "构、跨端序、跨编译器版本", 210.0, 318.0, 165.0, 18.0),
+            bx(
+                27,
+                "切片); 收发两端须严格锁定内存布",
+                450.0,
+                318.0,
+                210.0,
+                18.0,
+            ),
+            // Row 5: QoS 能力 (同行多碎片：时: enable_safe_overflow + (满时)
+            bx(28, "QoS 能力", 20.0, 354.0, 68.0, 18.0),
+            bx(29, "极丰富: RELIABLE 重", 210.0, 354.0, 145.0, 18.0),
+            bx(30, "精简而实用", 450.0, 354.0, 82.0, 18.0),
+            bx(
+                31,
+                "传、TRANSIENT_LOCAL、DEADLINE",
+                210.0,
+                376.0,
+                200.0,
+                18.0,
+            ),
+            bx(32, "时: enable_safe_overflow", 450.0, 376.0, 150.0, 18.0),
+            bx(33, "(满时", 616.0, 376.0, 38.0, 18.0),
+            bx(34, "、", 210.0, 398.0, 12.0, 18.0),
+            bx(35, "LIVELINESS、复杂流控", 238.0, 398.0, 140.0, 18.0),
+            bx(
+                36,
+                "丢最旧帧不阻塞发布者), history_size",
+                450.0,
+                398.0,
+                210.0,
+                18.0,
+            ),
+            // Row 6: 发现与运维
+            bx(37, "发现与运维", 20.0, 434.0, 82.0, 18.0),
+            bx(
+                38,
+                "跨机自动发现很方便, 但局域网多车/",
+                210.0,
+                434.0,
+                210.0,
+                18.0,
+            ),
+            bx(
+                39,
+                "本地文件系统瞬间发现、零网络干",
+                450.0,
+                434.0,
+                210.0,
+                18.0,
+            ),
+            bx(
+                40,
+                "笔记本易组播风暴、串话题、受防",
+                210.0,
+                456.0,
+                210.0,
+                18.0,
+            ),
+            bx(
+                41,
+                "扰; 但需注意 root_path 一致性",
+                450.0,
+                456.0,
+                195.0,
+                18.0,
+            ),
+        ];
+        let blocks = group_document(&boxes);
+        assert_eq!(blocks.len(), 1, "整个 3 列表格不应被切裂: {blocks:#?}");
+        assert_eq!(
+            blocks[0].format,
+            DetectedFormat::MarkdownTable { rows: 7, cols: 3 }
+        );
+        assert!(blocks[0].text.contains("iceoryx2 SHM (原生 POD)"));
+        assert!(blocks[0].text.contains("典型延迟与抖动"));
+        assert!(blocks[0].text.contains("enable_safe_overflow"));
+        assert!(blocks[0].text.contains("LIVELINESS、复杂流控"));
+        let grid = extract_table_grid(&boxes).expect("应保留完整 7×3 TableGrid");
+        assert_eq!(grid.row_bands.len(), 7);
+        assert_eq!(grid.col_tracks.len(), 3);
+    }
+
+    #[test]
+    fn preserves_four_column_centered_repo_table_and_mixed_wraps() {
+        // 复现 4×4 垂直居中多行仓库表（共 13 个视觉行）：
+        // 验证：1）多行折行不再稀释多格行比例导致误拒；2）kebab-case 连字符完整保留；3）中英文跨行自动补空格；
+        // 4）表头右侧游离图标 `…` 不污染表头文本。
+        let boxes = vec![
+            // Row 0: 表头 + 右侧操作图标噪声
+            bx(0, "仓库", 20.0, 20.0, 34.0, 16.0),
+            bx(1, "当前分支", 145.0, 20.0, 56.0, 16.0),
+            bx(2, "最新提交", 325.0, 20.0, 56.0, 16.0),
+            bx(3, "说明", 400.0, 20.0, 32.0, 16.0),
+            bx(4, "…", 570.0, 20.0, 12.0, 16.0),
+            // Row 1: stabilization (3 视觉行，Col 0..2 居中停在第 2 子行)
+            bx(
+                5,
+                "将原有 19 项 WIP 修改归档至本地分支",
+                400.0,
+                56.0,
+                176.0,
+                16.0,
+            ),
+            bx(6, "stabilization", 36.0, 75.0, 76.0, 16.0),
+            bx(7, "feat/x5-native-cuda-rms", 145.0, 75.0, 146.0, 16.0),
+            bx(8, "362890f", 325.0, 75.0, 48.0, 16.0),
+            bx(9, "archive/wip-abi3-multiprofile", 400.0, 75.0, 165.0, 16.0),
+            bx(
+                10,
+                "(498b63e)，主检查分支恢复干净",
+                400.0,
+                94.0,
+                158.0,
+                16.0,
+            ),
+            // Row 2: rscalib (5 视觉行，Col 0..2 居中停在第 3 子行)
+            bx(
+                11,
+                "纯 CPU 构建与 CTest 通过; 补充 120",
+                400.0,
+                124.0,
+                170.0,
+                16.0,
+            ),
+            bx(12, "fps batch2 导出 docstring", 400.0, 143.0, 146.0, 16.0),
+            bx(13, "rscalib", 36.0, 162.0, 48.0, 16.0),
+            bx(14, "feat/rs-td-cpu-gpu-unified", 145.0, 162.0, 156.0, 16.0),
+            bx(15, "863ebf9", 325.0, 162.0, 48.0, 16.0),
+            bx(
+                16,
+                "(export_diagnostic_frames.py) 与",
+                400.0,
+                162.0,
+                172.0,
+                16.0,
+            ),
+            bx(17, "1600 Hz IMU 配置", 400.0, 181.0, 110.0, 16.0),
+            bx(18, "(imu_rdkx5_1600hz.yaml)", 400.0, 200.0, 138.0, 16.0),
+            // Row 3: motioncal-studio (4 视觉行，Col 1 折成 2 行且尾含连字符)
+            bx(
+                19,
+                "基线提交 2554c6c 上完成 ABI v4 /",
+                400.0,
+                230.0,
+                166.0,
+                16.0,
+            ),
+            bx(20, "motioncal-studio", 36.0, 249.0, 96.0, 16.0),
+            bx(21, "feat/cli-eis331-1600hz-", 145.0, 249.0, 136.0, 16.0),
+            bx(22, "c4cbcbd", 325.0, 249.0, 48.0, 16.0),
+            bx(
+                23,
+                "1600 Hz / rational8 / Stage 1 /",
+                400.0,
+                249.0,
+                162.0,
+                16.0,
+            ),
+            bx(24, "rational8", 145.0, 268.0, 56.0, 16.0),
+            bx(
+                25,
+                "TD_native / 特征点抖动 / 独立 CLI 与",
+                400.0,
+                268.0,
+                172.0,
+                16.0,
+            ),
+            bx(26, "文档", 400.0, 287.0, 28.0, 16.0),
+        ];
+
+        let blocks = group_document(&boxes);
+        assert_eq!(blocks.len(), 1, "4×4 多行表不应被切裂: {blocks:#?}");
+        assert_eq!(
+            blocks[0].format,
+            DetectedFormat::MarkdownTable { rows: 4, cols: 4 }
+        );
+        assert!(blocks[0]
+            .text
+            .contains("| 仓库 | 当前分支 | 最新提交 | 说明 |"));
+        assert!(!blocks[0].text.contains("说明…"));
+        assert!(blocks[0]
+            .text
+            .contains("本地分支 archive/wip-abi3-multiprofile (498b63e)，主检查分支恢复干净"));
+        assert!(blocks[0].text.contains("rscalib"));
+        assert!(blocks[0].text.contains("(imu_rdkx5_1600hz.yaml)"));
+        assert!(blocks[0]
+            .text
+            .contains("| motioncal-studio | feat/cli-eis331-1600hz-rational8 | c4cbcbd |"));
+    }
+
+    #[test]
+    fn embedded_multiline_table_between_title_and_footnote_is_not_split() {
+        let boxes = vec![
+            bx(0, "Repository Summary", 20.0, 10.0, 180.0, 18.0),
+            bx(1, "Repo", 20.0, 52.0, 42.0, 16.0),
+            bx(2, "Branch", 160.0, 52.0, 56.0, 16.0),
+            bx(3, "Notes", 320.0, 52.0, 48.0, 16.0),
+            bx(4, "clippy", 20.0, 86.0, 46.0, 16.0),
+            bx(5, "feat/cli-eis331-", 160.0, 86.0, 110.0, 16.0),
+            bx(6, "First wrapped line of", 320.0, 86.0, 145.0, 16.0),
+            bx(7, "table-v2", 160.0, 105.0, 62.0, 16.0),
+            bx(8, "details inside cell", 320.0, 105.0, 128.0, 16.0),
+            bx(9, "third wrapped segment", 320.0, 124.0, 148.0, 16.0),
+            bx(10, "rscalib", 20.0, 162.0, 52.0, 16.0),
+            bx(11, "main", 160.0, 162.0, 36.0, 16.0),
+            bx(12, "Ready for release", 320.0, 162.0, 124.0, 16.0),
+            bx(13, "Note: generated locally.", 20.0, 212.0, 180.0, 16.0),
+        ];
+
+        let blocks = group_document(&boxes);
+        assert_eq!(blocks.len(), 3, "{blocks:#?}");
+        assert_eq!(blocks[0].text, "Repository Summary");
+        assert_eq!(
+            blocks[1].format,
+            DetectedFormat::MarkdownTable { rows: 3, cols: 3 }
+        );
+        assert!(blocks[1].text.contains("feat/cli-eis331-table-v2"));
+        assert_eq!(blocks[2].text, "Note: generated locally.");
     }
 }

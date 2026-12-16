@@ -177,6 +177,7 @@ fn classify_status(status: u16) -> TranslationError {
     match status {
         401 | 403 => TranslationError::InvalidCredentials,
         402 | 456 => TranslationError::QuotaExceeded,
+        413 => TranslationError::InputTooLarge,
         429 => TranslationError::RateLimited,
         status => TranslationError::HttpStatus { status },
     }
@@ -387,6 +388,7 @@ mod tests {
     fn status_codes_map_to_actionable_errors() {
         assert_eq!(classify_status(401), TranslationError::InvalidCredentials);
         assert_eq!(classify_status(403), TranslationError::InvalidCredentials);
+        assert_eq!(classify_status(413), TranslationError::InputTooLarge);
         assert_eq!(classify_status(429), TranslationError::RateLimited);
         assert_eq!(classify_status(402), TranslationError::QuotaExceeded);
         assert_eq!(classify_status(456), TranslationError::QuotaExceeded);
