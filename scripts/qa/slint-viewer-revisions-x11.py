@@ -235,8 +235,9 @@ def run(binary, root):
         view = drop_file(original)
         xid, (x, y, w, h) = view
         desktop.focus(xid)
-        desktop.click(x + w // 2 - 56, y + h - 97)
-        desktop.click(x + w // 2 - 133, y + h - 135)
+        desktop.click(x + w // 2 - 56, y + h - 102)
+        # 未开启撤销前 UnifiedAnnotationBar 宽约 412px 居中，Shapes 为首组图标 (+23 from bar left)
+        desktop.click(x + w // 2 - 183, y + h - 142)
         desktop.drag(x + 330, y + 206, x + 640, y + 403)
         wait(lambda: red(view[1]), "viewer did not draw the rectangle")
         qa["save_qa_window"]("slint-viewer-editable.png", view[1])
@@ -264,16 +265,17 @@ def run(binary, root):
         xid, (x, y, w, h) = reopened
         desktop.focus(xid)
         qa["set_clipboard"]("UTF8_STRING", b"viewer-after-restart")
-        desktop.click(x + w // 2 + 46, y + h - 97)
+        desktop.click(x + w // 2 + 46, y + h - 102)
         reopened_copy = wait(lambda: qa["clipboard_png"](), "reopened viewer did not copy")
         assert rgba(reopened_copy) == rgba(saved)
         print(f"reopened RGBA sha256={sha(rgba(reopened_copy))}", flush=True)
-        desktop.click(x + w // 2 - 56, y + h - 97)
+        desktop.click(x + w // 2 - 56, y + h - 102)
         qa["save_qa_window"]("slint-viewer-reopened.png", reopened[1])
-        undo_x, undo_y = x + w // 2 + 157, y + h - 106
+        # 有撤销步骤时 UnifiedAnnotationBar 宽约 471px 居中，Undo 为 Row 1 最左第一个图标
+        undo_x, undo_y = x + w // 2 - 214, y + h - 142
         desktop.click(undo_x, undo_y)
         wait(lambda: not red(reopened[1]), "undo after restart did not restore the root image")
-        desktop.click(x + w // 2 + 79, y + h - 167)
+        desktop.click(x + w // 2 + 79, y + h - 173)
         flat_path = saves / "viewer-3.png"
         wait(flat_path.is_file, "flat save after undo did not complete")
         assert rgba(flat_path.read_bytes()) == root_pixels

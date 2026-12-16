@@ -1,3 +1,4 @@
+pub use crate::project::{DocumentWatermark, WatermarkMode};
 use crate::{
     annotation::{Bounds, ObjectDrag, Point, Shape},
     project::ProjectDocument,
@@ -18,6 +19,7 @@ pub enum Tool {
     Arrow,
     Measure,
     Text,
+    Step,
     Blur,
     Mosaic,
     Spotlight,
@@ -25,7 +27,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Pen,
         Self::Marker,
         Self::Rectangle,
@@ -35,6 +37,7 @@ impl Tool {
         Self::Arrow,
         Self::Measure,
         Self::Text,
+        Self::Step,
         Self::Blur,
         Self::Mosaic,
         Self::Spotlight,
@@ -52,6 +55,7 @@ impl Tool {
             Self::Arrow => "Arrow",
             Self::Measure => "Measure",
             Self::Text => "Text",
+            Self::Step => "Step",
             Self::Blur => "Blur",
             Self::Mosaic => "Mosaic",
             Self::Spotlight => "Spotlight",
@@ -70,6 +74,7 @@ impl Tool {
             Self::Arrow => "arrow",
             Self::Measure => "measure",
             Self::Text => "text",
+            Self::Step => "step",
             Self::Blur => "blur",
             Self::Mosaic => "mosaic",
             Self::Spotlight => "spotlight",
@@ -78,46 +83,59 @@ impl Tool {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Adjustments {
     pub grayscale: bool,
     pub brightness: f32,
     pub contrast: f32,
     pub saturation: f32,
     pub corner_radius: f32,
+    pub watermark: DocumentWatermark,
 }
 
 impl Adjustments {
-    pub fn normalized(self) -> Self {
+    pub fn normalized(&self) -> Self {
         Self {
             grayscale: self.grayscale,
             brightness: clamp_finite(self.brightness, -100.0, 100.0),
             contrast: clamp_finite(self.contrast, -100.0, 100.0),
             saturation: clamp_finite(self.saturation, -100.0, 100.0),
             corner_radius: clamp_finite(self.corner_radius, 0.0, 120.0),
+            watermark: self.watermark.normalized(),
         }
     }
 
     pub fn from_value(value: &Value) -> Self {
+        let watermark = value
+            .get("watermark")
+            .and_then(|raw| serde_json::from_value::<DocumentWatermark>(raw.clone()).ok())
+            .unwrap_or_default();
         Self {
             grayscale: value["grayscale"].as_bool().unwrap_or(false),
             brightness: value["brightness"].as_f64().unwrap_or(0.0) as f32,
             contrast: value["contrast"].as_f64().unwrap_or(0.0) as f32,
             saturation: value["saturation"].as_f64().unwrap_or(0.0) as f32,
             corner_radius: value["cornerRadius"].as_f64().unwrap_or(0.0) as f32,
+            watermark,
         }
         .normalized()
     }
 
-    fn document(self) -> Value {
+    fn document(&self) -> Value {
         let clamped = self.normalized();
-        json!({
+        let mut obj = json!({
             "grayscale": clamped.grayscale,
             "brightness": clamped.brightness,
             "contrast": clamped.contrast,
             "saturation": clamped.saturation,
             "cornerRadius": clamped.corner_radius,
-        })
+        });
+        if !clamped.watermark.is_default() {
+            if let Ok(wm) = serde_json::to_value(&clamped.watermark) {
+                obj["watermark"] = wm;
+            }
+        }
+        obj
     }
 }
 
@@ -354,6 +372,12 @@ impl Editor {
                 move_point(&mut value["to"], offset, extent);
             }
             "text" => move_point(&mut value["at"], offset, extent),
+            "step" => {
+                move_point(&mut value["at"], offset, extent);
+                if let Some(tail) = value.get_mut("tail") {
+                    move_point(tail, offset, extent);
+                }
+            }
             _ => {
                 let rect = &mut value["rect"];
                 let limit = [
@@ -447,6 +471,58 @@ impl Editor {
         Adjustments::from_value(&self.adjustments)
     }
 
+    pub fn next_step_number(&self) -> u32 {
+        let max_step = self
+            .annotations
+            .iter()
+            .filter(|value| value["type"] == "step")
+            .filter_map(|value| value["step"].as_u64())
+            .max()
+            .unwrap_or(0);
+        (max_step + 1).clamp(1, 999) as u32
+    }
+
+    pub fn annotate_text(
+        &mut self,
+        at: [f32; 2],
+        color: &str,
+        size: f32,
+        text: &str,
+        capsule: bool,
+    ) -> Result<bool, String> {
+        self.annotate_inner(
+            Tool::Text,
+            &[at],
+            color,
+            size,
+            AnnotateExtra {
+                text,
+                capsule,
+                explicit_step: None,
+            },
+        )
+    }
+
+    pub fn annotate_step(
+        &mut self,
+        points: &[[f32; 2]],
+        color: &str,
+        size: f32,
+        step: Option<u32>,
+    ) -> Result<bool, String> {
+        self.annotate_inner(
+            Tool::Step,
+            points,
+            color,
+            size,
+            AnnotateExtra {
+                text: "",
+                capsule: false,
+                explicit_step: step,
+            },
+        )
+    }
+
     pub fn annotate(
         &mut self,
         tool: Tool,
@@ -455,6 +531,32 @@ impl Editor {
         size: f32,
         text: &str,
     ) -> Result<bool, String> {
+        self.annotate_inner(
+            tool,
+            points,
+            color,
+            size,
+            AnnotateExtra {
+                text,
+                capsule: false,
+                explicit_step: None,
+            },
+        )
+    }
+
+    fn annotate_inner(
+        &mut self,
+        tool: Tool,
+        points: &[[f32; 2]],
+        color: &str,
+        size: f32,
+        extra: AnnotateExtra<'_>,
+    ) -> Result<bool, String> {
+        let AnnotateExtra {
+            text,
+            capsule,
+            explicit_step,
+        } = extra;
         let mut points = points.iter().map(|[x, y]| {
             [
                 f64::from(x.clamp(0.0, 1.0)) * f64::from(self.source.width()),
@@ -473,7 +575,7 @@ impl Editor {
                     return Ok(false);
                 }
             }
-            Tool::Text => {}
+            Tool::Text | Tool::Step => {}
             Tool::Line | Tool::Arrow | Tool::Measure => {
                 if (last[0] - first[0]).hypot(last[1] - first[1]) < 2.0 {
                     return Ok(false);
@@ -536,6 +638,20 @@ impl Editor {
                         annotation["at"] = pt(last);
                         annotation["text"] = json!(trimmed);
                         annotation["fontFamily"] = json!("system-ui");
+                        if capsule {
+                            annotation["capsule"] = json!(true);
+                        }
+                    }
+                    Tool::Step => {
+                        let step_num = explicit_step
+                            .or_else(|| text.trim().parse::<u32>().ok())
+                            .unwrap_or_else(|| self.next_step_number())
+                            .clamp(1, 999);
+                        annotation["step"] = json!(step_num);
+                        annotation["at"] = pt(first);
+                        if (last[0] - first[0]).hypot(last[1] - first[1]) >= 8.0 {
+                            annotation["tail"] = pt(last);
+                        }
                     }
                     _ => annotation["rect"] = rect,
                 }
@@ -547,6 +663,12 @@ impl Editor {
         self.commit(EditorAction::Insert(self.annotations.len(), annotation));
         Ok(true)
     }
+}
+
+struct AnnotateExtra<'a> {
+    text: &'a str,
+    capsule: bool,
+    explicit_step: Option<u32>,
 }
 
 fn number(value: &Value, key: &str) -> f64 {
@@ -575,6 +697,22 @@ fn object_shape(value: &Value) -> (Shape, f64) {
             size,
             value["text"].as_str().expect("标注文字已校验"),
         ),
+        "step" => {
+            let at = point(&value["at"]);
+            let radius = (11.0 + size * 2.2).clamp(12.0, 42.0);
+            let mut bounds = Bounds::between(
+                [at[0] - radius, at[1] - radius],
+                [at[0] + radius, at[1] + radius],
+            );
+            if value.get("tail").is_some_and(Value::is_object) {
+                let tail = point(&value["tail"]);
+                bounds = Bounds::between(
+                    [bounds.left.min(tail[0]), bounds.top.min(tail[1])],
+                    [bounds.right.max(tail[0]), bounds.bottom.max(tail[1])],
+                );
+            }
+            Shape::Area(bounds)
+        }
         kind => {
             let rect = &value["rect"];
             let [x, y] = point(rect);
@@ -653,6 +791,28 @@ fn crop_annotation(value: &Value, [ox, oy]: Point, canvas: Bounds) -> Option<Val
             let [cx, cy] = point(&next["at"]);
             next["at"]["x"] = json!(cx.clamp(canvas.left, canvas.right));
             next["at"]["y"] = json!(cy.clamp(canvas.top, canvas.bottom));
+        }
+        "step" => {
+            let [x, y] = point(&next["at"]);
+            next["at"]["x"] = json!(x - ox);
+            next["at"]["y"] = json!(y - oy);
+            if next.get("tail").is_some_and(Value::is_object) {
+                let [tx, ty] = point(&next["tail"]);
+                next["tail"]["x"] = json!(tx - ox);
+                next["tail"]["y"] = json!(ty - oy);
+            }
+            let (shape, _) = object_shape(&next);
+            if !bounds_intersect(shape.bounds(), canvas) {
+                return None;
+            }
+            let [cx, cy] = point(&next["at"]);
+            next["at"]["x"] = json!(cx.clamp(canvas.left, canvas.right));
+            next["at"]["y"] = json!(cy.clamp(canvas.top, canvas.bottom));
+            if next.get("tail").is_some_and(Value::is_object) {
+                let [tx, ty] = point(&next["tail"]);
+                next["tail"]["x"] = json!(tx.clamp(canvas.left, canvas.right));
+                next["tail"]["y"] = json!(ty.clamp(canvas.top, canvas.bottom));
+            }
         }
         _ => {
             let rect = &mut next["rect"];
@@ -772,6 +932,7 @@ mod tests {
             contrast: -15.0,
             saturation: 40.0,
             corner_radius: 12.0,
+            ..Adjustments::default()
         }));
         assert_eq!(editor.adjustments().brightness, 25.0);
         assert!(editor.undo());
@@ -866,5 +1027,56 @@ mod tests {
         assert_eq!(ann["text"], "Pin Note");
         assert!((ann["at"]["x"].as_f64().unwrap() - 40.0).abs() < 1e-4);
         assert!((ann["at"]["y"].as_f64().unwrap() - 50.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn step_badge_and_text_capsule_render_and_roundtrip() {
+        let image = Arc::new(RgbaImage::from_pixel(200, 120, Rgba([24, 32, 46, 255])));
+        let mut editor = Editor::new(image.clone());
+        assert_eq!(editor.next_step_number(), 1);
+        assert!(editor
+            .annotate_step(&[[0.25, 0.3], [0.55, 0.5]], "#2563eb", 3.5, None)
+            .unwrap());
+        assert_eq!(editor.next_step_number(), 2);
+        assert!(editor
+            .annotate_step(&[[0.7, 0.3]], "#2563eb", 3.5, None)
+            .unwrap());
+        assert!(editor
+            .annotate_text([0.1, 0.65], "#ef4444", 3.5, "Step Info", true)
+            .unwrap());
+
+        let snapshot = editor.snapshot();
+        let reopened = Editor::from_project(snapshot.clone()).unwrap();
+        let rendered = reopened.snapshot().render().unwrap();
+        assert_ne!(rendered, *image);
+
+        assert!(editor.erase_at([0.7, 0.3], [0.05, 0.05]));
+        assert_eq!(editor.annotation_count(), 2);
+    }
+
+    #[test]
+    fn watermark_renders_and_clips_to_rounded_corners() {
+        let image = Arc::new(RgbaImage::from_pixel(240, 160, Rgba([30, 41, 59, 255])));
+        let mut editor = Editor::new(image.clone());
+        assert!(editor.set_adjustments(Adjustments {
+            corner_radius: 16.0,
+            watermark: DocumentWatermark {
+                mode: WatermarkMode::Tiled,
+                text: "CONFIDENTIAL".to_string(),
+                include_date: false,
+                opacity: 0.45,
+            },
+            ..Adjustments::default()
+        }));
+
+        let rendered = editor.snapshot().render().unwrap();
+        assert_eq!(rendered.get_pixel(0, 0)[3], 0);
+        assert!(rendered.get_pixel(120, 80)[3] > 200);
+        let diff_count = rendered
+            .pixels()
+            .zip(image.pixels())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(diff_count > 100);
     }
 }

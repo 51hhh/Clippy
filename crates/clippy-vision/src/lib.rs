@@ -6,23 +6,37 @@ use std::sync::Arc;
 pub mod code_detection;
 mod enhanced;
 mod executable;
+pub mod formula;
 pub mod layout_rules;
 mod native;
 mod native_layout;
 mod process;
-mod protocol;
+pub mod protocol;
 mod runtime;
+pub mod table_grid;
+pub mod table_recovery;
 mod tesseract;
 
 pub use clippy_ocr_protocol::ENGINE_ID as NATIVE_OCR_ENGINE_ID;
 pub use enhanced::OcrHealthStatus;
+pub use formula::{
+    offline_formula_from_ocr, preprocess_formula_image, strip_latex_fences, wrap_latex, LatexWrap,
+};
 pub use layout_rules::{
-    format_selection, group_document, DetectedFormat, FormattedBlock, FormattedSelection,
-    LayoutBox, SelectionOrder,
+    extract_table_grid, format_selection, group_document, DetectedFormat, FormattedBlock,
+    FormattedSelection, LayoutBox, SelectionOrder, TableGrid,
 };
 pub use native::{NativeOcr, MISSING_MODELS_MESSAGE};
 pub use protocol::{OcrLine, OcrParagraph, OcrPipeline, StructuredOcr};
 use runtime::ocr_runtime;
+pub use table_grid::{
+    detect_visual_table_grids, extract_table_grid_with_image, format_selection_with_visual_grids,
+    group_document_with_image, group_document_with_visual_grids, VisualTableGrid,
+};
+pub use table_recovery::{
+    find_ink_bearing_empty_cells, merge_recovered_cells, merge_recovered_cells_with_image,
+    relayout_structured_ocr_with_image, EmptyTableCell,
+};
 
 type OcrResult = Result<String, String>;
 type StructuredResult = Result<StructuredOcr, String>;

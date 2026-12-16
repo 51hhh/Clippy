@@ -23,15 +23,10 @@ def screen(bounds):
     return Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), *bounds)
 
 
-def toolbar(area, window):
+def toolbar(area, window, has_history=False, subbar=False):
     _, _, width, height = window
     x, y, w, h = area
-    gap = 8 * SCALE
-    bar_width = min(560 * SCALE, width - 2 * gap)
-    left = max(gap, min(x + w - bar_width, width - bar_width - gap))
-    top = y + h + gap if y + h + 76 * SCALE + 2 * gap <= height else max(gap, y - 76 * SCALE - gap)
-    button = qa["capture_button_width"](bar_width / SCALE) * SCALE
-    return left, top, bar_width, button
+    return qa["capture_toolbar_rect"](x + w, y + h, y, width, height, has_history=has_history, subbar=subbar, scale=SCALE)
 
 
 def run(binary, root):
@@ -65,12 +60,30 @@ def run(binary, root):
         x, y, w, h = area
         desktop.drag(x, y, x + w, y + h)
 
-    def scan(area, overlay, count):
-        left, top, _, button = toolbar(area, overlay[1])
+    def scan(area, overlay, count, has_history=False, subbar=False):
+        left, top, bar_width, bar_h, undo_w = toolbar(area, overlay[1], has_history=has_history, subbar=subbar)
+        bar_probe_x = round((qa["capture_toolbar_left"](left, has_history=has_history) + 4) * SCALE)
+        bar_probe_y = round((top + 20) * SCALE)
+        wait_for(
+            lambda: (pix := screen((bar_probe_x, bar_probe_y, 1, 1))) and qa["is_dark_capture_bar"](pix.get_pixels()),
+            "selection did not show capture toolbar",
+        )
         token = f"capture_scan finished codes=Some({count})"
         before = app_log.read_text().count(token)
-        scan_slot = qa["CAPTURE_TOOL_COUNT"] + qa["CAPTURE_COMMAND_COUNT"]
-        desktop.click(round(left + 15 * SCALE + (scan_slot + 0.5) * button), round(top + 19 * SCALE))
+        desktop.click(*qa["capture_row1_xy"](left, top, "recognize", scale=SCALE, has_history=has_history))
+        probe_xy = qa["capture_recognize_popup_probe_xy"](
+            left, top, bar_width, bar_h, 1, undo_w=undo_w, scale=SCALE,
+            win_h=overlay[1][3], win_w=overlay[1][2],
+        )
+        popup_xy = qa["capture_recognize_popup_xy"](
+            left, top, bar_width, bar_h, 1, undo_w=undo_w, scale=SCALE,
+            win_h=overlay[1][3], win_w=overlay[1][2],
+        )
+        wait_for(
+            lambda: (pix := screen((probe_xy[0], probe_xy[1], 1, 1))) and qa["is_dark_capture_bar"](pix.get_pixels()),
+            "recognize popup did not appear",
+        )
+        desktop.click(*popup_xy)
         wait_for(lambda: app_log.read_text().count(token) > before, f"failed to display {count} codes")
         assert qa["titled_window"](qa["CAPTURE_TITLE"])[0] == overlay[0], "scan closed the screenshot"
 
@@ -105,8 +118,8 @@ def run(binary, root):
         scan(EMPTY, overlay, 0)
         clipboard(codes["QR"] + b"\nA")
         qa["save_qa_window"]("slint-capture-scan-empty.png", overlay[1])
-        left, top, width, button = toolbar(EMPTY, overlay[1])
-        desktop.click(round(left + width - 6 * SCALE - 1.5 * button), round(top + 57 * SCALE))
+        left, top, _, _, _ = toolbar(EMPTY, overlay[1])
+        desktop.click(*qa["capture_row1_xy"](left, top, "copy", scale=SCALE))
         png = wait_for(qa["clipboard_png"], "an empty scan prevented normal screenshot copy")
         pixbuf = qa["pixbuf_png"](png)
         assert (pixbuf.get_width(), pixbuf.get_height()) == EMPTY[2:]
@@ -116,19 +129,21 @@ def run(binary, root):
 
         capture = open_capture()
         drag(MIXED)
-        left, top, _, button = toolbar(MIXED, capture[1])
-        desktop.click(round(left + 6 * SCALE + 8.5 * button), round(top + 19 * SCALE))
+        left, top, _, _, _ = toolbar(MIXED, capture[1])
+        desktop.click(*qa["capture_row1_xy"](left, top, "mosaic", scale=SCALE))
         before = screen(QR_AREA).get_pixels()
         desktop.drag(332, 106, 488, 258)
         wait_for(lambda: screen(QR_AREA).get_pixels() != before, "mosaic was not rendered")
-        scan(MIXED, capture, 1)
+        scan(MIXED, capture, 1, has_history=True, subbar=True)
         assert not codes["find_color"](QR_AREA, BLUE), "scan read pixels hidden by the mosaic"
         wait_for(lambda: codes["find_color"](BAR_AREA, BLUE), "the uncovered Code 39 was lost")
         desktop.keys("Escape")
         wait_for(lambda: not codes["find_color"](BAR_AREA, BLUE), "First Escape did not close the scanner popup")
         assert qa["titled_window"](qa["CAPTURE_TITLE"]), "First Escape should keep the capture overlay open"
         desktop.keys("Escape")
-        wait_for(lambda: not qa["titled_window"](qa["CAPTURE_TITLE"]), "Second Escape did not close the capture")
+        assert qa["titled_window"](qa["CAPTURE_TITLE"]), "Second Escape should exit active mosaic tool first"
+        desktop.keys("Escape")
+        wait_for(lambda: not qa["titled_window"](qa["CAPTURE_TITLE"]), "Third Escape did not close the capture")
         print("PASS direct scan reads the annotated pixels and leaves hidden QR content out of the results", flush=True)
 
         tray.activate("Quit")

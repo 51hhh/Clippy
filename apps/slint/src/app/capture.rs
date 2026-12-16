@@ -1,4 +1,4 @@
-use super::{editor, post, Event};
+use super::{editor, post, vision, Event};
 use crate::{
     locale::{message, tr},
     CanvasBox, CaptureAnnotation, CaptureMark, CaptureMosaic, CapturePoint, CaptureTool,
@@ -7,8 +7,11 @@ use crate::{
 use anyhow::{Context, Result};
 use clippy_capture::{
     annotation::{Bounds, History, ObjectDrag, Point, Shape},
-    editor::{Editor, ImageProject, Tool},
+    corner_detect::detect_window_corner_radius,
+    editor::{Adjustments, DocumentWatermark, Editor, ImageProject, Tool, WatermarkMode},
     project::MAX_TEXT_BYTES,
+    redact::{detect_sensitive_regions, RedactOcrLine},
+    region_detect::{detect_visual_regions, DetectedRegion},
     render_v2::{mosaic_preview, DEFAULT_MOSAIC_CELL, MAX_EFFECT_WORK_PIXELS, MAX_RENDERER_PIXELS},
 };
 use clippy_core::image_output::{filename_candidates, SaveTarget};
@@ -19,6 +22,7 @@ use clippy_platform::capture::{
     RegionCancellation,
 };
 use clippy_platform::shortcuts::CaptureHandoff;
+use clippy_vision::NativeOcr;
 use image::{
     codecs::png::{CompressionType, FilterType, PngEncoder},
     ExtendedColorType, ImageBuffer, ImageEncoder, RgbaImage,
@@ -46,7 +50,7 @@ use std::{
     fs, io,
     path::PathBuf,
     rc::Rc,
-    sync::Arc,
+    sync::{atomic::AtomicBool, Arc},
     thread,
     time::{Duration, Instant},
 };
@@ -165,6 +169,7 @@ pub(super) enum StillDestination {
     Editor,
     Pin,
     Recognize,
+    Formula,
 }
 
 pub(super) enum Destination {
@@ -240,6 +245,8 @@ struct OutputJob {
     region: Option<Region>,
     bounds: [f32; 4],
     marks: Vec<OutputMark>,
+    corner_radius: f32,
+    watermark: DocumentWatermark,
     pixels: SharedPixelBuffer<Rgba8Pixel>,
     destination: Destination,
 }
@@ -320,6 +327,7 @@ impl slint::winit_030::CustomApplicationHandler for CaptureWindowEvents {
 
 impl Drop for View {
     fn drop(&mut self) {
+        REDACT_HANDLERS.with(|map| map.borrow_mut().clear());
         self.window.set_frame(slint::Image::default());
         self.window.set_marks(ModelRc::default());
         let _ = self.window.hide();
@@ -416,7 +424,9 @@ pub(super) fn present(
     theme: i32,
     ocr_enabled: bool,
     monitors: &[MonitorHandle],
+    native_ocr: Option<Arc<NativeOcr>>,
 ) -> Result<Selection> {
+    REDACT_HANDLERS.with(|map| map.borrow_mut().clear());
     let single_output = capture.output_count == 1;
     let portal_stream = capture.uses_portal();
     let views: Vec<_> = capture
@@ -433,6 +443,7 @@ pub(super) fn present(
             window.global::<ClippyTheme>().set_index(theme);
             window.set_portal_stream(portal_stream);
             window.set_ocr_enabled(ocr_enabled);
+            window.set_today_date(clippy_capture::render_v2::current_watermark_date().into());
             let frame = OverlayFrame::from(output);
             let view = View { window, frame };
             let geometry = view.frame.geometry();
@@ -477,7 +488,8 @@ pub(super) fn present(
                         .map_or(-1, |index| index as i32)
                 }
             });
-            configure_annotations(&view.window, pixels);
+            configure_annotations(&view.window, pixels, native_ocr.clone());
+            configure_smart_snap_and_corners(&view.window, pixels);
             view.window.window().on_close_requested(|| {
                 post(Event::CaptureCancel);
                 CloseRequestResponse::HideWindow
@@ -559,17 +571,42 @@ pub(super) fn present(
 
 fn capture_bounds(window: &CaptureWindow, size: (u32, u32), manual: [f32; 4]) -> [f32; 4] {
     let index = window.get_snapped_window();
-    if index < 0 {
-        return manual;
+    if index >= 0 {
+        let target = window
+            .get_window_targets()
+            .row_data(index as usize)
+            .expect("吸附目标来自当前覆盖层的窗口列表");
+        return window_pick::normalized_pixel_bounds(
+            [target.left, target.top, target.right, target.bottom].map(|edge| edge as u32),
+            size,
+        );
     }
-    let target = window
-        .get_window_targets()
-        .row_data(index as usize)
-        .expect("吸附目标来自当前覆盖层的窗口列表");
-    window_pick::normalized_pixel_bounds(
-        [target.left, target.top, target.right, target.bottom].map(|edge| edge as u32),
-        size,
-    )
+    if window.get_visual_snapped_selection() {
+        let target = window.get_visual_snap_target();
+        if target.right > target.left && target.bottom > target.top {
+            return window_pick::normalized_pixel_bounds(
+                [target.left, target.top, target.right, target.bottom]
+                    .map(|edge| edge.max(0) as u32),
+                size,
+            );
+        }
+    }
+    manual
+}
+
+fn watermark_from_window(window: &CaptureWindow) -> DocumentWatermark {
+    let mode = match window.get_watermark_mode() {
+        1 => WatermarkMode::Corner,
+        2 => WatermarkMode::Tiled,
+        _ => WatermarkMode::Off,
+    };
+    DocumentWatermark {
+        mode,
+        text: window.get_watermark_text().to_string(),
+        include_date: window.get_watermark_include_date(),
+        opacity: window.get_watermark_opacity(),
+    }
+    .normalized()
 }
 
 #[derive(Clone)]
@@ -584,6 +621,9 @@ struct OverlayAnnotations {
     history: History<CaptureAnnotation>,
     selected_index: Option<usize>,
     drag: Option<ActiveMarkDrag>,
+    step_next: i32,
+    last_sel_size: [f32; 2],
+    redact_generation: u64,
 }
 
 impl OverlayAnnotations {
@@ -592,6 +632,9 @@ impl OverlayAnnotations {
             history: History::from_annotations(Vec::new()),
             selected_index: None,
             drag: None,
+            step_next: 1,
+            last_sel_size: [0.0, 0.0],
+            redact_generation: 0,
         }
     }
 
@@ -600,10 +643,22 @@ impl OverlayAnnotations {
         self.drag = None;
     }
 
+    fn recompute_step_next(&mut self) {
+        let max_step = self
+            .history
+            .entries()
+            .iter()
+            .filter(|entry| entry.geometry.tool == CaptureTool::Step)
+            .map(|entry| entry.geometry.step_number.max(1))
+            .max()
+            .unwrap_or(0);
+        self.step_next = (max_step + 1).clamp(1, 999);
+    }
+
     fn selected_bounds(&self) -> CanvasBox {
         self.selected_index
             .and_then(|idx| self.history.entries().get(idx))
-            .map(annotation_bounds)
+            .map(|mark| annotation_bounds(mark, self.last_sel_size[0], self.last_sel_size[1]))
             .unwrap_or_default()
     }
 }
@@ -634,6 +689,19 @@ fn annotation_shape(mark: &CaptureAnnotation, width: f64, height: f64) -> (Shape
             stroke,
             mark.text.as_str(),
         ),
+        CaptureTool::Step => {
+            let cx = f64::from(g.x0) * width;
+            let cy = f64::from(g.y0) * height;
+            let radius = ((11.0 + stroke * 2.2) / 1.0).clamp(12.0, 42.0);
+            let tx = f64::from(g.x1) * width;
+            let ty = f64::from(g.y1) * height;
+            let has_tail = (tx - cx).hypot(ty - cy) >= 8.0;
+            let min_x = (cx - radius).min(if has_tail { tx } else { cx });
+            let min_y = (cy - radius).min(if has_tail { ty } else { cy });
+            let max_x = (cx + radius).max(if has_tail { tx } else { cx });
+            let max_y = (cy + radius).max(if has_tail { ty } else { cy });
+            Shape::Area(Bounds::between([min_x, min_y], [max_x, max_y]))
+        }
         CaptureTool::Rectangle => Shape::Rectangle(Bounds::between(
             [f64::from(g.x0) * width, f64::from(g.y0) * height],
             [f64::from(g.x1) * width, f64::from(g.y1) * height],
@@ -651,15 +719,17 @@ fn annotation_shape(mark: &CaptureAnnotation, width: f64, height: f64) -> (Shape
     (shape, radius)
 }
 
-fn annotation_bounds(mark: &CaptureAnnotation) -> CanvasBox {
-    let (shape, _) = annotation_shape(mark, 1.0, 1.0);
+fn annotation_bounds(mark: &CaptureAnnotation, sel_w: f32, sel_h: f32) -> CanvasBox {
+    let w = f64::from(sel_w.max(1.0));
+    let h = f64::from(sel_h.max(1.0));
+    let (shape, _) = annotation_shape(mark, w, h);
     let b = shape.bounds();
     CanvasBox {
         active: true,
-        left: b.left.clamp(0.0, 1.0) as f32,
-        top: b.top.clamp(0.0, 1.0) as f32,
-        right: b.right.clamp(0.0, 1.0) as f32,
-        bottom: b.bottom.clamp(0.0, 1.0) as f32,
+        left: (b.left / w).clamp(0.0, 1.0) as f32,
+        top: (b.top / h).clamp(0.0, 1.0) as f32,
+        right: (b.right / w).clamp(0.0, 1.0) as f32,
+        bottom: (b.bottom / h).clamp(0.0, 1.0) as f32,
     }
 }
 
@@ -765,9 +835,14 @@ fn sync_overlay_annotations(
     window.set_can_undo_marks(state.history.can_undo());
     window.set_can_redo_marks(state.history.can_redo());
     window.set_selected_mark(state.selected_bounds());
+    window.set_next_step_number(state.step_next);
 }
 
-fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba8Pixel>) {
+fn configure_annotations(
+    window: &CaptureWindow,
+    source: &SharedPixelBuffer<Rgba8Pixel>,
+    native_ocr: Option<Arc<NativeOcr>>,
+) {
     let marks = Rc::new(VecModel::default());
     let state = Rc::new(RefCell::new(OverlayAnnotations::new()));
     window.set_marks(ModelRc::from(marks.clone()));
@@ -801,12 +876,25 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
                     return true;
                 }
             }
+            if mark.geometry.tool == CaptureTool::Step {
+                state.step_next = (mark.geometry.step_number + 1).clamp(1, 999);
+            }
             window.set_annotation_error(Default::default());
             state.clear_selection();
             state.history.push(mark);
             sync_overlay_annotations(&window, &marks, &state);
             window.invoke_invalidate_scan();
             true
+        }
+    });
+    window.on_reset_step_number({
+        let state = state.clone();
+        let window = window.as_weak();
+        move || {
+            let window = window.unwrap();
+            let mut state = state.borrow_mut();
+            state.step_next = 1;
+            window.set_next_step_number(1);
         }
     });
     window.on_undo_mark({
@@ -818,6 +906,7 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
             let mut state = state.borrow_mut();
             state.clear_selection();
             if state.history.undo() {
+                state.recompute_step_next();
                 sync_overlay_annotations(&window, &marks, &state);
                 window.invoke_invalidate_scan();
             }
@@ -832,6 +921,7 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
             let mut state = state.borrow_mut();
             state.clear_selection();
             if state.history.redo() {
+                state.recompute_step_next();
                 sync_overlay_annotations(&window, &marks, &state);
                 window.invoke_invalidate_scan();
             }
@@ -846,6 +936,9 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
             let mut state = state.borrow_mut();
             state.clear_selection();
             state.history.clear();
+            state.step_next = 1;
+            state.redact_generation = state.redact_generation.wrapping_add(1);
+            window.set_redact_pending(false);
             sync_overlay_annotations(&window, &marks, &state);
             window.invoke_invalidate_scan();
         }
@@ -856,6 +949,7 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
         move |x, y, width, height| {
             let window = window.unwrap();
             let mut state = state.borrow_mut();
+            state.last_sel_size = [width.max(1.0), height.max(1.0)];
             let hit = hit_annotation(state.history.entries(), [x, y], [width, height]);
             if let Some(drag) = hit {
                 let origin = state.history.entries()[drag.index].clone();
@@ -886,7 +980,7 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
                 .drag
                 .offset([f64::from(x.clamp(0.0, 1.0)), f64::from(y.clamp(0.0, 1.0))]);
             let moved = shift_annotation(&active.origin, shift, active.sel_w, active.sel_h);
-            window.set_selected_mark(annotation_bounds(&moved));
+            window.set_selected_mark(annotation_bounds(&moved, active.sel_w, active.sel_h));
             marks.set_row_data(active.drag.index, moved);
         }
     });
@@ -942,6 +1036,7 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
             state.clear_selection();
             if let Some(hit) = hit_annotation(state.history.entries(), [x, y], [width, height]) {
                 state.history.remove(hit.index);
+                state.recompute_step_next();
                 sync_overlay_annotations(&window, &marks, &state);
                 window.invoke_invalidate_scan();
             } else {
@@ -959,6 +1054,7 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
             if let Some(index) = state.selected_index.take() {
                 state.drag = None;
                 state.history.remove(index);
+                state.recompute_step_next();
                 sync_overlay_annotations(&window, &marks, &state);
                 window.invoke_invalidate_scan();
             }
@@ -1020,6 +1116,339 @@ fn configure_annotations(window: &CaptureWindow, source: &SharedPixelBuffer<Rgba
             }
         }
     });
+    window.on_smart_redact({
+        let source = source.clone();
+        let marks = marks.clone();
+        let state = state.clone();
+        let window = window.as_weak();
+        move |left, top, right, bottom| {
+            let window = window.unwrap();
+            let bounds = capture_bounds(
+                &window,
+                (source.width(), source.height()),
+                [left, top, right, bottom],
+            );
+            if let Err(error) = start_smart_redact(
+                &window,
+                &source,
+                bounds,
+                native_ocr.clone(),
+                marks.clone(),
+                state.clone(),
+            ) {
+                window.set_redact_pending(false);
+                window.set_annotation_error(
+                    message("Could not redact selection: {0}", &[&error]).into(),
+                );
+            }
+        }
+    });
+}
+
+#[derive(Default)]
+struct SnapState {
+    last_cell: Option<(i32, i32, i32)>,
+    layers: Vec<DetectedRegion>,
+    layer_idx: usize,
+    has_os_outer: bool,
+}
+
+fn region_to_target(region: DetectedRegion) -> CaptureWindowTarget {
+    CaptureWindowTarget {
+        left: region.x,
+        top: region.y,
+        right: region.x + region.width,
+        bottom: region.y + region.height,
+        title: Default::default(),
+    }
+}
+
+fn configure_smart_snap_and_corners(
+    window: &CaptureWindow,
+    source: &SharedPixelBuffer<Rgba8Pixel>,
+) {
+    let snap = Rc::new(RefCell::new(SnapState::default()));
+    window.on_detect_window_corner_radius({
+        let source = source.clone();
+        let window = window.as_weak();
+        move |win_index| {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            if win_index < 0 {
+                return;
+            }
+            let Some(target) = window.get_window_targets().row_data(win_index as usize) else {
+                return;
+            };
+            let w = source.width();
+            let h = source.height();
+            let x = (target.left.max(0) as u32).min(w);
+            let y = (target.top.max(0) as u32).min(h);
+            let rw = (target.right.max(0) as u32).min(w).saturating_sub(x);
+            let rh = (target.bottom.max(0) as u32).min(h).saturating_sub(y);
+            let Some(image) = ImageBuffer::from_raw(w, h, source.as_bytes()) else {
+                return;
+            };
+            let detected = detect_window_corner_radius(&image, (x, y, rw, rh), true);
+            if !window.get_corner_manual_override() {
+                window.set_corner_radius(detected.radius as i32);
+                window.set_corner_auto_detected(detected.radius > 0);
+            }
+        }
+    });
+    window.on_hover_snap_point({
+        let source = source.clone();
+        let snap = snap.clone();
+        let window = window.as_weak();
+        move |x_px, y_px, os_win_idx| {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            let cell = ((x_px as i32) / 8, (y_px as i32) / 8, os_win_idx);
+            let mut snap = snap.borrow_mut();
+            if snap.last_cell == Some(cell) {
+                return;
+            }
+            snap.last_cell = Some(cell);
+            let os_outer = if os_win_idx >= 0 {
+                window
+                    .get_window_targets()
+                    .row_data(os_win_idx as usize)
+                    .map(|t| DetectedRegion {
+                        x: t.left,
+                        y: t.top,
+                        width: (t.right - t.left).max(0),
+                        height: (t.bottom - t.top).max(0),
+                    })
+            } else {
+                None
+            };
+            let Some(image) =
+                ImageBuffer::from_raw(source.width(), source.height(), source.as_bytes())
+            else {
+                return;
+            };
+            let detected = detect_visual_regions(&image, x_px as i32, y_px as i32, os_outer);
+            snap.layers.clear();
+            if let Some(outer) = os_outer {
+                snap.layers.push(outer);
+                for region in detected {
+                    if region != outer && region.area() < outer.area() - 200 {
+                        snap.layers.push(region);
+                    }
+                }
+                snap.has_os_outer = true;
+                snap.layer_idx = 0;
+                window.set_visual_snap_active(false);
+            } else {
+                snap.layers = detected;
+                snap.has_os_outer = false;
+                snap.layer_idx = 0;
+                if let Some(&first) = snap.layers.first() {
+                    window.set_visual_snap_target(region_to_target(first));
+                    window.set_visual_snap_active(true);
+                } else {
+                    window.set_visual_snap_active(false);
+                }
+            }
+            window.set_snap_layer_index(0);
+            window.set_snap_layer_count(snap.layers.len() as i32);
+        }
+    });
+    window.on_cycle_snap_layer({
+        let snap = snap.clone();
+        let window = window.as_weak();
+        move || {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            let mut snap = snap.borrow_mut();
+            if snap.layers.len() <= 1 {
+                return;
+            }
+            snap.layer_idx = (snap.layer_idx + 1) % snap.layers.len();
+            let idx = snap.layer_idx;
+            window.set_snap_layer_index(idx as i32);
+            if snap.has_os_outer && idx == 0 {
+                window.set_visual_snap_active(false);
+            } else if let Some(&region) = snap.layers.get(idx) {
+                window.set_visual_snap_target(region_to_target(region));
+                window.set_visual_snap_active(true);
+            }
+        }
+    });
+}
+
+type RedactApplyHandler = Rc<dyn Fn(Result<Vec<clippy_capture::redact::RedactMatch>>, [u32; 4])>;
+
+thread_local! {
+    static REDACT_HANDLERS: RefCell<std::collections::HashMap<u64, RedactApplyHandler>> =
+        RefCell::new(std::collections::HashMap::new());
+    static NEXT_REDACT_TOKEN: Cell<u64> = const { Cell::new(1) };
+}
+
+fn next_redact_token() -> u64 {
+    NEXT_REDACT_TOKEN.with(|cell| {
+        let id = cell.get();
+        cell.set(id + 1);
+        id
+    })
+}
+
+fn start_smart_redact(
+    window: &CaptureWindow,
+    source: &SharedPixelBuffer<Rgba8Pixel>,
+    selection: [f32; 4],
+    native_ocr: Option<Arc<NativeOcr>>,
+    marks: Rc<VecModel<CaptureAnnotation>>,
+    state: Rc<RefCell<OverlayAnnotations>>,
+) -> Result<()> {
+    let viewport = capture::pixel_rect(source.width(), source.height(), selection)?;
+    let sel_w = viewport[2] - viewport[0];
+    let sel_h = viewport[3] - viewport[1];
+    anyhow::ensure!(
+        u64::from(sel_w) * u64::from(sel_h) <= MAX_RENDERER_PIXELS,
+        "Select a smaller area"
+    );
+    let cropped = capture::crop_rgba(
+        source.as_bytes(),
+        source.width(),
+        source.height(),
+        selection,
+    )?;
+    let token = next_redact_token();
+    let expected_gen = {
+        let mut state_ref = state.borrow_mut();
+        state_ref.redact_generation = state_ref.redact_generation.wrapping_add(1);
+        state_ref.redact_generation
+    };
+    let handler_window = window.as_weak();
+    let handler_source = source.clone();
+    let apply: RedactApplyHandler = Rc::new(move |result, viewport| {
+        let Some(window) = handler_window.upgrade() else {
+            return;
+        };
+        if state.borrow().redact_generation != expected_gen {
+            return;
+        }
+        window.set_redact_pending(false);
+        match result {
+            Err(error) => {
+                window.set_annotation_error(
+                    message("Could not redact selection: {0}", &[&error]).into(),
+                );
+            }
+            Ok(hits) if hits.is_empty() => {
+                window.set_annotation_error(tr("No sensitive values detected").into());
+            }
+            Ok(hits) => {
+                let Some(pixels) = ImageBuffer::from_raw(
+                    handler_source.width(),
+                    handler_source.height(),
+                    handler_source.as_bytes(),
+                ) else {
+                    return;
+                };
+                let sw = (viewport[2] - viewport[0]).max(1) as f32;
+                let sh = (viewport[3] - viewport[1]).max(1) as f32;
+                let mut state_ref = state.borrow_mut();
+                let mut existing_work: u64 = state_ref
+                    .history
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.mosaic.work_pixels as u64)
+                    .sum();
+                let mut batch = Vec::with_capacity(hits.len());
+                for hit in hits {
+                    let nx0 = (hit.bounds[0] / sw).clamp(0.0, 1.0);
+                    let ny0 = (hit.bounds[1] / sh).clamp(0.0, 1.0);
+                    let nx1 = (hit.bounds[2] / sw).clamp(0.0, 1.0);
+                    let ny1 = (hit.bounds[3] / sh).clamp(0.0, 1.0);
+                    let preview = mosaic_preview(&pixels, viewport, [nx0, ny0], [nx1, ny1]);
+                    let [x0, y0, x1, y1] = preview.bounds;
+                    let work = u64::from((x1 - x0).saturating_mul(y1 - y0));
+                    if existing_work + work > MAX_EFFECT_WORK_PIXELS {
+                        break;
+                    }
+                    existing_work += work;
+                    let mosaic = CaptureMosaic {
+                        source: editor::to_slint(&preview.tiles),
+                        x: x0 as f32 / sw,
+                        y: y0 as f32 / sh,
+                        width: (x1 - x0) as f32 / sw,
+                        height: (y1 - y0) as f32 / sh,
+                        tiled_width: (preview.tiles.width() * DEFAULT_MOSAIC_CELL) as f32 / sw,
+                        tiled_height: (preview.tiles.height() * DEFAULT_MOSAIC_CELL) as f32 / sh,
+                        work_pixels: work as i32,
+                    };
+                    batch.push(CaptureAnnotation {
+                        geometry: CaptureMark {
+                            x0: nx0,
+                            y0: ny0,
+                            x1: nx1,
+                            y1: ny1,
+                            tool: CaptureTool::Mosaic,
+                            ink: Default::default(),
+                            stroke: 4.0,
+                            step_number: 0,
+                            capsule: false,
+                        },
+                        mosaic,
+                        ..Default::default()
+                    });
+                }
+                if !batch.is_empty() {
+                    state_ref.clear_selection();
+                    state_ref.history.push_batch(batch);
+                    sync_overlay_annotations(&window, &marks, &state_ref);
+                    window.invoke_invalidate_scan();
+                }
+            }
+        }
+    });
+    REDACT_HANDLERS.with(|map| map.borrow_mut().insert(token, apply));
+
+    window.set_annotation_error(Default::default());
+    window.set_redact_pending(true);
+    thread::Builder::new()
+        .name("clippy-smart-redact".into())
+        .spawn(move || {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let result = vision::recognize(Arc::new(cropped), native_ocr, cancel).map(|ocr| {
+                let quad_buf: Vec<(String, [[f32; 2]; 4])> = ocr
+                    .lines
+                    .iter()
+                    .filter(|l| l.accepted && l.quad.len() == 4)
+                    .map(|l| {
+                        (
+                            l.text.clone(),
+                            [
+                                [l.quad[0][0] as f32, l.quad[0][1] as f32],
+                                [l.quad[1][0] as f32, l.quad[1][1] as f32],
+                                [l.quad[2][0] as f32, l.quad[2][1] as f32],
+                                [l.quad[3][0] as f32, l.quad[3][1] as f32],
+                            ],
+                        )
+                    })
+                    .collect();
+                let line_refs: Vec<RedactOcrLine<'_>> = quad_buf
+                    .iter()
+                    .map(|(text, quad)| RedactOcrLine {
+                        text: text.as_str(),
+                        quad: *quad,
+                    })
+                    .collect();
+                detect_sensitive_regions(&line_refs, None)
+            });
+
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(handler) = REDACT_HANDLERS.with(|map| map.borrow_mut().remove(&token)) {
+                    handler(result, viewport);
+                }
+            });
+        })?;
+    Ok(())
 }
 
 fn start_mosaic(
@@ -1115,20 +1544,26 @@ pub(super) fn output(
         .then(|| output.select(bounds))
         .transpose()
         .map_err(io::Error::other)?;
-    let marks = if needs_stream {
-        Vec::new()
+    let (marks, corner_radius, watermark) = if needs_stream {
+        (Vec::new(), 0.0, DocumentWatermark::default())
     } else {
-        selected
-            .window
-            .get_marks()
-            .iter()
-            .map(OutputMark::from)
-            .collect()
+        (
+            selected
+                .window
+                .get_marks()
+                .iter()
+                .map(OutputMark::from)
+                .collect(),
+            selected.window.get_corner_radius().max(0) as f32,
+            watermark_from_window(&selected.window),
+        )
     };
     let job = OutputJob {
         region,
         bounds,
         marks,
+        corner_radius,
+        watermark,
         pixels: selected.frame.pixels.clone(),
         destination,
     };
@@ -1179,7 +1614,14 @@ fn output_desktop(
         .name("clippy-screenshot-output".into())
         .spawn(move || {
             let started = Instant::now();
-            finish_still(Ok(snapshot.render()), &[], destination, started);
+            finish_still(
+                Ok(snapshot.render()),
+                &[],
+                0.0,
+                DocumentWatermark::default(),
+                destination,
+                started,
+            );
         })?;
     Ok(output)
 }
@@ -1217,6 +1659,8 @@ impl OutputJob {
             region,
             bounds,
             marks,
+            corner_radius,
+            watermark,
             pixels,
             destination,
         } = self;
@@ -1236,9 +1680,14 @@ impl OutputJob {
                 }
                 let result = capture::crop_rgba(pixels.as_bytes(), width, height, bounds);
                 match destination {
-                    Destination::Still(destination) => {
-                        finish_still(result, &marks, destination, started)
-                    }
+                    Destination::Still(destination) => finish_still(
+                        result,
+                        &marks,
+                        corner_radius,
+                        watermark,
+                        destination,
+                        started,
+                    ),
                     Destination::Longshot => {
                         let region = region.expect("长截图需要续采选区");
                         post(Event::LongshotStart(result.map(|image| (region, image))))
@@ -1253,82 +1702,146 @@ impl OutputJob {
 fn finish_still(
     result: Result<RgbaImage>,
     marks: &[OutputMark],
+    corner_radius: f32,
+    watermark: DocumentWatermark,
     destination: StillDestination,
     started: Instant,
 ) {
     match destination {
         StillDestination::File(target) => post(Event::CaptureFinished(
             result.and_then(|image| {
-                let image = render_marks(image, marks)?;
+                let image = render_marks(image, marks, corner_radius, watermark)?;
                 let path = save_png(&image, &target)?;
                 Ok(message("Saved to {0}", &[&path.display()]))
             }),
             started,
         )),
         StillDestination::Clipboard(origin) => post(Event::CaptureClipboard(
-            result.and_then(|image| render_marks(image, marks)),
+            result.and_then(|image| render_marks(image, marks, corner_radius, watermark)),
             started,
             origin,
         )),
-        StillDestination::Editor => post(Event::EditorOpen(
-            result.and_then(|image| edit_project(image, marks)),
-        )),
-        StillDestination::Pin => post(Event::CapturePin(
-            result.and_then(|image| edit_project(image, marks)),
-        )),
+        StillDestination::Editor => {
+            post(Event::EditorOpen(result.and_then(|image| {
+                edit_project(image, marks, corner_radius, watermark)
+            })))
+        }
+        StillDestination::Pin => {
+            post(Event::CapturePin(result.and_then(|image| {
+                edit_project(image, marks, corner_radius, watermark)
+            })))
+        }
         StillDestination::Recognize => post(Event::CaptureRecognize(
             result
-                .and_then(|image| render_marks(image, marks))
+                .and_then(|image| render_marks(image, marks, corner_radius, watermark))
+                .map(Arc::new),
+        )),
+        StillDestination::Formula => post(Event::CaptureFormula(
+            result
+                .and_then(|image| render_marks(image, marks, corner_radius, watermark))
                 .map(Arc::new),
         )),
     }
 }
 
-fn make_project(source: Arc<RgbaImage>, marks: &[OutputMark]) -> Result<ImageProject> {
+fn make_project(
+    source: Arc<RgbaImage>,
+    marks: &[OutputMark],
+    corner_radius: f32,
+    watermark: DocumentWatermark,
+) -> Result<ImageProject> {
     let mut editor = Editor::new(source);
+    if corner_radius > 0.0 || !watermark.is_default() {
+        editor.set_adjustments(Adjustments {
+            corner_radius,
+            watermark,
+            ..Adjustments::default()
+        });
+    }
     for mark in marks {
         let geometry = &mark.geometry;
-        let tool = match geometry.tool {
-            CaptureTool::Rectangle => Tool::Rectangle,
-            CaptureTool::Ellipse => Tool::Ellipse,
-            CaptureTool::Line => Tool::Line,
-            CaptureTool::Arrow => Tool::Arrow,
-            CaptureTool::Highlight => Tool::Highlight,
-            CaptureTool::Pen => Tool::Pen,
-            CaptureTool::Text => Tool::Text,
-            CaptureTool::Mosaic => Tool::Mosaic,
-            CaptureTool::Select | CaptureTool::Object | CaptureTool::Eraser => {
-                unreachable!("非标注工具不生成标注")
-            }
-        };
         let ink = geometry.ink;
         let color = format!("#{:02x}{:02x}{:02x}", ink.red(), ink.green(), ink.blue());
         let endpoints = [[geometry.x0, geometry.y0], [geometry.x1, geometry.y1]];
-        let points = if geometry.tool == CaptureTool::Pen {
-            mark.points.as_slice()
-        } else {
-            &endpoints
-        };
-        editor
-            .annotate(tool, points, &color, geometry.stroke, &mark.text)
-            .map_err(anyhow::Error::msg)?;
+        match geometry.tool {
+            CaptureTool::Step => {
+                editor
+                    .annotate_step(
+                        &endpoints,
+                        &color,
+                        geometry.stroke,
+                        Some(geometry.step_number.max(1) as u32),
+                    )
+                    .map_err(anyhow::Error::msg)?;
+            }
+            CaptureTool::Text => {
+                editor
+                    .annotate_text(
+                        [geometry.x0, geometry.y0],
+                        &color,
+                        geometry.stroke,
+                        &mark.text,
+                        geometry.capsule,
+                    )
+                    .map_err(anyhow::Error::msg)?;
+            }
+            other => {
+                let tool = match other {
+                    CaptureTool::Rectangle => Tool::Rectangle,
+                    CaptureTool::Ellipse => Tool::Ellipse,
+                    CaptureTool::Line => Tool::Line,
+                    CaptureTool::Arrow => Tool::Arrow,
+                    CaptureTool::Highlight => Tool::Highlight,
+                    CaptureTool::Pen => Tool::Pen,
+                    CaptureTool::Mosaic => Tool::Mosaic,
+                    CaptureTool::Spotlight => Tool::Spotlight,
+                    CaptureTool::Select
+                    | CaptureTool::Object
+                    | CaptureTool::Eraser
+                    | CaptureTool::Text
+                    | CaptureTool::Step => {
+                        unreachable!("非标注或已处理分支")
+                    }
+                };
+                let points = if other == CaptureTool::Pen {
+                    mark.points.as_slice()
+                } else {
+                    &endpoints
+                };
+                editor
+                    .annotate(tool, points, &color, geometry.stroke, &mark.text)
+                    .map_err(anyhow::Error::msg)?;
+            }
+        }
     }
     Ok(editor.snapshot())
 }
 
-fn render_marks(image: RgbaImage, marks: &[OutputMark]) -> Result<RgbaImage> {
-    if marks.is_empty() {
+fn render_marks(
+    image: RgbaImage,
+    marks: &[OutputMark],
+    corner_radius: f32,
+    watermark: DocumentWatermark,
+) -> Result<RgbaImage> {
+    if marks.is_empty() && corner_radius <= 0.0 && watermark.mode == WatermarkMode::Off {
         return Ok(image);
     }
-    make_project(Arc::new(image), marks)?
+    make_project(Arc::new(image), marks, corner_radius, watermark)?
         .render()
         .map_err(anyhow::Error::msg)
 }
 
-fn edit_project(image: RgbaImage, marks: &[OutputMark]) -> Result<EditedCapture> {
+fn edit_project(
+    image: RgbaImage,
+    marks: &[OutputMark],
+    corner_radius: f32,
+    watermark: DocumentWatermark,
+) -> Result<EditedCapture> {
+    let needs_render =
+        !marks.is_empty() || corner_radius > 0.0 || watermark.mode != WatermarkMode::Off;
     let source = Arc::new(image);
-    let project = make_project(source.clone(), marks)?;
-    let rendered = if marks.is_empty() {
+    let project = make_project(source.clone(), marks, corner_radius, watermark)?;
+    let rendered = if !needs_render {
         source
     } else {
         Arc::new(project.render().map_err(anyhow::Error::msg)?)

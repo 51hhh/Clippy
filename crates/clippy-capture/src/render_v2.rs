@@ -3,6 +3,7 @@
 //! 最终 PNG 只依赖 canonical 原图、工程文档、锁定的纯 Rust 光栅器和仓库内字体。
 //! WebView Canvas 仍可画交互预览，但不能再决定 Copy/Save 的持久化像素。
 
+use crate::project::{DocumentWatermark, WatermarkMode};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{GenericImageView, Rgba, RgbaImage};
 use resvg::tiny_skia::{ColorU8, IntSize, Pixmap, Transform};
@@ -50,7 +51,7 @@ struct EffectParameters {
     magnifier_zoom: f64,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Adjustments {
     grayscale: bool,
@@ -58,6 +59,8 @@ struct Adjustments {
     contrast: f64,
     saturation: f64,
     corner_radius: f64,
+    #[serde(default)]
+    watermark: Option<DocumentWatermark>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -132,6 +135,17 @@ enum Annotation {
         text: String,
         #[serde(rename = "fontFamily")]
         font_family: String,
+        #[serde(default)]
+        capsule: bool,
+    },
+    #[serde(rename = "step")]
+    Step {
+        id: String,
+        color: String,
+        size: f64,
+        step: u32,
+        at: Point,
+        tail: Option<Point>,
     },
     #[serde(rename = "blur")]
     Blur {
@@ -181,6 +195,7 @@ impl Annotation {
             | Self::Arrow { id, .. }
             | Self::Measure { id, .. }
             | Self::Text { id, .. }
+            | Self::Step { id, .. }
             | Self::Blur { id, .. }
             | Self::Mosaic { id, .. }
             | Self::Spotlight { id, .. }
@@ -421,7 +436,7 @@ fn render_image(
         work_rect.height(),
     )
     .to_image();
-    let adjusted = apply_adjustments(work_source, adjustments);
+    let adjusted = apply_adjustments(work_source, &adjustments);
     let composited = apply_effects(
         &adjusted,
         work_rect,
@@ -434,6 +449,7 @@ fn render_image(
         composited,
         &annotations,
         adjustments.corner_radius,
+        adjustments.watermark.as_ref(),
         output_rect,
     )
 }
@@ -514,8 +530,14 @@ fn validate_renderer_values(annotations: &[Annotation]) -> Result<(), String> {
             | Annotation::Line { color, .. }
             | Annotation::Arrow { color, .. }
             | Annotation::Measure { color, .. }
-            | Annotation::Text { color, .. } => validate_hex_color(color)?,
+            | Annotation::Text { color, .. }
+            | Annotation::Step { color, .. } => validate_hex_color(color)?,
             _ => {}
+        }
+        if let Annotation::Step { step, .. } = annotation {
+            if !(1..=999).contains(step) {
+                return Err("renderer v2 step 序号超出 1..=999 范围".to_string());
+            }
         }
         if let Annotation::Text { font_family, .. } = annotation {
             if font_family != "system-ui" {
@@ -570,7 +592,7 @@ fn validate_effect_budget(
     Ok(())
 }
 
-fn apply_adjustments(mut source: RgbaImage, adjustments: Adjustments) -> RgbaImage {
+fn apply_adjustments(mut source: RgbaImage, adjustments: &Adjustments) -> RgbaImage {
     let brightness = 100 + normalized_percent(adjustments.brightness);
     let contrast = 100 + normalized_percent(adjustments.contrast);
     let saturation = 100 + normalized_percent(adjustments.saturation);
@@ -1046,11 +1068,16 @@ fn render_vectors(
     composited: RgbaImage,
     annotations: &[Annotation],
     corner_radius: f64,
+    watermark: Option<&DocumentWatermark>,
     output_rect: PixelRect,
 ) -> Result<Rendered, String> {
     let output_width = output_rect.width();
     let output_height = output_rect.height();
+    let active_watermark = watermark.filter(|wm| {
+        wm.mode != WatermarkMode::Off && !watermark_label(&wm.normalized()).is_empty()
+    });
     let needs_vector_pass = corner_radius.round() > 0.0
+        || active_watermark.is_some()
         || annotations.iter().any(|annotation| {
             !annotation.is_effect() || matches!(annotation, Annotation::Magnifier { .. })
         });
@@ -1062,7 +1089,13 @@ fn render_vectors(
         .round()
         .clamp(0.0, f64::from(output_width.min(output_height)) / 2.0);
     if radius > 0.0 {
-        return render_rounded_pixels(&composited, annotations, radius, output_rect);
+        return render_rounded_pixels(
+            &composited,
+            annotations,
+            radius,
+            active_watermark,
+            output_rect,
+        );
     }
 
     let mut svg = format!(
@@ -1070,9 +1103,12 @@ fn render_vectors(
         output_rect.x0, output_rect.y0
     );
     append_vectors(&mut svg, annotations)?;
+    if let Some(wm) = active_watermark {
+        append_watermark(&mut svg, wm, output_rect);
+    }
     svg.push_str("</svg>");
 
-    let tree = parse_svg_tree(svg.as_bytes(), annotations)?;
+    let tree = parse_svg_tree(svg.as_bytes(), annotations, active_watermark.is_some())?;
     let mut bytes = composited.into_raw();
     for pixel in bytes.as_chunks_mut::<4>().0 {
         let color = ColorU8::from_rgba(pixel[0], pixel[1], pixel[2], pixel[3]).premultiply();
@@ -1089,6 +1125,7 @@ fn render_rounded_pixels(
     composited: &RgbaImage,
     annotations: &[Annotation],
     radius: f64,
+    watermark: Option<&DocumentWatermark>,
     output_rect: PixelRect,
 ) -> Result<Rendered, String> {
     let output_width = output_rect.width();
@@ -1123,9 +1160,12 @@ fn render_rounded_pixels(
     .expect("写 String 不会失败");
 
     append_vectors(&mut svg, annotations)?;
+    if let Some(wm) = watermark {
+        append_watermark(&mut svg, wm, output_rect);
+    }
     svg.push_str("</g></svg>");
 
-    let tree = parse_svg_tree(svg.as_bytes(), annotations)?;
+    let tree = parse_svg_tree(svg.as_bytes(), annotations, watermark.is_some())?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(output_width, output_height)
         .ok_or_else(|| "renderer v2 无法分配输出像素".to_string())?;
     resvg::render(
@@ -1162,13 +1202,18 @@ fn append_vectors(svg: &mut String, annotations: &[Annotation]) -> Result<(), St
     Ok(())
 }
 
-fn parse_svg_tree(svg: &[u8], annotations: &[Annotation]) -> Result<resvg::usvg::Tree, String> {
-    let needs_font = annotations.iter().any(|annotation| {
-        matches!(
-            annotation,
-            Annotation::Text { .. } | Annotation::Measure { .. }
-        )
-    });
+fn parse_svg_tree(
+    svg: &[u8],
+    annotations: &[Annotation],
+    has_watermark: bool,
+) -> Result<resvg::usvg::Tree, String> {
+    let needs_font = has_watermark
+        || annotations.iter().any(|annotation| {
+            matches!(
+                annotation,
+                Annotation::Text { .. } | Annotation::Measure { .. } | Annotation::Step { .. }
+            )
+        });
     let options = vector_options(needs_font);
     resvg::usvg::Tree::from_data(svg, &options)
         .map_err(|error| format!("renderer v2 SVG 解析失败: {error}"))
@@ -1185,7 +1230,7 @@ fn vector_options(needs_font: bool) -> resvg::usvg::Options<'static> {
     options
 }
 
-fn decompress_font_bytes() -> Vec<u8> {
+pub(crate) fn decompress_font_bytes() -> Vec<u8> {
     let (len_bytes, compressed) = FONT_BYTES_BROTLI.split_at(4);
     let raw_len = u32::from_le_bytes(len_bytes.try_into().expect("字库长度头为 4 字节")) as usize;
     // 多预留 64 字节余量，避免 `read_to_end` 在 EOF 探测时触发 16 -> 33 MiB 二次扩容拷贝。
@@ -1198,7 +1243,7 @@ fn decompress_font_bytes() -> Vec<u8> {
     font
 }
 
-fn renderer_font_database() -> Arc<resvg::usvg::fontdb::Database> {
+pub(crate) fn renderer_font_database() -> Arc<resvg::usvg::fontdb::Database> {
     // 不常驻 16 MiB 字库副本：按需解压到独立堆块并在解析完成后由 `Tree` 释放，同时回收压缩段只读页。
     let mut database = resvg::usvg::fontdb::Database::new();
     database.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(
@@ -1327,8 +1372,17 @@ fn append_vector(svg: &mut String, annotation: &Annotation) -> Result<(), String
             size,
             at,
             text,
+            capsule,
             ..
-        } => append_text(svg, color, *size, *at, text, "start"),
+        } => append_text_with_style(svg, color, *size, *at, text, "start", *capsule),
+        Annotation::Step {
+            color,
+            size,
+            step,
+            at,
+            tail,
+            ..
+        } => append_step(svg, color, *size, *step, *at, *tail),
         _ => unreachable!("效果标注不会进入矢量分支"),
     }
     Ok(())
@@ -1418,6 +1472,18 @@ fn append_measure(svg: &mut String, color: &str, size: f64, from: Point, to: Poi
 }
 
 fn append_text(svg: &mut String, color: &str, size: f64, at: Point, text: &str, anchor: &str) {
+    append_text_with_style(svg, color, size, at, text, anchor, false);
+}
+
+fn append_text_with_style(
+    svg: &mut String,
+    color: &str,
+    size: f64,
+    at: Point,
+    text: &str,
+    anchor: &str,
+    capsule: bool,
+) {
     let font_size = (size * 4.0).max(14.0);
     let stroke_width = size.max(3.0);
     // v2 明确定义为单行：控制字符不会交给 XML parser 改变布局。
@@ -1431,6 +1497,42 @@ fn append_text(svg: &mut String, color: &str, size: f64, at: Point, text: &str, 
             }
         })
         .collect::<String>();
+    if capsule {
+        let pad_x = (font_size * 0.52).max(8.0);
+        let pad_y = (font_size * 0.24).max(4.0);
+        let text_w = estimate_text_width(&normalized, font_size);
+        let box_w = text_w + pad_x * 2.0;
+        let box_h = font_size * 1.24 + pad_y * 2.0;
+        let box_x = match anchor {
+            "middle" => at.x - box_w * 0.5,
+            "end" => at.x - box_w,
+            _ => at.x,
+        };
+        let box_y = at.y;
+        let radius = (box_h * 0.36).clamp(6.0, 18.0);
+        let text_x = box_x + pad_x;
+        let text_y = box_y + pad_y + font_size * 0.08;
+        let ink = contrast_ink_for_hex(color);
+        write!(
+            svg,
+            r##"<rect x="{}" y="{}" width="{}" height="{}" rx="{}" ry="{}" fill="{}" fill-opacity="0.92"/><text x="{}" y="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="start" dominant-baseline="text-before-edge" fill="{}">{}</text>"##,
+            number(box_x),
+            number(box_y),
+            number(box_w),
+            number(box_h),
+            number(radius),
+            number(radius),
+            color,
+            number(text_x),
+            number(text_y),
+            FONT_FAMILY,
+            number(font_size),
+            ink,
+            escape_xml(&normalized)
+        )
+        .expect("写 String 不会失败");
+        return;
+    }
     write!(
         svg,
         r##"<text x="{}" y="{}" font-family="{}" font-size="{}" font-weight="500" text-anchor="{}" dominant-baseline="text-before-edge" fill="{}" stroke="#000000" stroke-opacity="0.55" stroke-width="{}" stroke-linejoin="round" paint-order="stroke fill">{}</text>"##,
@@ -1444,6 +1546,209 @@ fn append_text(svg: &mut String, color: &str, size: f64, at: Point, text: &str, 
         escape_xml(&normalized)
     )
     .expect("写 String 不会失败");
+}
+
+fn append_step(
+    svg: &mut String,
+    color: &str,
+    size: f64,
+    step: u32,
+    at: Point,
+    tail: Option<Point>,
+) {
+    let radius = (11.0 + size * 2.2).clamp(12.0, 42.0);
+    if let Some(tip) = tail {
+        let dx = tip.x - at.x;
+        let dy = tip.y - at.y;
+        let dist = dx.hypot(dy);
+        if dist > radius + 2.0 {
+            let ux = dx / dist;
+            let uy = dy / dist;
+            let px = -uy * radius * 0.46;
+            let py = ux * radius * 0.46;
+            write!(
+                svg,
+                r##"<path d="M{} {} L{} {} L{} {} Z" fill="{}" stroke="#ffffff" stroke-opacity="0.88" stroke-width="1.4" stroke-linejoin="round"/>"##,
+                number(at.x + px),
+                number(at.y + py),
+                number(at.x - px),
+                number(at.y - py),
+                number(tip.x),
+                number(tip.y),
+                color,
+            )
+            .expect("写 String 不会失败");
+        }
+    }
+    let label = step.to_string();
+    let font_size = if label.len() >= 3 {
+        radius * 0.92
+    } else if label.len() == 2 {
+        radius * 1.06
+    } else {
+        radius * 1.18
+    };
+    let ink = contrast_ink_for_hex(color);
+    let baseline_y = at.y + font_size * 0.36;
+    write!(
+        svg,
+        r##"<circle cx="{}" cy="{}" r="{}" fill="{}" stroke="#ffffff" stroke-opacity="0.92" stroke-width="1.8"/><text x="{}" y="{}" font-family="{}" font-size="{}" font-weight="700" text-anchor="middle" fill="{}">{}</text>"##,
+        number(at.x),
+        number(at.y),
+        number(radius),
+        color,
+        number(at.x),
+        number(baseline_y),
+        FONT_FAMILY,
+        number(font_size),
+        ink,
+        label
+    )
+    .expect("写 String 不会失败");
+}
+
+fn append_watermark(svg: &mut String, watermark: &DocumentWatermark, output_rect: PixelRect) {
+    let wm = watermark.normalized();
+    if wm.mode == WatermarkMode::Off {
+        return;
+    }
+    let label = watermark_label(&wm);
+    if label.is_empty() {
+        return;
+    }
+    let escaped = escape_xml(&label);
+    let w = f64::from(output_rect.width());
+    let h = f64::from(output_rect.height());
+    let x0 = f64::from(output_rect.x0);
+    let y0 = f64::from(output_rect.y0);
+    let op = f64::from(wm.opacity).clamp(0.05, 0.85);
+    let stroke_op = (op * 0.55).clamp(0.04, 0.55);
+
+    match wm.mode {
+        WatermarkMode::Off => {}
+        WatermarkMode::Corner => {
+            let font_size = (w.min(h) * 0.030).clamp(11.0, 20.0);
+            let pad = (w.min(h) * 0.025).clamp(10.0, 24.0);
+            let tx = x0 + w - pad;
+            let ty = y0 + h - pad;
+            write!(
+                svg,
+                r##"<text x="{}" y="{}" font-family="{}" font-size="{}" font-weight="600" text-anchor="end" fill="#ffffff" fill-opacity="{}" stroke="#0f172a" stroke-opacity="{}" stroke-width="1.4" stroke-linejoin="round" paint-order="stroke fill">{}</text>"##,
+                number(tx),
+                number(ty),
+                FONT_FAMILY,
+                number(font_size),
+                number(op),
+                number(stroke_op),
+                escaped
+            )
+            .expect("写 String 不会失败");
+        }
+        WatermarkMode::Tiled => {
+            let font_size = (w.min(h) * 0.032).clamp(13.0, 22.0);
+            let label_w = estimate_text_width(&label, font_size);
+            let step_x = (label_w + font_size * 4.2).max(160.0);
+            let step_y = (font_size * 5.2).max(96.0);
+            let cx = x0 + w * 0.5;
+            let cy = y0 + h * 0.5;
+            let span = w.hypot(h) * 0.65 + step_x;
+            write!(
+                svg,
+                r##"<g transform="rotate(-26 {} {})" font-family="{}" font-size="{}" font-weight="600" text-anchor="middle" fill="#ffffff" fill-opacity="{}" stroke="#0f172a" stroke-opacity="{}" stroke-width="1.3" stroke-linejoin="round" paint-order="stroke fill">"##,
+                number(cx),
+                number(cy),
+                FONT_FAMILY,
+                number(font_size),
+                number(op),
+                number(stroke_op),
+            )
+            .expect("写 String 不会失败");
+            let mut row_idx = 0usize;
+            let mut y = cy - span;
+            while y <= cy + span {
+                let row_shift = if row_idx % 2 == 1 { step_x * 0.5 } else { 0.0 };
+                let mut x = cx - span - row_shift;
+                while x <= cx + span {
+                    write!(
+                        svg,
+                        r#"<text x="{}" y="{}">{}</text>"#,
+                        number(x),
+                        number(y),
+                        escaped
+                    )
+                    .expect("写 String 不会失败");
+                    x += step_x;
+                }
+                y += step_y;
+                row_idx += 1;
+            }
+            svg.push_str("</g>");
+        }
+    }
+}
+
+pub fn current_watermark_date() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn watermark_label(wm: &DocumentWatermark) -> String {
+    let base = wm.text.trim();
+    if wm.include_date {
+        let date = current_watermark_date();
+        if base.is_empty() {
+            date
+        } else {
+            format!("{base} · {date}")
+        }
+    } else if base.is_empty() {
+        String::new()
+    } else {
+        base.to_string()
+    }
+}
+
+fn estimate_text_width(text: &str, font_size: f64) -> f64 {
+    let ems: f64 = text
+        .chars()
+        .map(|ch| {
+            if ch.is_whitespace() || ch.is_control() {
+                0.32
+            } else if ch <= '\u{024f}' {
+                0.58
+            } else {
+                0.96
+            }
+        })
+        .sum();
+    (ems.max(1.0) * font_size).max(font_size * 0.8)
+}
+
+fn contrast_ink_for_hex(hex: &str) -> &'static str {
+    let Some(raw) = hex.strip_prefix('#') else {
+        return "#ffffff";
+    };
+    let (r, g, b) = match raw.len() {
+        3 | 4 => {
+            let mut it = raw.chars().filter_map(|c| c.to_digit(16));
+            let (Some(r), Some(g), Some(b)) = (it.next(), it.next(), it.next()) else {
+                return "#ffffff";
+            };
+            ((r * 17) as f64, (g * 17) as f64, (b * 17) as f64)
+        }
+        6 | 8 => {
+            let r = u8::from_str_radix(&raw[0..2], 16).unwrap_or(0) as f64;
+            let g = u8::from_str_radix(&raw[2..4], 16).unwrap_or(0) as f64;
+            let b = u8::from_str_radix(&raw[4..6], 16).unwrap_or(0) as f64;
+            (r, g, b)
+        }
+        _ => return "#ffffff",
+    };
+    let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+    if luma > 0.68 {
+        "#0f172a"
+    } else {
+        "#ffffff"
+    }
 }
 
 fn escape_xml(value: &str) -> String {
@@ -1780,12 +2085,13 @@ mod tests {
         let source = RgbaImage::from_raw(1, 1, vec![20, 100, 220, 77]).unwrap();
         let output = apply_adjustments(
             source,
-            Adjustments {
+            &Adjustments {
                 grayscale: true,
                 brightness: 20.0,
                 contrast: -10.0,
                 saturation: 35.0,
                 corner_radius: 0.0,
+                ..Adjustments::default()
             },
         );
         assert_eq!(output.as_raw(), &[112, 112, 112, 77]);
@@ -2068,5 +2374,52 @@ mod tests {
         assert_eq!(decode(&first).as_raw(), decode(&second).as_raw());
         assert_eq!(Sha256::digest(FONT_BYTES_BROTLI), compressed_sha_before);
         assert_eq!(Sha256::digest(decompress_font_bytes()), font_sha_before);
+    }
+
+    #[test]
+    fn empty_watermark_without_date_renders_nothing_while_date_only_renders_date() {
+        let source_png = png(160, 80);
+        let annotations = serde_json::json!([]);
+        let baseline = render(&source_png, 160, 80, &annotations, &adjustments()).unwrap();
+
+        let adj_empty = serde_json::json!({
+            "grayscale": false,
+            "brightness": 0,
+            "contrast": 0,
+            "saturation": 0,
+            "cornerRadius": 0,
+            "watermark": {
+                "mode": "corner",
+                "text": "",
+                "includeDate": false,
+                "opacity": 0.45
+            }
+        });
+        let empty_rendered = render(&source_png, 160, 80, &annotations, &adj_empty).unwrap();
+        assert_eq!(
+            decode(&empty_rendered).as_raw(),
+            decode(&baseline).as_raw(),
+            "空水印且不勾选日期时不应对画面做任何绘制"
+        );
+
+        let adj_date = serde_json::json!({
+            "grayscale": false,
+            "brightness": 0,
+            "contrast": 0,
+            "saturation": 0,
+            "cornerRadius": 0,
+            "watermark": {
+                "mode": "corner",
+                "text": "   ",
+                "includeDate": true,
+                "opacity": 0.45
+            }
+        });
+        let date_rendered = render(&source_png, 160, 80, &annotations, &adj_date).unwrap();
+        assert_ne!(
+            decode(&date_rendered).as_raw(),
+            decode(&baseline).as_raw(),
+            "空水印仅勾选日期时应只绘制日期文本"
+        );
     }
 }

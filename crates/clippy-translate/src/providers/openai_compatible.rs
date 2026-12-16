@@ -6,9 +6,11 @@ use super::super::service::{
 use super::super::types::{
     OpenAiModelInfo, ProviderCredentials, ProviderTranslation, TranslationError, TranslationRequest,
 };
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::json;
 
 const MAX_LISTED_MODELS: usize = 24;
+const MAX_FORMULA_PNG_BYTES: usize = 12 * 1024 * 1024;
 
 pub(crate) struct OpenAiCompatibleProvider;
 
@@ -97,7 +99,112 @@ fn parse_response(response: &serde_json::Value) -> Result<ProviderTranslation, T
     })
 }
 
-/// 拉取 OpenAI 兼容端点 `/models` 目录，优先提取自建网关返回的 `alias` 及可选 `badge`/`description`。
+/// 公式视觉识别响应：返回纯 LaTeX 源码与网关/服务端实际使用的模型元数据。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormulaVisionResult {
+    pub latex: String,
+    pub model: Option<String>,
+    pub alias: Option<String>,
+    pub fallback_used: bool,
+    pub vision_rerouted: bool,
+}
+
+/// 调用支持多模态视觉的 OpenAI 兼容 `/chat/completions` 接口识别图片公式并输出纯 LaTeX。
+pub(crate) fn recognize_formula_vision(
+    endpoint: &str,
+    model: Option<&str>,
+    png_bytes: &[u8],
+    credentials: &ProviderCredentials,
+) -> Result<FormulaVisionResult, TranslationError> {
+    if png_bytes.is_empty() {
+        return Err(TranslationError::EmptyInput);
+    }
+    if png_bytes.len() > MAX_FORMULA_PNG_BYTES {
+        return Err(TranslationError::InputTooLarge);
+    }
+    validate_endpoint(endpoint)?;
+    let api_key = resolve_api_key(endpoint, credentials)?;
+    let url = append_endpoint_path(endpoint, "/chat/completions");
+    let body = formula_request_body(endpoint, model, png_bytes);
+    let response = post_json(&url, &body, api_key)?;
+    let parsed = parse_response(&response)?;
+    let model_name = non_empty_str_field(&response, "model");
+    let meta = response.get("clippy_meta");
+    let alias = meta.and_then(|m| non_empty_str_field(m, "alias"));
+    let fallback_used = meta
+        .and_then(|m| m.get("fallback_used"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let vision_rerouted = meta
+        .and_then(|m| m.get("vision_rerouted"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    Ok(FormulaVisionResult {
+        latex: parsed.translated_text,
+        model: model_name,
+        alias,
+        fallback_used,
+        vision_rerouted,
+    })
+}
+
+fn formula_request_body(
+    endpoint: &str,
+    model: Option<&str>,
+    png_bytes: &[u8],
+) -> serde_json::Value {
+    let model = model
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            if is_embedded_token_endpoint(endpoint) {
+                "gemma4"
+            } else {
+                "gpt-4o-mini"
+            }
+        });
+    let max_tokens = if model.to_ascii_lowercase().contains("deep")
+        || model.to_ascii_lowercase().contains("reason")
+        || model.to_ascii_lowercase().contains("think")
+        || model.eq_ignore_ascii_case("literary")
+        || model.eq_ignore_ascii_case("quality")
+    {
+        3072
+    } else {
+        1024
+    };
+    let data_url = format!("data:image/png;base64,{}", STANDARD.encode(png_bytes));
+    json!({
+        "model": model,
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are a precision mathematical formula OCR engine. Transcribe ONLY the exact LaTeX math expression visible in the image.\n\
+    Rules:\n\
+    1. Output strictly valid amsmath LaTeX source only. Do NOT include outer $ or $$ delimiters, markdown code fences, prose, or explanations.\n\
+    2. Preserve exact symbols, multi-letter subscripts and superscripts (use \\mathrm{...} with escaped underscores \\_), Greek letters, operators (\\cdot, \\times), fractions (\\frac{...}{...}), roots, accents, and multi-line/matrix environments (\\begin{aligned}, \\begin{cases}, \\begin{bmatrix}). Include ALL leading left-hand-side terms (e.g. f(x) = ) before \\begin{cases} or matrices.\n\
+    3. Transcribe strictly what is visually drawn in the pixels: NEVER solve, simplify, hallucinate, or substitute an unrelated famous equation when characters are small or unclear."
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Transcribe the mathematical formula shown in this image into raw LaTeX."
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": { "url": data_url }
+                    }
+                ]
+            }
+        ]
+    })
+}
+
+/// 查询 OpenAI 兼容端点 `/models` 目录，优先提取自建网关返回的 `alias` 及可选 `badge`/`description`。
 pub(crate) fn list_model_catalog(
     endpoint: &str,
     credentials: &ProviderCredentials,
@@ -458,5 +565,54 @@ mod tests {
             );
             assert!(!res.translated_text.is_empty());
         }
+    }
+
+    #[test]
+    fn formula_request_embeds_png_data_url_and_parses_mock_response() {
+        let png = [0x89u8, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        let body = formula_request_body("https://example.test/v1", Some("gpt-4o"), &png);
+        assert_eq!(body["model"], "gpt-4o");
+        assert_eq!(body["max_tokens"], 1024);
+        let deep_body = formula_request_body("https://example.test/v1", Some("gemma4-deep"), &png);
+        assert_eq!(deep_body["max_tokens"], 3072);
+        assert!(body["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("NEVER solve, simplify, hallucinate"));
+        let content = body["messages"][1]["content"].as_array().unwrap();
+        assert_eq!(content[0]["type"], "text");
+        assert_eq!(content[1]["type"], "image_url");
+        assert!(content[1]["image_url"].get("detail").is_none());
+        assert!(content[1]["image_url"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+
+        let server = MockServer::json_once(json!({
+            "model": "@cf/google/gemma-4-26b-a4b-it",
+            "choices": [{ "message": { "content": r"\frac{e^x}{1 + e^x}" } }],
+            "clippy_meta": {
+                "alias": "gemma4",
+                "fallback_used": true,
+                "vision_rerouted": true
+            }
+        }));
+        let result = recognize_formula_vision(
+            &format!("{}/v1", server.base_url),
+            Some("glm"),
+            &png,
+            &ProviderCredentials::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            FormulaVisionResult {
+                latex: r"\frac{e^x}{1 + e^x}".to_string(),
+                model: Some("@cf/google/gemma-4-26b-a4b-it".to_string()),
+                alias: Some("gemma4".to_string()),
+                fallback_used: true,
+                vision_rerouted: true,
+            }
+        );
     }
 }

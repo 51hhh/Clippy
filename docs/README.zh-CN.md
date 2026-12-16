@@ -47,9 +47,9 @@
 ### 2. v2.0 核心新增工作流
 
 - **多类型剪贴板与纯 Rust 富预览**：后台捕获文本、HTML、图片（SHA-256 去重）与 `tmux copy-pipe-and-cancel`（inotify 即时唤醒，禁用时原样恢复用户原按键）。按 `Tab` 展开右侧预览，内置 **21 语言词法语法高亮**、**原生 GFM Markdown 渲染**（标题、`NOTE/TIP/WARNING` 提示块、多列对比表格与代码一键复制）、HTML 安全渲染以及 **29 类结构化开发卡片**（URL、JSON、JWT、色卡、Cron、Unix 时间戳、UUID、进制与加密标识等）。
-- **多屏冻结截图、内联贴图编辑、四向长截图与区域录屏**：
-  - 统一采用 **全新高辨识度语义图标体系**，选区旁自适应双排工具栏一键覆盖标注、马赛克、高斯模糊、聚光灯、放大镜、取色、**`rxing` 全端二维码/条码扫描**、**离线 OCR**、**四向自动长截图**与 **VP9 + Opus 双声源区域录屏**（录屏库原生音视频解码回放，无需外挂 `ffplay`）；
-  - 贴图浮窗直接内联 **17 项画布标注工具与 6 色调色板**（支持实时草稿、无损裁剪、`25%..=400%` 滚轮缩放、`Ctrl/Cmd + 滚轮` 无黑底真透明调光、侧栏快捷 OCR / 扫码及基于 SQLite 的可编辑历史修订，兼容导入旧版工程 PNG）。
+- **多屏冻结截图、净图区贴图、一键隐码与公式转 LaTeX**：
+  - **渐进式 A1 截屏工具栏与统一 `UnifiedAnnotationBar`**：未激活工具时保持 `578 px` 单行胶囊，选中后按需展开子栏，撤销/重做向左伸展保持核心按钮零抖动；统一连续可拖拽粗细滑条（`px`），支持 **步骤序号 ①②③**、原位胶囊文字、融合式 **Style & options** 浮窗（四角像素圆弧拟合探测窗口圆角 `R0..R24`、默认留空无损水印、纯像素局部控件吸附及 `Tab` 层级切换）、基于本地 OCR 的一键 **`Smart redact`** 敏感信息打码以及精简统一的 **`OCR` / `QR` / `LaTeX`** 识别菜单，并延续 **`LS-PASSTHROUGH-01` 桌面穿透 2D 手动长截图** 与 **VP9 + Opus 双声源区域录屏**（内置原生回放）；
+  - **净图区贴图与原生表格 / 公式工作台**：闲置贴图移除常驻右竖条，悬停展示紧凑顶缘微条与可滚动 `⋯`/右键菜单；内联编辑（最低 `540×390`，不再强撑窄图）与查看器共享 **18 项标注工具与 6 色调色板**，支持 `25%..=400%` 滚轮缩放与 `Ctrl/Cmd + 滚轮` 真透明调光。**`ImageTextWindow`** 提供 `Text / Table / Translation` 三分页与 3+ 列复合表格 Markdown/TSV 导出及空白格检墨补识；**`FormulaWindow`** 支持多模态视觉模型（直连 Cloudflare Workers AI `image_url` 透传、深底反色放大预处理）及纯 Rust AST→SVG `resvg` 离线实时预览（`Raw`、`$...$`、`$$...$$`、`\[...\]`）。
 - **独立编解码工具箱 & 动作启动器**：按 `` ` `` 呼出 `920×600` 独立编解码窗，支持 **21 项本地编解码/哈希/JWT/JSON/时间戳/进制解析** 与智能推荐（拆字段一键复制）；按 `Ctrl/Cmd+K` 呼出受限动作启动器。
 - **双引擎离线与云端翻译**：本地离线 **CTranslate2（Argos `en ↔ zh`）** 与 **OpenAI-compatible（兼容云端 API、本地 Ollama 与开源 Cloudflare Workers AI 网关）** 统一协作，在剪贴板侧栏、文本工作台与图片识字窗全线实行 **「默认本地离线优先 → 二次点击云端精译」**，保留 `snake_case`/`CamelCase`/路径等技术标识符，凭据仅存系统钥匙串，支持内存解码原生 MP3 朗读。
 - **6 套主题实时同步与双语热切换**：支持 **浅色 / 深色 / Nord / Solarized 浅色 / 玫瑰 / 午夜** 6 款主题与 **简体中文 / English** 在全部 12 扇窗口与浮动条间实时同步，并支持基于 `minisign` 验签的跨平台自动升级。
@@ -166,9 +166,9 @@ crates/
 ├── clippy-core/         # AppConfig v3、数据模型、21 项本地 codec 引擎与消息协议
 ├── clippy-platform/     # 部署身份、跨平台截图/粘贴/长截图/热键分发与 OS 隐藏剪贴板探测
 ├── clippy-storage/      # SQLite + FTS5（敏感隔离）、真 OFFSET 分页、压缩历史与修订持久化
-├── clippy-capture/      # 17 项画布标注核心、四向长截图拼接、像素特效与不可变 PNG 修订
+├── clippy-capture/      # 18 项画布标注、水印、圆角/纯像素吸附、隐私隐码、LaTeX SVG 预览与 2D 长截图拼接
 ├── clippy-media/        # VP9 + Opus 双声源录屏、WebM remux、缩略图、原生回放与 MP3 朗读解码
-├── clippy-vision/       # OCR 调度队列、四向校正、智能段落/表格重建与 rxing 条码扫描
+├── clippy-vision/       # OCR 调度队列、四向校正、3+ 列表格布局与空白格补识、公式预处理及 rxing 扫码
 ├── clippy-ocr-protocol/ # OCR Worker 二进制 IPC 与 PP-OCRv6 SHA-256 锁定清单
 ├── clippy-translate/    # 本地 CTranslate2 + OpenAI-compatible 路由与系统钥匙串凭据存储
 ├── clippy-update/       # minisign 验签跨平台自动升级（含 Windows \\?\ 路径规范化）

@@ -218,13 +218,14 @@ test("REG-06: zh-CN .po translation catalog has zero duplicate msgids, complete 
 
   const srcDir = path.join(REPO_ROOT, "apps/slint/src");
   const missingRustTr = [];
+  const rustTrPattern = /\b(?:tr|message)\(\s*(?:r(#*)"([\s\S]*?)"\1|"((?:[^"\\]|\\.)*)")/g;
   for (const file of listRustFiles(srcDir)) {
     let content = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
     const cfgTest = content.indexOf("#[cfg(test)]");
     if (cfgTest >= 0) content = content.slice(0, cfgTest);
     const rel = path.relative(REPO_ROOT, file);
-    for (const match of content.matchAll(/\b(?:tr|message)\(\s*"((?:[^"\\]|\\.)*)"/g)) {
-      const key = unescapeQuoted(match[1]);
+    for (const match of content.matchAll(rustTrPattern)) {
+      const key = match[2] !== undefined ? match[2] : unescapeQuoted(match[3]);
       const translated = poMap.get(key);
       if (!translated || !translated.trim()) {
         missingRustTr.push(`${rel}: ${JSON.stringify(key)}`);
@@ -252,7 +253,7 @@ test("REG-06: zh-CN .po translation catalog has zero duplicate msgids, complete 
 
 test("regression catalog and shared golden fixtures stay well-formed", () => {
   const catalog = readRepoFile("docs/regression-catalog.md");
-  for (const id of ["REG-01", "REG-02", "REG-03", "REG-04", "REG-05", "REG-06"]) {
+  for (const id of ["REG-01", "REG-02", "REG-03", "REG-04", "REG-05", "REG-06", "REG-07"]) {
     assert.ok(catalog.includes(id), `docs/regression-catalog.md missing ${id}`);
   }
 
@@ -280,8 +281,17 @@ test("Capture and Pin toolbars expose Scan/OCR actions, preserve layout invarian
     "mosaic",
     "blur",
     "spotlight",
+    "step",
     "recognize",
     "scan",
+    "formula",
+    "watermark",
+    "corner-radius",
+    "snap",
+    "redact",
+    "more",
+    "grip",
+    "capsule",
     "pin",
     "save",
     "copy",
@@ -296,20 +306,21 @@ test("Capture and Pin toolbars expose Scan/OCR actions, preserve layout invarian
   }
 
   const capture = readRepoFile("apps/slint/ui/capture.slint");
-  assert.match(capture, /label:\s*@tr\("Recognize text"\),\s*action:\s*CaptureAction\.recognize/);
-  assert.match(capture, /command\.action != CaptureAction\.recognize \|\| root\.ocr-enabled/);
-  assert.match(capture, /label:\s*@tr\("Scan code"\);\s*drawing:\s*root\.scan-icon;[\s\S]*?root\.scan-selection\(/);
-  assert.match(capture, /label:\s*@tr\("Scan code"\);\s*drawing:\s*root\.scan-icon;[\s\S]*?root\.scan-desktop\(/);
-  for (const shared of ["CanvasIcons.pen", "CanvasIcons.highlight", "CanvasIcons.mosaic", "CanvasIcons.edit", "CanvasIcons.pin", "CanvasIcons.recognize", "CanvasIcons.scan", "CanvasIcons.save"]) {
+  assert.match(capture, /label:\s*@tr\("OCR"\);\s*[\s\S]{0,120}?caption:\s*@tr\("OCR"\);\s*[\s\S]{0,120}?enabled:\s*root\.ocr-enabled[\s\S]{0,120}?root\.commit\(CaptureAction\.recognize\)/);
+  assert.match(capture, /caption:\s*@tr\("QR"\);[\s\S]{0,260}?root\.scan-selection\(/);
+  assert.match(capture, /caption:\s*@tr\("LaTeX"\);[\s\S]{0,120}?root\.commit\(CaptureAction\.formula\)/);
+  assert.match(capture, /label:\s*@tr\("QR"\);\s*drawing:\s*root\.scan-icon;[\s\S]*?root\.scan-desktop\(/);
+  assert.match(capture, /Smart redact[\s\S]*?root\.smart-redact\([\s\S]*?CanvasIcons\.redact/);
+  for (const shared of ["CanvasIcons.pen", "CanvasIcons.highlight", "CanvasIcons.mosaic", "CanvasIcons.step", "CanvasIcons.pin", "CanvasIcons.recognize", "CanvasIcons.scan", "CanvasIcons.formula", "CanvasIcons.save", "CanvasIcons.watermark", "CanvasIcons.corner-radius", "CanvasIcons.snap", "CanvasIcons.redact"]) {
     assert.ok(capture.includes(shared), `capture.slint should share ${shared}`);
   }
 
   const pins = readRepoFile("apps/slint/ui/pins.slint");
   assert.match(pins, /in property <bool> ocr-enabled:/);
-  assert.match(pins, /root\.editing && root\.show-adjustments \? 470px : 413px/);
-  assert.match(pins, /height:\s*root\.has-image \? 389px : 269px;/);
-  assert.match(pins, /IconToolButton\s*\{[\s\S]*?label:\s*@tr\("Recognize text"\);\s*icon:\s*CanvasIcons\.recognize;[\s\S]*?enabled:\s*!root\.busy && root\.ocr-enabled;[\s\S]*?root\.recognize-pin\(\)/);
-  assert.match(pins, /IconToolButton\s*\{[\s\S]*?label:\s*@tr\("Scan code"\);\s*icon:\s*CanvasIcons\.scan;[\s\S]*?root\.scan-pin\(\)/);
+  assert.match(pins, /UnifiedAnnotationBar\s*\{/);
+  assert.match(pins, /CanvasAdjustmentsPopover\s*\{/);
+  assert.match(pins, /label:\s*@tr\("Recognize text"\);\s*[\s\S]{0,120}?icon:\s*CanvasIcons\.recognize;[\s\S]{0,120}?enabled:\s*!root\.busy && root\.ocr-enabled;[\s\S]{0,120}?root\.recognize-pin\(\)/);
+  assert.match(pins, /label:\s*@tr\("Scan code"\);\s*[\s\S]{0,120}?icon:\s*CanvasIcons\.scan;[\s\S]{0,120}?root\.scan-pin\(\)/);
 });
 
 test("Slint windows enforce focus traps, StatusBanner wiring, Viewer OCR gating, CanvasIcons parity, and settings overflow guards", () => {
@@ -344,7 +355,7 @@ test("Slint windows enforce focus traps, StatusBanner wiring, Viewer OCR gating,
   assert.match(vision, /icon:\s*CanvasIcons\.recognize;/);
   assert.match(vision, /icon:\s*CanvasIcons\.scan;/);
 
-  for (const winFile of ["recording.slint", "workspace.slint", "tools.slint", "capture.slint"]) {
+  for (const winFile of ["recording.slint", "workspace.slint", "tools.slint", "capture.slint", "formula.slint"]) {
     const content = readRepoFile(`apps/slint/ui/${winFile}`);
     assert.match(content, /\bforward-focus:/, `${winFile} should set forward-focus`);
   }
@@ -353,4 +364,25 @@ test("Slint windows enforce focus traps, StatusBanner wiring, Viewer OCR gating,
   assert.match(settings, /horizontal-scrollbar-policy:\s*always-off;/);
   assert.match(settings, /text:\s*root\.models-dir-path;[^}]*\bwrap:\s*char-wrap;/);
   assert.match(settings, /text:\s*root\.update-view\.overview\.diagnostics-report;[^}]*\bwrap:\s*char-wrap;/);
+});
+
+test("REG-07: v2.1 capture, formula, vision, and canvas-tools UI invariants hold", () => {
+  const capture = readRepoFile("apps/slint/ui/capture.slint");
+  assert.match(capture, /in-out property <bool> watermark-include-date:\s*false;/);
+  assert.match(capture, /in-out property <string> watermark-text:\s*"";/);
+  assert.match(capture, /private property <bool> effect-pending:\s*root\.mosaic-pending \|\| root\.redact-pending;/);
+
+  const formula = readRepoFile("apps/slint/ui/formula.slint");
+  assert.match(formula, /\bmin-width:\s*700px;/);
+  assert.match(formula, /preview-scroll\s*:=\s*ScrollView/);
+
+  const vision = readRepoFile("apps/slint/ui/vision.slint");
+  assert.match(vision, /in property <bool> can-cloud-retranslate;/);
+  assert.match(vision, /root\.can-cloud-retranslate\s*\?\s*@tr\("Use Cloud"\)\s*:\s*@tr\("Translate"\)/);
+  assert.match(vision, /root\.translate-cloud\(\)/);
+
+  const canvasTools = readRepoFile("apps/slint/ui/canvas-tools.slint");
+  for (const deadSymbol of ["CanvasToolGroup", "CanvasToolStrip", "CanvasAdjustmentsPanel"]) {
+    assert.ok(!canvasTools.includes(deadSymbol), `canvas-tools.slint should not retain dead ${deadSymbol}`);
+  }
 });

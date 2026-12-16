@@ -10,9 +10,9 @@ Clippy 是跨平台轻量剪贴板管理器。自 **v2.0.0** 起主产品已正�
 
 已交付核心能力：
 - **主面板、预览与工具窗口**：380×500 浮动列表（SQLite `OFFSET` 真分页与异步缩略图）、Tab 展开富预览侧栏（纯文本选取、安全 HTML/表格渲染、21 语言语法高亮）、`Ctrl/Cmd+K` 动作启动器、`CodecWindow` 21 项本地编解码、Markdown/翻译工作台与内存解码原生 MP3 朗读；
-- **截图、长截图与录屏**：多显示器冻结截图（X11/GNOME Wayland/Windows WGC/macOS ScreenCaptureKit）、窗口悬停速选、四向自动长截图、VP9 + Opus 双声源区域录屏与正式包默认开放的录屏库内原生回放（Linux PulseAudio / Windows WASAPI / macOS CoreAudio）；
-- **贴图与内联编辑**：多贴图工作区、滚轮 `25%..=400%` 缩放、`Ctrl/Cmd+滚轮` 无黑底真透明调光、置顶与与旧版对齐的 17 项贴图内联标注编辑；
-- **按需离线 OCR 与双引擎翻译**：安装包采用 `runtime-only` 分发，随包内置 `apps/ocr-worker/`（按需动态加载 ONNX Runtime CPU 库运行 PP-OCRv6 Small 检测/识别、PP-LCNet 行方向与整图方向模型）与 `apps/translate-worker/`（基于 `ct2rs` / CTranslate2 加载 Argos `en ↔ zh` 离线翻译模型）；模型在设置页按需下载并校验 SHA-256（覆盖升级保留、卸载清理），同时支持 OpenAI-compatible 接口与自部署 [Cloudflare Workers AI 网关](workers/cf-translate/README.md) 实现「默认本地离线、二次点击云端精译」；
+- **截图、长截图与录屏**：多显示器冻结截图（X11/GNOME Wayland/Windows WGC/macOS ScreenCaptureKit）、窗口悬停速选与纯像素组件子区域吸附（`Tab` 层级切换）、窗口四角弧拟合圆角探测、融合样式/水印浮窗、本地 OCR 一键敏感信息打码 (`Smart redact`)、识别浮窗（`OCR` / `QR` / `LaTeX`）、桌面穿透全向手动长截图（`LS-PASSTHROUGH-01`）、VP9 + Opus 双声源区域录屏与正式包默认开放的录屏库内原生回放（Linux PulseAudio / Windows WASAPI / macOS CoreAudio）；
+- **贴图与三端统一标注**：净图区闲置无常驻右竖条、悬停顶缘微条与可滚动 `⋯`/右键菜单、滚轮 `25%..=400%` 缩放、`Ctrl/Cmd+滚轮` 无黑底真透明调光、置顶；贴图内联编辑（`chrome_h = 132px`）与独立查看/编辑器共用 18 工具 `UnifiedAnnotationBar`（含步骤序号 ①②③、连续粗细滑条、原位点击文字 + 胶囊底色）及轻量 `CanvasAdjustmentsPopover`；
+- **按需离线 OCR、表格与公式转 LaTeX**：安装包采用 `runtime-only` 分发，随包内置 `apps/ocr-worker/`（PP-OCRv6 Small 检测/识别与 PP-LCNet 方向模型）与 `apps/translate-worker/`（`ct2rs` 加载 Argos `en ↔ zh`）；`ImageTextWindow` 支持 3+ 列表格重构、空白格检墨补识与 `Text / Table / Translation` 三分页及 `Copy Markdown / TSV` 导出；`FormulaWindow` 支持多模态 Vision LLM（含 CF 网关 `image_url` 透传、深底反色预处理与模型切换）及纯 Rust `resvg` AST→SVG 离线预览与 `Raw / $...$ / $$...$$ / \[...\]` 导出；同时支持 OpenAI-compatible 与自部署 [Cloudflare Workers AI 网关](workers/cf-translate/README.md) 实现「默认本地离线、二次点击云端精译」；
 - **验证升级**：AppImage / NSIS / MSI / macOS `.app.tar.gz` 均接入 `minisign` 包内验签自动升级，Windows 正式/QA 包随包部署并按 PE 闭合校验 MSVC CRT；
 - **已知未实装边界**：智能擦除已完成 `PX-SMART-01` 可行性门控，因当前 LaMa 候选未通过强边缘质量与资源阈值未开放产品入口（证据见 `docs/reviews/2026-09-21-smart-erase-feasibility.md`）；Linux 实机 Wayland 合成器长时回归与 Windows/macOS 真机安装包覆盖升级仍在 CI 外按真机清单验证。
 
@@ -78,9 +78,9 @@ v2.0.0 主产品分层 (apps/slint + crates + 独立 Workers)
     ├── clippy-core/                    — 配置、模型、21 项本地编解码与消息协议
     ├── clippy-platform/                — 跨平台能力分发（Linux X11/Wayland Portal + GNOME Shell / Windows / macOS）
     ├── clippy-storage/                 — SQLite + FTS5（敏感条目隔离检索）、真实偏移分页与压缩历史清理
-    ├── clippy-capture/                 — 截图标注、长截图拼接、画布修订与配色采样
+    ├── clippy-capture/                 — 截图标注（18 工具/水印/圆角探测/纯像素吸附/本地隐码）、全向长截图拼接、LaTeX SVG 光栅预览与配色采样
     ├── clippy-media/                   — VP9/Opus 双声源录屏会话、remux、缩略图与音频回放/TTS 解码
-    ├── clippy-vision/                  — OCR 宿主调度、方向校正与条码/二维码识别
+    ├── clippy-vision/                  — OCR 宿主调度、方向校正、3+ 列表格重建与空缺格补识、公式预处理/启发式与 rxing 扫码
     ├── clippy-ocr-protocol/            — OCR worker 二进制 IPC 与模型 SHA-256 锁定清单
     ├── clippy-translate/               — CTranslate2 本地离线引擎、OpenAI-compatible 在线翻译与系统钥匙串凭据存储
     ├── clippy-update/                  — minisign 验签自动升级（AppImage / Windows NSIS+MSI / macOS .app.tar.gz）

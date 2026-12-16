@@ -1,6 +1,6 @@
 use super::{
     enhanced::{cached, remember},
-    native_layout::group_lines_structured,
+    native_layout::group_lines_structured_with_image,
     runtime::{ocr_runtime, prepare_permit},
     tesseract::RECOGNITION_TIMEOUT,
     OcrLine, OcrParagraph, OcrPipeline, StructuredOcr, StructuredResult,
@@ -330,7 +330,7 @@ async fn recognize_in_worker(
         .expect("OCR worker 已启动")
         .recognize(request, image.as_raw())
         .await?;
-    Ok(structured(request, result))
+    Ok(structured(request, result, Some(image)))
 }
 
 struct Session {
@@ -396,9 +396,16 @@ async fn read_reply(output: &mut ChildStdout) -> io::Result<Reply> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-fn structured(request: Request, result: Recognition) -> StructuredOcr {
-    let blocks = group_lines_structured(&result.lines);
+fn structured(
+    request: Request,
+    result: Recognition,
+    upright_image: Option<&RgbaImage>,
+) -> StructuredOcr {
     let rotation = result.document_orientation.unwrap_or(Rotation::Upright);
+    let visual_image = (rotation == Rotation::Upright)
+        .then_some(upright_image)
+        .flatten();
+    let blocks = group_lines_structured_with_image(visual_image, &result.lines);
     let count = result.lines.len();
     let mut source: Vec<_> = result.lines.into_iter().map(Some).collect();
     let mut text = String::new();
@@ -547,7 +554,7 @@ mod tests {
                 start.elapsed().as_millis()
             );
             assert_eq!(recognized.document_orientation, orientation);
-            let result = structured(request, recognized);
+            let result = structured(request, recognized, None);
             assert_eq!(result.pipeline.engine, ENGINE_ID);
             assert!(result.fallback_reason.is_none());
             if let Some(base) = &baseline {

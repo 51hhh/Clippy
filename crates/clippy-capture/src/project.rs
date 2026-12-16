@@ -26,8 +26,81 @@ const MAX_ANNOTATIONS: usize = 10_000;
 const MAX_STROKE_POINTS: usize = 100_000;
 const MAX_TOTAL_POINTS: usize = 500_000;
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
+const MAX_WATERMARK_TEXT_BYTES: usize = 256;
 const MAX_ID_BYTES: usize = 128;
 const MAX_COLOR_BYTES: usize = 128;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum WatermarkMode {
+    #[default]
+    Off,
+    Corner,
+    Tiled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocumentWatermark {
+    #[serde(default)]
+    pub mode: WatermarkMode,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default = "default_watermark_include_date")]
+    pub include_date: bool,
+    #[serde(default = "default_watermark_opacity")]
+    pub opacity: f32,
+}
+
+fn default_watermark_include_date() -> bool {
+    false
+}
+
+fn default_watermark_opacity() -> f32 {
+    0.24
+}
+
+impl Default for DocumentWatermark {
+    fn default() -> Self {
+        Self {
+            mode: WatermarkMode::Off,
+            text: String::new(),
+            include_date: default_watermark_include_date(),
+            opacity: default_watermark_opacity(),
+        }
+    }
+}
+
+impl DocumentWatermark {
+    pub fn normalized(&self) -> Self {
+        let mut trimmed = String::new();
+        for ch in self.text.trim().chars().take(64) {
+            if trimmed.len() + ch.len_utf8() > MAX_WATERMARK_TEXT_BYTES {
+                break;
+            }
+            trimmed.push(ch);
+        }
+        let opacity = if self.opacity.is_finite() {
+            self.opacity.clamp(0.05, 0.85)
+        } else {
+            default_watermark_opacity()
+        };
+        Self {
+            mode: self.mode,
+            text: trimmed,
+            include_date: self.include_date,
+            opacity,
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        let normalized = self.normalized();
+        normalized.mode == WatermarkMode::Off
+            && normalized.text.is_empty()
+            && !normalized.include_date
+            && (normalized.opacity - default_watermark_opacity()).abs() < 1e-4
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -692,7 +765,16 @@ fn validate_annotation(
         "text" => {
             validate_keys(
                 object,
-                &["id", "type", "color", "size", "at", "text", "fontFamily"],
+                &[
+                    "id",
+                    "type",
+                    "color",
+                    "size",
+                    "at",
+                    "text",
+                    "fontFamily",
+                    "capsule",
+                ],
             )?;
             validate_color_and_size(object)?;
             add_points(total_points, 1)?;
@@ -700,6 +782,30 @@ fn validate_annotation(
             required_string(object, "text", MAX_TEXT_BYTES)?;
             if required(object, "fontFamily")?.as_str() != Some("system-ui") {
                 return Err("fontFamily 不受支持".to_string());
+            }
+            if let Some(capsule) = object.get("capsule") {
+                if !capsule.is_boolean() {
+                    return Err("text.capsule 必须是布尔值".to_string());
+                }
+            }
+        }
+        "step" => {
+            validate_keys(
+                object,
+                &["id", "type", "color", "size", "step", "at", "tail"],
+            )?;
+            validate_color_and_size(object)?;
+            let step_number = required(object, "step")?
+                .as_u64()
+                .ok_or_else(|| "step 序号必须是正整数".to_string())?;
+            if !(1..=999).contains(&step_number) {
+                return Err("step 序号必须在 1..=999 之间".to_string());
+            }
+            let has_tail = object.contains_key("tail");
+            add_points(total_points, if has_tail { 2 } else { 1 })?;
+            validate_point(required(object, "at")?, width, height)?;
+            if let Some(tail) = object.get("tail") {
+                validate_point(tail, width, height)?;
             }
         }
         "blur" | "mosaic" | "spotlight" | "magnifier" => {
@@ -738,6 +844,7 @@ fn validate_adjustments(value: &Value) -> Result<(), String> {
             "contrast",
             "saturation",
             "cornerRadius",
+            "watermark",
         ],
     )?;
     if !matches!(object.get("grayscale"), Some(Value::Bool(_))) {
@@ -746,7 +853,23 @@ fn validate_adjustments(value: &Value) -> Result<(), String> {
     validate_required_number(object, "brightness", -100.0, 100.0)?;
     validate_required_number(object, "contrast", -100.0, 100.0)?;
     validate_required_number(object, "saturation", -100.0, 100.0)?;
-    validate_required_number(object, "cornerRadius", 0.0, 120.0)
+    validate_required_number(object, "cornerRadius", 0.0, 120.0)?;
+    if let Some(watermark_value) = object.get("watermark") {
+        validate_watermark(watermark_value)?;
+    }
+    Ok(())
+}
+
+fn validate_watermark(value: &Value) -> Result<(), String> {
+    let parsed: DocumentWatermark =
+        serde_json::from_value(value.clone()).map_err(|err| format!("watermark 无效: {err}"))?;
+    if parsed.text.len() > MAX_WATERMARK_TEXT_BYTES {
+        return Err("watermark.text 过长".to_string());
+    }
+    if !parsed.opacity.is_finite() || !(0.0..=1.0).contains(&parsed.opacity) {
+        return Err("watermark.opacity 超出允许范围".to_string());
+    }
+    Ok(())
 }
 
 fn validate_color_and_size(object: &Map<String, Value>) -> Result<(), String> {
@@ -1088,5 +1211,35 @@ mod tests {
         assert_eq!(extract(&damaged).unwrap(), None);
         let fallback = flatten_container(&damaged).expect("损坏工程仍应能取出 IDAT");
         assert_eq!(crate::png_io::png_dimensions(&fallback).unwrap(), (2, 1));
+    }
+
+    #[test]
+    fn watermark_normalizes_cjk_byte_budget_and_matches_default_flag() {
+        let def = DocumentWatermark::default();
+        assert!(!def.include_date);
+        assert!(def.is_default());
+
+        // 64 个中文字符共 192 UTF-8 字节，归一化和校验应当同时放行。
+        let cjk = "机密水印".repeat(16);
+        assert_eq!(cjk.chars().count(), 64);
+        let wm = DocumentWatermark {
+            mode: WatermarkMode::Tiled,
+            text: cjk.clone(),
+            include_date: false,
+            opacity: 0.3,
+        }
+        .normalized();
+        assert_eq!(wm.text, cjk);
+        validate_watermark(&serde_json::to_value(&wm).unwrap()).unwrap();
+
+        // 64 个 4 字节字符超出 256B 时安全裁断在 UTF-8 字符边界。
+        let emoji_heavy = "🔒".repeat(70);
+        let norm_emoji = DocumentWatermark {
+            text: emoji_heavy,
+            ..Default::default()
+        }
+        .normalized();
+        assert!(norm_emoji.text.len() <= MAX_WATERMARK_TEXT_BYTES);
+        validate_watermark(&serde_json::to_value(&norm_emoji).unwrap()).unwrap();
     }
 }

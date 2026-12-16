@@ -43,24 +43,27 @@ def run(binary, root):
 
     def open_capture(marked):
         tray.activate("Screenshot")
-        overlay, (ox, oy, width, _) = wait_for(
+        overlay, (ox, oy, width, height) = wait_for(
             lambda: titled_window(qa["CAPTURE_TITLE"]), "capture overlay did not open",
         )
         desktop.focus(overlay)
         time.sleep(0.15)
         desktop.drag(left, top, right, bottom)
-        bar_width = min(560, width - 16)
-        bar_left = ox + max(8, min(right - ox - bar_width, width - bar_width - 8))
-        bar_top = bottom + 8
+        bar_left, bar_top, bar_width, _, _ = qa["capture_toolbar_rect"](
+            right - ox, bottom - oy, top - oy, width, height,
+        )
+        bar_left += ox
+        bar_top += oy
         wait_for(
-            lambda: Gdk.pixbuf_get_from_window(
-                Gdk.get_default_root_window(), bar_left + 4, bar_top + 22, 1, 1,
-            ).get_pixels()[:3] == bytes.fromhex("202124"),
+            lambda: qa["is_dark_capture_bar"](
+                Gdk.pixbuf_get_from_window(
+                    Gdk.get_default_root_window(), bar_left + 4, bar_top + 20, 1, 1,
+                ).get_pixels()
+            ),
             "selected region did not show its toolbar",
         )
         if marked:
-            tool_width = qa["capture_button_width"](bar_width)
-            desktop.click(round(bar_left + 6 + 1.5 * tool_width), bar_top + 19)
+            desktop.click(*qa["capture_row1_xy"](bar_left, bar_top, "shapes"))
             desktop.drag(left + 12, top + 12, left + 58, top + 46)
         return bar_left, bar_top, bar_width
 
@@ -71,16 +74,19 @@ def run(binary, root):
     def copy_pin(pin, bounds):
         desktop.focus(pin)
         qa["set_clipboard"]("UTF8_STRING", b"before copying pin")
-        x, y, width, _ = bounds
-        desktop.click(x + width - 31, y + 293)
+        x, y, width, height = bounds
+        desktop.move(desktop.display, 0, x + width // 2, y + height // 2, 0)
+        desktop.sync(desktop.display, 0)
+        time.sleep(0.12)
+        copy_dx = width // 2 + (19 if width >= 230 else 7)
+        desktop.click(x + copy_dx, y + 20)
         data = wait_for(qa["clipboard_png"], "pin copy did not produce an image")
         return qa["pixbuf_png"](data).get_pixels()
 
     try:
         wait_for(lambda: tray.address, "no tray registration")
         bar_left, bar_top, bar_width = open_capture(marked=True)
-        tool_width = qa["capture_button_width"](bar_width)
-        desktop.click(round(bar_left + bar_width - 6 - 1.5 * tool_width), bar_top + 57)
+        desktop.click(*qa["capture_row1_xy"](bar_left, bar_top, "copy", has_history=True))
         png = wait_for(qa["clipboard_png"], "selection copy did not finish")
         expected = qa["pixbuf_png"](png)
         assert (expected.get_width(), expected.get_height()) == (right - left, bottom - top)
@@ -88,7 +94,7 @@ def run(binary, root):
         wait_for(lambda: not titled_window(qa["CAPTURE_TITLE"]), "selection copy did not close the overlay")
 
         bar_left, bar_top, bar_width = open_capture(marked=True)
-        desktop.click(qa["capture_command_x"](bar_left, bar_width, 3), bar_top + 19)
+        desktop.click(*qa["capture_row1_xy"](bar_left, bar_top, "pin", has_history=True))
         pin, bounds = wait_for(lambda: titled_window(qa["PIN_TITLE"]), "direct pin did not open")
         assert copy_pin(pin, bounds) == expected.get_pixels(), "direct pin pixels differ from selection copy"
         close(pin, qa["PIN_TITLE"])
@@ -107,7 +113,15 @@ def run(binary, root):
 
         qa["set_clipboard"]("UTF8_STRING", b"before recognizing selection")
         bar_left, bar_top, bar_width = open_capture(marked=False)
-        desktop.click(qa["capture_command_x"](bar_left, bar_width, 4), bar_top + 19)
+        desktop.click(*qa["capture_row1_xy"](bar_left, bar_top, "recognize"))
+        probe_xy = qa["capture_recognize_popup_probe_xy"](bar_left, bar_top, bar_width, 40, 0)
+        popup_xy = qa["capture_recognize_popup_xy"](bar_left, bar_top, bar_width, 40, 0)
+        wait_for(
+            lambda: (pix := Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), probe_xy[0], probe_xy[1], 1, 1))
+            and qa["is_dark_capture_bar"](pix.get_pixels()),
+            "recognize popup did not appear",
+        )
+        desktop.click(*popup_xy)
         vision, bounds = wait_for(lambda: titled_window(qa["IMAGE_TEXT_TITLE"]), "direct OCR did not open")
         desktop.focus(vision)
         x, y, width, height = bounds

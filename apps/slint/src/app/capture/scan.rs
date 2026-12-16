@@ -221,7 +221,7 @@ impl Snapshot {
                 let selected = capture::crop_rgba(pixels.as_bytes(), width, height, bounds)?;
                 drop(pixels);
                 (
-                    render_marks(selected, &marks)?,
+                    render_marks(selected, &marks, 0.0, Default::default())?,
                     Coordinates::Display {
                         index,
                         left,

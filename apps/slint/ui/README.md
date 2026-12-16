@@ -16,7 +16,8 @@
 | `EmptyState` | 列表空状态，也可传入加载中的文案 |
 | `ClippyIcon` / `Keycap` | 线性图标、键盘快捷键提示 |
 | `LanguageNames` | 统一把语言代码（如 `en`、`zh-Hans`、`ja`）映射为本地化语言名 |
-| `CanvasIcons` / `CanvasColorPalette` / `CanvasToolStrip` / `EditableCanvas` / `CanvasAdjustmentsPanel` | [canvas-tools.slint](canvas-tools.slint) 提供的 17 工具分组图标条、6 色调色板、实时画布预览/选区框与 5 项图像调节面板 |
+| `CanvasIcons` / `CanvasColorPalette` / `EditableCanvas` / `UnifiedAnnotationBar` / `CanvasAdjustmentsPopover` | [canvas-tools.slint](canvas-tools.slint) 提供的 18 工具双行收敛图标条、连续线宽滑条、6 色调色板、原位点击文字画布预览/选区框及含圆角/水印的 6 项轻量调节浮窗 |
+| `FormulaWindow` / `ImageTextWindow` | [formula.slint](formula.slint) 自适应公式转 LaTeX 对照窗与 [vision.slint](vision.slint) 三分页 OCR / QR / 表格识字窗 |
 
 ## 页面接入
 
@@ -26,4 +27,4 @@
 - 在纵向布局内让 `EmptyState` 占满剩余高度，或者像工作区网格一样显式给它内容区的宽高。组件会在该区域居中，并根据空间换行。
 - 窗口拖动从 `ClippyTheme` 的对应标题栏函数判断命中区域。内容、筛选、选中状态以及异步操作由业务窗口负责。
 
-可从[设置](settings.slint)、[历史列表](history.slint)、[历史侧栏](history-preview.slint)、[工具箱](tools.slint)、[动作面板](launcher.slint)、[编辑器](editor.slint)、[查看器](viewer.slint)、[贴图工作区](workspace-grid.slint)和[录屏库](recording.slint)查看接入。新页面至少检查窄窗口和明暗主题，涉及可点击控件时也检查键盘操作。 [需求 SLINT-UI-COMPONENTS-01](../../../docs/superpowers/specs/2026-12-01-slint-ui-components.md) · [需求 SLINT-CANVAS-TOOLS-01](../../../docs/superpowers/specs/2026-12-01-slint-canvas-tools.md)
+可从[设置](settings.slint)、[历史列表](history.slint)、[历史侧栏](history-preview.slint)、[工具箱](tools.slint)、[动作面板](launcher.slint)、[编辑器](editor.slint)、[查看器](viewer.slint)、[贴图](pins.slint)、[识字](vision.slint)、[公式](formula.slint)、[贴图工作区](workspace-grid.slint)和[录屏库](recording.slint)查看接入。新页面至少检查窄窗口和明暗主题，涉及可点击控件时也检查键盘操作。 [需求 SLINT-UI-COMPONENTS-01](../../../docs/superpowers/specs/2026-12-01-slint-ui-components.md) · [需求 SLINT-CANVAS-TOOLS-01](../../../docs/superpowers/specs/2026-12-01-slint-canvas-tools.md) · [需求 v2.1 重构](../../../docs/superpowers/specs/2026-12-15-capture-pin-vision-redesign.md)

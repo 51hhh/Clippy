@@ -1,11 +1,15 @@
-import { LineEdit, TextEdit } from "std-widgets.slint";
+import { LineEdit, Slider, TextEdit } from "std-widgets.slint";
 import { CanvasBox, CanvasDeleteButton, CanvasIcons, CanvasOutline } from "canvas-tools.slint";
 import { ClippyIcon, ClippyTheme, SurfaceButton } from "components.slint";
 import { CodeMarker, CodeMarkerLayer, CodeMatch, CodeMatchList } from "vision.slint";
 
-export enum CaptureAction { copy, save, edit, longshot, record, pin, recognize }
-export enum CaptureTool { select, rectangle, ellipse, line, arrow, highlight, pen, text, mosaic, object, eraser }
-export struct CaptureMark { x0: float, y0: float, x1: float, y1: float, tool: CaptureTool, ink: color, stroke: float }
+export enum CaptureAction { copy, save, edit, longshot, record, pin, recognize, formula }
+export enum CaptureTool { select, rectangle, ellipse, line, arrow, highlight, pen, text, step, mosaic, spotlight, object, eraser }
+export struct CaptureMark {
+    x0: float, y0: float, x1: float, y1: float,
+    tool: CaptureTool, ink: color, stroke: float,
+    step-number: int, capsule: bool,
+}
 export struct CapturePoint { x: float, y: float }
 export struct CaptureMosaic {
     source: image, x: float, y: float, width: float, height: float, tiled-width: float, tiled-height: float, work-pixels: int
@@ -16,8 +20,6 @@ export struct DesktopPreview {
     active: bool, dragging: bool, controls: bool, left: float, top: float, right: float, bottom: float,
     edge-left: bool, edge-top: bool, edge-right: bool, edge-bottom: bool, pixel-width: int, pixel-height: int,
 }
-struct ToolButton { label: string, tool: CaptureTool, drawing: string }
-struct CaptureCommand { label: string, action: CaptureAction, drawing: string }
 struct OverlayInk { ink: color, label: string }
 struct SelectionBounds { left: length, top: length, right: length, bottom: length }
 enum SelectionGesture { select, move, resize }
@@ -25,14 +27,43 @@ enum SelectionGesture { select, move, resize }
 component OverlayButton inherits SurfaceButton {
     in property <string> drawing;
     in property <color> ink: #e5e7eb;
+    in property <bool> has-menu: false;
+    in property <bool> active-dot: false;
     caption: "";
-    border-radius: 5px;
-    background: self.selected ? #355986 : self.hovered ? #ffffff20 : transparent;
+    border-radius: 6px;
+    background: self.selected ? #2d62a3 : self.hovered ? #ffffff1e : transparent;
     border-color: #80b6fc;
     ClippyIcon {
-        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-        drawing: root.drawing; ink: root.enabled ? root.ink : #7e8490;
+        x: (parent.width - self.width) / 2 - (root.has-menu ? 2px : 0px);
+        y: (parent.height - self.height) / 2;
+        width: 16px; height: 16px;
+        drawing: root.drawing;
+        ink: root.enabled ? (root.selected ? #ffffff : root.ink) : #7e8490;
     }
+    if root.has-menu: Path {
+        x: parent.width - 7px;
+        y: parent.height - 7px;
+        width: 5px; height: 5px;
+        viewbox-width: 6; viewbox-height: 6;
+        commands: "M5 1L5 5L1 5Z";
+        fill: root.enabled ? #c7cdd8 : #666b75;
+    }
+    if root.active-dot && !root.selected: Rectangle {
+        x: parent.width - 6px; y: 3px;
+        width: 5px; height: 5px; border-radius: 2.5px;
+        background: #38bdf8;
+    }
+}
+
+component PillChip inherits SurfaceButton {
+    height: 24px;
+    preferred-height: 24px;
+    horizontal-padding: 9px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.selected ? #60a5fa : #ffffff24;
+    background: root.selected ? #0a84ff38 : root.hovered ? #ffffff18 : #ffffff0c;
+    custom-foreground: root.selected ? #ffffff : root.danger ? #fca5a5 : #e2e8f0;
 }
 
 component MarkVisual inherits Rectangle {
@@ -51,14 +82,32 @@ component MarkVisual inherits Rectangle {
     private property <length> size-y: abs(root.first-y - root.last-y);
     private property <float> dx: (root.last-x - root.first-x) / 1px;
     private property <float> dy: (root.last-y - root.first-y) / 1px;
-    private property <float> direction-x: root.dx / max(1.0, sqrt(root.dx * root.dx + root.dy * root.dy));
-    private property <float> direction-y: root.dy / max(1.0, sqrt(root.dx * root.dx + root.dy * root.dy));
+    private property <float> dist: sqrt(root.dx * root.dx + root.dy * root.dy);
+    private property <float> direction-x: root.dx / max(1.0, root.dist);
+    private property <float> direction-y: root.dy / max(1.0, root.dist);
+    private property <length> step-radius: clamp(11.0 + root.mark.stroke * 2.2, 12.0, 42.0) * root.pixel-scale;
+    private property <length> font-px: max(14.0, root.mark.stroke * 4.0) * root.pixel-scale;
+    private property <color> contrast-ink:
+        (root.mark.ink.red * 2126 + root.mark.ink.green * 7152 + root.mark.ink.blue * 722) > 1734000
+            ? #0f172a : #ffffff;
 
     if root.mark.tool == CaptureTool.rectangle || root.mark.tool == CaptureTool.highlight: Rectangle {
         x: root.left; y: root.top; width: root.size-x; height: root.size-y;
         border-width: root.mark.tool == CaptureTool.rectangle ? root.weight : 0px;
         border-color: root.mark.ink;
-        background: root.mark.tool == CaptureTool.highlight ? root.mark.ink.with-alpha(0.3) : transparent;
+        background: root.mark.tool == CaptureTool.highlight ? root.mark.ink.with-alpha(0.32) : transparent;
+    }
+    if root.mark.tool == CaptureTool.spotlight: Rectangle {
+        width: parent.width; height: parent.height;
+        background: transparent;
+        Rectangle { x: 0px; y: 0px; width: parent.width; height: root.top; background: #00000099; }
+        Rectangle { x: 0px; y: root.top + root.size-y; width: parent.width; height: max(0px, parent.height - (root.top + root.size-y)); background: #00000099; }
+        Rectangle { x: 0px; y: root.top; width: root.left; height: root.size-y; background: #00000099; }
+        Rectangle { x: root.left + root.size-x; y: root.top; width: max(0px, parent.width - (root.left + root.size-x)); height: root.size-y; background: #00000099; }
+        Rectangle {
+            x: root.left; y: root.top; width: root.size-x; height: root.size-y;
+            border-width: 1px; border-color: #ffffffcc; background: transparent;
+        }
     }
     if root.mark.tool == CaptureTool.ellipse && root.size-x > 0px && root.size-y > 0px: Path {
         width: parent.width; height: parent.height;
@@ -84,13 +133,58 @@ component MarkVisual inherits Rectangle {
         stroke: root.mark.ink; stroke-width: root.weight; stroke-line-cap: round; stroke-line-join: round;
         commands: root.path;
     }
-    if root.mark.tool == CaptureTool.text: Text {
+    if root.mark.tool == CaptureTool.step && root.dist > (root.step-radius / 1px + 2.0): Path {
+        width: parent.width; height: parent.height;
+        fit: preserve;
+        fill: root.mark.ink;
+        stroke: #ffffffdd; stroke-width: 1.2px;
+        commands: "M " + (root.first-x / 1px - root.direction-y * (root.step-radius / 1px * 0.45)) + " "
+            + (root.first-y / 1px + root.direction-x * (root.step-radius / 1px * 0.45))
+            + " L " + (root.first-x / 1px + root.direction-y * (root.step-radius / 1px * 0.45)) + " "
+            + (root.first-y / 1px - root.direction-x * (root.step-radius / 1px * 0.45))
+            + " L " + (root.last-x / 1px) + " " + (root.last-y / 1px) + " Z";
+    }
+    if root.mark.tool == CaptureTool.step: Rectangle {
+        x: root.first-x - root.step-radius;
+        y: root.first-y - root.step-radius;
+        width: root.step-radius * 2;
+        height: root.step-radius * 2;
+        border-radius: root.step-radius;
+        background: root.mark.ink;
+        border-width: 1.6px;
+        border-color: #ffffffea;
+        Text {
+            text: "" + max(1, root.mark.step-number);
+            color: root.contrast-ink;
+            font-size: root.step-radius * 1.1;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if root.mark.tool == CaptureTool.text && !root.mark.capsule: Text {
         x: root.first-x; y: root.first-y;
         width: root.width - self.x; height: self.preferred-height;
         text: root.caption; color: root.mark.ink;
-        font-family: "Noto Sans CJK SC"; font-weight: 400;
-        font-size: max(14.0, root.mark.stroke * 4.0) * root.pixel-scale;
+        font-family: "Noto Sans CJK SC"; font-weight: 500;
+        font-size: root.font-px;
         overflow: clip;
+    }
+    if root.mark.tool == CaptureTool.text && root.mark.capsule: Rectangle {
+        x: clamp(root.first-x, 0px, max(0px, parent.width - self.width));
+        y: clamp(root.first-y, 0px, max(0px, parent.height - self.height));
+        width: capsule-txt.preferred-width + max(14px, root.font-px * 0.9);
+        height: capsule-txt.preferred-height + max(6px, root.font-px * 0.36);
+        border-radius: clamp(self.height * 0.36, 5px, 16px);
+        background: root.mark.ink.with-alpha(0.92);
+        capsule-txt := Text {
+            x: (parent.width - self.preferred-width) / 2;
+            y: (parent.height - self.preferred-height) / 2;
+            text: root.caption;
+            color: root.contrast-ink;
+            font-family: "Noto Sans CJK SC"; font-weight: 600;
+            font-size: root.font-px;
+        }
     }
     if root.mark.tool == CaptureTool.mosaic: Rectangle {
         x: root.left; y: root.top; width: root.size-x; height: root.size-y;
@@ -116,6 +210,8 @@ export component CaptureWindow inherits Window {
     in-out property <CanvasBox> selected-mark;
     in property <string> pen-path;
     in property <bool> mosaic-pending;
+    in-out property <bool> redact-pending;
+    private property <bool> effect-pending: root.mosaic-pending || root.redact-pending;
     in-out property <string> annotation-error;
     in property <bool> scan-visible;
     in property <bool> scan-busy;
@@ -124,9 +220,33 @@ export component CaptureWindow inherits Window {
     in property <[CodeMatch]> scan-matches;
     in property <[CodeMarker]> scan-markers;
     in property <int> scan-selected: -1;
+
+    // 新增：纯像素吸附、圆角自动探测、水印、Step 与胶囊文本参数
+    in-out property <bool> auto-snap-enabled: true;
+    in-out property <CaptureWindowTarget> visual-snap-target: { left: 0, top: 0, right: 0, bottom: 0, title: "" };
+    in-out property <bool> visual-snap-active: false;
+    in-out property <int> snap-layer-index: 0;
+    in-out property <int> snap-layer-count: 0;
+    out property <bool> visual-snapped-selection: false;
+    in-out property <int> corner-radius: 0;
+    in-out property <bool> corner-auto-detected: false;
+    in-out property <bool> corner-manual-override: false;
+    in-out property <int> watermark-mode: 0; // 0=off, 1=corner, 2=tiled
+    in-out property <string> watermark-text: "";
+    in-out property <bool> watermark-include-date: false;
+    in-out property <float> watermark-opacity: 0.24;
+    in property <string> today-date: "";
+    in-out property <int> next-step-number: 1;
+    in-out property <bool> text-capsule: false;
+
     callback cancel();
     callback confirm(CaptureAction, float, float, float, float);
     callback scan-selection(float, float, float, float);
+    callback smart-redact(float, float, float, float);
+    callback detect-window-corner-radius(int);
+    callback hover-snap-point(float, float, int);
+    callback cycle-snap-layer();
+    callback reset-step-number();
     callback scan-desktop();
     callback invalidate-scan();
     callback select-scan-code(int);
@@ -159,16 +279,39 @@ export component CaptureWindow inherits Window {
     private property <length> selection-height: root.bottom - root.top;
     private property <bool> selected: root.owns-selection && root.selection-width >= 1px && root.selection-height >= 1px;
     private property <bool> ready: root.selected && !drag.pressed && !root.desktop-preview.active;
-    private property <CaptureTool> active-tool;
+    private property <CaptureTool> active-tool: CaptureTool.select;
+    private property <int> shape-variant: 0; // 0=rect, 1=ellipse, 2=spotlight
+    private property <int> brush-variant: 0; // 0=pen, 1=highlight, 2=line
+    private property <int> active-popup: 0;  // 0=none, 1=recognize, 2=style
+    private property <string> watermark-preview: root.watermark-include-date
+        ? (root.watermark-text != "" && root.today-date != ""
+            ? root.watermark-text + " · " + root.today-date
+            : root.watermark-text != "" ? root.watermark-text : root.today-date)
+        : root.watermark-text;
+    private property <bool> hints-expanded: true;
+    private property <int> active-group:
+        root.active-tool == CaptureTool.rectangle || root.active-tool == CaptureTool.ellipse || root.active-tool == CaptureTool.spotlight ? 1
+        : root.active-tool == CaptureTool.pen || root.active-tool == CaptureTool.highlight || root.active-tool == CaptureTool.line ? 2
+        : root.active-tool == CaptureTool.arrow ? 3
+        : root.active-tool == CaptureTool.text ? 4
+        : root.active-tool == CaptureTool.step ? 5
+        : root.active-tool == CaptureTool.mosaic ? 6
+        : root.active-tool == CaptureTool.object ? 7
+        : root.active-tool == CaptureTool.eraser ? 8
+        : 0;
+    private property <bool> subbar-visible: root.active-group > 0;
     private property <bool> marking: root.owns-selection && root.active-tool != CaptureTool.select;
     private property <bool> covers-output: root.selection-width >= root.width - 1px
         && root.selection-height >= root.height - 1px;
     private property <int> pressed-window: -1;
-    private property <int> hovered-window: drag.has-hover && !drag.pressed && !root.marking
-        && !root.desktop-preview.active && !root.mosaic-pending && !root.near-selection(drag.mouse-x, drag.mouse-y)
+    private property <int> hovered-window: root.auto-snap-enabled && drag.has-hover && !drag.pressed && !root.marking
+        && !root.desktop-preview.active && !root.effect-pending && !root.near-selection(drag.mouse-x, drag.mouse-y)
         ? root.hit-window(drag.mouse-x, drag.mouse-y) : -1;
-    private property <SelectionBounds> hover-bounds: root.hovered-window >= 0
-        ? root.window-bounds(root.window-targets[root.hovered-window])
+    private property <bool> hover-visual: root.auto-snap-enabled && drag.has-hover && !drag.pressed && !root.marking
+        && !root.desktop-preview.active && !root.effect-pending && root.visual-snap-active;
+    private property <SelectionBounds> hover-bounds:
+        root.hover-visual ? root.window-bounds(root.visual-snap-target)
+        : root.hovered-window >= 0 ? root.window-bounds(root.window-targets[root.hovered-window])
         : { left: 0px, top: 0px, right: 0px, bottom: 0px };
     private property <SelectionBounds> desktop-bounds: {
         left: root.desktop-preview.left * root.width, right: root.desktop-preview.right * root.width,
@@ -180,9 +323,9 @@ export component CaptureWindow inherits Window {
     private property <SelectionBounds> revealed: root.desktop-preview.active ? root.desktop-bounds
         : root.selected ? { left: root.left, top: root.top, right: root.right, bottom: root.bottom } : root.hover-bounds;
     private property <bool> reveals-region: root.desktop-preview.active
-        ? root.desktop-visible : root.selected || root.hovered-window >= 0;
+        ? root.desktop-visible : root.selected || root.hovered-window >= 0 || root.hover-visual;
     private property <color> active-ink: #ff3b30;
-    private property <float> stroke: 3.0;
+    private property <float> stroke: 3.5;
     private property <SelectionGesture> gesture;
     private property <SelectionBounds> drag-start;
     private property <int> resize-x;
@@ -195,48 +338,40 @@ export component CaptureWindow inherits Window {
     private property <color> shade: #00000057;
     private property <length> pixel-scale: root.width / max(1, root.source-width);
     private property <length> gap: 8px;
-    private property <length> toolbar-width: min(560px, root.width - 2 * root.gap);
-    private property <length> toolbar-height: 76px;
-    private property <length> tool-width: min(32px, (root.toolbar-width - 24px) / (root.tools.length + root.commands.length + 1));
+
+    // 撤销/重做左伸锚定算法：存在历史时仅向左拓展 `undo-cluster-w`，保持主按钮坐标纹丝不动。
+    private property <bool> has-history-btns: root.can-undo-marks || root.can-redo-marks;
+    private property <length> undo-cluster-w: root.has-history-btns ? 64px : 0px;
+    private property <length> core-bar-w: min(578px, root.width - 2 * root.gap);
+    private property <length> toolbar-width: min(root.width - 2 * root.gap, root.core-bar-w + root.undo-cluster-w);
+    private property <length> toolbar-height: root.subbar-visible ? 78px : 40px;
+    private property <length> core-anchor-x: clamp(root.right - root.core-bar-w, root.gap, root.width - root.core-bar-w - root.gap);
+    private property <length> toolbar-x: max(root.gap, root.core-anchor-x - root.undo-cluster-w);
     private property <bool> toolbar-below: root.bottom + root.toolbar-height + 2 * root.gap <= root.height;
     private property <length> toolbar-y: root.toolbar-below
         ? root.bottom + root.gap : max(root.gap, root.top - root.toolbar-height - root.gap);
+
     private property <length> chip-height: 22px;
     private property <length> chip-y: !root.ready || root.toolbar-below
         ? max(root.gap, root.top - root.chip-height - 4px)
         : root.toolbar-y >= root.gap + root.chip-height + 4px
             ? root.toolbar-y - root.chip-height - 4px
             : min(root.height - root.chip-height - root.gap, root.toolbar-y + root.toolbar-height + 4px);
-    private property <[ToolButton]> tools: [
-        { label: @tr("Select"), tool: CaptureTool.select, drawing: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 8v8M8 12h8" },
-        { label: @tr("Rectangle"), tool: CaptureTool.rectangle, drawing: CanvasIcons.rectangle },
-        { label: @tr("Ellipse"), tool: CaptureTool.ellipse, drawing: CanvasIcons.ellipse },
-        { label: @tr("Line"), tool: CaptureTool.line, drawing: CanvasIcons.line },
-        { label: @tr("Arrow"), tool: CaptureTool.arrow, drawing: CanvasIcons.arrow },
-        { label: @tr("Highlight"), tool: CaptureTool.highlight, drawing: CanvasIcons.highlight },
-        { label: @tr("Pen"), tool: CaptureTool.pen, drawing: CanvasIcons.pen },
-        { label: @tr("Text"), tool: CaptureTool.text, drawing: CanvasIcons.text },
-        { label: @tr("Mosaic"), tool: CaptureTool.mosaic, drawing: CanvasIcons.mosaic },
-        { label: @tr("Object"), tool: CaptureTool.object, drawing: CanvasIcons.object },
-        { label: @tr("Eraser"), tool: CaptureTool.eraser, drawing: CanvasIcons.eraser },
-    ];
-    private property <[CaptureCommand]> commands: [
-        { label: @tr("Edit image"), action: CaptureAction.edit, drawing: CanvasIcons.edit },
-        { label: @tr("Scrolling capture"), action: CaptureAction.longshot, drawing: "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M9 8l3 3 3-3 M9 13l3 3 3-3" },
-        { label: @tr("Record"), action: CaptureAction.record, drawing: "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18 M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 1 1 0-7" },
-        { label: @tr("Pin to desktop"), action: CaptureAction.pin, drawing: root.pin-icon },
-        { label: @tr("Recognize text"), action: CaptureAction.recognize, drawing: root.recognize-icon },
-    ];
+
     private property <string> pin-icon: CanvasIcons.pin;
     private property <string> recognize-icon: CanvasIcons.recognize;
+    private property <string> save-icon: CanvasIcons.save;
+    private property <string> copy-icon: CanvasIcons.check;
+    private property <string> scan-icon: CanvasIcons.scan;
+    private property <string> edit-icon: CanvasIcons.edit;
+    private property <string> longshot-icon: "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M9 8l3 3 3-3 M9 13l3 3 3-3";
+    private property <string> record-icon: "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18 M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 1 1 0-7";
+    private property <string> cancel-icon: CanvasIcons.cancel;
+
     private property <[OverlayInk]> inks: [
         { ink: #ff3b30, label: @tr("Red") }, { ink: #ffcf36, label: @tr("Yellow") }, { ink: #38c875, label: @tr("Green") },
         { ink: #0a84ff, label: @tr("Blue") }, { ink: #ffffff, label: @tr("White") }, { ink: #17191f, label: @tr("Black") },
     ];
-    private property <string> cancel-icon: CanvasIcons.cancel;
-    private property <string> save-icon: CanvasIcons.save;
-    private property <string> copy-icon: CanvasIcons.check;
-    private property <string> scan-icon: CanvasIcons.scan;
 
     title: @tr("Clippy Screenshot");
     no-frame: true;
@@ -286,8 +421,26 @@ export component CaptureWindow inherits Window {
         }
     }
 
+    function select-tool(tool: CaptureTool) {
+        if !root.effect-pending && root.finish-caption() {
+            root.active-popup = 0;
+            root.active-tool = tool;
+            if tool == CaptureTool.rectangle { root.shape-variant = 0; }
+            else if tool == CaptureTool.ellipse { root.shape-variant = 1; }
+            else if tool == CaptureTool.spotlight { root.shape-variant = 2; }
+            else if tool == CaptureTool.pen { root.brush-variant = 0; }
+            else if tool == CaptureTool.highlight { root.brush-variant = 1; }
+            else if tool == CaptureTool.line { root.brush-variant = 2; }
+            if tool != CaptureTool.object {
+                root.clear-selected-mark();
+            }
+            keys.focus();
+        }
+    }
+
     function commit(action: CaptureAction) {
-        if !root.mosaic-pending && root.finish-caption() {
+        if !root.effect-pending && root.finish-caption() {
+            root.active-popup = 0;
             root.confirm(action, root.left / root.width, root.top / root.height, root.right / root.width, root.bottom / root.height);
         }
     }
@@ -311,43 +464,60 @@ export component CaptureWindow inherits Window {
     }
 
     keys := FocusScope {
-        x: 0px;
-        y: 0px;
-        width: root.width;
-        height: root.height;
+        x: 0px; y: 0px; width: root.width; height: root.height;
         focus-on-click: false;
         capture-key-pressed(event) => {
             if root.owns-selection && root.entering-text && !root.desktop-preview.active {
                 return reject;
             }
+            if root.active-popup == 2 {
+                // 样式浮窗含水印文本输入框：仅 Esc 关弹窗，其余交由输入框处理。
+                if event.text == Key.Escape {
+                    root.active-popup = 0;
+                    keys.focus();
+                    return accept;
+                }
+                return reject;
+            }
             if event.text == Key.Escape {
-                if root.scan-visible {
+                if root.active-popup != 0 {
+                    root.active-popup = 0;
+                    keys.focus();
+                } else if root.scan-visible {
                     root.invalidate-scan();
+                    keys.focus();
+                } else if root.active-tool != CaptureTool.select {
+                    root.active-tool = CaptureTool.select;
+                    root.clear-selected-mark();
                     keys.focus();
                 } else {
                     root.cancel();
                 }
                 return accept;
             }
+            if event.text == Key.Tab && root.auto-snap-enabled && !root.selected && !drag.pressed && !root.effect-pending {
+                root.cycle-snap-layer();
+                return accept;
+            }
             if root.scan-visible {
                 return reject;
             }
             if root.desktop-preview.active && event.text == Key.Return {
-                if root.desktop-valid {
+                if !root.effect-pending && root.desktop-valid {
                     root.confirm-desktop(CaptureAction.copy);
                 }
                 return accept;
             }
-            if root.ready && root.selected-mark.active && !root.mosaic-pending
+            if root.ready && root.selected-mark.active && !root.effect-pending
                 && (event.text == Key.Delete || event.text == Key.Backspace) {
                 root.delete-selected-mark();
                 return accept;
             }
-            if root.ready && event.text == Key.Return {
+            if root.ready && !root.effect-pending && event.text == Key.Return {
                 root.commit(CaptureAction.copy);
                 return accept;
             }
-            if root.ready && !root.mosaic-pending && (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt {
+            if root.ready && !root.effect-pending && (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt {
                 let z = event.text == "z" || event.text == "Z";
                 if z && !event.modifiers.shift && root.can-undo-marks {
                     root.undo-mark();
@@ -363,16 +533,13 @@ export component CaptureWindow inherits Window {
         }
 
         Rectangle {
-            width: parent.width;
-            height: parent.height;
+            width: parent.width; height: parent.height;
             background: root.portal-stream ? #161616 : transparent;
             visible: !root.blank;
 
         Image {
-            width: parent.width;
-            height: parent.height;
-            source: root.frame;
-            image-fit: fill;
+            width: parent.width; height: parent.height;
+            source: root.frame; image-fit: fill;
         }
 
         if !root.reveals-region: Rectangle { x: 0px; y: 0px; width: root.width; height: root.height; background: #00000061; }
@@ -390,14 +557,14 @@ export component CaptureWindow inherits Window {
             x: root.revealed.right; y: root.revealed.top; width: root.width - root.revealed.right;
             height: root.revealed.bottom - root.revealed.top; background: root.shade;
         }
-        if root.hovered-window >= 0: Rectangle {
+        if root.hovered-window >= 0 || root.hover-visual: Rectangle {
             x: root.hover-bounds.left;
             y: root.hover-bounds.top;
             width: root.hover-bounds.right - self.x;
             height: root.hover-bounds.bottom - self.y;
             border-width: 2px;
-            border-color: #0a84ff;
-            background: transparent;
+            border-color: root.hover-visual ? #38bdf8 : #0a84ff;
+            background: root.hover-visual ? #38bdf814 : transparent;
         }
         if root.desktop-preview.active && root.desktop-visible: Rectangle {
             x: root.desktop-bounds.left;
@@ -418,11 +585,12 @@ export component CaptureWindow inherits Window {
         }
 
         drag := TouchArea {
-            enabled: !root.marking && !root.mosaic-pending;
+            enabled: !root.marking && !root.effect-pending;
             mouse-cursor: crosshair;
             pointer-event(event) => {
                 if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                     root.invalidate-scan();
+                    root.active-popup = 0;
                     let point-x = self.mouse-x;
                     let point-y = self.mouse-y;
                     let margin = 7px;
@@ -435,8 +603,13 @@ export component CaptureWindow inherits Window {
                     root.drag-start = { left: root.left, top: root.top, right: root.right, bottom: root.bottom };
                     root.moved-selection = false;
                     if root.gesture == SelectionGesture.select {
-                        root.pressed-window = root.hit-window(point-x, point-y);
+                        root.pressed-window = root.auto-snap-enabled ? root.hit-window(point-x, point-y) : -1;
                         root.snapped-window = -1;
+                        root.visual-snapped-selection = false;
+                        if !root.corner-manual-override {
+                            root.corner-radius = 0;
+                            root.corner-auto-detected = false;
+                        }
                         if root.desktop-enabled {
                             root.begin-desktop-selection();
                             root.active-tool = CaptureTool.select;
@@ -457,10 +630,20 @@ export component CaptureWindow inherits Window {
                         if root.desktop-enabled {
                             root.reset-desktop-selection();
                         }
-                        root.snapped-window = root.pressed-window;
-                        root.set-bounds(root.snapped-window >= 0
-                            ? root.window-bounds(root.window-targets[root.snapped-window])
-                            : { left: 0px, top: 0px, right: root.width, bottom: root.height });
+                        if root.auto-snap-enabled && root.visual-snap-active {
+                            root.snapped-window = -1;
+                            root.visual-snapped-selection = true;
+                            root.set-bounds(root.window-bounds(root.visual-snap-target));
+                        } else {
+                            root.visual-snapped-selection = false;
+                            root.snapped-window = root.pressed-window;
+                            root.set-bounds(root.snapped-window >= 0
+                                ? root.window-bounds(root.window-targets[root.snapped-window])
+                                : { left: 0px, top: 0px, right: root.width, bottom: root.height });
+                            if root.snapped-window >= 0 {
+                                root.detect-window-corner-radius(root.snapped-window);
+                            }
+                        }
                     } else {
                         root.update-drag(self.pressed-x, self.pressed-y, self.mouse-x, self.mouse-y, true);
                     }
@@ -475,6 +658,7 @@ export component CaptureWindow inherits Window {
                     if !root.moved-selection {
                         root.clear-marks();
                         root.snapped-window = -1;
+                        root.visual-snapped-selection = false;
                         root.moved-selection = true;
                     }
                     let dx = self.mouse-x - self.pressed-x;
@@ -492,31 +676,45 @@ export component CaptureWindow inherits Window {
                         if root.resize-y < 0 { root.top = clamp(root.drag-start.top + dy, 0px, root.drag-start.bottom - 1px); }
                         if root.resize-y > 0 { root.bottom = clamp(root.drag-start.bottom + dy, root.drag-start.top + 1px, root.height); }
                     }
+                } else if !self.pressed && root.auto-snap-enabled && !root.selected && !root.desktop-preview.active {
+                    let hovered = root.hit-window(self.mouse-x, self.mouse-y);
+                    root.hover-snap-point(
+                        self.mouse-x / root.width * root.source-width,
+                        self.mouse-y / root.height * root.source-height,
+                        hovered
+                    );
                 }
             }
         }
 
-        if root.hovered-window >= 0 && root.window-targets[root.hovered-window].title != "": Rectangle {
+        // 悬停吸附标题与纯像素层次徽章
+        if (root.hovered-window >= 0 && root.window-targets[root.hovered-window].title != "") || (root.hover-visual && root.snap-layer-count > 0): Rectangle {
             x: clamp(root.hover-bounds.left, root.gap, root.width - self.width - root.gap);
             y: max(root.gap, root.hover-bounds.top - root.chip-height - 4px);
-            width: min(title-text.preferred-width + 14px, 280px, root.width - 2 * root.gap);
+            width: min(hover-label.preferred-width + 16px, 320px, root.width - 2 * root.gap);
             height: root.chip-height;
             border-radius: 5px;
-            background: #202124;
-            title-text := Text {
-                x: 7px; y: 0px; width: parent.width - 14px; height: parent.height;
-                text: root.window-targets[root.hovered-window].title;
-                font-size: 12px; color: #ffffff; vertical-alignment: center;
+            background: #202124e8;
+            hover-label := Text {
+                x: 8px; y: 0px; width: parent.width - 16px; height: parent.height;
+                text: root.hover-visual
+                    ? @tr("UI Region") + (root.snap-layer-count > 1 ? " (" + (root.snap-layer-index + 1) + "/" + root.snap-layer-count + " · Tab)" : "")
+                    : root.window-targets[root.hovered-window].title
+                        + (root.snap-layer-count > 1 ? " · Tab" : "");
+                font-size: 11px; color: #ffffff; vertical-alignment: center;
                 overflow: elide;
             }
         }
 
+        // 选区内容容器（带圆角裁剪 + 水印实时预览 + 标注图层）
         if root.selected && !root.desktop-preview.active: Rectangle {
             x: root.left;
             y: root.top;
             width: root.right - root.left;
             height: root.bottom - root.top;
+            border-radius: root.corner-radius * root.pixel-scale;
             clip: true;
+
             for item in root.marks: Rectangle {
                 width: parent.width; height: parent.height;
                 if item.geometry.tool == CaptureTool.mosaic: Rectangle {
@@ -531,23 +729,48 @@ export component CaptureWindow inherits Window {
                     }
                 }
             }
-            Path {
-                width: parent.width;
-                height: parent.height;
-                stroke: #0a84ff;
-                stroke-width: 2px;
-                stroke-dash-array: [5px, 4px];
-                commands: "M1 1 H " + (self.width / 1px - 1) + " V " + (self.height / 1px - 1) + " H1 Z";
-            }
             for item in root.marks: MarkVisual {
                 x: 0px; y: 0px; width: parent.width; height: parent.height;
                 visible: item.geometry.tool != CaptureTool.mosaic;
                 mark: item.geometry; pixel-scale: root.pixel-scale; path: item.path; caption: item.text;
             }
+            // 水印实时预览（文字与日期皆空时不显示任何文字）
+            if root.watermark-mode == 1 && root.watermark-preview != "": Text {
+                x: max(8px, parent.width - self.preferred-width - 12px);
+                y: max(6px, parent.height - self.preferred-height - 10px);
+                text: root.watermark-preview;
+                font-size: clamp(min(parent.width, parent.height) * 0.03, 11px, 18px);
+                font-weight: 600;
+                color: #ffffff.with-alpha(clamp(root.watermark-opacity, 0.05, 0.85));
+            }
+            if root.watermark-mode == 2 && root.watermark-preview != "": Rectangle {
+                width: parent.width; height: parent.height;
+                background: transparent;
+                for row in [0, 1, 2]: Rectangle {
+                    x: 0px;
+                    y: (row + 0.4) * parent.height / 3 - 10px;
+                    width: parent.width; height: 22px;
+                    background: transparent;
+                    for col in [0, 1, 2]: Text {
+                        x: (col + (row == 1 ? 0.35 : 0.2)) * parent.width / 3;
+                        text: root.watermark-preview;
+                        font-size: clamp(min(root.selection-width, root.selection-height) * 0.032, 12px, 20px);
+                        font-weight: 600;
+                        color: #ffffff.with-alpha(clamp(root.watermark-opacity, 0.05, 0.85));
+                    }
+                }
+            }
+            Rectangle {
+                width: parent.width; height: parent.height;
+                border-width: 1.5px;
+                border-radius: parent.border-radius;
+                border-color: #0a84ff;
+                background: transparent;
+            }
             CanvasOutline { bounds: root.selected-mark; }
             mark-drag := TouchArea {
-                enabled: root.marking && (root.marks.length < 64 || root.active-tool == CaptureTool.object || root.active-tool == CaptureTool.eraser)
-                    && !root.entering-text && !root.mosaic-pending;
+                enabled: root.marking && (root.marks.length < 80 || root.active-tool == CaptureTool.object || root.active-tool == CaptureTool.eraser)
+                    && !root.entering-text && !root.effect-pending;
                 mouse-cursor: root.active-tool == CaptureTool.object ? pointer
                     : root.active-tool == CaptureTool.text ? text : crosshair;
                 property <float> cursor-x: clamp(self.mouse-x / self.width, 0.0, 1.0);
@@ -557,6 +780,7 @@ export component CaptureWindow inherits Window {
                     y0: clamp(self.pressed-y / self.height, 0.0, 1.0),
                     x1: self.cursor-x, y1: self.cursor-y,
                     tool: root.active-tool, ink: root.active-ink, stroke: root.stroke,
+                    step-number: root.next-step-number, capsule: root.text-capsule,
                 };
                 function sample(begin: bool) {
                     root.sample-pen(begin, self.cursor-x, self.cursor-y, self.width / 1px, self.height / 1px);
@@ -571,6 +795,7 @@ export component CaptureWindow inherits Window {
                 pointer-event(event) => {
                     if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                         root.annotation-error = "";
+                        root.active-popup = 0;
                         if root.active-tool == CaptureTool.object {
                             root.select-mark(self.cursor-x, self.cursor-y, self.width / 1px, self.height / 1px);
                         } else if root.active-tool == CaptureTool.eraser {
@@ -585,7 +810,7 @@ export component CaptureWindow inherits Window {
                             root.finish-move-mark(self.cursor-x, self.cursor-y, root.left / root.width, root.top / root.height,
                                 root.right / root.width, root.bottom / root.height);
                         } else if root.active-tool == CaptureTool.eraser {
-                            // 单次点击已按需移除最上层命中的标注，松开不再重复处理。
+                            // 单击删除最上层命中标注，松开不重复动作。
                         } else if root.active-tool == CaptureTool.pen {
                             self.sample(false);
                             root.finish-pen(self.current);
@@ -593,6 +818,8 @@ export component CaptureWindow inherits Window {
                             root.draft-mark = self.current;
                             root.entering-text = true;
                             caption-entry.focus();
+                        } else if root.active-tool == CaptureTool.step {
+                            root.add-mark({ geometry: self.current });
                         } else {
                             let dx = abs(self.current.x1 - self.current.x0) * self.width;
                             let dy = abs(self.current.y1 - self.current.y0) * self.height;
@@ -610,7 +837,7 @@ export component CaptureWindow inherits Window {
                     }
                 }
             }
-            if root.selected-mark.active && root.active-tool == CaptureTool.object && !root.mosaic-pending: CanvasDeleteButton {
+            if root.selected-mark.active && root.active-tool == CaptureTool.object && !root.effect-pending: CanvasDeleteButton {
                 x: clamp(root.selected-mark.right * parent.width - self.width, 4px, max(4px, parent.width - self.width - 4px));
                 y: clamp(root.selected-mark.top * parent.height - self.height - 6px, 4px, max(4px, parent.height - self.height - 4px));
                 clicked => { root.delete-selected-mark(); keys.focus(); }
@@ -623,210 +850,692 @@ export component CaptureWindow inherits Window {
             }
         }
 
+        // 8 个选区拖拽调节手柄（保持可见但不阻挡选区标注交互）
         if root.ready && !root.marking: Rectangle {
-            x: root.left;
-            y: root.top;
-            width: root.right - root.left;
-            height: root.bottom - root.top;
+            x: root.left; y: root.top; width: root.right - root.left; height: root.bottom - root.top;
             for handle in [{ x: 0.0, y: 0.0 }, { x: 0.5, y: 0.0 }, { x: 1.0, y: 0.0 },
                            { x: 0.0, y: 0.5 }, { x: 1.0, y: 0.5 },
                            { x: 0.0, y: 1.0 }, { x: 0.5, y: 1.0 }, { x: 1.0, y: 1.0 }]: Rectangle {
-                x: handle.x * parent.width - 5px;
-                y: handle.y * parent.height - 5px;
-                width: 10px;
-                height: 10px;
-                border-radius: 2px;
-                border-width: 1px;
-                border-color: #ffffff;
-                background: #2f8cff;
+                x: handle.x * parent.width - 5px; y: handle.y * parent.height - 5px;
+                width: 10px; height: 10px; border-radius: 2px;
+                border-width: 1px; border-color: #ffffff; background: #2f8cff;
             }
         }
 
+        // 选区左上尺寸徽章
         if root.selected && !root.desktop-preview.active: Rectangle {
             x: clamp(root.left, root.gap, root.width - self.width - root.gap);
             y: root.chip-y;
             width: dimensions.preferred-width + 14px;
             height: root.chip-height;
             border-radius: 5px;
-            background: #202124;
+            background: #202124e8;
             dimensions := Text {
-                text: root.snapped-window >= 0
+                text: (root.snapped-window >= 0
                     ? "" + (root.window-targets[root.snapped-window].right - root.window-targets[root.snapped-window].left)
                         + " × " + (root.window-targets[root.snapped-window].bottom - root.window-targets[root.snapped-window].top)
                     : "" + (ceil(root.right / root.width * root.source-width) - floor(root.left / root.width * root.source-width))
-                        + " × " + (ceil(root.bottom / root.height * root.source-height) - floor(root.top / root.height * root.source-height));
-                font-size: 12px;
-                color: #ffffff;
-                vertical-alignment: center;
-                horizontal-alignment: center;
+                        + " × " + (ceil(root.bottom / root.height * root.source-height) - floor(root.top / root.height * root.source-height)))
+                    + (root.corner-radius > 0 ? " · R" + root.corner-radius : "");
+                font-size: 12px; color: #ffffff;
+                vertical-alignment: center; horizontal-alignment: center;
             }
         }
 
-        if !root.selected && !root.desktop-preview.active && !drag.pressed && root.hovered-window < 0: Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: 16px;
-            width: 260px;
-            height: 44px;
-            border-radius: 8px;
-            background: #202124;
+        // 选区左下可一键折叠的极简快捷键提示卡
+        if root.selected && !root.desktop-preview.active && !root.scan-visible: Rectangle {
+            x: root.gap;
+            y: root.height - self.height - root.gap;
+            width: root.hints-expanded ? hint-row.preferred-width + 12px : 28px;
+            height: 26px;
+            border-radius: 13px;
+            border-width: 1px;
+            border-color: #ffffff24;
+            background: #1b1d22dd;
+            hint-row := HorizontalLayout {
+                padding-left: 6px; padding-right: 8px; spacing: 6px;
+                SurfaceButton {
+                    min-width: 18px; preferred-width: 18px; max-width: 18px;
+                    preferred-height: 22px; height: 22px;
+                    label: @tr("Toggle shortcut hints"); caption: "?";
+                    border-radius: 9px;
+                    background: #ffffff18;
+                    custom-foreground: #e2e8f0;
+                    clicked => { root.hints-expanded = !root.hints-expanded; keys.focus(); }
+                }
+                if root.hints-expanded: Text {
+                    text: @tr("Enter Copy · Tab Snap layer · Ctrl+Z Undo · Esc Cancel");
+                    font-size: 11px; color: #cbd5e1; vertical-alignment: center;
+                }
+            }
+        }
+
+        // 初次提示条
+        if !root.selected && !root.desktop-preview.active && !drag.pressed && root.hovered-window < 0 && !root.hover-visual: Rectangle {
+            x: (parent.width - self.width) / 2; y: 16px;
+            width: 274px; height: 42px;
+            border-radius: 10px;
+            border-width: 1px; border-color: #ffffff24;
+            background: #1c1d22ea;
             HorizontalLayout {
-                padding: 8px;
-                spacing: 6px;
+                padding: 8px; spacing: 6px;
                 Text {
                     text: root.window-targets.length > 0 ? @tr("Click a window or drag an area") : @tr("Drag to select an area");
-                    color: #ffffff;
-                    font-size: 13px;
-                    vertical-alignment: center;
-                    horizontal-alignment: center;
-                    horizontal-stretch: 1;
+                    color: #ffffff; font-size: 13px;
+                    vertical-alignment: center; horizontal-alignment: center; horizontal-stretch: 1;
                 }
-                OverlayButton { label: @tr("Cancel"); width: 32px; drawing: root.cancel-icon; clicked => { root.cancel(); } }
+                OverlayButton { label: @tr("Cancel"); width: 28px; height: 28px; drawing: root.cancel-icon; clicked => { root.cancel(); } }
             }
         }
 
+        // =====================================================================
+        // A1 主悬浮工具栏：默认单行紧凑胶囊；激活动作工具后按需展开第 2 情境子栏
+        // =====================================================================
         if root.ready: Rectangle {
-            x: clamp(root.right - self.width, root.gap, root.width - self.width - root.gap);
+            x: root.toolbar-x;
             y: root.toolbar-y;
             width: root.toolbar-width;
             height: root.toolbar-height;
-            border-radius: 8px;
-            background: #202124;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #ffffff28;
+            background: #1c1d22f0;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 5px;
+            drop-shadow-color: #00000058;
             TouchArea { }
-            for tool[index] in root.tools: OverlayButton {
-                x: 6px + index * root.tool-width; y: 4px; width: root.tool-width; height: 30px;
-                label: tool.label; drawing: tool.drawing;
-                enabled: !root.mosaic-pending;
-                selected: root.active-tool == tool.tool;
-                clicked => {
-                    if root.finish-caption() {
-                        root.active-tool = tool.tool;
-                        if tool.tool != CaptureTool.object {
-                            root.clear-selected-mark();
+
+            // 第 1 行：左伸历史簇（零抖动）+ 6+2 核心绘图组 + 动作尾部 + 亮蓝主 CTA Copy
+            HorizontalLayout {
+                x: 6px; y: 5px;
+                width: parent.width - 12px; height: 30px;
+                spacing: 2px;
+
+                if root.has-history-btns: HorizontalLayout {
+                    width: root.undo-cluster-w - 2px;
+                    spacing: 2px;
+                    OverlayButton {
+                        width: 28px; height: 30px;
+                        label: @tr("Undo"); drawing: CanvasIcons.undo;
+                        enabled: root.can-undo-marks && !root.entering-text && !root.effect-pending;
+                        clicked => { root.undo-mark(); keys.focus(); }
+                    }
+                    OverlayButton {
+                        width: 28px; height: 30px;
+                        label: @tr("Redo"); drawing: CanvasIcons.redo;
+                        enabled: root.can-redo-marks && !root.entering-text && !root.effect-pending;
+                        clicked => { root.redo-mark(); keys.focus(); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle { width: 1px; height: 18px; background: #ffffff22; }
+                    }
+                }
+
+                // 6 组折叠核心绘制 + Select/Move + Eraser
+                OverlayButton {
+                    width: 30px; height: 30px; has-menu: true;
+                    label: @tr("Shapes");
+                    drawing: root.shape-variant == 1 ? CanvasIcons.ellipse
+                        : root.shape-variant == 2 ? CanvasIcons.spotlight : CanvasIcons.rectangle;
+                    selected: root.active-group == 1;
+                    enabled: !root.effect-pending;
+                    clicked => {
+                        root.select-tool(root.shape-variant == 1 ? CaptureTool.ellipse
+                            : root.shape-variant == 2 ? CaptureTool.spotlight : CaptureTool.rectangle);
+                    }
+                }
+                OverlayButton {
+                    width: 30px; height: 30px; has-menu: true;
+                    label: @tr("Brushes");
+                    drawing: root.brush-variant == 1 ? CanvasIcons.highlight
+                        : root.brush-variant == 2 ? CanvasIcons.line : CanvasIcons.pen;
+                    selected: root.active-group == 2;
+                    enabled: !root.effect-pending;
+                    clicked => {
+                        root.select-tool(root.brush-variant == 1 ? CaptureTool.highlight
+                            : root.brush-variant == 2 ? CaptureTool.line : CaptureTool.pen);
+                    }
+                }
+                OverlayButton {
+                    width: 28px; height: 30px;
+                    label: @tr("Arrow"); drawing: CanvasIcons.arrow;
+                    selected: root.active-tool == CaptureTool.arrow;
+                    enabled: !root.effect-pending;
+                    clicked => { root.select-tool(CaptureTool.arrow); }
+                }
+                OverlayButton {
+                    width: 28px; height: 30px;
+                    label: @tr("Text"); drawing: CanvasIcons.text;
+                    selected: root.active-tool == CaptureTool.text;
+                    enabled: !root.effect-pending;
+                    clicked => { root.select-tool(CaptureTool.text); }
+                }
+                OverlayButton {
+                    width: 28px; height: 30px;
+                    label: @tr("Step badge"); drawing: CanvasIcons.step;
+                    selected: root.active-tool == CaptureTool.step;
+                    enabled: !root.effect-pending;
+                    clicked => { root.select-tool(CaptureTool.step); }
+                }
+                OverlayButton {
+                    width: 28px; height: 30px;
+                    label: @tr("Mosaic"); drawing: CanvasIcons.mosaic;
+                    selected: root.active-tool == CaptureTool.mosaic;
+                    enabled: !root.effect-pending;
+                    clicked => { root.select-tool(CaptureTool.mosaic); }
+                }
+                OverlayButton {
+                    width: 28px; height: 30px;
+                    label: @tr("Object"); drawing: CanvasIcons.object;
+                    selected: root.active-tool == CaptureTool.object;
+                    enabled: !root.effect-pending;
+                    clicked => { root.select-tool(CaptureTool.object); }
+                }
+                OverlayButton {
+                    width: 28px; height: 30px;
+                    label: @tr("Eraser"); drawing: CanvasIcons.eraser;
+                    selected: root.active-tool == CaptureTool.eraser;
+                    enabled: !root.effect-pending;
+                    clicked => { root.select-tool(CaptureTool.eraser); }
+                }
+                OverlayButton {
+                    width: 28px; height: 30px;
+                    label: @tr("Style & options"); drawing: CanvasIcons.adjust;
+                    selected: root.active-popup == 2;
+                    active-dot: root.corner-radius > 0 || root.watermark-mode > 0 || !root.auto-snap-enabled;
+                    enabled: !root.effect-pending;
+                    clicked => {
+                        if root.finish-caption() {
+                            root.active-popup = root.active-popup == 2 ? 0 : 2;
+                            keys.focus();
                         }
-                        keys.focus();
                     }
                 }
-            }
-            Rectangle { x: 8px + root.tools.length * root.tool-width; y: 8px; width: 1px; height: 22px; background: #444956; }
-            for command[index] in root.commands: OverlayButton {
-                x: 15px + (root.tools.length + index) * root.tool-width; y: 4px; width: root.tool-width; height: 30px;
-                label: command.label; drawing: command.drawing;
-                enabled: !root.mosaic-pending && (command.action != CaptureAction.recognize || root.ocr-enabled);
-                clicked => { root.commit(command.action); }
-            }
-            OverlayButton {
-                x: 15px + (root.tools.length + root.commands.length) * root.tool-width;
-                y: 4px; width: root.tool-width; height: 30px;
-                label: @tr("Scan code"); drawing: root.scan-icon;
-                enabled: !root.mosaic-pending && !root.scan-busy;
-                clicked => {
-                    if root.finish-caption() {
-                        root.scan-selection(root.left / root.width, root.top / root.height,
-                            root.right / root.width, root.bottom / root.height);
-                        keys.focus();
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 1px; height: 18px; background: #ffffff24; }
+                }
+
+                // 右端动作尾区
+                OverlayButton {
+                    width: 28px; height: 30px;
+                    label: @tr("Pin to desktop"); drawing: root.pin-icon;
+                    enabled: !root.effect-pending;
+                    clicked => { root.commit(CaptureAction.pin); }
+                }
+                OverlayButton {
+                    width: 34px; height: 30px; has-menu: true;
+                    label: @tr("Recognize"); drawing: root.recognize-icon;
+                    selected: root.active-popup == 1;
+                    enabled: !root.effect-pending && !root.scan-busy;
+                    clicked => {
+                        if root.finish-caption() {
+                            root.active-popup = root.active-popup == 1 ? 0 : 1;
+                            keys.focus();
+                        }
                     }
                 }
-            }
-            Rectangle { x: 8px; y: 37px; width: parent.width - 16px; height: 1px; background: #3d4049; }
-            for sample[index] in root.inks: SurfaceButton {
-                x: 7px + index * 19px; y: 45px; width: 19px; min-width: 19px; height: 24px;
-                label: sample.label; caption: ""; background: transparent;
-                enabled: !root.entering-text && !root.mosaic-pending;
-                Rectangle {
-                    x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-                    width: 15px; height: 15px; border-radius: 8px; border-color: #b7bdca;
-                    border-width: 1px; background: sample.ink;
-                }
-                if root.active-ink == sample.ink: Rectangle {
-                    x: 0.5px; y: 3px; width: 18px; height: 18px; border-radius: 9px;
-                    border-color: #2f8cff; border-width: 1px;
-                }
-                clicked => { root.active-ink = sample.ink; keys.focus(); }
-            }
-            if root.toolbar-width >= 380px: Text {
-                x: 126px; y: 45px; width: 28px; height: 24px;
-                text: @tr("Size"); font-size: 11px; color: #e5e7eb; vertical-alignment: center;
-            }
-            if root.toolbar-width >= 380px: Rectangle {
-                x: 157px; y: 45px; width: min(100px, history-actions.x - self.x - 8px); height: 24px;
-                accessible-role: slider;
-                accessible-label: @tr("Stroke width");
-                accessible-value: "" + round(root.stroke);
-                Rectangle { width: parent.width; height: 4px; border-radius: 2px; background: #535967; }
-                Rectangle { x: 0px; width: (root.stroke - 1) / 11 * parent.width; height: 4px; border-radius: 2px; background: #2f8cff; }
-                Rectangle { x: (root.stroke - 1) / 11 * parent.width - 5px; width: 10px; height: 10px; border-radius: 5px; background: #ffffff; }
-                TouchArea {
-                    enabled: !root.entering-text && !root.mosaic-pending;
-                    mouse-cursor: pointer;
-                    clicked => { root.stroke = clamp(round(1 + 11 * self.mouse-x / self.width), 1, 12); keys.focus(); }
-                    moved => { if self.pressed { root.stroke = clamp(round(1 + 11 * self.mouse-x / self.width), 1, 12); } }
-                }
-            }
-            history-actions := HorizontalLayout {
-                x: parent.width - 6px - 6 * root.tool-width; y: 42px; width: 6 * root.tool-width; height: 30px;
                 OverlayButton {
-                    label: @tr("Undo"); drawing: CanvasIcons.undo;
-                    width: root.tool-width; enabled: root.can-undo-marks && !root.entering-text && !root.mosaic-pending;
-                    clicked => { root.undo-mark(); keys.focus(); }
+                    width: 28px; height: 30px;
+                    label: @tr("Scrolling capture"); drawing: root.longshot-icon;
+                    enabled: !root.effect-pending;
+                    clicked => { root.commit(CaptureAction.longshot); }
                 }
                 OverlayButton {
-                    label: @tr("Redo"); drawing: CanvasIcons.redo;
-                    width: root.tool-width; enabled: root.can-redo-marks && !root.entering-text && !root.mosaic-pending;
-                    clicked => { root.redo-mark(); keys.focus(); }
+                    width: 28px; height: 30px;
+                    label: @tr("Record"); drawing: root.record-icon;
+                    enabled: !root.effect-pending;
+                    clicked => { root.commit(CaptureAction.record); }
                 }
                 OverlayButton {
-                    label: @tr("Clear marks"); drawing: CanvasIcons.remove;
-                    width: root.tool-width;
-                    enabled: (root.marks.length > 0 || root.can-undo-marks || root.can-redo-marks) && !root.entering-text && !root.mosaic-pending;
-                    clicked => { root.clear-marks(); keys.focus(); }
+                    width: 28px; height: 30px;
+                    label: @tr("Edit image"); drawing: root.edit-icon;
+                    enabled: !root.effect-pending;
+                    clicked => { root.commit(CaptureAction.edit); }
                 }
                 OverlayButton {
+                    width: 28px; height: 30px;
                     label: @tr("Save PNG"); drawing: root.save-icon;
-                    width: root.tool-width; enabled: !root.mosaic-pending;
+                    enabled: !root.effect-pending;
                     clicked => { root.commit(CaptureAction.save); }
                 }
                 OverlayButton {
-                    label: @tr("Copy"); drawing: root.copy-icon; ink: #6ee7a8;
-                    width: root.tool-width; enabled: !root.mosaic-pending;
-                    clicked => { root.commit(CaptureAction.copy); }
+                    width: 26px; height: 30px;
+                    label: @tr("Cancel"); drawing: root.cancel-icon;
+                    clicked => { root.cancel(); }
                 }
-                OverlayButton { label: @tr("Cancel"); drawing: root.cancel-icon; width: root.tool-width; clicked => { root.cancel(); } }
+                // 高对比亮蓝胶囊主 CTA：Copy
+                SurfaceButton {
+                    min-width: 68px; preferred-width: 68px; max-width: 76px;
+                    preferred-height: 28px; height: 28px;
+                    label: @tr("Copy"); caption: "";
+                    border-radius: 14px;
+                    enabled: !root.effect-pending;
+                    background: self.pressed ? #0066cc : self.hovered ? #2593ff : #0a84ff;
+                    clicked => { root.commit(CaptureAction.copy); }
+                    HorizontalLayout {
+                        padding-left: 9px; padding-right: 9px; spacing: 4px; alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            ClippyIcon { width: 13px; height: 13px; drawing: root.copy-icon; ink: #ffffff; }
+                        }
+                        Text {
+                            text: @tr("Copy"); color: #ffffff;
+                            font-size: 12px; font-weight: 700; vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // 第 2 行：按需弹出情境子栏
+            if root.subbar-visible: Rectangle {
+                x: 8px; y: 38px; width: parent.width - 16px; height: 1px; background: #ffffff1a;
+            }
+            if root.subbar-visible: HorizontalLayout {
+                x: 10px; y: 43px; width: parent.width - 20px; height: 30px;
+                spacing: 8px;
+
+                // Shape 组子切换
+                if root.active-group == 1: HorizontalLayout {
+                    spacing: 4px;
+                    PillChip { label: @tr("Rectangle"); caption: @tr("Rect"); selected: root.active-tool == CaptureTool.rectangle; enabled: !root.effect-pending; clicked => { root.select-tool(CaptureTool.rectangle); } }
+                    PillChip { label: @tr("Ellipse"); caption: @tr("Ellipse"); selected: root.active-tool == CaptureTool.ellipse; enabled: !root.effect-pending; clicked => { root.select-tool(CaptureTool.ellipse); } }
+                    PillChip { label: @tr("Spotlight"); caption: @tr("Spotlight"); selected: root.active-tool == CaptureTool.spotlight; enabled: !root.effect-pending; clicked => { root.select-tool(CaptureTool.spotlight); } }
+                }
+                // Brush 组子切换
+                if root.active-group == 2: HorizontalLayout {
+                    spacing: 4px;
+                    PillChip { label: @tr("Pen"); caption: @tr("Pen"); selected: root.active-tool == CaptureTool.pen; enabled: !root.effect-pending; clicked => { root.select-tool(CaptureTool.pen); } }
+                    PillChip { label: @tr("Highlight"); caption: @tr("Highlight"); selected: root.active-tool == CaptureTool.highlight; enabled: !root.effect-pending; clicked => { root.select-tool(CaptureTool.highlight); } }
+                    PillChip { label: @tr("Line"); caption: @tr("Line"); selected: root.active-tool == CaptureTool.line; enabled: !root.effect-pending; clicked => { root.select-tool(CaptureTool.line); } }
+                }
+
+                // 色板与字号/线宽（Mosaic / Object / Eraser / Spotlight 隐藏无关色板）
+                if root.active-tool != CaptureTool.mosaic && root.active-tool != CaptureTool.spotlight
+                    && root.active-tool != CaptureTool.object && root.active-tool != CaptureTool.eraser: HorizontalLayout {
+                    spacing: 5px;
+                    for sample in root.inks: SurfaceButton {
+                        min-width: 20px; preferred-width: 20px; max-width: 20px; height: 24px;
+                        label: sample.label; caption: ""; background: transparent;
+                        enabled: !root.entering-text && !root.effect-pending;
+                        Rectangle {
+                            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                            width: 14px; height: 14px; border-radius: 7px;
+                            border-width: root.active-ink == sample.ink ? 2px : 1px;
+                            border-color: root.active-ink == sample.ink ? #38bdf8 : #b7bdca;
+                            background: sample.ink;
+                        }
+                        clicked => { root.active-ink = sample.ink; keys.focus(); }
+                    }
+                    Rectangle { width: 1px; height: 16px; background: #ffffff20; }
+                    Rectangle {
+                        width: 96px; height: 24px;
+                        accessible-role: slider;
+                        accessible-label: @tr("Stroke width");
+                        accessible-value: "" + round(root.stroke);
+                        Rectangle {
+                            x: 0px; y: (parent.height - 4px) / 2;
+                            width: parent.width; height: 4px; border-radius: 2px;
+                            background: #535967;
+                        }
+                        Rectangle {
+                            x: 0px; y: (parent.height - 4px) / 2;
+                            width: clamp((root.stroke - 1.0) / 15.0, 0.0, 1.0) * parent.width;
+                            height: 4px; border-radius: 2px;
+                            background: #0a84ff;
+                        }
+                        Rectangle {
+                            x: clamp(clamp((root.stroke - 1.0) / 15.0, 0.0, 1.0) * parent.width - 6px, 0px, parent.width - 12px);
+                            y: (parent.height - 12px) / 2;
+                            width: 12px; height: 12px; border-radius: 6px;
+                            border-width: 1.5px; border-color: #0a84ff;
+                            background: #ffffff;
+                        }
+                        TouchArea {
+                            enabled: !root.entering-text && !root.effect-pending;
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.stroke = clamp(round(1.0 + 15.0 * clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0)), 1.0, 16.0);
+                                keys.focus();
+                            }
+                            moved => {
+                                if self.pressed {
+                                    root.stroke = clamp(round(1.0 + 15.0 * clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0)), 1.0, 16.0);
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        width: 28px;
+                        text: "" + round(root.stroke) + "px";
+                        color: #cbd5e1; font-size: 11px;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+
+                // Text 专属：胶囊底开关
+                if root.active-group == 4: PillChip {
+                    label: @tr("Capsule pill"); caption: @tr("Capsule");
+                    selected: root.text-capsule;
+                    enabled: !root.effect-pending;
+                    clicked => { root.text-capsule = !root.text-capsule; keys.focus(); }
+                }
+
+                // Step 专属：当前序号与重置为 1
+                if root.active-group == 5: HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "#" + root.next-step-number;
+                        color: #93c5fd; font-size: 12px; font-weight: 700; vertical-alignment: center;
+                    }
+                    PillChip {
+                        label: @tr("Reset step number"); caption: @tr("Reset 1");
+                        enabled: root.next-step-number > 1 && !root.effect-pending;
+                        clicked => { root.next-step-number = 1; root.reset-step-number(); keys.focus(); }
+                    }
+                }
+
+                // Mosaic 专属：一键本地隐码
+                if root.active-group == 6: HorizontalLayout {
+                    spacing: 8px;
+                    redact-btn := SurfaceButton {
+                        preferred-width: redact-row.preferred-width;
+                        height: 24px; preferred-height: 24px;
+                        border-radius: 6px;
+                        label: root.redact-pending ? @tr("Scanning…") : @tr("Smart redact");
+                        caption: "";
+                        enabled: root.ocr-enabled && !root.effect-pending;
+                        background: #0a84ff33; border-width: 1px; border-color: #38bdf8;
+                        custom-foreground: #e0f2fe;
+                        clicked => {
+                            if root.finish-caption() {
+                                root.smart-redact(root.left / root.width, root.top / root.height,
+                                    root.right / root.width, root.bottom / root.height);
+                                keys.focus();
+                            }
+                        }
+                        redact-row := HorizontalLayout {
+                            padding-left: 9px; padding-right: 9px; spacing: 5px;
+                            VerticalLayout {
+                                alignment: center;
+                                ClippyIcon {
+                                    width: 13px; height: 13px; drawing: CanvasIcons.redact;
+                                    ink: !redact-btn.enabled ? #e0f2fe.with-alpha(0.42) : #e0f2fe;
+                                }
+                            }
+                            Text {
+                                text: root.redact-pending ? @tr("Scanning…") : @tr("Smart redact");
+                                color: !redact-btn.enabled ? #e0f2fe.with-alpha(0.42) : #e0f2fe;
+                                font-size: 12px; font-weight: 600; vertical-alignment: center;
+                            }
+                        }
+                    }
+                    Text {
+                        text: @tr("Drag to mosaic sensitive areas");
+                        color: #94a3b8; font-size: 11px; vertical-alignment: center;
+                    }
+                }
+
+                // Object 专属：删除按钮 + 提示
+                if root.active-group == 7: HorizontalLayout {
+                    spacing: 8px;
+                    if root.selected-mark.active: PillChip {
+                        label: @tr("Delete"); caption: @tr("Delete"); danger: true;
+                        enabled: !root.effect-pending;
+                        clicked => { root.delete-selected-mark(); keys.focus(); }
+                    }
+                    Text {
+                        text: @tr("Click or drag an annotation to move");
+                        color: #94a3b8; font-size: 11px; vertical-alignment: center;
+                    }
+                }
+
+                // Eraser 专属：清空全部标注
+                if root.active-group == 8: HorizontalLayout {
+                    spacing: 8px;
+                    PillChip {
+                        label: @tr("Clear marks"); caption: @tr("Clear all");
+                        danger: true; enabled: !root.effect-pending && (root.marks.length > 0 || root.can-redo-marks);
+                        clicked => { root.clear-marks(); keys.focus(); }
+                    }
+                    Text {
+                        text: @tr("Click any annotation to erase");
+                        color: #94a3b8; font-size: 11px; vertical-alignment: center;
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
             }
         }
 
+        // =====================================================================
+        // 识别 ▾ 菜单浮窗（OCR / QR / LaTeX）
+        // =====================================================================
+        if root.ready && root.active-popup == 1: Rectangle {
+            x: clamp(root.toolbar-x + root.undo-cluster-w + 330px - self.width / 2, root.gap, root.width - self.width - root.gap);
+            y: (root.toolbar-y + root.toolbar-height + self.height + root.gap + 6px <= root.height)
+                ? root.toolbar-y + root.toolbar-height + 6px
+                : max(root.gap, root.toolbar-y - self.height - 6px);
+            width: 120px; height: 108px;
+            border-radius: 9px; border-width: 1px; border-color: #ffffff2a;
+            background: #22252cf5;
+            drop-shadow-blur: 14px; drop-shadow-color: #00000058;
+            TouchArea { }
+            VerticalLayout {
+                padding: 6px; spacing: 4px;
+                SurfaceButton {
+                    height: 30px; horizontal-padding: 10px;
+                    background: self.hovered ? #ffffff1c : transparent;
+                    custom-foreground: #f1f5f9;
+                    label: @tr("OCR");
+                    caption: @tr("OCR");
+                    enabled: root.ocr-enabled && !root.effect-pending;
+                    clicked => { root.commit(CaptureAction.recognize); }
+                }
+                SurfaceButton {
+                    height: 30px; horizontal-padding: 10px;
+                    background: self.hovered ? #ffffff1c : transparent;
+                    custom-foreground: #f1f5f9;
+                    label: @tr("QR");
+                    caption: @tr("QR");
+                    enabled: !root.effect-pending && !root.scan-busy;
+                    clicked => {
+                        root.active-popup = 0;
+                        if root.finish-caption() {
+                            root.scan-selection(root.left / root.width, root.top / root.height,
+                                root.right / root.width, root.bottom / root.height);
+                            keys.focus();
+                        }
+                    }
+                }
+                SurfaceButton {
+                    height: 30px; horizontal-padding: 10px;
+                    background: self.hovered ? #ffffff1c : transparent;
+                    custom-foreground: #f1f5f9;
+                    label: @tr("LaTeX");
+                    caption: @tr("LaTeX");
+                    enabled: !root.effect-pending;
+                    clicked => { root.commit(CaptureAction.formula); }
+                }
+            }
+        }
+
+        // =====================================================================
+        // 样式与选区选项融合浮窗（圆角 / 水印 / 自动吸附）
+        // =====================================================================
+        if root.ready && root.active-popup == 2: Rectangle {
+            x: clamp(root.toolbar-x + root.undo-cluster-w + 264px - self.width / 2, root.gap, root.width - self.width - root.gap);
+            y: (root.toolbar-y + root.toolbar-height + self.height + root.gap + 6px <= root.height)
+                ? root.toolbar-y + root.toolbar-height + 6px
+                : max(root.gap, root.toolbar-y - self.height - 6px);
+            width: 280px;
+            height: style-layout.preferred-height;
+            border-radius: 10px; border-width: 1px; border-color: #ffffff2a;
+            background: #22252cf5;
+            drop-shadow-blur: 16px; drop-shadow-color: #0000005c;
+            TouchArea { }
+            style-layout := VerticalLayout {
+                padding: 10px; spacing: 8px;
+
+                // 圆角调节
+                HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        ClippyIcon { width: 14px; height: 14px; drawing: CanvasIcons.corner-radius; ink: #93c5fd; }
+                    }
+                    Text {
+                        text: @tr("Corner radius") + ": " + root.corner-radius + "px"
+                            + (root.corner-auto-detected ? " (" + @tr("Auto") + ")" : "");
+                        color: #ffffff; font-size: 12px; font-weight: 600;
+                        vertical-alignment: center; horizontal-stretch: 1;
+                    }
+                    PillChip {
+                        label: @tr("Auto detect corner"); caption: @tr("Auto");
+                        enabled: root.snapped-window >= 0;
+                        clicked => {
+                            root.corner-manual-override = false;
+                            root.detect-window-corner-radius(root.snapped-window);
+                            keys.focus();
+                        }
+                    }
+                }
+                Slider {
+                    minimum: 0; maximum: 32; height: 20px;
+                    value: root.corner-radius;
+                    changed(val) => {
+                        root.corner-radius = round(val);
+                        root.corner-manual-override = true;
+                        root.corner-auto-detected = false;
+                    }
+                }
+
+                Rectangle { height: 1px; background: #ffffff1a; }
+
+                // 水印开关与文字（默认留空，不强行打印产品名）
+                HorizontalLayout {
+                    spacing: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        ClippyIcon { width: 14px; height: 14px; drawing: CanvasIcons.watermark; ink: #93c5fd; }
+                    }
+                    PillChip { label: @tr("Off"); caption: @tr("Off"); selected: root.watermark-mode == 0; clicked => { root.watermark-mode = 0; keys.focus(); } }
+                    PillChip { label: @tr("Corner"); caption: @tr("Corner"); selected: root.watermark-mode == 1; clicked => { root.watermark-mode = 1; keys.focus(); } }
+                    PillChip { label: @tr("Tiled"); caption: @tr("Tiled"); selected: root.watermark-mode == 2; clicked => { root.watermark-mode = 2; keys.focus(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    PillChip {
+                        label: @tr("Include date"); caption: @tr("Date");
+                        selected: root.watermark-include-date;
+                        clicked => { root.watermark-include-date = !root.watermark-include-date; keys.focus(); }
+                    }
+                }
+                if root.watermark-mode > 0: LineEdit {
+                    height: 28px;
+                    text <=> root.watermark-text;
+                    placeholder-text: @tr("Watermark text (optional)");
+                }
+                if root.watermark-mode > 0: HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: @tr("Opacity") + " " + round(root.watermark-opacity * 100) + "%";
+                        color: #cbd5e1; font-size: 11px; vertical-alignment: center;
+                    }
+                    Slider {
+                        minimum: 5; maximum: 85; height: 20px; horizontal-stretch: 1;
+                        value: root.watermark-opacity * 100;
+                        changed(val) => { root.watermark-opacity = clamp(val / 100.0, 0.05, 0.85); }
+                    }
+                }
+
+                Rectangle { height: 1px; background: #ffffff1a; }
+
+                // 自动吸附窗口/区域开关
+                HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        ClippyIcon { width: 14px; height: 14px; drawing: CanvasIcons.snap; ink: #93c5fd; }
+                    }
+                    Text {
+                        text: @tr("Auto snap");
+                        color: #e2e8f0; font-size: 12px;
+                        vertical-alignment: center; horizontal-stretch: 1;
+                    }
+                    PillChip {
+                        label: @tr("Auto snap");
+                        caption: root.auto-snap-enabled ? @tr("On") : @tr("Off");
+                        selected: root.auto-snap-enabled;
+                        clicked => {
+                            root.auto-snap-enabled = !root.auto-snap-enabled;
+                            if !root.auto-snap-enabled {
+                                root.visual-snap-active = false;
+                            }
+                            keys.focus();
+                        }
+                    }
+                }
+            }
+        }
+
+        // 跨屏选区条
         if root.desktop-preview.controls: Rectangle {
             x: clamp(root.desktop-bounds.right - self.width, root.gap, root.width - self.width - root.gap);
             y: root.desktop-bounds.bottom + self.height + 2 * root.gap <= root.height
                 ? root.desktop-bounds.bottom + root.gap : max(root.gap, root.desktop-bounds.top - self.height - root.gap);
-            width: 240px; height: 46px; border-radius: 8px; background: #202124;
+            width: 318px; height: 44px; border-radius: 10px;
+            border-width: 1px; border-color: #ffffff28; background: #1c1d22f0;
             TouchArea { }
             HorizontalLayout {
-                padding: 8px;
+                padding: 6px; spacing: 3px;
                 OverlayButton {
-                    label: @tr("Edit image"); drawing: root.commands[0].drawing; enabled: root.desktop-valid;
+                    width: 30px; height: 30px;
+                    label: @tr("Edit image"); drawing: root.edit-icon; enabled: root.desktop-valid;
                     clicked => { root.confirm-desktop(CaptureAction.edit); }
                 }
                 OverlayButton {
+                    width: 30px; height: 30px;
                     label: @tr("Save PNG"); drawing: root.save-icon; enabled: root.desktop-valid;
                     clicked => { root.confirm-desktop(CaptureAction.save); }
                 }
                 OverlayButton {
-                    label: @tr("Copy"); drawing: root.copy-icon; ink: #6ee7a8; enabled: root.desktop-valid;
-                    clicked => { root.confirm-desktop(CaptureAction.copy); }
-                }
-                OverlayButton {
-                    label: @tr("Scan code"); drawing: root.scan-icon; enabled: root.desktop-valid && !root.scan-busy;
+                    width: 30px; height: 30px;
+                    label: @tr("QR"); drawing: root.scan-icon; enabled: root.desktop-valid && !root.scan-busy;
                     clicked => { root.scan-desktop(); keys.focus(); }
                 }
                 OverlayButton {
+                    width: 30px; height: 30px;
                     label: @tr("Pin to desktop"); drawing: root.pin-icon; enabled: root.desktop-valid;
                     clicked => { root.confirm-desktop(CaptureAction.pin); }
                 }
                 OverlayButton {
-                    label: @tr("Recognize text"); drawing: root.recognize-icon; enabled: root.desktop-valid && root.ocr-enabled;
+                    width: 30px; height: 30px;
+                    label: @tr("OCR"); drawing: root.recognize-icon; enabled: root.desktop-valid && root.ocr-enabled;
                     clicked => { root.confirm-desktop(CaptureAction.recognize); }
                 }
-                OverlayButton { label: @tr("Cancel"); drawing: root.cancel-icon; clicked => { root.cancel(); } }
+                OverlayButton {
+                    width: 30px; height: 30px;
+                    label: @tr("LaTeX"); drawing: CanvasIcons.formula; enabled: root.desktop-valid;
+                    clicked => { root.confirm-desktop(CaptureAction.formula); }
+                }
+                OverlayButton { width: 28px; height: 30px; label: @tr("Cancel"); drawing: root.cancel-icon; clicked => { root.cancel(); } }
+                SurfaceButton {
+                    min-width: 68px; preferred-width: 68px; max-width: 76px;
+                    preferred-height: 28px; height: 28px;
+                    label: @tr("Copy"); caption: "";
+                    border-radius: 14px; enabled: root.desktop-valid;
+                    background: self.pressed ? #0066cc : self.hovered ? #2593ff : #0a84ff;
+                    clicked => { root.confirm-desktop(CaptureAction.copy); }
+                    HorizontalLayout {
+                        padding-left: 9px; padding-right: 9px; spacing: 4px; alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            ClippyIcon { width: 13px; height: 13px; drawing: root.copy-icon; ink: #ffffff; }
+                        }
+                        Text { text: @tr("Copy"); color: #ffffff; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
             }
             Rectangle {
                 x: clamp(root.desktop-bounds.left - parent.x, root.gap - parent.x,
@@ -909,12 +1618,14 @@ export component CaptureWindow inherits Window {
                 accepted => { root.finish-caption(); }
             }
         }
-        if root.owns-selection && (root.mosaic-pending || root.annotation-error != ""): Rectangle {
+        if root.owns-selection && (root.mosaic-pending || root.redact-pending || root.annotation-error != ""): Rectangle {
             x: (root.width - self.width) / 2; y: root.gap;
             width: annotation-status.preferred-width + 20px; height: 28px;
             background: #202124; border-radius: 6px;
             annotation-status := Text {
-                text: root.mosaic-pending ? @tr("Applying mosaic…") : root.annotation-error;
+                text: root.mosaic-pending ? @tr("Applying mosaic…")
+                    : root.redact-pending ? @tr("Scanning sensitive text…")
+                    : root.annotation-error;
                 color: #ffffff; font-size: 12px;
                 horizontal-alignment: center; vertical-alignment: center;
             }

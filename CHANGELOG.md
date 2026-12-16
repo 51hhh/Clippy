@@ -1,5 +1,28 @@
 # Changelog
 
+## [Unreleased]
+
+关联设计规格：[docs/superpowers/specs/2026-12-15-capture-pin-vision-redesign.md](docs/superpowers/specs/2026-12-15-capture-pin-vision-redesign.md)
+
+### 核心亮点
+
+- **截屏工具栏收敛、命名统一与样式选项融合（A1）**：重构 `CaptureWindow` 为单行极简工具栏（`578px`）+ 按需展开情境子栏（历史 `撤销 / 重做` 从右锚点向左伸展保持核心图标零抖动）；取消选区右上角独立悬空圆钮，将 `圆角 / 水印 / 自动吸附` 统一整合进工具栏 `Style & options` 融合浮窗；识别与公式菜单及弹窗按钮精简统一为 **`OCR` / `QR` / `LaTeX`**；三端画笔统一采用连续可拖拽粗细滑条与 `px` 读数（移除 `S / M / L` 离散预设），水印默认文本留空且默认关闭日期，并在效果计算期间以 `effect-pending` 冻结冲突交互。
+- **贴图净图区与三端统一标注体验（A2）**：移除 `PinnedWindow` 常驻右竖条，改为闲置纯图圆角卡片 + 悬停紧凑顶缘微条 + 可滚动 `⋯` 溢出与右键菜单；贴图内联编辑（`chrome_h = 132px`，最小 `540×390`）与独立 `Viewer` / `Editor` 共享 18 工具 `UnifiedAnnotationBar` 及轻量 `CanvasAdjustmentsPopover`，支持原位文字点击输入、胶囊底色 (`capsule`)、弹窗关闭焦点恢复以及步号归 `1` 后顺序递增与撤销重算。
+- **跨平台核心引擎升级**：在 `clippy-capture` 新增 `步骤序号 ①②③`（落点与拖拽尾标，修复叠加层归一化选中框坐标偏差）、`DocumentWatermark`（`Off / Corner / Tiled` + 日期 + 透明度，空文字+无日期零输出且跳过空字体解压）、窗口四角弧拟合圆角自动探测（`R0..R24`）、纯像素视觉子区域吸附（`Tab` 内外层级切换）及本地 OCR 敏感信息 `Smart redact`（精确识别 JSON 引号键值、过滤年份区间、按代次/退窗生命周期清理异步句柄）。
+- **多列表格双层重构与视觉网格检测、`ImageTextWindow` 及公式 LaTeX 链路**：
+  - 新增像素级视觉表格网格引擎 [table_grid.rs](crates/clippy-vision/src/table_grid.rs)（支持深/浅色横竖线、表头底色带与无细线斑马纹 `step` 边界、无外框纯横线隐式首尾行与缺失竖线混合子列拆分、三线表内部行切分及尾部游离图标噪声过滤），并重做 [layout_rules.rs](crates/clippy-vision/src/layout_rules.rs) 逻辑行折叠后验多列占比、`split_at_gap` 嵌入式整表保护以及跨行连字符/中英文混排拼接规则，解决多行折行、垂直居中与宽列间距表格被拆分退化的缺陷；
+  - 修正空白格检墨补识 [table_recovery.rs](crates/clippy-vision/src/table_recovery.rs) `crop_imm` 宽高传参错位、贴边边界钳位及已有框重叠误裁剪缺陷，串联 `extract_table_grid_with_image` 与 `merge_recovered_cells_with_image`，并复用单一 Tokio 运行时执行补识重裁；
+  - 重构 `ImageTextWindow` 为淡化画布框线 + 悬停高亮 + 画布底缘极简浮条，右侧升级为 `Text`（可编辑全文且切框始终保留原文不泄漏译文）/ `Table`（原生 `RichDocumentView` 渲染）/ `Translation`（失败无译文时自动退回正文页）工作区与单行主从动作栏（`Copy / Copy Markdown` + `TSV` / `Translate` / `Use Cloud` / `LaTeX`）；
+  - 修复 Cloudflare 网关 `workers/cf-translate` 在 `/v1/chat/completions` 下静默剥离 `image_url`、64 KB 拒绝图片、413 限额文案区分、`detail` Schema 剔除、纯文本别名（含 `glm`/`sealion`/`fast`/`llama70b`/`m2m100`）自动改道视觉模型、视觉模型降级链（`llama4-scout` 等）及 `npm run bench:formula` 多模型评测脚本；
+  - 客户端 `clippy-vision` 新增公式深色反色、`Lanczos3` 清晰缩放（超出 1600px 先缩再补边）预处理，升级 OpenAI 兼容多模态防幻觉提示词与 `FormulaVisionResult` 模型元数据回传，新增 `\[...\]` 定界包装（`DisplayBracket`）；
+  - 全面升级 [latex_preview.rs](crates/clippy-capture/src/latex_preview.rs) 复杂公式离线矢量渲染与 `inspect_latex_syntax` 实时语法检查（跨平台数学/CJK 字体栈、每窗共享 `LatexPreviewFontDb`、`MAX_AST_DEPTH = 64` 深嵌套防护、非有限字号防护、`\mathbf`/`\mathbb`/`\mathcal`/`\text` 内部上下标保留与星号命令解析），并重构 `FormulaWindow` 为自适应 `Stacked / Split` 对照（`min-width: 700px`）、120 ms 防抖重绘、CF 网关窗内切换 `gemma4 | qwen | mistral | deep` 与真实执行/重路由模型徽章、以及基于 `ScrollView` 的 `75%–160%` 逻辑像素缩放平移。
+- **审阅收口与质量契约**：清理 `canvas-tools.slint` 遗留死组件，修正三端 `clamp(value, min, max)` 参数序、缺失的无障碍 `label` 与 `clippy-slint.po` 词条对齐，扩充 `REG-04` / `REG-06` / `REG-07` 与 `scripts/qa/` X11 弹窗等待及色彩像素比对修复。
+
+### 跨平台与验证说明
+
+- 已于 Linux（Ubuntu 宿主 Rust 工具链 + Node.js）运行全量 `TMPDIR=/tmp ./scripts/ci-local.sh`（覆盖共享 crates、Slint `clippy -D warnings`、单元/集成测试、`.po`/UI 契约 `REG-01` ~ `REG-07`、Workers 单测、发布契约与 Xvfb 无头 X11 回归）验证通过（0 失败，0 跳过）。
+- 本次调整涉及的 Cloudflare 网关多模态逻辑已通过 `node --test workers/cf-translate/test/worker.test.mjs` 单测；Windows (`windows-latest`) 与 macOS (`macos-latest`) 平台条件编译与原生安装运行未在本地宿主直接执行，需待后续推送后由 GitHub Actions 同 SHA 多平台 CI 矩阵完成验证。
+
 ## v2.0.1
 
 ### 核心亮点

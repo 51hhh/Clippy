@@ -196,6 +196,8 @@ enum Edit<T> {
     Insert(usize, T),
     Remove(usize),
     Replace(usize, T),
+    InsertBatch(usize, Vec<T>),
+    RemoveBatch(usize, usize),
 }
 
 impl<T> Edit<T> {
@@ -208,6 +210,15 @@ impl<T> Edit<T> {
             Self::Remove(index) => Self::Insert(index, entries.remove(index)),
             Self::Replace(index, value) => {
                 Self::Replace(index, std::mem::replace(&mut entries[index], value))
+            }
+            Self::InsertBatch(index, values) => {
+                let count = values.len();
+                entries.splice(index..index, values);
+                Self::RemoveBatch(index, count)
+            }
+            Self::RemoveBatch(index, count) => {
+                let removed = entries.drain(index..index + count).collect();
+                Self::InsertBatch(index, removed)
             }
         }
     }
@@ -241,6 +252,13 @@ impl<T> History<T> {
 
     pub fn push(&mut self, value: T) {
         self.commit(Edit::Insert(self.entries.len(), value));
+    }
+
+    pub fn push_batch(&mut self, values: Vec<T>) {
+        if values.is_empty() {
+            return;
+        }
+        self.commit(Edit::InsertBatch(self.entries.len(), values));
     }
 
     pub fn remove(&mut self, index: usize) {
@@ -312,5 +330,16 @@ mod tests {
         assert_eq!(history.entries(), [1, 4, 3]);
         history.push(5);
         assert!(!history.can_redo());
+    }
+
+    #[test]
+    fn push_batch_is_single_atomic_undo_and_redo() {
+        let mut history = History::from_annotations(vec![10]);
+        history.push_batch(vec![20, 30, 40]);
+        assert_eq!(history.entries(), [10, 20, 30, 40]);
+        assert!(history.undo());
+        assert_eq!(history.entries(), [10]);
+        assert!(history.redo());
+        assert_eq!(history.entries(), [10, 20, 30, 40]);
     }
 }

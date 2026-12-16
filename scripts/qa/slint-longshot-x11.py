@@ -178,24 +178,23 @@ def ready_hud(page):
 
 def open_longshot(tray, desktop, page):
     tray.activate("Screenshot")
-    capture, (screen_x, _, screen_width, _) = wait_for(
+    capture, (screen_x, screen_y, screen_width, screen_height) = wait_for(
         lambda: window(CAPTURE), "screenshot overlay did not open"
     )
     desktop.focus(capture)
     left, top = page.x, page.y
     right, bottom = left + VIEW_WIDTH, top + VIEW_HEIGHT
     desktop.drag(left, top, right, bottom)
-    toolbar_width = min(560, screen_width - 16)
-    toolbar_x = max(
-        screen_x + 8,
-        min(right - toolbar_width, screen_x + screen_width - toolbar_width - 8),
+    toolbar_x, toolbar_y, toolbar_width, _, _ = qa["capture_toolbar_rect"](
+        right - screen_x, bottom - screen_y, top - screen_y, screen_width, screen_height,
     )
-    toolbar_y = bottom + 8
+    toolbar_x += screen_x
+    toolbar_y += screen_y
     wait_for(
-        lambda: display_pixel(toolbar_x + 4, toolbar_y + 22) == b"\x20\x21\x24",
+        lambda: qa["is_dark_capture_bar"](display_pixel(toolbar_x + 4, toolbar_y + 20)),
         "capture toolbar did not appear",
     )
-    desktop.click(qa["capture_command_x"](toolbar_x, toolbar_width, 1), toolbar_y + 19)
+    desktop.click(*qa["capture_row1_xy"](toolbar_x, toolbar_y, "longshot"))
     return ready_hud(page)
 
 
