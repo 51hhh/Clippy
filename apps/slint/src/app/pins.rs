@@ -91,6 +91,7 @@ pub(super) enum PinRequest {
     Editor(u64),
     Launcher(u64),
     Longshot(u64),
+    Formula(u64),
     Capture,
     CaptureEdit,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -141,7 +142,6 @@ struct InlineEditor {
     canvas: editor::CanvasSession,
     busy: bool,
     render_generation: u64,
-    was_text_tool: bool,
 }
 
 impl InlineEditor {
@@ -151,7 +151,6 @@ impl InlineEditor {
             canvas: editor::CanvasSession::new(document),
             busy: false,
             render_generation: 0,
-            was_text_tool: false,
         })
     }
 
@@ -165,6 +164,11 @@ impl InlineEditor {
         window.set_contrast_value(adj.contrast);
         window.set_saturation_value(adj.saturation);
         window.set_corner_value(adj.corner_radius);
+        window.set_watermark_mode(editor::watermark_mode_index(&adj.watermark));
+        window.set_watermark_text(adj.watermark.text.clone().into());
+        window.set_watermark_include_date(adj.watermark.include_date);
+        window.set_watermark_opacity(adj.watermark.opacity);
+        window.set_next_step_number(self.canvas.next_step_number());
         window.set_can_undo(self.canvas.document.can_undo());
         window.set_can_redo(self.canvas.document.has_redo());
         window.set_selected_object(self.canvas.selected_box());
@@ -715,10 +719,7 @@ impl Pins {
                     if view.editor.is_none() {
                         view.editor = Some(InlineEditor::from_project(project)?);
                     }
-                    let is_text =
-                        view.window.get_selected_tool() as usize == editor::text_tool_index();
                     if let Some(inline) = view.editor.as_mut() {
-                        inline.was_text_tool = is_text;
                         inline.sync(&view.window);
                     }
                     view.window.set_editing(true);
@@ -738,6 +739,7 @@ impl Pins {
         window.set_ocr_enabled(ocr_enabled);
         window.set_tools(editor::tool_labels());
         window.set_text_tool_index(editor::text_tool_index() as i32);
+        window.set_step_tool_index(editor::step_tool_index() as i32);
         window.set_object_tool_index(editor::OBJECT_TOOL as i32);
         window.set_eraser_tool_index(editor::ERASER_TOOL as i32);
         window.set_crop_tool_index(editor::CROP_TOOL as i32);
@@ -750,9 +752,7 @@ impl Pins {
                 window.set_has_image(true);
                 window.set_image_has_alpha(image_has_alpha(rendered));
                 if prepared.start_editing {
-                    let mut inline = InlineEditor::from_project(project)?;
-                    inline.was_text_tool =
-                        window.get_selected_tool() as usize == editor::text_tool_index();
+                    let inline = InlineEditor::from_project(project)?;
                     inline.sync(&window);
                     window.set_editing(true);
                     inline_editor = Some(inline);
@@ -792,11 +792,6 @@ impl Pins {
                 if let Some(inline) = view.editor.as_mut() {
                     if inline.canvas.tool_changed(tool as usize) {
                         view.window.set_selected_object(CanvasBox::default());
-                    }
-                    let is_text = tool as usize == editor::text_tool_index();
-                    if inline.was_text_tool != is_text {
-                        inline.was_text_tool = is_text;
-                        resize_for_window(&view.window, view.viewport);
                     }
                 }
             });
@@ -856,6 +851,39 @@ impl Pins {
                 }
             });
         });
+        window.on_submit_text(move |x, y, color, size, text, capsule| {
+            edit_inline_sync(id, |view, inline| {
+                InlineEditor::clear_draft(&view.window);
+                match inline.canvas.submit_text(
+                    x,
+                    y,
+                    color.max(0) as usize,
+                    size,
+                    text.as_str(),
+                    capsule,
+                ) {
+                    editor::FinishOutcome::Unchanged => {}
+                    editor::FinishOutcome::SelectionChanged => {
+                        view.window
+                            .set_selected_object(inline.canvas.selected_box());
+                    }
+                    editor::FinishOutcome::Rendered => inline.start_render(id, &view.window),
+                    editor::FinishOutcome::Sample(point) => {
+                        send(Message::View(id, Action::Sample(point)))
+                    }
+                    editor::FinishOutcome::Error(error) => {
+                        view.window.set_status(error.into());
+                    }
+                }
+            });
+        });
+        window.on_reset_step(move || {
+            edit_inline_sync(id, |view, inline| {
+                inline.canvas.reset_step_counter();
+                view.window
+                    .set_next_step_number(inline.canvas.next_step_number());
+            });
+        });
         window.on_cancel_gesture(move || {
             edit_inline_sync(id, |view, inline| {
                 inline.canvas.cancel_gesture();
@@ -866,7 +894,15 @@ impl Pins {
         window.on_undo(move || send(Message::View(id, Action::Undo)));
         window.on_redo(move || send(Message::View(id, Action::Redo)));
         window.on_adjustments(
-            move |grayscale, brightness, contrast, saturation, corner_radius| {
+            move |grayscale,
+                  brightness,
+                  contrast,
+                  saturation,
+                  corner_radius,
+                  watermark_mode,
+                  watermark_text,
+                  watermark_include_date,
+                  watermark_opacity| {
                 send(Message::View(
                     id,
                     Action::Adjust(Adjustments {
@@ -875,6 +911,12 @@ impl Pins {
                         contrast,
                         saturation,
                         corner_radius,
+                        watermark: editor::watermark_from_ui(
+                            watermark_mode,
+                            watermark_text.as_str(),
+                            watermark_include_date,
+                            watermark_opacity,
+                        ),
                     }),
                 ))
             },
@@ -892,8 +934,6 @@ impl Pins {
             zoom,
             window.get_has_image(),
             window.get_editing(),
-            window.get_editing()
-                && window.get_selected_tool() as usize == editor::text_tool_index(),
             window.get_show_adjustments(),
             current_monitor_logical_size(&window),
         );
@@ -1079,7 +1119,6 @@ fn pin_layout(
     scale: f64,
     has_image: bool,
     editing: bool,
-    show_text_bar: bool,
     show_adjustments: bool,
     monitor_logical_size: Option<(f64, f64)>,
 ) -> PinLayout {
@@ -1088,18 +1127,18 @@ fn pin_layout(
         .min(520.0 / viewport.1.max(1.0))
         .min(1.0);
     if !has_image {
-        let min_w = 330.0;
-        let min_h = 293.0;
+        let min_w = 200.0;
+        let min_h = 110.0;
         let max_w = monitor_logical_size
             .map(|(w, _)| (w - 16.0).max(min_w))
             .unwrap_or(2560.0);
         let max_h = monitor_logical_size
             .map(|(_, h)| (h - 16.0).max(min_h))
             .unwrap_or(1440.0);
-        let width = (viewport.0 * base * scale + 72.0)
+        let width = (viewport.0 * base * scale + 28.0)
             .clamp(min_w, max_w)
             .round();
-        let height = (viewport.1 * base * scale + 26.0)
+        let height = (viewport.1 * base * scale + 24.0)
             .clamp(min_h, max_h)
             .round();
         return PinLayout {
@@ -1110,18 +1149,17 @@ fn pin_layout(
         };
     }
 
-    let edit_h = if editing {
-        76.0 + if show_text_bar { 32.0 } else { 0.0 } + if show_adjustments { 140.0 } else { 0.0 }
+    let chrome_w = if editing { 16.0 } else { 0.0 };
+    let chrome_h = if editing { 132.0 } else { 0.0 };
+    let min_w = if editing { 540.0 } else { 156.0 };
+    let min_h = if editing {
+        if show_adjustments {
+            390.0
+        } else {
+            224.0
+        }
     } else {
-        0.0
-    };
-    let chrome_w = 76.0;
-    let chrome_h = 30.0 + edit_h;
-    let min_w = if editing { 600.0 } else { 330.0 };
-    let min_h = if editing && show_adjustments {
-        470.0
-    } else {
-        413.0
+        64.0
     };
     let max_w = monitor_logical_size
         .map(|(w, _)| (w - 16.0).max(min_w))
@@ -1132,8 +1170,8 @@ fn pin_layout(
 
     let target_img_w = (viewport.0 * base * scale).max(1.0);
     let target_img_h = (viewport.1 * base * scale).max(1.0);
-    let avail_img_w = (max_w - chrome_w).max(120.0);
-    let avail_img_h = (max_h - chrome_h).max(120.0);
+    let avail_img_w = (max_w - chrome_w).max(156.0);
+    let avail_img_h = (max_h - chrome_h).max(64.0);
     let fit_ratio = (avail_img_w / target_img_w)
         .min(avail_img_h / target_img_h)
         .min(1.0);
@@ -1242,13 +1280,11 @@ fn restore_physical_position(
 
 fn resize(window: &PinnedWindow, viewport: (f64, f64), scale: f64) {
     let editing = window.get_editing();
-    let show_text_bar = editing && window.get_selected_tool() as usize == editor::text_tool_index();
     let layout = pin_layout(
         viewport,
         scale,
         window.get_has_image(),
         editing,
-        show_text_bar,
         window.get_show_adjustments(),
         current_monitor_logical_size(window),
     );
@@ -1452,6 +1488,12 @@ impl App {
                     }
                     PinRequest::Launcher(generation) => {
                         self.launcher_pin_created(generation, result)
+                    }
+                    PinRequest::Formula(id) => {
+                        self.vision_message(super::vision::Message::FormulaPinCreated(
+                            id,
+                            result.map(|()| "Pinned image added to workspace".to_owned()),
+                        ))
                     }
                     PinRequest::Capture | PinRequest::CaptureEdit => match result {
                         Ok(()) => self.complete("Pinned image added to workspace"),
@@ -1779,10 +1821,7 @@ impl App {
                         if view.editor.is_none() {
                             view.editor = Some(InlineEditor::from_project(project)?);
                         }
-                        let is_text =
-                            view.window.get_selected_tool() as usize == editor::text_tool_index();
                         if let Some(inline) = view.editor.as_mut() {
-                            inline.was_text_tool = is_text;
                             inline.sync(&view.window);
                         }
                         view.window.set_editing(true);
@@ -2123,11 +2162,11 @@ mod tests {
             true,
             false,
             false,
-            false,
             Some((1920.0, 1200.0)),
         );
-        assert_eq!((normal.width, normal.height), (396.0, 413.0));
+        assert_eq!((normal.width, normal.height), (320.0, 200.0));
         assert_eq!(normal.content_scale, 1.0);
+        assert_eq!(normal.desired_width, 0.0);
 
         let zoomed_200 = pin_layout(
             (320.0, 200.0),
@@ -2135,10 +2174,9 @@ mod tests {
             true,
             false,
             false,
-            false,
             Some((1920.0, 1200.0)),
         );
-        assert_eq!((zoomed_200.width, zoomed_200.height), (716.0, 430.0));
+        assert_eq!((zoomed_200.width, zoomed_200.height), (640.0, 400.0));
         assert_eq!(zoomed_200.content_scale, 1.0);
 
         let shrunk = pin_layout(
@@ -2147,10 +2185,9 @@ mod tests {
             true,
             false,
             false,
-            false,
             Some((1920.0, 1200.0)),
         );
-        assert_eq!((shrunk.width, shrunk.height), (330.0, 413.0));
+        assert_eq!((shrunk.width, shrunk.height), (156.0, 64.0));
         assert_eq!(shrunk.desired_width, 80.0);
 
         let text = pin_layout(
@@ -2159,17 +2196,15 @@ mod tests {
             false,
             false,
             false,
-            false,
             Some((1920.0, 1200.0)),
         );
-        assert_eq!((text.width, text.height), (330.0, 293.0));
+        assert_eq!((text.width, text.height), (228.0, 124.0));
 
         // 超过显示器尺寸时窗口按比例限幅，同时提高 content_scale 确保 400% 持续清晰放大。
         let large_400 = pin_layout(
             (1920.0, 1080.0),
             4.0,
             true,
-            false,
             false,
             false,
             Some((1920.0, 1200.0)),
@@ -2183,40 +2218,21 @@ mod tests {
             true,
             true,
             false,
-            false,
             Some((1920.0, 1200.0)),
         );
-        assert_eq!(editing.width, 600.0);
-        let text_editing = pin_layout(
-            (320.0, 200.0),
-            1.0,
-            true,
-            true,
-            true,
-            false,
-            Some((1920.0, 1200.0)),
-        );
-        assert_eq!(text_editing.width, 600.0);
+        assert_eq!(editing.width, 540.0);
+        assert_eq!(editing.height, 332.0);
+        assert_eq!(editing.desired_width, 320.0);
         let adjusting = pin_layout(
             (320.0, 200.0),
             1.0,
             true,
             true,
-            false,
             true,
             Some((1920.0, 1200.0)),
         );
-        assert_eq!(adjusting.height, 470.0);
-        let text_and_adjusting = pin_layout(
-            (320.0, 200.0),
-            1.0,
-            true,
-            true,
-            true,
-            true,
-            Some((1920.0, 1200.0)),
-        );
-        assert_eq!(text_and_adjusting.height, 478.0);
+        assert_eq!(adjusting.width, 540.0);
+        assert_eq!(adjusting.height, 390.0);
     }
 
     #[test]

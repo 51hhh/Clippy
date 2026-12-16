@@ -3188,3 +3188,279 @@ msgstr "完成长截图"
 
 msgid "Cancel scrolling capture"
 msgstr "取消长截图"
+
+msgid "Annotation text…"
+msgstr "标注文字…"
+
+msgid "Add text"
+msgstr "添加文字"
+
+msgid "Shape"
+msgstr "形状"
+
+msgid "Brush"
+msgstr "画笔"
+
+msgid "Mask"
+msgstr "遮罩"
+
+msgid "Capsule style"
+msgstr "胶囊样式"
+
+msgid "Capsule"
+msgstr "胶囊"
+
+msgid "Corner radius"
+msgstr "圆角半径"
+
+msgid "Watermark"
+msgstr "水印"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "Corner"
+msgstr "角落"
+
+msgid "Tiled"
+msgstr "平铺"
+
+msgid "Watermark text"
+msgstr "水印文字"
+
+msgid "Date"
+msgstr "日期"
+
+msgid "UI Region"
+msgstr "控件区域"
+
+msgid "Auto snap"
+msgstr "自动吸附"
+
+msgid "Toggle shortcut hints"
+msgstr "切换快捷键提示"
+
+msgid "Enter Copy · Tab Snap layer · Ctrl+Z Undo · Esc Cancel"
+msgstr "Enter 复制 · Tab 切换吸附层级 · Ctrl+Z 撤销 · Esc 取消"
+
+msgid "Shapes"
+msgstr "形状"
+
+msgid "Brushes"
+msgstr "画笔"
+
+msgid "Step badge"
+msgstr "步骤序号"
+
+msgid "Recognize"
+msgstr "识别"
+
+msgid "Rect"
+msgstr "矩形"
+
+msgid "Capsule pill"
+msgstr "胶囊文字"
+
+msgid "Reset step number"
+msgstr "重置序号计数"
+
+msgid "Reset 1"
+msgstr "归 1"
+
+msgid "Smart redact"
+msgstr "一键隐码"
+
+msgid "Scanning…"
+msgstr "扫描中…"
+
+msgid "Drag to mosaic sensitive areas"
+msgstr "框选区域进行像素打码"
+
+msgid "Click or drag an annotation to move"
+msgstr "点击或拖动已有标注移动位置"
+
+msgid "Clear all"
+msgstr "清空"
+
+msgid "Click any annotation to erase"
+msgstr "点击任意标注擦除"
+
+msgid "Formula (LaTeX)"
+msgstr "公式转 LaTeX"
+
+msgid "Auto"
+msgstr "自动"
+
+msgid "Auto detect corner"
+msgstr "自动检测窗口圆角"
+
+msgid "Include date"
+msgstr "附加日期"
+
+msgid "Scanning sensitive text…"
+msgstr "正在扫描敏感文本…"
+
+msgid "Clippy Formula (LaTeX)"
+msgstr "Clippy 公式识别 (LaTeX)"
+
+msgid "Math formula to LaTeX"
+msgstr "数学公式转 LaTeX"
+
+msgid "Rendered preview"
+msgstr "实时预览"
+
+msgid "Re-run Vision"
+msgstr "视觉模型重识"
+
+msgid "Recognizing formula…"
+msgstr "正在识别公式…"
+
+msgid "Formula preview unavailable"
+msgstr "公式预览暂不可用"
+
+msgid "Edit the LaTeX source below to render a live preview."
+msgstr "在下方编辑 LaTeX 源码可实时更新渲染预览。"
+
+msgid "LaTeX source"
+msgstr "LaTeX 源码"
+
+msgid "Wrap:"
+msgstr "定界："
+
+msgid "Raw"
+msgstr "纯公式"
+
+msgid "Copy LaTeX"
+msgstr "复制 LaTeX"
+
+msgid "More options"
+msgstr "更多选项"
+
+msgid "Close pin"
+msgstr "关闭贴图"
+
+msgid "Copy Markdown"
+msgstr "复制 Markdown"
+
+msgid "Formula"
+msgstr "公式"
+
+msgid "Step"
+msgstr "序号"
+
+msgid "Could not redact selection: {0}"
+msgstr "无法隐私打码选区：{0}"
+
+msgid "No sensitive values detected"
+msgstr "未检测到敏感凭据或号码"
+
+msgid "A formula is already being recognized"
+msgstr "已有公式正在识别中"
+
+msgid "Copied image"
+msgstr "已复制图片"
+
+msgid "Re-running with Vision model…"
+msgstr "正在使用视觉模型重新识别…"
+
+msgid "Copied Markdown table"
+msgstr "已复制 Markdown 表格"
+
+msgid "Copied TSV table"
+msgstr "已复制 TSV 表格"
+
+msgid "Vision LLM"
+msgstr "视觉模型"
+
+msgid "Configure and enable OpenAI-compatible in Settings to use Vision formula recognition"
+msgstr "请在设置中配置并启用 OpenAI 兼容接口后再使用视觉公式识别"
+
+msgid "Offline OCR"
+msgstr "本地离线 OCR"
+
+msgid "Watermark text (optional)"
+msgstr "水印文字（可选）"
+
+msgid "Style & options"
+msgstr "样式与选项"
+
+msgid "On"
+msgstr "开启"
+
+msgid "Hide boxes"
+msgstr "隐藏框线"
+
+msgid "Show boxes"
+msgstr "显示框线"
+
+msgid "Select all"
+msgstr "全选"
+
+msgid "Overlay"
+msgstr "画内译文"
+
+msgid "All text"
+msgstr "查看全文"
+
+msgid "Click Translate below to translate."
+msgstr "点击下方“翻译”按钮生成完整译文。"
+
+msgid "TSV"
+msgstr "TSV"
+
+msgid "QR"
+msgstr "QR"
+
+msgid "LaTeX"
+msgstr "LaTeX"
+
+msgid "Compare capture, rendered preview, and editable LaTeX"
+msgstr "对照原始截图、实时排版预览与可编辑 LaTeX 源码"
+
+msgid "Stacked"
+msgstr "上下对照"
+
+msgid "Split"
+msgstr "左右分栏"
+
+msgid "Syntax OK"
+msgstr "语法正常"
+
+msgid "Syntax issue"
+msgstr "语法待检查"
+
+msgid "Vision failed, fell back to offline OCR"
+msgstr "视觉模型失败，已回退离线 OCR"
+
+msgid "Recognizing with {0}…"
+msgstr "正在使用 {0} 识别…"
+
+msgid "Unexpected '}'"
+msgstr "存在多余的 '}'"
+
+msgid "Unclosed '{'"
+msgstr "缺少闭合 '}'"
+
+msgid "Unmatched \\right"
+msgstr "存在多余的 \\right"
+
+msgid "Missing \\right"
+msgstr "缺少闭合 \\right"
+
+msgid "Incomplete \\begin{...}"
+msgstr "\\begin{...} 环境不完整"
+
+msgid "Unexpected \\end {0}"
+msgstr "存在多余的 \\end {0}"
+
+msgid "Expected \\end {0}, found \\end {1}"
+msgstr "预期 \\end {0}，实际为 \\end {1}"
+
+msgid "Unclosed \\begin {0}"
+msgstr "未闭合 \\begin {0}"
+
+msgid "rerouted"
+msgstr "已重路由"
+
+msgid "fallback"
+msgstr "降级"

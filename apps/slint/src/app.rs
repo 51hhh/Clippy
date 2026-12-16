@@ -339,6 +339,7 @@ enum Event {
     CaptureFinished(Result<String>, Instant),
     CapturePin(Result<capture::EditedCapture>),
     CaptureRecognize(Result<Arc<image::RgbaImage>>),
+    CaptureFormula(Result<Arc<image::RgbaImage>>),
     EditorOpen(Result<capture::EditedCapture>),
     EditorAction(editor::Action),
     EditorRendered(u64, Result<image::RgbaImage>),
@@ -733,6 +734,7 @@ impl App {
                         theme,
                         self.config.ocr_enabled,
                         &monitors,
+                        self.vision.native_engine(),
                     )
                 }) {
                     Ok(selection) => self.capture_selection = Some(selection),
@@ -797,6 +799,7 @@ impl App {
                         CaptureAction::Edit => Destination::Still(StillDestination::Editor),
                         CaptureAction::Pin => Destination::Still(StillDestination::Pin),
                         CaptureAction::Recognize => Destination::Still(StillDestination::Recognize),
+                        CaptureAction::Formula => Destination::Still(StillDestination::Formula),
                         CaptureAction::Longshot => Destination::Longshot,
                         CaptureAction::Record => Destination::Record,
                         CaptureAction::Save => {
@@ -875,6 +878,12 @@ impl App {
                 if let Err(error) =
                     result.and_then(|image| self.analyze_image(image, vision::Mode::Recognize))
                 {
+                    self.capture_error(error);
+                }
+            }
+            Event::CaptureFormula(result) => {
+                self.set_busy(false);
+                if let Err(error) = result.and_then(|image| self.recognize_formula(image)) {
                     self.capture_error(error);
                 }
             }

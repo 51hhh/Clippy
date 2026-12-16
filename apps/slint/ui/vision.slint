@@ -1,6 +1,7 @@
-import { ListView, TextEdit, VerticalBox } from "std-widgets.slint";
+import { ListView, ScrollView, TextEdit } from "std-widgets.slint";
 import { CanvasIcons } from "canvas-tools.slint";
-import { ClippyTheme, EmptyState, SelectableCard, SurfaceButton, ToggleRow } from "components.slint";
+import { ClippyTheme, EmptyState, SelectableCard, SurfaceButton } from "components.slint";
+import { RichBlock, RichDocumentView } from "rich-document.slint";
 import { ClippyWindow } from "window.slint";
 
 export struct TextBox {
@@ -118,6 +119,15 @@ export component ImageTextWindow inherits ClippyWindow {
     in property <bool> scan-limited;
     in property <string> original;
     in property <string> current-text;
+    in-out property <string> editable-text;
+    in property <[RichBlock]> table-document;
+    in-out property <int> active-tab: 0; // 0=Text, 1=Table, 2=Translation
+    in property <bool> has-any-translation;
+    in property <string> translated-source;
+    in property <string> translated-text;
+    in property <string> translation-provider-label;
+    in property <bool> has-selection;
+    in-out property <int> hovered-line: -1;
     in property <string> service;
     in property <string> status;
     in property <bool> busy;
@@ -129,8 +139,10 @@ export component ImageTextWindow inherits ClippyWindow {
     in property <bool> cloud-translation-available;
     in property <bool> has-multi-selection;
     in property <bool> click-order-active;
+    in property <bool> has-table: false;
     in property <string> selection-summary;
 
+    private property <bool> show-boxes: true;
     private property <bool> drag-active;
     private property <bool> marquee-active;
     private property <bool> preview-focused;
@@ -140,6 +152,8 @@ export component ImageTextWindow inherits ClippyWindow {
     private property <length> drag-curr-y;
 
     callback click-image(float, float);
+    callback hover-image(float, float);
+    callback hover-leave();
     callback preview-marquee(float, float, float, float);
     callback finish-marquee(float, float, float, float);
     callback cancel-marquee();
@@ -150,6 +164,9 @@ export component ImageTextWindow inherits ClippyWindow {
     callback select-code(int);
     callback copy-code(int);
     callback copy-result();
+    callback copy-table-markdown();
+    callback copy-table-tsv();
+    callback open-formula();
     callback translate();
     callback translate-cloud();
     callback dismiss();
@@ -164,6 +181,8 @@ export component ImageTextWindow inherits ClippyWindow {
 
     title: root.scan-mode ? @tr("Clippy Code Scan") : @tr("Clippy Image Text");
     heading: root.scan-mode ? @tr("Scan code") : @tr("Image Text");
+    heading-subtitle: root.status;
+    heading-icon: root.scan-mode ? CanvasIcons.scan : CanvasIcons.recognize;
     dismiss-window => { root.dismiss(); }
     forward-focus: root-keys;
     preferred-width: 1000px;
@@ -219,10 +238,13 @@ export component ImageTextWindow inherits ClippyWindow {
                     height: parent.height;
                     viewbox-width: root.image-width;
                     viewbox-height: root.image-height;
+                    visible: root.show-boxes || box.selected || box.line == root.hovered-line;
                     commands: box.outline;
-                    stroke: box.selected ? #ffd158 : #29a7ef;
+                    stroke: box.selected ? #ffd158
+                        : box.line == root.hovered-line ? #38bdf8cc : #38bdf82e;
                     stroke-width: box.selected ? 2px : 1px;
-                    fill: box.selected ? #ffd15826 : transparent;
+                    fill: box.selected ? #ffd15824
+                        : box.line == root.hovered-line ? #38bdf818 : transparent;
                 }
                 for result in root.paragraphs: TranslationOverlay {
                     x: result.left * depiction.width;
@@ -329,6 +351,16 @@ export component ImageTextWindow inherits ClippyWindow {
                                     max(root.clamped-y(root.drag-start-y), root.clamped-y(root.drag-curr-y)),
                                 );
                             }
+                        } else if !self.pressed {
+                            root.hover-image(
+                                root.clamped-x(self.mouse-x),
+                                root.clamped-y(self.mouse-y),
+                            );
+                        }
+                    }
+                    changed has-hover => {
+                        if !self.has-hover {
+                            root.hover-leave();
                         }
                     }
                 }
@@ -338,63 +370,67 @@ export component ImageTextWindow inherits ClippyWindow {
                     select-code(id) => { root.select-code(id); }
                 }
             }
-        }
-        VerticalBox {
-            min-width: 220px;
-            preferred-width: 360px;
-            max-width: 360px;
-            padding: 0;
-            spacing: 7px;
-            if root.status != "": Text { text: root.status; wrap: word-wrap; color: ClippyTheme.muted; }
-            if root.scan-limited: Text {
-                text: @tr("Some codes were omitted."); wrap: word-wrap; color: ClippyTheme.muted;
-            }
-            if !root.scan-mode && root.paragraphs.length == 0: EmptyState {
-                vertical-stretch: 1;
-                icon: CanvasIcons.recognize;
-                title: root.busy ? @tr("Recognizing text…") : @tr("No text detected");
-                description: root.busy ? "" : @tr("Try capturing a clearer or higher-contrast area.");
-            }
-            if !root.scan-mode && root.paragraphs.length > 0: ListView {
-                for result in root.paragraphs: Rectangle {
-                    height: card.height + 4px;
-                    background: transparent;
-                    card := SelectableCard {
-                        x: 0px; y: 0px; width: parent.width;
-                        height: max(53px, (result.format-tag != "" ? 33px : 12px) + source-label.height + (translation-label.visible ? 4px + translation-label.height : 0px));
-                        selected: result.selected;
-                        clicked => { root.select-paragraph(result.id); }
-                        if result.format-tag != "": Rectangle {
-                            x: 6px; y: 6px;
-                            width: format-badge.preferred-width + 10px;
-                            height: 17px;
-                            border-radius: 4px;
-                            background: ClippyTheme.hover;
-                            border-width: 1px;
-                            border-color: ClippyTheme.border;
-                            format-badge := Text {
-                                text: result.format-tag;
-                                font-size: 10px;
-                                font-weight: 600;
-                                color: ClippyTheme.muted;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                        source-label := Text {
-                            x: 6px; y: result.format-tag != "" ? 27px : 6px;
-                            width: parent.width - 12px; height: self.preferred-height;
-                            text: result.source; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.foreground;
-                        }
-                        translation-label := Text {
-                            x: 6px; y: source-label.y + source-label.height + 4px;
-                            width: parent.width - 12px; height: self.preferred-height;
-                            visible: result.translated != "";
-                            text: result.translated; wrap: word-wrap; overflow: elide; max-lines: 3; color: ClippyTheme.accent;
-                        }
+            if !root.scan-mode && root.boxes.length > 0: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 10px;
+                width: min(parent.width - 20px, canvas-bar.preferred-width + 12px);
+                height: 32px;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: #ffffff28;
+                background: #1c1d22dd;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: #00000044;
+                clip: true;
+                TouchArea { }
+                canvas-bar := HorizontalLayout {
+                    padding-left: 6px; padding-right: 6px; spacing: 4px; alignment: center;
+                    SurfaceButton {
+                        height: 22px; preferred-height: 22px; horizontal-padding: 8px; pill: true;
+                        background: root.show-boxes ? #0a84ff40 : self.hovered ? #ffffff18 : transparent;
+                        border-width: 1px;
+                        border-color: root.show-boxes ? #60a5fa : #ffffff24;
+                        custom-foreground: #f1f5f9;
+                        label: root.show-boxes ? @tr("Hide boxes") : @tr("Show boxes");
+                        clicked => { root.show-boxes = !root.show-boxes; root-keys.focus(); }
+                    }
+                    SurfaceButton {
+                        height: 22px; preferred-height: 22px; horizontal-padding: 8px; pill: true;
+                        background: self.hovered ? #ffffff18 : transparent;
+                        border-width: 1px; border-color: #ffffff24;
+                        custom-foreground: #f1f5f9;
+                        label: @tr("Select all");
+                        enabled: !root.busy;
+                        clicked => { root.select-all-boxes(); root-keys.focus(); }
+                    }
+                    if root.has-selection: SurfaceButton {
+                        height: 22px; preferred-height: 22px; horizontal-padding: 8px; pill: true;
+                        background: self.hovered ? #ffffff18 : transparent;
+                        border-width: 1px; border-color: #ffffff24;
+                        custom-foreground: #f1f5f9;
+                        label: @tr("Clear");
+                        enabled: !root.busy;
+                        clicked => { root.clear-selection(); root-keys.focus(); }
+                    }
+                    if root.has-any-translation: SurfaceButton {
+                        height: 22px; preferred-height: 22px; horizontal-padding: 8px; pill: true;
+                        background: root.show-translation ? #0a84ff40 : self.hovered ? #ffffff18 : transparent;
+                        border-width: 1px;
+                        border-color: root.show-translation ? #60a5fa : #ffffff24;
+                        custom-foreground: #f1f5f9;
+                        label: @tr("Overlay");
+                        clicked => { root.show-translation = !root.show-translation; root-keys.focus(); }
                     }
                 }
             }
+        }
+        VerticalLayout {
+            min-width: 280px;
+            preferred-width: 380px;
+            max-width: 380px;
+            spacing: 8px;
+
+            // 扫码模式：保留紧凑直达列表与左下主 Copy all 坐标对齐
             if root.scan-mode && root.code-matches.length == 0: EmptyState {
                 vertical-stretch: 1;
                 icon: CanvasIcons.scan;
@@ -402,75 +438,213 @@ export component ImageTextWindow inherits ClippyWindow {
                 description: root.busy ? "" : @tr("Try selecting an area with a clearer QR code or barcode.");
             }
             if root.scan-mode && root.code-matches.length > 0: CodeMatchList {
+                vertical-stretch: 1;
                 matches: root.code-matches; selected-code: root.selected-code;
                 select-code(id) => { root.select-code(id); }
                 copy-code(id) => { root.copy-code(id); }
             }
-            if !root.scan-mode && root.paragraphs.length > 0 && root.selection-summary != "": HorizontalLayout {
-                spacing: 6px;
-                Text {
-                    horizontal-stretch: 1;
-                    text: root.selection-summary;
-                    color: ClippyTheme.muted;
-                    font-size: 11px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if root.click-order-active: SurfaceButton {
-                    outlined: true;
-                    height: 24px;
-                    label: @tr("Auto-layout");
-                    clicked => { root.toggle-selection-order(); }
-                }
-                if root.has-multi-selection: SurfaceButton {
-                    outlined: true;
-                    height: 24px;
-                    label: @tr("Clear");
-                    clicked => { root.clear-selection(); }
-                }
+            if root.scan-mode && root.scan-limited: Text {
+                text: @tr("Some codes were omitted."); wrap: word-wrap; color: ClippyTheme.muted; font-size: 11px;
             }
-            if (!root.scan-mode && root.paragraphs.length > 0) || (root.scan-mode && root.code-matches.length > 0): preview-edit := TextEdit {
-                text: root.current-text == "" ? root.original : root.current-text;
-                read-only: true;
-                wrap: word-wrap;
-                height: 132px;
-                changed has-focus => { root.preview-focused = self.has-focus; }
-            }
-            if !root.scan-mode && root.paragraphs.length > 0: ToggleRow {
-                label: @tr("Show translation on image");
-                checked <=> root.show-translation;
-            }
-            if !root.scan-mode && (root.service != "" || root.cloud-translation-available): HorizontalLayout {
-                spacing: 7px;
+            if root.scan-mode: HorizontalLayout {
+                height: 36px; spacing: 8px;
                 SurfaceButton {
-                    primary: true;
-                    label: root.has-multi-selection
-                        ? @tr("Translate Selection")
-                        : root.selected-line >= 0
-                            ? @tr("Translate Line")
-                            : @tr("Translate Paragraph");
-                    accessible-description: @tr("Translate with {0}", root.service);
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    visible: root.service != "";
-                    enabled: !root.busy && (root.selected-paragraph >= 0 || root.selected-line >= 0 || root.has-multi-selection);
-                    clicked => { root.translate(); }
-                }
-                if root.cloud-translation-available: SurfaceButton {
-                    outlined: true;
-                    label: @tr("Online");
-                    enabled: !root.busy && (root.selected-paragraph >= 0 || root.selected-line >= 0 || root.has-multi-selection);
-                    clicked => { root.translate-cloud(); }
-                }
-            }
-            HorizontalLayout {
-                spacing: 7px;
-                SurfaceButton {
-                    outlined: true; label: root.scan-mode ? @tr("Copy all") : @tr("Copy");
-                    enabled: root.original != ""; clicked => { root.copy-result(); }
+                    primary: true; height: 34px; min-width: 96px;
+                    label: @tr("Copy all");
+                    enabled: root.original != "";
+                    clicked => { root.copy-result(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                SurfaceButton { outlined: true; label: @tr("Close"); clicked => { root.dismiss(); } }
+                SurfaceButton {
+                    outlined: true; height: 34px;
+                    label: @tr("Close");
+                    clicked => { root.dismiss(); }
+                }
+            }
+
+            // 识字模式：轻量分栏工作区（文本可编辑 / 原生表格 / 完整译文）+ 单行动作栏
+            if !root.scan-mode && root.boxes.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: CanvasIcons.recognize;
+                title: root.busy ? @tr("Recognizing text…") : @tr("No text detected");
+                description: root.busy ? "" : @tr("Try capturing a clearer or higher-contrast area.");
+            }
+            if !root.scan-mode && root.boxes.length > 0: HorizontalLayout {
+                height: 30px; spacing: 6px;
+                SurfaceButton {
+                    height: 28px; preferred-height: 28px; horizontal-padding: 12px; pill: true;
+                    selected: root.active-tab == 0; outlined: root.active-tab != 0;
+                    label: @tr("Text");
+                    clicked => { root.active-tab = 0; }
+                }
+                if root.has-table: SurfaceButton {
+                    height: 28px; preferred-height: 28px; horizontal-padding: 12px; pill: true;
+                    selected: root.active-tab == 1; outlined: root.active-tab != 1;
+                    label: @tr("Table");
+                    clicked => { root.preview-focused = false; root.active-tab = 1; root-keys.focus(); }
+                }
+                if root.has-any-translation || root.busy: SurfaceButton {
+                    height: 28px; preferred-height: 28px; horizontal-padding: 12px; pill: true;
+                    selected: root.active-tab == 2; outlined: root.active-tab != 2;
+                    label: @tr("Translation");
+                    clicked => { root.preview-focused = false; root.active-tab = 2; root-keys.focus(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.click-order-active: SurfaceButton {
+                    height: 24px; preferred-height: 24px; horizontal-padding: 8px; pill: true; outlined: true;
+                    label: @tr("Auto-layout");
+                    enabled: !root.busy;
+                    clicked => { root.toggle-selection-order(); root-keys.focus(); }
+                }
+                if root.has-selection: SurfaceButton {
+                    height: 24px; preferred-height: 24px; horizontal-padding: 8px; pill: true; outlined: true;
+                    label: @tr("All text");
+                    enabled: !root.busy;
+                    clicked => { root.clear-selection(); root-keys.focus(); }
+                }
+            }
+            if !root.scan-mode && root.boxes.length > 0 && root.has-selection && root.selection-summary != "": Text {
+                text: root.selection-summary;
+                color: ClippyTheme.muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+            if !root.scan-mode && root.boxes.length > 0 && root.active-tab == 0: TextEdit {
+                vertical-stretch: 1;
+                min-height: 180px;
+                text <=> root.editable-text;
+                accessible-label: @tr("Recognized text");
+                read-only: false;
+                wrap: word-wrap;
+                changed has-focus => { root.preview-focused = self.has-focus; }
+            }
+            if !root.scan-mode && root.boxes.length > 0 && root.active-tab == 1 && root.has-table: Rectangle {
+                vertical-stretch: 1;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: ClippyTheme.border;
+                background: ClippyTheme.surface;
+                clip: true;
+                RichDocumentView {
+                    width: parent.width;
+                    height: parent.height;
+                    compact: true;
+                    blocks: root.table-document;
+                    copy-text(txt) => { root.copy-table-markdown(); }
+                }
+            }
+            if !root.scan-mode && root.boxes.length > 0 && root.active-tab == 2 && (root.has-any-translation || root.busy): Rectangle {
+                vertical-stretch: 1;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: ClippyTheme.border;
+                background: ClippyTheme.surface;
+                VerticalLayout {
+                    width: parent.width; height: parent.height;
+                    padding: 10px; spacing: 8px;
+                    HorizontalLayout {
+                        height: 26px; spacing: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.translation-provider-label != ""
+                                ? root.translation-provider-label
+                                : root.service;
+                            color: ClippyTheme.muted;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if root.cloud-translation-available: SurfaceButton {
+                            height: 24px; preferred-height: 24px; horizontal-padding: 10px;
+                            outlined: true; pill: true;
+                            label: @tr("Online");
+                            enabled: !root.busy && root.boxes.length > 0;
+                            clicked => { root.translate-cloud(); }
+                        }
+                    }
+                    trans-scroll := ScrollView {
+                        vertical-stretch: 1;
+                        horizontal-scrollbar-policy: always-off;
+                        content-width: trans-scroll.visible-width;
+                        VerticalLayout {
+                            width: trans-scroll.visible-width;
+                            spacing: 10px;
+                            if root.translated-source != "": Text {
+                                width: parent.width;
+                                text: root.translated-source;
+                                color: ClippyTheme.muted;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                            if root.translated-source != "" && root.translated-text != "": Rectangle {
+                                height: 1px; background: ClippyTheme.border;
+                            }
+                            Text {
+                                width: parent.width;
+                                text: root.translated-text != ""
+                                    ? root.translated-text
+                                    : (root.busy ? @tr("Translating…") : @tr("Click Translate below to translate."));
+                                color: root.translated-text != "" ? ClippyTheme.foreground : ClippyTheme.muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+            if !root.scan-mode: HorizontalLayout {
+                height: 36px; spacing: 6px;
+                SurfaceButton {
+                    primary: true;
+                    height: 34px;
+                    min-width: 88px;
+                    horizontal-padding: 14px;
+                    label: root.active-tab == 1 ? @tr("Copy Markdown")
+                        : root.active-tab == 2 ? @tr("Copy translation")
+                        : @tr("Copy");
+                    enabled: root.active-tab == 1 ? root.has-table
+                        : root.active-tab == 2 ? root.translated-text != ""
+                        : root.editable-text != "" || root.original != "";
+                    clicked => {
+                        if root.active-tab == 1 {
+                            root.copy-table-markdown();
+                        } else {
+                            root.copy-result();
+                        }
+                    }
+                }
+                if root.has-table: SurfaceButton {
+                    outlined: true;
+                    height: 34px;
+                    horizontal-padding: 10px;
+                    label: @tr("TSV");
+                    enabled: !root.busy;
+                    clicked => { root.copy-table-tsv(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.service != "" || root.cloud-translation-available: SurfaceButton {
+                    outlined: true;
+                    height: 34px;
+                    horizontal-padding: 10px;
+                    label: root.can-cloud-retranslate ? @tr("Use Cloud") : @tr("Translate");
+                    enabled: !root.busy && root.boxes.length > 0;
+                    clicked => {
+                        if root.can-cloud-retranslate {
+                            root.translate-cloud();
+                        } else {
+                            root.translate();
+                        }
+                    }
+                }
+                SurfaceButton {
+                    outlined: true;
+                    height: 34px;
+                    horizontal-padding: 10px;
+                    label: @tr("LaTeX");
+                    enabled: !root.busy;
+                    clicked => { root.open-formula(); }
+                }
             }
         }
             }
