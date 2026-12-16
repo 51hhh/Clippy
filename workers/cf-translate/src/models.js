@@ -10,38 +10,44 @@ export function resolveMaxTokens(value) {
   return Math.min(parsed, 4096);
 }
 
+export const VISION_FALLBACK_CHAIN = ["llama4-scout", "mistral", "qwen", "gemma4"];
+export const VISION_BENCHMARK_ALIASES = ["gemma4", "qwen", "mistral", "llama4-scout", "gemma4-deep"];
+
 export const MODEL_CATALOG = [
   {
     alias: "gemma4",
     aliases: ["gemma4", "auto"],
     id: "@cf/google/gemma-4-26b-a4b-it",
     type: "llm",
+    vision: true,
     disableThinking: true,
     tier: "recommended",
     badge: "Recommended",
     neuronsPerCall: "~3.3",
     dailyFreeQuota: "~3,000",
     description:
-      "Gemma 4 26B-A4B (非思考默认) — 综合性价比冠军：256K 上下文、文学韵味/中英日/术语兼优，约 3.3 Neurons/次（~3,000 次/天）",
+      "Gemma 4 26B-A4B (非思考默认) — 综合性价比冠军：256K 上下文、多模态视觉/公式识别与文学技术双优，约 3.3 Neurons/次（~3,000 次/天）",
   },
   {
     alias: "glm",
     aliases: ["glm", "eco"],
     id: "@cf/zai-org/glm-4.7-flash",
     type: "llm",
+    vision: false,
     disableThinking: true,
     tier: "eco",
     badge: "Ultra Quota",
     neuronsPerCall: "~2.6",
     dailyFreeQuota: "~3,800",
     description:
-      "GLM-4.7 Flash (非思考) — 极致额度性价比：131K 上下文、中英术语准确、<2s，仅约 2.6 Neurons/次（~3,800 次/天，兼作默认降级兜底）",
+      "GLM-4.7 Flash (非思考) — 极致额度性价比：131K 上下文、中英术语准确、<2s，仅约 2.6 Neurons/次（~3,800 次/天，兼作纯文本默认降级兜底）",
   },
   {
     alias: "sealion",
     aliases: ["sealion", "gemma"],
     id: "@cf/aisingapore/gemma-sea-lion-v4-27b-it",
     type: "llm",
+    vision: false,
     disableThinking: false,
     tier: "low-latency",
     badge: "Low Latency",
@@ -55,49 +61,79 @@ export const MODEL_CATALOG = [
     aliases: ["qwen", "pro"],
     id: "@cf/qwen/qwen3.8-27b",
     type: "llm",
+    vision: true,
     disableThinking: true,
     tier: "cjk-pro",
     badge: "CJK & Terms",
     neuronsPerCall: "~21",
     dailyFreeQuota: "~475",
     description:
-      "Qwen 3.8 27B (非思考) — 中文雅致与工程术语旗舰：262K 上下文、中英雅译与云原生/生物医学术语最强，约 21 Neurons/次（~475 次/天）",
+      "Qwen 3.8 27B (非思考) — 中文雅致与工程术语旗舰：262K 上下文、支持多模态视觉/公式识别与云原生/生物医学术语，约 21 Neurons/次（~475 次/天）",
   },
   {
     alias: "gemma4-deep",
     aliases: ["gemma4-deep", "literary", "quality"],
     id: "@cf/google/gemma-4-26b-a4b-it",
     type: "llm",
+    vision: true,
     disableThinking: false,
     tier: "literary",
     badge: "Literary",
     neuronsPerCall: "~28",
     dailyFreeQuota: "~355",
     description:
-      "Gemma 4 26B-A4B (深度推敲) — 文学韵味精译：开启思考推敲语境与反讽双关（约 12–25s），适合金句/长散文，约 28 Neurons/次（~355 次/天）",
+      "Gemma 4 26B-A4B (深度推敲) — 文学韵味与复杂公式精校：开启思考推敲上下文与符号关系（约 12–25s），约 28 Neurons/次（~355 次/天）",
   },
   {
     alias: "mistral",
     aliases: ["mistral", "eu"],
     id: "@cf/mistralai/mistral-small-3.1-24b-instruct",
     type: "llm",
+    vision: true,
     disableThinking: false,
     tier: "european",
     badge: "European",
     neuronsPerCall: "~10.4",
     dailyFreeQuota: "~960",
     description:
-      "Mistral Small 3.1 24B — 欧洲语种与文档稳健版：128K 上下文、法/德/西等欧洲语与技术长句表现稳健，约 10.4 Neurons/次（~960 次/天）",
+      "Mistral Small 3.1 24B — 多模态视觉与欧洲语种稳健版：128K 上下文、支持图文与法/德/西长技术文档，约 10.4 Neurons/次（~960 次/天）",
   },
 ];
 
-// 兼容旧配置或特殊小语种需求的隐藏目录：不作为默认推荐展示，但继续支持显式指定。
+// 兼容旧配置及专用多模态视觉模型目录：支持显式指定或在文本目录外自动路由。
 export const COMPAT_MODEL_CATALOG = [
+  {
+    alias: "llama4-scout",
+    aliases: ["llama4-scout", "scout", "vision"],
+    id: "@cf/meta/llama-4-scout-17b-16e-instruct",
+    type: "llm",
+    vision: true,
+    disableThinking: false,
+    tier: "vision",
+    badge: "Vision MoE",
+    neuronsPerCall: "~15",
+    dailyFreeQuota: "~660",
+    description: "Llama 4 Scout 17B-16E — 原生多模态 MoE 视觉模型（推荐用于公式识别对比及视觉降级兜底）",
+  },
+  {
+    alias: "llama-vision",
+    aliases: ["llama-vision", "llama3.2-vision"],
+    id: "@cf/meta/llama-3.2-11b-vision-instruct",
+    type: "llm",
+    vision: true,
+    disableThinking: false,
+    tier: "compat",
+    badge: "Vision 11B",
+    neuronsPerCall: "~12",
+    dailyFreeQuota: "~830",
+    description: "Llama 3.2 11B Vision — 多模态视觉备选模型",
+  },
   {
     alias: "fast",
     aliases: ["fast", "llama"],
     id: "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
     type: "llm",
+    vision: false,
     disableThinking: false,
     tier: "compat",
     badge: "Legacy",
@@ -110,6 +146,7 @@ export const COMPAT_MODEL_CATALOG = [
     aliases: ["llama70b", "llama3.3"],
     id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     type: "llm",
+    vision: false,
     disableThinking: false,
     tier: "compat",
     badge: "Legacy",
@@ -122,6 +159,7 @@ export const COMPAT_MODEL_CATALOG = [
     aliases: ["m2m100"],
     id: "@cf/meta/m2m100-1.2b",
     type: "nmt",
+    vision: false,
     disableThinking: false,
     tier: "nmt",
     badge: "NMT 100",
@@ -168,6 +206,7 @@ export function resolveModel(requested, env = {}) {
       aliases: [],
       id: candidate,
       type: lower.includes("m2m100") ? "nmt" : "llm",
+      vision: !lower.includes("m2m100"),
       disableThinking:
         lower.includes("qwen3") || lower.includes("glm-4.7") || lower.includes("gemma-4"),
       description: "Custom Workers AI model",
@@ -176,7 +215,41 @@ export function resolveModel(requested, env = {}) {
   return null;
 }
 
-export function resolveFallbackModel(primary, env = {}) {
+export function resolveVisionModel(requested, env = {}) {
+  const resolved = resolveModel(requested, env);
+  if (!resolved) {
+    return null;
+  }
+  if (resolved.vision !== false) {
+    return { modelSpec: resolved, rerouted: false };
+  }
+  const preferredVision = String(env.DEFAULT_VISION_MODEL ?? "gemma4").trim() || "gemma4";
+  const candidate = resolveModel(preferredVision, env);
+  const fallbackVision =
+    candidate && candidate.vision !== false ? candidate : resolveModel("gemma4", env);
+  return fallbackVision ? { modelSpec: fallbackVision, rerouted: true } : null;
+}
+
+export function resolveFallbackModel(primary, env = {}, { multimodal = false } = {}) {
+  if (multimodal) {
+    const rawVision = String(env.VISION_FALLBACK_MODEL ?? "").trim();
+    const lowerVision = rawVision.toLowerCase();
+    if (lowerVision === "none" || lowerVision === "off") {
+      return null;
+    }
+    if (rawVision) {
+      const explicit = resolveModel(rawVision, env);
+      return explicit && explicit.vision !== false && explicit.id !== primary.id ? explicit : null;
+    }
+    for (const alias of VISION_FALLBACK_CHAIN) {
+      const candidate = resolveModel(alias, env);
+      if (candidate && candidate.vision !== false && candidate.id !== primary.id) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
   const raw = String(env.FALLBACK_MODEL ?? "glm").trim();
   const lower = raw.toLowerCase();
   if (!raw || lower === "none" || lower === "off") {
@@ -263,6 +336,66 @@ export function extractAiText(result) {
   return "";
 }
 
+function extractImagePartUrl(part) {
+  if (!part || typeof part !== "object") {
+    return null;
+  }
+  if (part.type === "image_url") {
+    const url = typeof part.image_url === "string" ? part.image_url : part.image_url?.url;
+    return typeof url === "string" && url.trim().length > 0 ? url.trim() : null;
+  }
+  if (part.type === "input_image") {
+    const url = typeof part.image_url === "string" ? part.image_url : part.image_url?.url;
+    return typeof url === "string" && url.trim().length > 0 ? url.trim() : null;
+  }
+  return null;
+}
+
+export function hasMultimodalContent(messages) {
+  if (!Array.isArray(messages)) {
+    return false;
+  }
+  return messages.some(
+    (msg) =>
+      Array.isArray(msg?.content) &&
+      msg.content.some((part) => extractImagePartUrl(part) !== null)
+  );
+}
+
+/**
+ * 规整多模态消息内容：保留 `{type: "text"}` 与 `{type: "image_url", image_url: {url}}`，
+ * 显式剔除 Cloudflare Workers AI 严格 Schema 校验器可能拒绝的 `detail` 等额外字段。
+ */
+export function sanitizeMultimodalContent(content) {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return String(content ?? "");
+  }
+  const parts = [];
+  for (const part of content) {
+    if (typeof part === "string") {
+      if (part.length > 0) {
+        parts.push({ type: "text", text: part });
+      }
+      continue;
+    }
+    if (!part || typeof part !== "object") {
+      continue;
+    }
+    if (part.type === "text") {
+      parts.push({ type: "text", text: String(part.text ?? "") });
+      continue;
+    }
+    const imageUrl = extractImagePartUrl(part);
+    if (imageUrl !== null) {
+      parts.push({ type: "image_url", image_url: { url: imageUrl } });
+    }
+  }
+  return parts.length > 0 ? parts : [{ type: "text", text: "" }];
+}
+
 function messageTextContent(content) {
   if (typeof content === "string") {
     return content;
@@ -276,7 +409,7 @@ function messageTextContent(content) {
 }
 
 /**
- * 把 OpenAI Chat Completions 的 messages 归一到翻译方向、原文和 LLM/NMT 载荷。
+ * 把 OpenAI Chat Completions 的 messages 归一到翻译或原生多模态视觉载荷。
  */
 export function prepareMessagesForModel({
   messages,
@@ -287,9 +420,29 @@ export function prepareMessagesForModel({
   temperature = 0,
 }) {
   const list = Array.isArray(messages) ? messages : [];
+  const multimodal = hasMultimodalContent(list);
   const lastUserIndex = list.findLastIndex((msg) => msg?.role === "user");
   const rawUserContent = lastUserIndex >= 0 ? messageTextContent(list[lastUserIndex].content) : "";
   const sourceText = unwrapSourceTextTag(rawUserContent);
+
+  if (multimodal) {
+    // 多模态视觉请求（如公式图片转 LaTeX）必须原样透传图文数组，严禁剥离 image_url 或走翻译改写。
+    const normalizedMessages = list.map((msg) => ({
+      role: msg.role,
+      content: sanitizeMultimodalContent(msg.content),
+    }));
+    return {
+      multimodal: true,
+      direction: { source: "auto", detectedSource: null, target: "raw" },
+      sourceText,
+      aiPayload: {
+        messages: normalizedMessages,
+        temperature,
+        max_tokens: resolveMaxTokens(maxTokens),
+        ...(modelSpec.disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+      },
+    };
+  }
 
   const systemText = list
     .filter((msg) => msg?.role === "system")
@@ -309,6 +462,7 @@ export function prepareMessagesForModel({
     const m2mSource = toM2m100Lang(direction.detectedSource || parsedHint.source || "en") || "en";
     const m2mTarget = toM2m100Lang(direction.target) || "zh";
     return {
+      multimodal: false,
       direction,
       sourceText,
       aiPayload: {
@@ -334,6 +488,7 @@ export function prepareMessagesForModel({
         });
 
   return {
+    multimodal: false,
     direction,
     sourceText,
     aiPayload: {

@@ -110,6 +110,7 @@ test("model resolution allows presets, gpt-4o-mini fallback, and dynamic @cf/...
   assert.equal(resolveModel("sealion", env).id, "@cf/aisingapore/gemma-sea-lion-v4-27b-it");
   assert.equal(resolveModel("gemma", env).id, "@cf/aisingapore/gemma-sea-lion-v4-27b-it");
   assert.equal(resolveModel("qwen", env).id, "@cf/qwen/qwen3.8-27b");
+  assert.equal(resolveModel("qwen", env).vision, true);
   assert.equal(resolveModel("qwen", env).disableThinking, true);
   assert.equal(resolveModel("gemma4-deep", env).id, "@cf/google/gemma-4-26b-a4b-it");
   assert.equal(resolveModel("gemma4-deep", env).disableThinking, false);
@@ -532,4 +533,132 @@ test("POST /v1/chat/completions validates messages/temperature, preserves litera
   assert.equal(capturedPayload.temperature, 0.7);
   assert.equal(t2.headers.get("X-Clippy-Cache"), "MISS");
   assert.equal(calls, 2);
+});
+
+test("multimodal /v1/chat/completions preserves image_url, strips detail, handles >64KB, reroutes text-only model, and hashes images distinctly", async () => {
+  const seenCalls = [];
+  const cache = createMemoryCache();
+  const env = baseEnv({
+    AI: {
+      async run(modelId, payload) {
+        seenCalls.push({ modelId, payload });
+        const imgUrl = payload.messages?.[1]?.content?.[1]?.image_url?.url ?? "";
+        if (modelId === "@cf/google/gemma-4-26b-a4b-it" && imgUrl.includes("FAIL_PRIMARY")) {
+          throw new Error("vision primary overloaded");
+        }
+        return {
+          choices: [
+            {
+              message: {
+                content: imgUrl.includes("SECOND_IMAGE")
+                  ? "\\int_0^1 x\\,dx = \\frac{1}{2}"
+                  : "t_{\\mathrm{imu\\_query}}(y) = t_{\\mathrm{exp\\_start}}",
+              },
+            },
+          ],
+        };
+      },
+    },
+  });
+  const initHtml = await (await handleRequest(new Request("https://worker.test/"), env)).text();
+  const token = initHtml.match(/(clippy_[a-f0-9]{48})/)[1];
+
+  // 1) 多模态图片载荷超过 64KB 时也应放行，并剔除 Cloudflare 严格校验不接受的 detail 字段
+  const bigBase64A = "FIRST_IMAGE_" + "A".repeat(90_000);
+  const firstRes = await handleRequest(
+    new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "glm", // 文本专用模型：应自动改道至默认多模态模型 gemma4
+        temperature: 0,
+        messages: [
+          { role: "system", content: "Transcribe ONLY valid LaTeX." },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "Transcribe formula." },
+              {
+                type: "image_url",
+                image_url: { url: `data:image/png;base64,${bigBase64A}`, detail: "high" },
+              },
+            ],
+          },
+        ],
+      }),
+    }),
+    env,
+    {},
+    { cache }
+  );
+  assert.equal(firstRes.status, 200);
+  assert.equal(firstRes.headers.get("X-Clippy-Vision-Rerouted"), "1");
+  const firstJson = await firstRes.json();
+  assert.equal(firstJson.clippy_meta.vision_rerouted, true);
+  assert.equal(firstJson.clippy_meta.multimodal, true);
+  assert.equal(firstJson.choices[0].message.content, "t_{\\mathrm{imu\\_query}}(y) = t_{\\mathrm{exp\\_start}}");
+
+  assert.equal(seenCalls[0].modelId, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(seenCalls[0].payload.messages[0].content, "Transcribe ONLY valid LaTeX.");
+  const forwardedPart = seenCalls[0].payload.messages[1].content[1];
+  assert.equal(forwardedPart.type, "image_url");
+  assert.equal(forwardedPart.image_url.url, `data:image/png;base64,${bigBase64A}`);
+  assert.equal("detail" in forwardedPart.image_url, false);
+
+  // 2) 不同图片 + 完全相同提示词不得命中同一缓存
+  const secondRes = await handleRequest(
+    new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gemma4",
+        temperature: 0,
+        messages: [
+          { role: "system", content: "Transcribe ONLY valid LaTeX." },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "Transcribe formula." },
+              { type: "image_url", image_url: { url: "data:image/png;base64,SECOND_IMAGE_BBBB" } },
+            ],
+          },
+        ],
+      }),
+    }),
+    env,
+    {},
+    { cache }
+  );
+  assert.equal(secondRes.status, 200);
+  assert.equal(secondRes.headers.get("X-Clippy-Cache"), "MISS");
+  const secondJson = await secondRes.json();
+  assert.equal(secondJson.choices[0].message.content, "\\int_0^1 x\\,dx = \\frac{1}{2}");
+
+  // 3) 主视觉模型异常时只能降级到支持视觉的 llama4-scout，不得降级到纯文本 glm
+  const fbRes = await handleRequest(
+    new Request(`https://worker.test/s/${token}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gemma4",
+        temperature: 0,
+        messages: [
+          { role: "system", content: "Transcribe ONLY valid LaTeX." },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "Transcribe formula." },
+              { type: "image_url", image_url: { url: "data:image/png;base64,FAIL_PRIMARY_IMAGE" } },
+            ],
+          },
+        ],
+      }),
+    }),
+    env,
+    {},
+    { cache }
+  );
+  assert.equal(fbRes.status, 200);
+  assert.equal(fbRes.headers.get("X-Clippy-Fallback"), "1");
+  assert.equal(seenCalls.at(-1).modelId, "@cf/meta/llama-4-scout-17b-16e-instruct");
 });
