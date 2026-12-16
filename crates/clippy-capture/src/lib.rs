@@ -1,9 +1,13 @@
 pub mod annotation;
+pub mod corner_detect;
 pub mod editor;
 mod error;
 pub mod image_validation;
+pub mod latex_preview;
 pub mod longshot;
 pub mod png_io;
 pub mod project;
+pub mod redact;
+pub mod region_detect;
 pub mod render_v2;
 pub use error::CaptureError;
