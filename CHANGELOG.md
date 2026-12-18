@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## v2.0.2
 
 关联设计规格：[docs/superpowers/specs/2026-12-15-capture-pin-vision-redesign.md](docs/superpowers/specs/2026-12-15-capture-pin-vision-redesign.md)
 

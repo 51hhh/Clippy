@@ -197,10 +197,14 @@ apps/legacy-tauri/       # Frozen v0.1.x Tauri 2.12.4 maintenance line (excluded
                         │  Zero WebView · 18–23 MiB idle PSS · 17 inline pin tools
                         │  4-way longshot · VP9/Opus native playback · offline PP-OCRv6
                         │
-2026-12-11  v2.0.1 ── ★ [Current] Desktop-passthrough 2D longshot (LS-PASSTHROUGH-01)
-                           runtime-only model decoupling (~183 MB leaner installers)
-                           CTranslate2 + CF Workers AI dual engine · native Markdown
-                           Redesigned toolbar icons · concealed clipboard & FTS5 isolation
+2026-12-11  v2.0.1 ── Desktop-passthrough 2D longshot (LS-PASSTHROUGH-01)
+               │       runtime-only model decoupling (~183 MB leaner installers)
+               │       CTranslate2 + CF Workers AI dual engine · native Markdown
+               │       Redesigned toolbar icons · concealed clipboard & FTS5 isolation
+               │
+2026-12-18  v2.0.2 ── ★ [Current] Unified A1/A2 toolbar · Smart redact · 2D corner arc & de-bleed
+                          1:1 in-place pin · full-screen proportional zoom · detached edit bar
+                          GNOME Shell v9 · visual table grid · pure-Rust offline LaTeX preview
 ```
 
 | Date | Release | Key Milestones |
@@ -214,6 +218,7 @@ apps/legacy-tauri/       # Frozen v0.1.x Tauri 2.12.4 maintenance line (excluded
 | `2026-10-19` | **`v0.1.21`** | Frozen `v0.1.x` hardening (URL SSRF fail-closed, 0600 tmux backup, DEB packaging fix) |
 | `2026-12-05` | **`v2.0.0`** | **Slint 1.19.0 + Rust native rewrite**: **18–23 MiB** idle PSS, 17 inline pin tools, 4-way longshot, VP9/Opus recording &amp; native playback, offline PP-OCRv6 |
 | `2026-12-11` | **`v2.0.1`** | **Desktop-passthrough 2D manual longshot (`LS-PASSTHROUGH-01`)**, `runtime-only` model decoupling, CTranslate2 + CF Workers AI dual engine, redesigned toolbar icons, native Markdown, OCR table reconstruction, OS concealed hints &amp; `search_v3_no_sensitive` FTS isolation |
+| `2026-12-18` | **`v2.0.2`** | Unified A1/A2 annotation toolbar &amp; fused style options, 2D corner arc fitting &amp; alpha de-bleed, pure-pixel snap &amp; offline `Smart redact`, **1:1 in-place pin &amp; full-screen proportional zoom**, detached zero-jitter pin editor, GNOME Shell v9, visual table grid + blank-cell recovery &amp; **pure-Rust offline LaTeX preview** |
 
 ---
 
