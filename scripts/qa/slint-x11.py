@@ -27,6 +27,8 @@ CAPTURE_TITLE = "Clippy Screenshot"
 EDITOR_TITLE = "Clippy Image Editor"
 VIEWER_TITLE = "Clippy Image Viewer"
 PIN_TITLE = "Clippy Pin"
+PIN_EDIT_BAR_TITLE = "Clippy Pin Edit"
+PIN_ADJUSTMENTS_TITLE = "Clippy Pin Adjust"
 WORKSPACE_TITLE = "Clippy Pinned Workspace"
 LONGSHOT_TITLE = "Clippy Scrolling Capture"
 LONGSHOT_PREVIEW_TITLE = "Clippy Scrolling Preview"
@@ -314,7 +316,7 @@ def titled_window(title):
     tree.check_returncode()
     pattern = (
         r'\b(0x[\da-f]+)\s+"' + re.escape(title) + r'(?: #\d+)?"'
-        if title == PIN_TITLE
+        if title in (PIN_TITLE, PIN_EDIT_BAR_TITLE, PIN_ADJUSTMENTS_TITLE)
         else r'\b(0x[\da-f]+)\s+"' + re.escape(title) + '"'
     )
     match = re.search(pattern, tree.stdout)
@@ -362,26 +364,25 @@ def pixbuf_png(data):
     loader.close()
     return loader.get_pixbuf()
 
-CAPTURE_CORE_BAR_MAX_W = 578
+CAPTURE_CORE_BAR_MAX_W = 548
 CAPTURE_UNDO_CLUSTER_W = 64
 CAPTURE_ROW1_OFFSET = {
     "shapes": 21,
     "brushes": 53,
     "arrow": 84,
     "text": 114,
-    "step": 144,
-    "mosaic": 174,
-    "object": 204,
-    "eraser": 234,
-    "style": 264,
-    "pin": 297,
-    "recognize": 330,
-    "longshot": 363,
-    "record": 393,
-    "edit": 423,
-    "save": 453,
-    "cancel": 482,
-    "copy": 531,
+    "mosaic": 144,
+    "object": 174,
+    "eraser": 204,
+    "style": 234,
+    "pin": 267,
+    "recognize": 300,
+    "longshot": 333,
+    "record": 363,
+    "edit": 393,
+    "save": 423,
+    "cancel": 452,
+    "copy": 501,
 }
 
 
@@ -1267,11 +1268,33 @@ def run(binary, root):
         click_capture_action(mark_selection(), 2, has_history=True)
         assert not titled_window(EDITOR_TITLE), "standalone editor window should not open"
         pin_id, (x, y, width, height) = wait_for(lambda: titled_window(PIN_TITLE), "pinned inline editor never opened")
-        # A2 编辑模式保持原图 140×100 在 540px 框中水平居中（不拉宽），仅底部扩展双行工具条与 Done/Copy 行。
-        img_x = x + (width - 140) // 2
-        img_y = y + 10
-        copy_x, copy_y = x + width - 94, y + height - 22
-        done_x, done_y = x + width - 35, y + height - 22
+        bar_id, (bx, by, bw, bh) = wait_for(
+            lambda: titled_window(PIN_EDIT_BAR_TITLE),
+            "detached pin edit toolbar never opened",
+        )
+        # 独立浮动工具栏下，贴图主窗严格维持查看态最小/原位尺寸（min 156×64，不再撑大至 544×184），
+        # 独立工具栏为 536×78 且垂直置於贴图下方/上方不重叠区域。
+        expected_pin_w = max(expected[0][0], 156)
+        expected_pin_h = max(expected[0][1], 64)
+        assert abs(width - expected_pin_w) <= 2 and abs(height - expected_pin_h) <= 2, (
+            f"detached edit inflated pinned window size: {(width, height)} vs {(expected_pin_w, expected_pin_h)}"
+        )
+        assert abs(bw - 536) <= 2 and abs(bh - 78) <= 2, f"unexpected detached bar size: {(bw, bh)}"
+        assert by >= y + height or by + bh <= y, f"detached bar overlaps pin window: bar={(bx, by, bw, bh)} pin={(x, y, width, height)}"
+        img_x = x
+        img_y = y
+        PIN_TOOL_OFFSET = {
+            "undo": 21, "redo": 51, "rectangle": 89, "brush": 121, "arrow": 152,
+            "text": 182, "mosaic": 213, "measure": 244,
+            "object": 281, "eraser": 311, "crop": 341, "pick": 371,
+            "adjust": 408, "copy": 445, "done": 495,
+        }
+
+        def pin_tool_xy(name):
+            return bx + PIN_TOOL_OFFSET[name], by + 20
+
+        copy_x, copy_y = pin_tool_xy("copy")
+        done_x, done_y = pin_tool_xy("done")
         screen = Gdk.get_default_root_window()
 
         def pin_shows_rectangle():
@@ -1298,20 +1321,13 @@ def run(binary, root):
         wait_for(plain_clipboard, "pinned editor could not undo the inherited rectangle")
         print("PASS selection undo/redo shortcuts and toolbar, matching clipboard/PNG pixels and editable transfer", flush=True)
 
-        # UnifiedAnnotationBar Row 1（471px 居中于 540px 窗口，含左侧 Undo/Redo，因上一步曾绘制并撤销存在 redo 状态）
-        PIN_TOOL_OFFSET = {
-            "undo": 21, "redo": 49, "rectangle": 86, "brush": 118, "arrow": 148,
-            "text": 176, "step": 204, "mosaic": 234, "measure": 264,
-            "object": 299, "eraser": 327, "crop": 355, "pick": 383,
-            "adjust": 418, "delete": 446,
-        }
-
-        def pin_tool_xy(name):
-            bar_x = x + (width - 471) // 2
-            return bar_x + PIN_TOOL_OFFSET[name], y + height - 95
-
+        # 独立浮动工具栏 UnifiedAnnotationBar（536×78px 居中对齐于贴图正下方）
         desktop.focus(pin_id)
-        save_qa_window("pin-inline-editor.png", (x, y, width, height))
+        ux1 = max(0, min(x, bx))
+        uy1 = max(0, min(y, by))
+        ux2 = min(screen.get_width(), max(x + width, bx + bw))
+        uy2 = min(screen.get_height(), max(y + height, by + bh))
+        save_qa_window("pin-inline-editor.png", (ux1, uy1, ux2 - ux1, uy2 - uy1))
         desktop.click(*pin_tool_xy("rectangle"))
         desktop.drag(img_x + 20, img_y + 22, img_x + 90, img_y + 76)
         wait_for(pin_shows_rectangle, "pinned editor did not draw the new red rectangle")
@@ -1404,12 +1420,8 @@ def run(binary, root):
 
         desktop.click(*pin_tool_xy("rectangle"))
         time.sleep(0.08)
-        spotlight_dot = wait_for(
-            lambda: find_bar_color(x + 20, y + height - 78, 140, 28, bytes((255, 255, 255))) or (x + 112, y + height - 62),
-            "spotlight variant not found",
-        )
-        # 在 Row 2 形状组中：Rect(24px)+2px+Ellipse(24px)+2px+Spotlight(24px)
-        desktop.click(x + (width - 471) // 2 + 14 + 24 + 2 + 24 + 2 + 12, y + height - 62)
+        # 在独立编辑栏 Row 2 形状组中：Rect / Ellipse / Spotlight（第 3 枚胶囊芯片）
+        desktop.click(bx + 134, by + 57)
         desktop.drag(img_x + 66, img_y + 38, img_x + 101, img_y + 73)
         wait_for(backdrop_darkened, "spotlight did not dim pixels outside the spotlight box")
         desktop.keys("Control_L", "z")
@@ -1418,13 +1430,29 @@ def run(binary, root):
         desktop.click(*pin_tool_xy("crop"))
         desktop.drag(img_x + 95, img_y + 10, img_x + 135, img_y + 70)
         wait_for(lambda: not pin_shows_rectangle(), "crop did not rerender the cropped pin canvas")
+        _, (cx, cy, cw, ch) = wait_for(
+            lambda: (found := titled_window(PIN_TITLE)) and found[1][3] < height and found,
+            "cropped pin window did not shrink",
+        )
+        _, (cbx, cby, _, _) = wait_for(
+            lambda: (found := titled_window(PIN_EDIT_BAR_TITLE)) and found[1][1] < by and found,
+            "detached edit toolbar did not reposition after crop",
+        )
         set_clipboard("UTF8_STRING", OTHER.encode())
-        desktop.click(copy_x, copy_y)
+        desktop.click(cbx + PIN_TOOL_OFFSET["copy"], cby + 20)
         cropped = pixbuf_png(wait_for(clipboard_png, "cropped pin image was not copied"))
         assert (cropped.get_width(), cropped.get_height()) < expected[0], "crop did not reduce output dimensions"
         desktop.focus(pin_id)
         desktop.keys("Control_L", "z")
         wait_for(pin_shows_rectangle, "crop undo did not restore the original pin canvas")
+        wait_for(
+            lambda: (found := titled_window(PIN_TITLE)) and found[1][3] >= height - 2 and found,
+            "crop undo did not restore pin window height",
+        )
+        wait_for(
+            lambda: (found := titled_window(PIN_EDIT_BAR_TITLE)) and abs(found[1][1] - by) <= 2 and found,
+            "crop undo did not restore detached toolbar position",
+        )
         set_clipboard("UTF8_STRING", OTHER.encode())
         desktop.click(copy_x, copy_y)
         edited_copy = wait_for(edited_clipboard, "pin copy did not match the edited rectangle")
@@ -1445,14 +1473,38 @@ def run(binary, root):
 
         wait_for(stored_pin_rect, "pin inline edit did not persist the rectangle revision")
         assert not titled_window(EDITOR_TITLE), "standalone editor opened unexpectedly"
+
+        # 独立外观调节窗（PinAdjustmentsWindow）弹出/Esc 关闭不改变 PinnedWindow 与 PinEditBarWindow 尺寸位置
+        desktop.click(*pin_tool_xy("adjust"))
+        adj_id, _ = wait_for(
+            lambda: titled_window(PIN_ADJUSTMENTS_TITLE),
+            "detached pin adjustments window never opened",
+        )
+        _, adj_pin_bounds = titled_window(PIN_TITLE)
+        assert adj_pin_bounds == (x, y, width, height), (
+            f"opening detached adjustments altered pin geometry: {adj_pin_bounds} vs {(x, y, width, height)}"
+        )
+        desktop.focus(adj_id)
+        desktop.keys("Escape")
+        wait_for(
+            lambda: not titled_window(PIN_ADJUSTMENTS_TITLE),
+            "detached pin adjustments window did not close on Escape",
+        )
         print("PASS pin inline grouped toolbar, tools, auto-select delete, text/pick/mosaic/crop and identical copy/save", flush=True)
 
-        # 退出内联编辑并验证纯图贴图尺寸、悬停微条、滚轮缩放、超过 150% 放大、0 重置缩放、右键菜单、锁尺寸、Ctrl+滚轮调节透明度与真透明背景
+        # 退出内联编辑：独立工具栏关闭，PinnedWindow 尺寸与位置 1px 都不动（彻底无 1 帧拉伸闪变）。
         desktop.click(done_x, done_y)
+        wait_for(lambda: not titled_window(PIN_EDIT_BAR_TITLE), "detached edit toolbar did not close on Done")
         pin_id, (pin_x, pin_y, pin_width, pin_height) = wait_for(
-            lambda: (found := titled_window(PIN_TITLE)) and found[1][2] < 400 and found,
-            "pin did not leave inline edit mode",
+            lambda: titled_window(PIN_TITLE),
+            "pin disappeared when exiting inline edit",
         )
+        assert (
+            abs(pin_x - x) <= 1
+            and abs(pin_y - y) <= 1
+            and abs(pin_width - width) <= 1
+            and abs(pin_height - height) <= 1
+        ), f"pin resized or shifted when exiting inline edit: {(pin_x, pin_y, pin_width, pin_height)} vs {(x, y, width, height)}"
 
         def pin_presentation():
             with sqlite3.connect(data_dir / "clips.db") as conn:
@@ -1469,6 +1521,43 @@ def run(binary, root):
 
         desktop.keys("0")
         wait_for(lambda: abs(pin_presentation()[0] - 1.0) < 0.02, "0 shortcut did not reset pin zoom to 100%")
+        pin_id, (pin_x, pin_y, pin_width, pin_height) = wait_for(
+            lambda: (found := titled_window(PIN_TITLE))
+            and abs(found[1][2] - width) <= 2
+            and abs(found[1][3] - height) <= 2
+            and found,
+            "0 shortcut did not restore original pin X11 window dimensions",
+        )
+
+        # 验证已有贴图从查看态切入编辑态（e）再 Esc 退回查看态期间，主窗零 resize 零位移
+        desktop.focus(pin_id)
+        desktop.keys("e")
+        re_bar_id, _ = wait_for(
+            lambda: titled_window(PIN_EDIT_BAR_TITLE),
+            "e shortcut on existing pin did not open detached edit toolbar",
+        )
+        _, (edit_x, edit_y, edit_w, edit_h) = titled_window(PIN_TITLE)
+        assert (
+            abs(edit_x - pin_x) <= 1
+            and abs(edit_y - pin_y) <= 1
+            and abs(edit_w - pin_width) <= 1
+            and abs(edit_h - pin_height) <= 1
+        ), f"view->edit toggle resized/shifted pin: {(edit_x, edit_y, edit_w, edit_h)} vs {(pin_x, pin_y, pin_width, pin_height)}"
+        desktop.focus(re_bar_id)
+        desktop.keys("Escape")
+        wait_for(
+            lambda: not titled_window(PIN_EDIT_BAR_TITLE),
+            "Escape on detached edit toolbar did not exit inline edit",
+        )
+        _, (exit_x, exit_y, exit_w, exit_h) = titled_window(PIN_TITLE)
+        assert (
+            abs(exit_x - pin_x) <= 1
+            and abs(exit_y - pin_y) <= 1
+            and abs(exit_w - pin_width) <= 1
+            and abs(exit_h - pin_height) <= 1
+        ), f"edit->view Escape resized/shifted pin: {(exit_x, exit_y, exit_w, exit_h)} vs {(pin_x, pin_y, pin_width, pin_height)}"
+
+        desktop.focus(pin_id)
         desktop.wheel(pin_x + 70, pin_y + 50, count=20, button=4)
         wait_for(lambda: pin_presentation()[0] >= 1.95, "mouse wheel did not re-zoom pin after reset")
         pin_id, (pin_x, pin_y, pin_width, pin_height) = wait_for(
@@ -1484,7 +1573,7 @@ def run(binary, root):
         time.sleep(0.1)
         assert titled_window(PIN_TITLE) is not None, "Escape closed the pin instead of dismissing context menu"
 
-        # 悬停显示顶部微条 -> 点击「更多 ⋯」解锁/锁尺寸与测试悬停复制/关闭
+        # 悬停触发顶栏，并按快捷键 l / t 验证锁尺寸与取消置顶后保留悬停复制与关闭能力
         desktop.move(desktop.display, 0, pin_x + pin_width // 2, pin_y + pin_height // 2, 0)
         desktop.sync(desktop.display, 0)
         time.sleep(0.12)
@@ -1510,11 +1599,11 @@ def run(binary, root):
         time.sleep(0.12)
         save_qa_window("pin-toolbar.png", (pin_x, pin_y, pin_width, pin_height))
         set_clipboard("UTF8_STRING", OTHER.encode())
-        # w >= 230 完整悬停微条居中，Copy 在 w//2 + 19，Close 在 w//2 + 91
-        desktop.click(pin_x + pin_width // 2 + 19, pin_y + 20)
+        # w >= 276 完整悬停微条居中，Copy 在 w//2 + 23，Close 在 w//2 + 113
+        desktop.click(pin_x + pin_width // 2 + 23, pin_y + 25)
         copied_pin = wait_for(edited_clipboard, "pin hover bar did not copy the stored image")
         assert copied_pin.get_pixels() == edited_copy.get_pixels()
-        desktop.click(pin_x + pin_width // 2 + 91, pin_y + 20)
+        desktop.click(pin_x + pin_width // 2 + 113, pin_y + 25)
         wait_for(lambda: not titled_window(PIN_TITLE), "pin did not hide")
         print("PASS pin wheel zoom >150%, 0 reset, context menu, Ctrl+wheel true alpha transparency, size lock and copy", flush=True)
         tray.activate("Pinned Workspace")
@@ -1983,13 +2072,16 @@ def run(binary, root):
         click_capture_action(toolbar, 2, has_history=True)
         pin_id, (x, y, width, height) = wait_for(lambda: titled_window(PIN_TITLE),
                                             "inline annotations did not open in the pinned editor")
+        _, (bx, by, _, _) = wait_for(lambda: titled_window(PIN_EDIT_BAR_TITLE),
+                                     "detached edit toolbar did not open for inline annotations")
         assert not titled_window(EDITOR_TITLE), "standalone editor should not open"
         set_clipboard("UTF8_STRING", OTHER.encode())
-        desktop.click(x + width - 94, y + height - 22)
+        desktop.click(bx + PIN_TOOL_OFFSET["copy"], by + 20)
         wait_for(lambda: (png := clipboard_png()) and pixbuf_png(png).get_pixels() == inline_copy.get_pixels(),
                  "pinned editor did not inherit the three inline tools")
         desktop.request_close(pin_id)
-        wait_for(lambda: not titled_window(PIN_TITLE), "inline annotation pin did not close")
+        wait_for(lambda: not titled_window(PIN_TITLE) and not titled_window(PIN_EDIT_BAR_TITLE),
+                 "inline annotation pin did not close")
         print("PASS inline pen path, text input and mosaic undo/redo, matching clipboard/PNG/pinned editor", flush=True)
 
         # 验证截图覆盖层内的 Object 选择移动/Delete/撤销 与 Eraser 工具

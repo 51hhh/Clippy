@@ -172,13 +172,16 @@ def run(binary, root):
         toolbar_click(desktop, RIGHT, 0)
         pin, (x, y, width, height) = wait_for(lambda: qa["titled_window"](qa["PIN_TITLE"]),
                                               "composite image did not open in the pinned editor")
+        bar_id, (bx, by, _, _) = wait_for(lambda: qa["titled_window"](qa["PIN_EDIT_BAR_TITLE"]),
+                                          "detached edit toolbar did not open for cross-screen pin")
         assert not qa["titled_window"](qa["EDITOR_TITLE"]), "standalone editor should not open"
         wait_closed()
-        desktop.focus(pin)
-        desktop.click(round(x + width - 94 * SCALE), round(y + height - 22 * SCALE))
+        desktop.focus(bar_id)
+        desktop.click(round(bx + 445 * SCALE), round(by + 20 * SCALE))
         clipboard(AREA, expected)
         desktop.request_close(pin)
-        wait_for(lambda: not qa["titled_window"](qa["PIN_TITLE"]), "pinned editor did not close")
+        wait_for(lambda: not qa["titled_window"](qa["PIN_TITLE"]) and not qa["titled_window"](qa["PIN_EDIT_BAR_TITLE"]),
+                 "pinned editor did not close")
         print("PASS the pinned inline editor received the same composed pixels", flush=True)
 
         desktop.focus(open_capture()[LEFT])
@@ -191,7 +194,7 @@ def run(binary, root):
         desktop.move(desktop.display, 0, x + width // 2, y + height // 2, 0)
         desktop.sync(desktop.display, 0)
         time.sleep(0.12)
-        desktop.click(x + width // 2 + round(19 * SCALE), y + round(20 * SCALE))
+        desktop.click(x + width // 2 + round(23 * SCALE), y + round(25 * SCALE))
         clipboard(AREA, expected)
         desktop.request_close(pin)
         wait_for(lambda: not qa["titled_window"](qa["PIN_TITLE"]), "cross-screen pin did not close")
