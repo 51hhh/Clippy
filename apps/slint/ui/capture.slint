@@ -244,6 +244,7 @@ export component CaptureWindow inherits Window {
     callback scan-selection(float, float, float, float);
     callback smart-redact(float, float, float, float);
     callback detect-window-corner-radius(int);
+    callback detect-selection-corner-radius(int, int, int, int);
     callback hover-snap-point(float, float, int);
     callback cycle-snap-layer();
     callback reset-step-number();
@@ -342,7 +343,7 @@ export component CaptureWindow inherits Window {
     // 撤销/重做左伸锚定算法：存在历史时仅向左拓展 `undo-cluster-w`，保持主按钮坐标纹丝不动。
     private property <bool> has-history-btns: root.can-undo-marks || root.can-redo-marks;
     private property <length> undo-cluster-w: root.has-history-btns ? 64px : 0px;
-    private property <length> core-bar-w: min(578px, root.width - 2 * root.gap);
+    private property <length> core-bar-w: min(548px, root.width - 2 * root.gap);
     private property <length> toolbar-width: min(root.width - 2 * root.gap, root.core-bar-w + root.undo-cluster-w);
     private property <length> toolbar-height: root.subbar-visible ? 78px : 40px;
     private property <length> core-anchor-x: clamp(root.right - root.core-bar-w, root.gap, root.width - root.core-bar-w - root.gap);
@@ -634,6 +635,12 @@ export component CaptureWindow inherits Window {
                             root.snapped-window = -1;
                             root.visual-snapped-selection = true;
                             root.set-bounds(root.window-bounds(root.visual-snap-target));
+                            root.detect-selection-corner-radius(
+                                root.visual-snap-target.left,
+                                root.visual-snap-target.top,
+                                root.visual-snap-target.right,
+                                root.visual-snap-target.bottom,
+                            );
                         } else {
                             root.visual-snapped-selection = false;
                             root.snapped-window = root.pressed-window;
@@ -1013,13 +1020,6 @@ export component CaptureWindow inherits Window {
                 }
                 OverlayButton {
                     width: 28px; height: 30px;
-                    label: @tr("Step badge"); drawing: CanvasIcons.step;
-                    selected: root.active-tool == CaptureTool.step;
-                    enabled: !root.effect-pending;
-                    clicked => { root.select-tool(CaptureTool.step); }
-                }
-                OverlayButton {
-                    width: 28px; height: 30px;
                     label: @tr("Mosaic"); drawing: CanvasIcons.mosaic;
                     selected: root.active-tool == CaptureTool.mosaic;
                     enabled: !root.effect-pending;
@@ -1223,20 +1223,6 @@ export component CaptureWindow inherits Window {
                     clicked => { root.text-capsule = !root.text-capsule; keys.focus(); }
                 }
 
-                // Step 专属：当前序号与重置为 1
-                if root.active-group == 5: HorizontalLayout {
-                    spacing: 6px;
-                    Text {
-                        text: "#" + root.next-step-number;
-                        color: #93c5fd; font-size: 12px; font-weight: 700; vertical-alignment: center;
-                    }
-                    PillChip {
-                        label: @tr("Reset step number"); caption: @tr("Reset 1");
-                        enabled: root.next-step-number > 1 && !root.effect-pending;
-                        clicked => { root.next-step-number = 1; root.reset-step-number(); keys.focus(); }
-                    }
-                }
-
                 // Mosaic 专属：一键本地隐码
                 if root.active-group == 6: HorizontalLayout {
                     spacing: 8px;
@@ -1314,7 +1300,7 @@ export component CaptureWindow inherits Window {
         // 识别 ▾ 菜单浮窗（OCR / QR / LaTeX）
         // =====================================================================
         if root.ready && root.active-popup == 1: Rectangle {
-            x: clamp(root.toolbar-x + root.undo-cluster-w + 330px - self.width / 2, root.gap, root.width - self.width - root.gap);
+            x: clamp(root.toolbar-x + root.undo-cluster-w + 300px - self.width / 2, root.gap, root.width - self.width - root.gap);
             y: (root.toolbar-y + root.toolbar-height + self.height + root.gap + 6px <= root.height)
                 ? root.toolbar-y + root.toolbar-height + 6px
                 : max(root.gap, root.toolbar-y - self.height - 6px);
@@ -1366,7 +1352,7 @@ export component CaptureWindow inherits Window {
         // 样式与选区选项融合浮窗（圆角 / 水印 / 自动吸附）
         // =====================================================================
         if root.ready && root.active-popup == 2: Rectangle {
-            x: clamp(root.toolbar-x + root.undo-cluster-w + 264px - self.width / 2, root.gap, root.width - self.width - root.gap);
+            x: clamp(root.toolbar-x + root.undo-cluster-w + 234px - self.width / 2, root.gap, root.width - self.width - root.gap);
             y: (root.toolbar-y + root.toolbar-height + self.height + root.gap + 6px <= root.height)
                 ? root.toolbar-y + root.toolbar-height + 6px
                 : max(root.gap, root.toolbar-y - self.height - 6px);
@@ -1394,10 +1380,19 @@ export component CaptureWindow inherits Window {
                     }
                     PillChip {
                         label: @tr("Auto detect corner"); caption: @tr("Auto");
-                        enabled: root.snapped-window >= 0;
+                        enabled: root.snapped-window >= 0 || root.visual-snapped-selection;
                         clicked => {
                             root.corner-manual-override = false;
-                            root.detect-window-corner-radius(root.snapped-window);
+                            if root.snapped-window >= 0 {
+                                root.detect-window-corner-radius(root.snapped-window);
+                            } else {
+                                root.detect-selection-corner-radius(
+                                    root.visual-snap-target.left,
+                                    root.visual-snap-target.top,
+                                    root.visual-snap-target.right,
+                                    root.visual-snap-target.bottom,
+                                );
+                            }
                             keys.focus();
                         }
                     }

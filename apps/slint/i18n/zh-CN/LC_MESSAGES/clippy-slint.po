@@ -788,7 +788,7 @@ msgid "Not needed on this desktop"
 msgstr "当前桌面无需授权"
 
 msgid "OCR"
-msgstr "识字"
+msgstr "OCR"
 
 msgid "OCR disabled"
 msgstr "OCR 已关闭"

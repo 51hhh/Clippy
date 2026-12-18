@@ -12,13 +12,15 @@ use clippy_capture::{
 use clippy_core::image_output::SaveTarget;
 use image::RgbaImage;
 use slint::{
-    CloseRequestResponse, Color, ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel,
+    CloseRequestResponse, Color, ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer,
+    VecModel,
 };
 use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
+    time::Duration,
 };
 
 pub(super) const COLORS: [&str; 6] = [
@@ -664,6 +666,9 @@ pub(super) struct View {
     canvas: CanvasSession,
     current: Arc<RgbaImage>,
     busy: bool,
+    rendering: bool,
+    render_generation: u64,
+    pending_adjustments: Option<Adjustments>,
 }
 
 impl View {
@@ -756,6 +761,9 @@ impl View {
             canvas: CanvasSession::new(document),
             current: image,
             busy: false,
+            rendering: false,
+            render_generation: 0,
+            pending_adjustments: None,
         };
         view.sync_document_state();
 
@@ -772,6 +780,7 @@ impl View {
         window.on_start_stroke(|x, y, px, py, tool| {
             edit_sync(|editor| {
                 let tool = tool as usize;
+                editor.pending_adjustments = None;
                 editor.clear_draft();
                 match editor.canvas.start_stroke(x, y, px, py, tool) {
                     StartOutcome::Unchanged => {}
@@ -801,7 +810,7 @@ impl View {
         });
         window.on_finish_stroke(|x, y, tool, color, size, text| {
             edit_sync(|editor| {
-                editor.clear_draft();
+                editor.pending_adjustments = None;
                 match editor.canvas.finish_stroke(
                     x,
                     y,
@@ -810,21 +819,28 @@ impl View {
                     size,
                     text.as_str(),
                 ) {
-                    FinishOutcome::Unchanged => {}
+                    FinishOutcome::Unchanged => editor.clear_draft(),
                     FinishOutcome::SelectionChanged => {
+                        editor.clear_draft();
                         editor
                             .window
                             .set_selected_object(editor.canvas.selected_box());
                     }
                     FinishOutcome::Rendered => editor.render(),
-                    FinishOutcome::Sample(point) => action(Action::Sample(point)),
-                    FinishOutcome::Error(error) => editor.set_status(error),
+                    FinishOutcome::Sample(point) => {
+                        editor.clear_draft();
+                        action(Action::Sample(point));
+                    }
+                    FinishOutcome::Error(error) => {
+                        editor.clear_draft();
+                        editor.set_status(error);
+                    }
                 }
             })
         });
         window.on_submit_text(|x, y, color, size, text, capsule| {
             edit_sync(|editor| {
-                editor.clear_draft();
+                editor.pending_adjustments = None;
                 match editor.canvas.submit_text(
                     x,
                     y,
@@ -833,15 +849,22 @@ impl View {
                     text.as_str(),
                     capsule,
                 ) {
-                    FinishOutcome::Unchanged => {}
+                    FinishOutcome::Unchanged => editor.clear_draft(),
                     FinishOutcome::SelectionChanged => {
+                        editor.clear_draft();
                         editor
                             .window
                             .set_selected_object(editor.canvas.selected_box());
                     }
                     FinishOutcome::Rendered => editor.render(),
-                    FinishOutcome::Sample(point) => action(Action::Sample(point)),
-                    FinishOutcome::Error(error) => editor.set_status(error),
+                    FinishOutcome::Sample(point) => {
+                        editor.clear_draft();
+                        action(Action::Sample(point));
+                    }
+                    FinishOutcome::Error(error) => {
+                        editor.clear_draft();
+                        editor.set_status(error);
+                    }
                 }
             })
         });
@@ -915,12 +938,16 @@ impl View {
     }
 
     fn render(&mut self) {
-        self.sync_document_state();
+        self.render_generation += 1;
+        let generation = self.render_generation;
+        self.busy = true;
+        self.rendering = true;
         let project = self.canvas.document.snapshot();
         let id = self.id;
-        self.set_busy(true);
-        self.window.set_output_ready(false);
-        self.set_status(tr("Rendering…").to_owned());
+        // 常规渲染在 10~35ms 内完成；仅在超过 120ms 时切换忙态与状态提示，避免工具栏闪烁。
+        Timer::single_shot(Duration::from_millis(120), move || {
+            post(Event::EditorRenderSlow(id, generation));
+        });
         if let Err(error) = thread::Builder::new()
             .name("clippy-render".into())
             .spawn(move || {
@@ -934,17 +961,40 @@ impl View {
         }
     }
 
+    fn render_slow(&self, generation: u64) {
+        if self.rendering && self.render_generation == generation {
+            self.window.set_busy(true);
+            self.window.set_output_ready(false);
+            self.set_status(tr("Rendering…").to_owned());
+        }
+    }
+
     fn rendered(&mut self, result: Result<RgbaImage>) {
+        self.rendering = false;
+        self.render_generation += 1;
+        self.clear_draft();
+        let clearing_render_status = self.window.get_status().as_str() == tr("Rendering…");
         match result {
             Ok(image) => {
                 self.window.set_picture(to_slint(&image));
                 self.current = Arc::new(image);
-                self.set_status(String::new());
+                if clearing_render_status {
+                    self.set_status(String::new());
+                }
                 self.window.set_output_ready(true);
             }
-            Err(error) => self.set_status(message("Could not render image: {0}", &[&error])),
+            Err(error) => {
+                self.set_status(message("Could not render image: {0}", &[&error]));
+                self.window.set_output_ready(true);
+            }
         }
         self.set_busy(false);
+        if let Some(pending) = self.pending_adjustments.take() {
+            if self.canvas.set_adjustments(pending) {
+                self.sync_document_state();
+                self.render();
+            }
+        }
     }
 }
 
@@ -1082,6 +1132,12 @@ impl App {
         Ok(())
     }
 
+    pub(super) fn editor_render_slow(&self, id: u64, generation: u64) {
+        if let Some(editor) = self.editor.as_ref().filter(|editor| editor.id == id) {
+            editor.render_slow(generation);
+        }
+    }
+
     pub(super) fn editor_rendered(&mut self, id: u64, result: Result<RgbaImage>) {
         if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id == id) {
             editor.rendered(result);
@@ -1136,8 +1192,11 @@ impl App {
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
-        // 保持每个编辑窗口至多一个工作任务，输出未提交时窗口继续承载它的反馈。
+        // 渲染进行中时合并保留最新的参数调节，避免快速拖滑条/输入水印字被静默丢弃并回弹。
         if editor.busy {
+            if let Action::Adjust(adjustments) = action {
+                editor.pending_adjustments = Some(adjustments);
+            }
             return;
         }
         match action {
@@ -1146,6 +1205,7 @@ impl App {
                 self.schedule_idle_reclaim();
             }
             Action::Undo => {
+                editor.pending_adjustments = None;
                 if editor.canvas.undo() {
                     editor.render();
                 } else {
@@ -1153,6 +1213,7 @@ impl App {
                 }
             }
             Action::Redo => {
+                editor.pending_adjustments = None;
                 if editor.canvas.redo() {
                     editor.render();
                 } else {
@@ -1160,6 +1221,7 @@ impl App {
                 }
             }
             Action::DeleteSelected => {
+                editor.pending_adjustments = None;
                 if editor.canvas.delete_selected() {
                     editor.render();
                 } else {
