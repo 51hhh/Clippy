@@ -48,11 +48,11 @@
 
 - **Multi-Type Clipboard & Pure-Rust Rich Preview**: Captures text, HTML, images (SHA-256 dedup), and `tmux copy-pipe-and-cancel` (inotify-driven instant pickup with 0600 backup & restore on disable). Press `Tab` for **21-language syntax highlighting**, **native GFM Markdown rendering** (headings, `NOTE/TIP/WARNING` callouts, multi-column tables, one-click code copy), sanitized HTML preview, and **29 structured developer detectors** (URL, JSON, JWT, color swatches, Cron, Unix timestamps, UUIDs, bases, hashes, and more).
 - **Multi-Monitor Capture, Pure-Picture Pin, Smart Redact & Formula-to-LaTeX**:
-  - **Progressive A1 Capture Toolbar & Unified `UnifiedAnnotationBar`**: Collapsible 1-row capture bar (`578 px` core + context sub-bar), left-extending undo/redo without icon shift, continuous stroke sliders (`px`), **Step badges ①②③**, inline capsule text, fused **Style & options** popover (RGBA corner-arc auto-detection `R0..R24`, optional/empty-by-default `DocumentWatermark`, pixel-level UI component snapping via `Tab`), one-click **Smart redact** for API keys/emails/phones, and unified **`OCR` / `QR` / `LaTeX`** recognition; paired with **`LS-PASSTHROUGH-01` 2D manual longshot** and **VP9 + Opus region recording** with built-in native library playback;
-  - **Pure-Picture Pins & Native Formula / Table Workbench**: Borderless rounded floating pins reveal a compact hover top micro-bar and scrollable `⋯`/context menus without stretching narrow images; inline pin edit (`540×390` min) and `Viewer`/`Editor` share **18 annotation tools + 6-color palette** with `25%..=400%` scroll zoom and `Ctrl/Cmd + scroll` true-alpha dimming. **`ImageTextWindow`** pairs a 3-tab (`Text` / `Table` / `Translation`) workspace with multi-line 3+ column Markdown/TSV export & ink-cell recovery, while **`FormulaWindow`** combines Multimodal Vision LLM (with Cloudflare Workers AI `image_url` passthrough & dark-mode inversion/upscale preprocessing) and 100% offline Rust AST→SVG `resvg` live previews (`Raw`, `$...$`, `$$...$$`, `\[...\]`).
+  - **Progressive A1 Capture Toolbar & Unified `UnifiedAnnotationBar`**: Collapsible 1-row capture bar (`548 px` core + context sub-bar), left-extending undo/redo without icon shift, continuous stroke sliders (`px`), inline capsule text, fused **Style & options** popover (2D L-arc corner detection `R0..R32` + corner edge decontamination, optional/empty-by-default `DocumentWatermark`, pixel-level UI component snapping via `Tab`), one-click **Smart redact** for API keys/emails/phones, and unified **`OCR` / `QR` / `LaTeX`** recognition; paired with **`LS-PASSTHROUGH-01` 2D manual longshot** and **VP9 + Opus region recording** with built-in native library playback;
+  - **In-Place Pure-Picture Pins & Native Formula / Table Workbench**: Borderless 1:1 pixel-aligned pins pop in-place at exact capture coordinates (`PinOriginRegistry` + GNOME Shell v9 pre-map placement) with a dark frosted hover micro-bar and scrollable `⋯`/context menus; detached floating **edit toolbar & adjustments popover** edit annotations in place without resizing/shifting the pin window (keeping an in-window fallback on non-GNOME Wayland), sharing **17 UI annotation tools** (plus legacy `Annotation::Step` rendering compatibility) with `10%`–workarea proportional zoom (`>= 400%` nearest-neighbor sharpening) and `Ctrl/Cmd + scroll` true-alpha dimming. **`ImageTextWindow`** pairs a 3-tab (`Text` / `Table` / `Translation`) workspace with multi-line 3+ column Markdown/TSV export & ink-cell recovery, while **`FormulaWindow`** combines Multimodal Vision LLM (with Cloudflare Workers AI `image_url` passthrough & dark-mode inversion/upscale preprocessing) and 100% offline Rust AST→SVG `resvg` live previews (`Raw`, `$...$`, `$$...$$`, `\[...\]`).
 - **Standalone Codec Workbench & Action Launcher**: Press `` ` `` to open the `920×600` standalone `CodecWindow` with **21 local transforms** (Base64/URL/HTML/Unicode/Hex/ROT13, MD5/SHA, JSON, **JWT multi-field decode**, timestamps, number bases) and smart auto-suggestion; press `Ctrl/Cmd+K` for the keyboard-first Action Launcher.
 - **Dual-Engine Offline & Cloud AI Translation**: Combines local offline **CTranslate2 (Argos `en ↔ zh`)** with any **OpenAI-compatible endpoint** (cloud APIs, loopback Ollama, or the bundled zero-config Cloudflare Workers AI gateway). Every surface follows **"Local Offline first → click again for Cloud refinement"**, preserving `snake_case`/`CamelCase`/paths, storing secrets in the OS keychain, and providing native in-memory MP3 speech playback.
-- **6 Live Themes & Instant i18n**: Light, Dark, Nord, Solarized Light, Rose, and Midnight plus English / Simplified Chinese sync instantaneously across all 12 desktop windows and floating bars, backed by `minisign`-verified cross-platform auto-updates.
+- **6 Live Themes & Instant i18n**: Light, Dark, Nord, Solarized Light, Rose, and Midnight plus English / Simplified Chinese sync instantaneously across all 15 desktop windows and floating bars, backed by `minisign`-verified cross-platform auto-updates.
 
 ---
 
@@ -112,7 +112,7 @@
 | **Quick Paste** | `Enter` / `Space` / `1–9` / `0` | Copy &amp; auto-paste focused item; digits paste top 10 entries instantly |
 | **Multi-Window** | `Tab` / `` ` `` / `Ctrl+K` / `Ctrl+P` | Toggle rich preview / open `CodecWindow` / open Launcher / Pin focused item |
 | **Translation** | `Ctrl+Enter` | Translate preview (Local offline first; click again for Cloud refinement) |
-| **Pin Interaction** | Scroll / `Ctrl(Cmd)+Scroll` | `25%..=400%` smooth zoom / `15%..=100%` true-alpha opacity dimming |
+| **Pin Interaction** | Scroll / `Ctrl(Cmd)+Scroll` | `10%`–workarea proportional zoom (`>= 400%` pixel-sharp) / `15%..=100%` true-alpha opacity dimming |
 | **Settings Tabs** | `Ctrl+1` – `Ctrl+4` | Jump between General, Screenshot, Translation, and About pages |
 | **Layered Dismiss** | `Esc` | Stepwise back-out: clear search → hide search → close popup/overlay → close preview → hide panel |
 
@@ -123,7 +123,7 @@
 
 | Platform | Capture &amp; Window Probing | Hotkeys &amp; Auto-Paste | Audio &amp; Native Playback | Installers &amp; Verification |
 | --- | --- | --- | --- | --- |
-| **Linux x64** | X11 · GNOME Shell v7 / PipeWire · KDE KWin · Sway | X11 hotkey + XTest · Wayland GlobalShortcuts / RemoteDesktop Portal | PulseAudio / PipeWire-Pulse | `.deb` (`postrm` cleans `models/`) · `.AppImage` (host PipeWire + `minisign`) |
+| **Linux x64** | X11 · GNOME Shell v9 / PipeWire · KDE KWin · Sway | X11 hotkey + XTest · Wayland GlobalShortcuts / RemoteDesktop Portal | PulseAudio / PipeWire-Pulse | `.deb` (`postrm` cleans `models/`) · `.AppImage` (host PipeWire + `minisign`) |
 | **Windows x64** | Windows Graphics Capture (WGC) | Native hotkeys + `SendInput` | WASAPI system / mic / mixed audio | NSIS &amp; MSI (WiX cleans `models/` · bundled PE-verified MSVC CRT) |
 | **macOS Arm / Intel** | ScreenCaptureKit (12.3+) · CoreGraphics | Native hotkeys + `CGEvent` probe | CoreAudio · System (13+) / Mic (15+) | DMG + `.app.tar.gz` (Ad-Hoc signed + `minisign` update manifest) |
 
@@ -140,7 +140,7 @@ flowchart LR
     TW["TmuxWatcher\n(inotify)"]
     DB[("SQLite + FTS5\n(search_v3_no_sensitive)")]
     CORE["10 Shared Rust Crates\n(core / platform / storage / capture / media / vision / translate / update)"]
-    SLINT["Slint 1.19.0 Native UI\n(apps/slint · 12 windows & floating bars)"]
+    SLINT["Slint 1.19.0 Native UI\n(apps/slint · 15 windows & floating bars)"]
     OCRW["clippy-ocr-worker\n(ONNX Runtime · On-demand PP-OCRv6)"]
     TRW["clippy-translate-worker\n(CTranslate2 · On-demand Argos en↔zh)"]
     CF["Cloudflare Workers AI / OpenAI-Compatible"]
@@ -166,7 +166,7 @@ crates/
 ├── clippy-core/         # AppConfig v3, models, 21-transform local codec suite & protocols
 ├── clippy-platform/     # Deployment identity, platform capture/paste/longshot/hotkeys & concealed clipboard detection
 ├── clippy-storage/      # SQLite + FTS5 (sensitive-isolated), true OFFSET paging, revisions & archives
-├── clippy-capture/      # 18-tool canvas markup, watermarks, corner/pixel detection, smart redact, LaTeX SVG preview & 2D longshot
+├── clippy-capture/      # 17 UI tools (+Step compat), watermarks, R0..R32 corner detection/cleanup, smart redact, LaTeX SVG preview & 2D longshot
 ├── clippy-media/        # VP9 + Opus dual-source recording, WebM remux, thumbnails, native playback & MP3 TTS
 ├── clippy-vision/       # OCR scheduling, 3+ col table layout/ink recovery, formula preprocessing & rxing scanner
 ├── clippy-ocr-protocol/ # OCR worker binary IPC & pinned PP-OCRv6 SHA-256 manifest

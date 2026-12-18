@@ -14,6 +14,7 @@ TMPDIR=/tmp ./scripts/ci-local.sh          # 本地完整门禁（core + Slint�
 cargo clippy --locked -p clippy-slint --all-targets -- -D warnings # Slint 应用 Lint
 cargo clippy --locked --manifest-path apps/ocr-worker/Cargo.toml --target-dir target --all-targets -- -D warnings # OCR worker Lint
 (cd apps/translate-worker && cargo clippy --locked --target-dir ../../target --all-targets -- -D warnings) # 翻译 worker Lint
+./scripts/check-gnome-extension.sh         # GNOME Shell 扩展语法与清单校验
 node --test scripts/slint-release.test.mjs # 发布契约与跨平台脚本测试
 python3 -B -m unittest discover -s scripts -p 'test_*.py' -v # OCR 与翻译打包脚本单元测试
 cargo tauri dev                            # legacy v0.1.x 热重载开发

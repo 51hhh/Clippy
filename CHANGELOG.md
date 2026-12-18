@@ -6,22 +6,26 @@
 
 ### 核心亮点
 
-- **截屏工具栏收敛、命名统一与样式选项融合（A1）**：重构 `CaptureWindow` 为单行极简工具栏（`578px`）+ 按需展开情境子栏（历史 `撤销 / 重做` 从右锚点向左伸展保持核心图标零抖动）；取消选区右上角独立悬空圆钮，将 `圆角 / 水印 / 自动吸附` 统一整合进工具栏 `Style & options` 融合浮窗；识别与公式菜单及弹窗按钮精简统一为 **`OCR` / `QR` / `LaTeX`**；三端画笔统一采用连续可拖拽粗细滑条与 `px` 读数（移除 `S / M / L` 离散预设），水印默认文本留空且默认关闭日期，并在效果计算期间以 `effect-pending` 冻结冲突交互。
-- **贴图净图区与三端统一标注体验（A2）**：移除 `PinnedWindow` 常驻右竖条，改为闲置纯图圆角卡片 + 悬停紧凑顶缘微条 + 可滚动 `⋯` 溢出与右键菜单；贴图内联编辑（`chrome_h = 132px`，最小 `540×390`）与独立 `Viewer` / `Editor` 共享 18 工具 `UnifiedAnnotationBar` 及轻量 `CanvasAdjustmentsPopover`，支持原位文字点击输入、胶囊底色 (`capsule`)、弹窗关闭焦点恢复以及步号归 `1` 后顺序递增与撤销重算。
-- **跨平台核心引擎升级**：在 `clippy-capture` 新增 `步骤序号 ①②③`（落点与拖拽尾标，修复叠加层归一化选中框坐标偏差）、`DocumentWatermark`（`Off / Corner / Tiled` + 日期 + 透明度，空文字+无日期零输出且跳过空字体解压）、窗口四角弧拟合圆角自动探测（`R0..R24`）、纯像素视觉子区域吸附（`Tab` 内外层级切换）及本地 OCR 敏感信息 `Smart redact`（精确识别 JSON 引号键值、过滤年份区间、按代次/退窗生命周期清理异步句柄）。
-- **多列表格双层重构与视觉网格检测、`ImageTextWindow` 及公式 LaTeX 链路**：
-  - 新增像素级视觉表格网格引擎 [table_grid.rs](crates/clippy-vision/src/table_grid.rs)（支持深/浅色横竖线、表头底色带与无细线斑马纹 `step` 边界、无外框纯横线隐式首尾行与缺失竖线混合子列拆分、三线表内部行切分及尾部游离图标噪声过滤），并重做 [layout_rules.rs](crates/clippy-vision/src/layout_rules.rs) 逻辑行折叠后验多列占比、`split_at_gap` 嵌入式整表保护以及跨行连字符/中英文混排拼接规则，解决多行折行、垂直居中与宽列间距表格被拆分退化的缺陷；
-  - 修正空白格检墨补识 [table_recovery.rs](crates/clippy-vision/src/table_recovery.rs) `crop_imm` 宽高传参错位、贴边边界钳位及已有框重叠误裁剪缺陷，串联 `extract_table_grid_with_image` 与 `merge_recovered_cells_with_image`，并复用单一 Tokio 运行时执行补识重裁；
-  - 重构 `ImageTextWindow` 为淡化画布框线 + 悬停高亮 + 画布底缘极简浮条，右侧升级为 `Text`（可编辑全文且切框始终保留原文不泄漏译文）/ `Table`（原生 `RichDocumentView` 渲染）/ `Translation`（失败无译文时自动退回正文页）工作区与单行主从动作栏（`Copy / Copy Markdown` + `TSV` / `Translate` / `Use Cloud` / `LaTeX`）；
-  - 修复 Cloudflare 网关 `workers/cf-translate` 在 `/v1/chat/completions` 下静默剥离 `image_url`、64 KB 拒绝图片、413 限额文案区分、`detail` Schema 剔除、纯文本别名（含 `glm`/`sealion`/`fast`/`llama70b`/`m2m100`）自动改道视觉模型、视觉模型降级链（`llama4-scout` 等）及 `npm run bench:formula` 多模型评测脚本；
-  - 客户端 `clippy-vision` 新增公式深色反色、`Lanczos3` 清晰缩放（超出 1600px 先缩再补边）预处理，升级 OpenAI 兼容多模态防幻觉提示词与 `FormulaVisionResult` 模型元数据回传，新增 `\[...\]` 定界包装（`DisplayBracket`）；
-  - 全面升级 [latex_preview.rs](crates/clippy-capture/src/latex_preview.rs) 复杂公式离线矢量渲染与 `inspect_latex_syntax` 实时语法检查（跨平台数学/CJK 字体栈、每窗共享 `LatexPreviewFontDb`、`MAX_AST_DEPTH = 64` 深嵌套防护、非有限字号防护、`\mathbf`/`\mathbb`/`\mathcal`/`\text` 内部上下标保留与星号命令解析），并重构 `FormulaWindow` 为自适应 `Stacked / Split` 对照（`min-width: 700px`）、120 ms 防抖重绘、CF 网关窗内切换 `gemma4 | qwen | mistral | deep` 与真实执行/重路由模型徽章、以及基于 `ScrollView` 的 `75%–160%` 逻辑像素缩放平移。
-- **审阅收口与质量契约**：清理 `canvas-tools.slint` 遗留死组件，修正三端 `clamp(value, min, max)` 参数序、缺失的无障碍 `label` 与 `clippy-slint.po` 词条对齐，扩充 `REG-04` / `REG-06` / `REG-07` 与 `scripts/qa/` X11 弹窗等待及色彩像素比对修复。
+- **截屏工具栏收敛、命名统一与样式/圆角去色边升级（A1）**：重构 `CaptureWindow` 为单行极简工具栏（`548px`）+ 按需展开情境子栏（历史 `撤销 / 重做` 从右锚点向左伸展保持核心图标零抖动）；取消选区右上角独立悬空圆钮，将 `圆角 / 水印 / 自动吸附` 统一整合进工具栏 `Style & options` 融合浮窗；识别与公式菜单及弹窗按钮精简统一为 **`OCR` / `QR` / `LaTeX`**（同步锁定简体中文文案为 `OCR`）；三端画笔统一采用连续可拖拽粗细滑条与 `px` 实时读数（移除 `S / M / L` 离散预设），水印默认文本留空且默认关闭日期，并在效果计算期间以 `effect-pending` 冻结冲突交互；从截屏与三端编辑工具栏移除序号 (`①`) 按钮与重置子条（后端仍保留 `Annotation::Step` 渲染与历史修订解码兼容）；升级 [corner_detect.rs](crates/clippy-capture/src/corner_detect.rs) 为 `38×38` 2D L 型像素弧拟合（支持 `R0..R32`、1px 窗框边线与视觉吸附子选区），并在 [capture.rs](apps/slint/src/app/capture.rs) 静图输出前对带圆角抓屏执行 `decontaminate_window_corners`（保留 PNG Alpha 透明通道，消除桌面合成遗留杂色边）。
+- **贴图净图区、纯等比满屏缩放、原位贴图与拆离式无抖动编辑（A2）**：
+  - **净图区与截图级顶栏对齐**：移除 `PinnedWindow` 常驻右竖条与内部 `2px` 边框内缩，闲置态呈现无外框 1:1 圆角卡片（`snap-fill` 像素对齐防模糊），鼠标悬停顶部展示 `#1c1d22f0` 深色毛玻璃顶栏（`38px`，窄窗 `<188px` 自动切为 `34px`）及可滚动 `⋯` / 右键菜单；
+  - **方案 A 纯等比桌面满屏缩放**：移除二级内部裁切缩放与平移状态，支持 `10%` 至桌面工作区可用上限（预留 `64px / 96px` 顶栏与 Dock 安全边距）的无级指数滚轮/触控板纯等比扩张（运行时最高 `2400%`，`>= 400%` 启用邻近像素锐化，SQLite 维持 `0.25..=4.0` 持久化零迁移兼容），监听 `ScaleFactorChanged` 并按物理像素差分触发 `Action::SyncScale`；
+  - **原位原大小全链路闭环**：单屏/跨屏直接贴图及基于 RGBA 像素指纹 `PinOriginRegistry`（容量 16）的 `Capture → Copy → Ctrl+F10 PinLatest / 历史或启动器 Pin` 均按原选区左上角 1:1 逻辑尺寸原位弹出并持久化 `placement`（近右/底边时自动钳位并由 `image_offset_x` 补齐坐标）；将 GNOME Shell 扩展升级至 **v9**（[extension.js](gnome-extension/clippy-windows@clippy.local/extension.js)），新增 `PrepareWindowPlacement`（在 `window-created` / `notify::title` 提前消费并跳过默认映射动画）与 `GetWindows` 矩形查询；
+  - **拆离式无边框顶置编辑栏与调色面板**：`PinnedWindow` 切换「编辑 ✎ / 完成」或展开外观调节不再改变自身窗口尺寸与位置，改为打开独立无边框窗口 [PinEditBarWindow](apps/slint/ui/pins.slint)（`536×78`）与 [PinAdjustmentsWindow](apps/slint/ui/pins.slint)（`312×212` / 水印展开 `278`），同步 `above` 置顶状态、键盘焦点与自动贴边/跨屏定位，配合 `Action::EnsureEditBar` 延迟补建与 `X11/Windows/macOS` / `GNOME Wayland` 原生驱动（保留非 GNOME Wayland 窗内 `84px` / `edit-dock-overlay` 浮动底栏兜底）；彻底消除 Wayland 分数缩放 + Mesa EGL (`wl_egl_window_resize` / `wp_viewport`) 首帧 1 帧拉伸/压扁闪变与窄图撑宽；
+  - **三端统一标注与无闪烁防丢帧渲染**：[UnifiedAnnotationBar](apps/slint/ui/canvas-tools.slint)（17 项界面工具）与 [CanvasAdjustmentsPopover](apps/slint/ui/canvas-tools.slint) 统一深色毛玻璃双行交互、`120 ms` 延迟显示忙态、`EditorRenderSlow` 独立 `rendering` 状态锁与快速参数调节合并队列（`pending_adjustments`），兼顾原位点击文字与可选胶囊底色。
+- **跨平台核心引擎与 OCR / 表格 / 公式 LaTeX 链路升级**：
+  - 在 `clippy-capture` 新增 `DocumentWatermark`（`Off / Corner / Tiled` + 日期 + 透明度，空文本+无日期零输出）、纯像素视觉子区域吸附（`Tab` 内外层级切换）及本地 OCR 敏感信息 `Smart redact`（精确识别 JSON 引号键值、过滤年份区间、按代次/退窗清理句柄）；
+  - 新增像素级视觉表格网格引擎 [table_grid.rs](crates/clippy-vision/src/table_grid.rs)，重做 [layout_rules.rs](crates/clippy-vision/src/layout_rules.rs) 多行折行/3+ 列表与排序比较器严格全序（修复密集 OCR 框触发 `smallsort` panic），并在 [table_recovery.rs](crates/clippy-vision/src/table_recovery.rs) 串联空白格检墨补识；
+  - 重构 `ImageTextWindow` 为淡化画布框线 + 右侧 `Text / Table / Translation` 分页工作区与 `Copy Markdown / TSV` 导出；升级 Cloudflare 网关 `workers/cf-translate`（`image_url` 透传、4 MiB 多模态支持、视觉降级链及 `npm run bench:formula`）、`clippy-vision` 公式深底反色/`Lanczos3` 预处理及 [latex_preview.rs](crates/clippy-capture/src/latex_preview.rs) 离线矢量渲染与 `FormulaWindow`（自适应 `Stacked / Split` 与 `75%–160%` 逻辑像素缩放）。
 
 ### 跨平台与验证说明
 
-- 已于 Linux（Ubuntu 宿主 Rust 工具链 + Node.js）运行全量 `TMPDIR=/tmp ./scripts/ci-local.sh`（覆盖共享 crates、Slint `clippy -D warnings`、单元/集成测试、`.po`/UI 契约 `REG-01` ~ `REG-07`、Workers 单测、发布契约与 Xvfb 无头 X11 回归）验证通过（0 失败，0 跳过）。
-- 本次调整涉及的 Cloudflare 网关多模态逻辑已通过 `node --test workers/cf-translate/test/worker.test.mjs` 单测；Windows (`windows-latest`) 与 macOS (`macos-latest`) 平台条件编译与原生安装运行未在本地宿主直接执行，需待后续推送后由 GitHub Actions 同 SHA 多平台 CI 矩阵完成验证。
+- **Linux `x86_64` 已验证**：
+  - 全量本地门禁 `CLIPPY_SLINT_QA_ARTIFACTS=target/test-artifacts TMPDIR=/tmp ./scripts/ci-local.sh` **24 通过，0 失败，0 跳过**（覆盖共享 crates、Slint `clippy -D warnings`、单元/集成测试、`.po` 与 UI 契约 `REG-01` ~ `REG-07`、Workers 单测、发布契约与 Xvfb 无头 X11 全套回归含 `PinEditBarWindow` / `PinAdjustmentsWindow` / `PinLatest` 原位回归）；
+  - GNOME Shell 扩展静态语法与清单校验 `./scripts/check-gnome-extension.sh` 通过（单独执行，默认 `ci-local.sh` current 段未包含该脚本），且已于本机 GNOME Wayland 会话完成贴图缩放、原位贴图与切换编辑视觉实机验证。
+- **尚未验证边界**：
+  - `Windows`（`windows-latest`）与 `macOS`（`macos-latest`）条件编译及拆离式 `PinEditBarWindow` / `PinAdjustmentsWindow` 跨屏跟随、混合 DPI `SyncScale` 与原位恢复尚未在本机验证，需后续推送后由 GitHub Actions 同 SHA 多平台 CI 矩阵与真机完成复验；
+  - 非 GNOME Wayland（如 KDE KWin / Sway）窗内 `84px` / `edit-dock-overlay` 回退路径未在本机自动化运行；GNOME Shell 扩展 v9 更新需用户注销重新登录 GNOME 会话后完整生效（重登前安全回退 v8 `PlaceWindow`）。
 
 ## v2.0.1
 
