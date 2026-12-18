@@ -651,6 +651,23 @@ pub fn freeze_selection(
     }));
 }
 
+/// 查询当前 Wayland 会话各显示器的逻辑矩形（用于跨屏浮窗定位与钳位）。
+#[cfg(target_os = "linux")]
+pub fn wayland_logical_monitors() -> Vec<DesktopRect> {
+    if !crate::session::is_wayland() {
+        return Vec::new();
+    }
+    wayland_outputs::Registry::connect()
+        .and_then(wayland_outputs::Registry::displays)
+        .map(|displays| {
+            displays
+                .into_iter()
+                .map(|display| display.geometry)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn validate_outputs(outputs: &[FrozenOutput]) -> Result<()> {
     ensure!(!outputs.is_empty(), "No display available");
     for output in outputs {

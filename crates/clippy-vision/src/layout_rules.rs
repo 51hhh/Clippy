@@ -960,8 +960,7 @@ pub(crate) fn cluster_visual_rows(
         return Vec::new();
     }
     let mut order = indices.to_vec();
-    order
-        .sort_by(|&a, &b| cmp_top_to_bottom(&boxes[a], &boxes[b], metrics).then_with(|| a.cmp(&b)));
+    order.sort_by(|&a, &b| cmp_top_to_bottom(&boxes[a], &boxes[b]).then_with(|| a.cmp(&b)));
 
     struct PendingRow {
         members: Vec<usize>,
@@ -1045,9 +1044,8 @@ pub(crate) fn cluster_visual_rows(
     pending
         .into_iter()
         .map(|mut row| {
-            row.members.sort_by(|&a, &b| {
-                cmp_left_to_right(&boxes[a], &boxes[b], metrics).then_with(|| a.cmp(&b))
-            });
+            row.members
+                .sort_by(|&a, &b| cmp_left_to_right(&boxes[a], &boxes[b]).then_with(|| a.cmp(&b)));
             row.members
         })
         .collect()
@@ -1063,30 +1061,21 @@ fn are_same_visual_row(a: &LayoutBox, b: &LayoutBox, metrics: Metrics) -> bool {
     !stacked && (v_ov / min_h >= 0.40 || cy_diff <= metrics.row_cy_tol)
 }
 
-fn cmp_top_to_bottom(a: &LayoutBox, b: &LayoutBox, metrics: Metrics) -> Ordering {
-    let dy = a.center_y() - b.center_y();
-    if dy.abs() <= metrics.y_jitter {
-        a.left
-            .total_cmp(&b.left)
-            .then_with(|| a.top.total_cmp(&b.top))
-    } else {
-        a.center_y()
-            .total_cmp(&b.center_y())
-            .then_with(|| a.top.total_cmp(&b.top))
-    }
+/// 严格全序（禁止在排序比较器中引入容差分支导致非传递性 panic）；
+/// 行内微小 Y 轴抖动由 `cluster_visual_rows` 的行聚类与均值排序处理。
+fn cmp_top_to_bottom(a: &LayoutBox, b: &LayoutBox) -> Ordering {
+    a.center_y()
+        .total_cmp(&b.center_y())
+        .then_with(|| a.left.total_cmp(&b.left))
+        .then_with(|| a.top.total_cmp(&b.top))
 }
 
-fn cmp_left_to_right(a: &LayoutBox, b: &LayoutBox, metrics: Metrics) -> Ordering {
-    let dx = a.left - b.left;
-    if dx.abs() <= metrics.x_jitter {
-        a.center_y()
-            .total_cmp(&b.center_y())
-            .then_with(|| a.left.total_cmp(&b.left))
-    } else {
-        a.left
-            .total_cmp(&b.left)
-            .then_with(|| a.center_y().total_cmp(&b.center_y()))
-    }
+/// 严格全序的同行从左到右比较。
+fn cmp_left_to_right(a: &LayoutBox, b: &LayoutBox) -> Ordering {
+    a.left
+        .total_cmp(&b.left)
+        .then_with(|| a.center_y().total_cmp(&b.center_y()))
+        .then_with(|| a.top.total_cmp(&b.top))
 }
 
 /// 将同行中由空格、引号或标点引起的相邻拆框合成为紧凑文本片段。
@@ -2877,5 +2866,66 @@ mod tests {
         );
         assert!(blocks[1].text.contains("feat/cli-eis331-table-v2"));
         assert_eq!(blocks[2].text, "Note: generated locally.");
+    }
+
+    #[test]
+    fn visual_row_sorting_implements_strict_total_order_on_jitter_chains() {
+        let mut boxes = vec![
+            // 原非传递环反例：y_jitter = 3.0 时 A=(300,10) < B=(100,14) < C=(200,12) < A
+            bx(0, "y-chain-0", 300.0, 10.0, 48.0, 16.0),
+            bx(1, "y-chain-1", 200.0, 12.0, 48.0, 16.0),
+            bx(2, "y-chain-2", 100.0, 14.0, 48.0, 16.0),
+            // X 轴 2px 梯度递减 Y 链，触发原 cmp_left_to_right 非传递环
+            bx(3, "x-chain-0", 10.0, 300.0, 48.0, 16.0),
+            bx(4, "x-chain-1", 12.0, 200.0, 48.0, 16.0),
+            bx(5, "x-chain-2", 14.0, 100.0, 48.0, 16.0),
+        ];
+        // 扩展到 >= 24 个框以确保触发 smallsort / drift 排序边界检查
+        for step in 0..20u32 {
+            let i = 6 + step;
+            let base_y = 40.0 + f64::from(step % 3) * 2.0 + f64::from(step / 5) * 24.0;
+            let base_x = 340.0 - f64::from(step % 5) * 60.0 + f64::from(step % 3) * 1.5;
+            boxes.push(bx(i, &format!("cell-{i}"), base_x, base_y, 44.0, 16.0));
+        }
+
+        for a in &boxes {
+            for b in &boxes {
+                assert_eq!(cmp_top_to_bottom(a, b), cmp_top_to_bottom(b, a).reverse());
+                assert_eq!(cmp_left_to_right(a, b), cmp_left_to_right(b, a).reverse());
+                for c in &boxes {
+                    if cmp_top_to_bottom(a, b) != Ordering::Greater
+                        && cmp_top_to_bottom(b, c) != Ordering::Greater
+                    {
+                        assert_ne!(
+                            cmp_top_to_bottom(a, c),
+                            Ordering::Greater,
+                            "cmp_top_to_bottom violated transitivity for ({}, {}, {})",
+                            a.id,
+                            b.id,
+                            c.id
+                        );
+                    }
+                    if cmp_left_to_right(a, b) != Ordering::Greater
+                        && cmp_left_to_right(b, c) != Ordering::Greater
+                    {
+                        assert_ne!(
+                            cmp_left_to_right(a, c),
+                            Ordering::Greater,
+                            "cmp_left_to_right violated transitivity for ({}, {}, {})",
+                            a.id,
+                            b.id,
+                            c.id
+                        );
+                    }
+                }
+            }
+        }
+
+        let blocks = group_document(&boxes);
+        let emitted_ids: usize = blocks.iter().map(|b| b.box_ids.len()).sum();
+        assert_eq!(emitted_ids, boxes.len());
+
+        let selection = format_selection(&boxes, SelectionOrder::Spatial);
+        assert_eq!(selection.ordered_ids.len(), boxes.len());
     }
 }

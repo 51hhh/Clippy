@@ -1,4 +1,4 @@
-use super::{editor, post, vision, Event};
+use super::{editor, pins::PinOrigin, post, vision, Event};
 use crate::{
     locale::{message, tr},
     CanvasBox, CaptureAnnotation, CaptureMark, CaptureMosaic, CapturePoint, CaptureTool,
@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{Context, Result};
 use clippy_capture::{
     annotation::{Bounds, History, ObjectDrag, Point, Shape},
-    corner_detect::detect_window_corner_radius,
+    corner_detect::{decontaminate_window_corners, detect_window_corner_radius},
     editor::{Adjustments, DocumentWatermark, Editor, ImageProject, Tool, WatermarkMode},
     project::MAX_TEXT_BYTES,
     redact::{detect_sensitive_regions, RedactOcrLine},
@@ -17,11 +17,12 @@ use clippy_capture::{
 use clippy_core::image_output::{filename_candidates, SaveTarget};
 use clippy_platform::capture::{
     self,
-    desktop::{Composition, Frame, OutputGeometry},
+    desktop::{Composition, DesktopSelection, Frame, OutputGeometry},
     window_pick, CaptureOutput, DesktopRect, FrozenCapture, FrozenOutput, FrozenPixels, Region,
     RegionCancellation,
 };
 use clippy_platform::shortcuts::CaptureHandoff;
+use clippy_storage::StoredPinPlacement;
 use clippy_vision::NativeOcr;
 use image::{
     codecs::png::{CompressionType, FilterType, PngEncoder},
@@ -246,7 +247,9 @@ struct OutputJob {
     bounds: [f32; 4],
     marks: Vec<OutputMark>,
     corner_radius: f32,
+    decontaminate_corners: bool,
     watermark: DocumentWatermark,
+    pin_origin: Option<PinOrigin>,
     pixels: SharedPixelBuffer<Rgba8Pixel>,
     destination: Destination,
 }
@@ -592,6 +595,111 @@ fn capture_bounds(window: &CaptureWindow, size: (u32, u32), manual: [f32; 4]) ->
         }
     }
     manual
+}
+
+fn desktop_rect_is_logical() -> bool {
+    cfg!(target_os = "macos")
+        || (cfg!(target_os = "linux") && clippy_platform::session::is_wayland())
+}
+
+fn view_monitor_info(view: &View) -> (Option<String>, f64) {
+    let winit_name = view
+        .window
+        .window()
+        .with_winit_window(|native| native.current_monitor().and_then(|item| item.name()))
+        .flatten();
+    let name = winit_name.or_else(|| Some(view.frame.output().name().to_owned()));
+    let scale = f64::from(view.window.window().scale_factor()).max(0.5);
+    (name, scale)
+}
+
+fn capture_pin_origin_for_display(
+    display_name: Option<String>,
+    geometry: DesktopRect,
+    bounds: [f32; 4],
+    display_scale: f64,
+    desktop_rect_is_logical: bool,
+) -> PinOrigin {
+    let scale = display_scale.max(0.5);
+    let rect_scale = if desktop_rect_is_logical { 1.0 } else { scale };
+    let disp_x = f64::from(geometry.x) / rect_scale;
+    let disp_y = f64::from(geometry.y) / rect_scale;
+    let disp_w = (f64::from(geometry.width) / rect_scale).max(1.0);
+    let disp_h = (f64::from(geometry.height) / rect_scale).max(1.0);
+    let [x1, y1, x2, y2] = bounds.map(|value| f64::from(value.clamp(0.0, 1.0)));
+    let (left, right) = (x1.min(x2), x1.max(x2));
+    let (top, bottom) = (y1.min(y2), y1.max(y2));
+    let logical_w = ((right - left) * disp_w).max(1.0);
+    let logical_h = ((bottom - top) * disp_h).max(1.0);
+    PinOrigin {
+        logical_size: (logical_w, logical_h),
+        placement: StoredPinPlacement {
+            x: disp_x + left * disp_w,
+            y: disp_y + top * disp_h,
+            display_name,
+            display_x: disp_x,
+            display_y: disp_y,
+            display_width: disp_w,
+            display_height: disp_h,
+            display_scale: scale,
+        },
+    }
+}
+
+fn desktop_anchor_view(views: &[View], selection: DesktopSelection) -> Option<&View> {
+    views
+        .iter()
+        .find(|view| {
+            let rect = view.frame.geometry();
+            let rx = f64::from(rect.x);
+            let ry = f64::from(rect.y);
+            selection.left >= rx
+                && selection.left < rx + f64::from(rect.width)
+                && selection.top >= ry
+                && selection.top < ry + f64::from(rect.height)
+        })
+        .or_else(|| {
+            views
+                .iter()
+                .filter_map(|view| {
+                    let part = selection.intersect(view.frame.geometry())?;
+                    let area = (part.right - part.left) * (part.bottom - part.top);
+                    Some((area, view))
+                })
+                .max_by(|(a, _), (b, _)| a.total_cmp(b))
+                .map(|(_, view)| view)
+        })
+        .or_else(|| views.first())
+}
+
+fn capture_pin_origin_for_desktop(
+    selection: DesktopSelection,
+    anchor_name: Option<String>,
+    anchor_geometry: DesktopRect,
+    anchor_scale: f64,
+    desktop_rect_is_logical: bool,
+) -> PinOrigin {
+    let scale = anchor_scale.max(0.5);
+    let rect_scale = if desktop_rect_is_logical { 1.0 } else { scale };
+    let disp_x = f64::from(anchor_geometry.x) / rect_scale;
+    let disp_y = f64::from(anchor_geometry.y) / rect_scale;
+    let disp_w = (f64::from(anchor_geometry.width) / rect_scale).max(1.0);
+    let disp_h = (f64::from(anchor_geometry.height) / rect_scale).max(1.0);
+    let logical_w = ((selection.right - selection.left) / rect_scale).max(1.0);
+    let logical_h = ((selection.bottom - selection.top) / rect_scale).max(1.0);
+    PinOrigin {
+        logical_size: (logical_w, logical_h),
+        placement: StoredPinPlacement {
+            x: selection.left / rect_scale,
+            y: selection.top / rect_scale,
+            display_name: anchor_name,
+            display_x: disp_x,
+            display_y: disp_y,
+            display_width: disp_w,
+            display_height: disp_h,
+            display_scale: scale,
+        },
+    }
 }
 
 fn watermark_from_window(window: &CaptureWindow) -> DocumentWatermark {
@@ -1163,6 +1271,30 @@ fn region_to_target(region: DetectedRegion) -> CaptureWindowTarget {
     }
 }
 
+fn apply_detected_corner_radius(
+    window: &CaptureWindow,
+    source: &SharedPixelBuffer<Rgba8Pixel>,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) {
+    let w = source.width();
+    let h = source.height();
+    let x = (left.max(0) as u32).min(w);
+    let y = (top.max(0) as u32).min(h);
+    let rw = (right.max(0) as u32).min(w).saturating_sub(x);
+    let rh = (bottom.max(0) as u32).min(h).saturating_sub(y);
+    let Some(image) = ImageBuffer::from_raw(w, h, source.as_bytes()) else {
+        return;
+    };
+    let detected = detect_window_corner_radius(&image, (x, y, rw, rh), true);
+    if !window.get_corner_manual_override() {
+        window.set_corner_radius(detected.radius as i32);
+        window.set_corner_auto_detected(detected.radius > 0);
+    }
+}
+
 fn configure_smart_snap_and_corners(
     window: &CaptureWindow,
     source: &SharedPixelBuffer<Rgba8Pixel>,
@@ -1181,20 +1313,24 @@ fn configure_smart_snap_and_corners(
             let Some(target) = window.get_window_targets().row_data(win_index as usize) else {
                 return;
             };
-            let w = source.width();
-            let h = source.height();
-            let x = (target.left.max(0) as u32).min(w);
-            let y = (target.top.max(0) as u32).min(h);
-            let rw = (target.right.max(0) as u32).min(w).saturating_sub(x);
-            let rh = (target.bottom.max(0) as u32).min(h).saturating_sub(y);
-            let Some(image) = ImageBuffer::from_raw(w, h, source.as_bytes()) else {
+            apply_detected_corner_radius(
+                &window,
+                &source,
+                target.left,
+                target.top,
+                target.right,
+                target.bottom,
+            );
+        }
+    });
+    window.on_detect_selection_corner_radius({
+        let source = source.clone();
+        let window = window.as_weak();
+        move |left, top, right, bottom| {
+            let Some(window) = window.upgrade() else {
                 return;
             };
-            let detected = detect_window_corner_radius(&image, (x, y, rw, rh), true);
-            if !window.get_corner_manual_override() {
-                window.set_corner_radius(detected.radius as i32);
-                window.set_corner_auto_detected(detected.radius > 0);
-            }
+            apply_detected_corner_radius(&window, &source, left, top, right, bottom);
         }
     });
     window.on_hover_snap_point({
@@ -1528,6 +1664,22 @@ pub(super) fn output(
     } = selection;
     let mut selected = views.swap_remove(index);
     let needs_stream = matches!(destination, Destination::Longshot | Destination::Record);
+    let pin_origin = matches!(
+        destination,
+        Destination::Still(
+            StillDestination::Pin | StillDestination::Editor | StillDestination::Clipboard(_)
+        )
+    )
+    .then(|| {
+        let (display_name, display_scale) = view_monitor_info(&selected);
+        capture_pin_origin_for_display(
+            display_name,
+            selected.frame.geometry(),
+            bounds,
+            display_scale,
+            desktop_rect_is_logical(),
+        )
+    });
     let output = selected.frame.output.take().expect("选区来自冻结帧");
     let window_id = if needs_stream && output.uses_portal() {
         Some(
@@ -1544,9 +1696,14 @@ pub(super) fn output(
         .then(|| output.select(bounds))
         .transpose()
         .map_err(io::Error::other)?;
-    let (marks, corner_radius, watermark) = if needs_stream {
-        (Vec::new(), 0.0, DocumentWatermark::default())
+    let (marks, corner_radius, decontaminate_corners, watermark) = if needs_stream {
+        (Vec::new(), 0.0, false, DocumentWatermark::default())
     } else {
+        let radius = selected.window.get_corner_radius().max(0) as f32;
+        let clean = radius > 0.0
+            && (selected.window.get_snapped_window() >= 0
+                || selected.window.get_visual_snapped_selection()
+                || selected.window.get_corner_auto_detected());
         (
             selected
                 .window
@@ -1554,7 +1711,8 @@ pub(super) fn output(
                 .iter()
                 .map(OutputMark::from)
                 .collect(),
-            selected.window.get_corner_radius().max(0) as f32,
+            radius,
+            clean,
             watermark_from_window(&selected.window),
         )
     };
@@ -1563,7 +1721,9 @@ pub(super) fn output(
         bounds,
         marks,
         corner_radius,
+        decontaminate_corners,
         watermark,
+        pin_origin,
         pixels: selected.frame.pixels.clone(),
         destination,
     };
@@ -1603,6 +1763,31 @@ fn output_desktop(
     destination: StillDestination,
     keep_foreground: bool,
 ) -> io::Result<Output> {
+    let pin_origin = matches!(
+        destination,
+        StillDestination::Pin | StillDestination::Editor | StillDestination::Clipboard(_)
+    )
+    .then(|| {
+        let desktop_sel = composition.selection();
+        let anchor = desktop_anchor_view(&selection.views, desktop_sel);
+        let (anchor_name, anchor_scale) = anchor.map_or((None, 1.0), view_monitor_info);
+        let anchor_geometry = anchor.map_or_else(
+            || DesktopRect {
+                x: desktop_sel.left.floor() as i32,
+                y: desktop_sel.top.floor() as i32,
+                width: ((desktop_sel.right - desktop_sel.left).ceil() as u32).max(1),
+                height: ((desktop_sel.bottom - desktop_sel.top).ceil() as u32).max(1),
+            },
+            |view| view.frame.geometry(),
+        );
+        capture_pin_origin_for_desktop(
+            desktop_sel,
+            anchor_name,
+            anchor_geometry,
+            anchor_scale,
+            desktop_rect_is_logical(),
+        )
+    });
     let snapshot = DesktopSnapshot::new(&selection.views, composition);
     let output = if keep_foreground {
         Output::Clipboard(ClipboardViews::hold(selection.views))
@@ -1619,6 +1804,7 @@ fn output_desktop(
                 &[],
                 0.0,
                 DocumentWatermark::default(),
+                pin_origin,
                 destination,
                 started,
             );
@@ -1660,7 +1846,9 @@ impl OutputJob {
             bounds,
             marks,
             corner_radius,
+            decontaminate_corners,
             watermark,
+            pin_origin,
             pixels,
             destination,
         } = self;
@@ -1678,13 +1866,41 @@ impl OutputJob {
                     ));
                     return;
                 }
-                let result = capture::crop_rgba(pixels.as_bytes(), width, height, bounds);
+                let mut result = capture::crop_rgba(pixels.as_bytes(), width, height, bounds);
+                if corner_radius > 0.0 {
+                    if let Ok(cropped) = result.as_mut() {
+                        let should_clean = decontaminate_corners
+                            || capture::pixel_rect(width, height, bounds)
+                                .ok()
+                                .and_then(|[left, top, right, bottom]| {
+                                    let full = ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+                                        width,
+                                        height,
+                                        pixels.as_bytes(),
+                                    )?;
+                                    Some(
+                                        detect_window_corner_radius(
+                                            &full,
+                                            (left, top, right - left, bottom - top),
+                                            true,
+                                        )
+                                        .radius
+                                            > 0,
+                                    )
+                                })
+                                .unwrap_or(false);
+                        if should_clean {
+                            decontaminate_window_corners(cropped, corner_radius);
+                        }
+                    }
+                }
                 match destination {
                     Destination::Still(destination) => finish_still(
                         result,
                         &marks,
                         corner_radius,
                         watermark,
+                        pin_origin,
                         destination,
                         started,
                     ),
@@ -1704,6 +1920,7 @@ fn finish_still(
     marks: &[OutputMark],
     corner_radius: f32,
     watermark: DocumentWatermark,
+    pin_origin: Option<PinOrigin>,
     destination: StillDestination,
     started: Instant,
 ) {
@@ -1720,17 +1937,16 @@ fn finish_still(
             result.and_then(|image| render_marks(image, marks, corner_radius, watermark)),
             started,
             origin,
+            pin_origin,
         )),
-        StillDestination::Editor => {
-            post(Event::EditorOpen(result.and_then(|image| {
-                edit_project(image, marks, corner_radius, watermark)
-            })))
-        }
-        StillDestination::Pin => {
-            post(Event::CapturePin(result.and_then(|image| {
-                edit_project(image, marks, corner_radius, watermark)
-            })))
-        }
+        StillDestination::Editor => post(Event::EditorOpen(
+            result.and_then(|image| edit_project(image, marks, corner_radius, watermark)),
+            pin_origin,
+        )),
+        StillDestination::Pin => post(Event::CapturePin(
+            result.and_then(|image| edit_project(image, marks, corner_radius, watermark)),
+            pin_origin,
+        )),
         StillDestination::Recognize => post(Event::CaptureRecognize(
             result
                 .and_then(|image| render_marks(image, marks, corner_radius, watermark))
@@ -1987,5 +2203,66 @@ mod tests {
         assert_eq!(image::open(first).unwrap().into_rgba8(), original);
         assert_eq!(image::open(second).unwrap().into_rgba8(), replacement);
         assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn capture_pin_origin_maps_logical_and_physical_displays_accurately() {
+        // Wayland / macOS：DesktopRect 已经是逻辑坐标，HiDPI 1.5x 下 1920x1200 显示器选择 25%..75% 应直接映射为逻辑宽高。
+        let wayland_geo = DesktopRect {
+            x: 1920,
+            y: 0,
+            width: 1920,
+            height: 1200,
+        };
+        let reversed_bounds = [0.75, 0.5, 0.25, 0.25];
+        let wayland_origin = capture_pin_origin_for_display(
+            Some("DP-2".into()),
+            wayland_geo,
+            reversed_bounds,
+            1.5,
+            true,
+        );
+        assert_eq!(wayland_origin.logical_size, (960.0, 300.0));
+        assert_eq!(wayland_origin.placement.x, 1920.0 + 480.0);
+        assert_eq!(wayland_origin.placement.y, 300.0);
+        assert_eq!(wayland_origin.placement.display_x, 1920.0);
+        assert_eq!(wayland_origin.placement.display_width, 1920.0);
+        assert_eq!(wayland_origin.placement.display_scale, 1.5);
+
+        // X11 / Windows：DesktopRect 是物理像素，2.0x 下 3840x2160 屏应折算成 1920x1080 逻辑尺寸与位置。
+        let win_geo = DesktopRect {
+            x: 3840,
+            y: 0,
+            width: 3840,
+            height: 2160,
+        };
+        let win_origin = capture_pin_origin_for_display(
+            Some("DISPLAY2".into()),
+            win_geo,
+            [0.25, 0.25, 0.5, 0.75],
+            2.0,
+            false,
+        );
+        assert_eq!(win_origin.logical_size, (480.0, 540.0));
+        assert_eq!(win_origin.placement.x, 1920.0 + 480.0);
+        assert_eq!(win_origin.placement.y, 270.0);
+        assert_eq!(win_origin.placement.display_x, 1920.0);
+        assert_eq!(win_origin.placement.display_width, 1920.0);
+
+        // 跨屏选区应保留完整跨越宽高及左上方锚定屏幕。
+        let cross = DesktopSelection::between([1600.0, 200.0], [2300.0, 650.0]);
+        let anchor_geo = DesktopRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let cross_origin =
+            capture_pin_origin_for_desktop(cross, Some("eDP-1".into()), anchor_geo, 1.0, true);
+        assert_eq!(cross_origin.logical_size, (700.0, 450.0));
+        assert_eq!(
+            (cross_origin.placement.x, cross_origin.placement.y),
+            (1600.0, 200.0)
+        );
     }
 }

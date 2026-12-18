@@ -1,5 +1,7 @@
-import { ClippyTheme, IconToolButton, SurfaceButton } from "components.slint";
+import { ClippyTheme, SurfaceButton } from "components.slint";
 import {
+    AnnotationBarButton,
+    AnnotationPillChip,
     CanvasAdjustmentsPopover,
     CanvasBox,
     CanvasIcons,
@@ -71,6 +73,12 @@ export component ViewerPane inherits Rectangle {
     private property <bool> inline-text-active: false;
     private property <string> inline-text-value: "";
     private property <bool> show-adjustments;
+    private property <bool> has-adjustments: root.grayscale-value
+        || abs(root.brightness-value) > 0.5
+        || abs(root.contrast-value) > 0.5
+        || abs(root.saturation-value) > 0.5
+        || root.corner-value > 0.5
+        || root.watermark-mode > 0;
     private property <bool> fit-to-view: true;
     private property <float> zoom: 1;
     private property <float> display-scale: root.fit-to-view
@@ -204,8 +212,8 @@ export component ViewerPane inherits Rectangle {
                 source: root.picture;
                 width: max(1px, root.picture.width * root.display-scale * 1px);
                 height: max(1px, root.picture.height * root.display-scale * 1px);
-                x: (parent.width - self.width) / 2 + root.pan-x;
-                y: (parent.height - 55px - self.height) / 2 + root.pan-y;
+                x: round(((parent.width - self.width) / 2 + root.pan-x) / 1px) * 1px;
+                y: round(((parent.height - 55px - self.height) / 2 + root.pan-y) / 1px) * 1px;
                 editing: root.drawing && !root.busy;
                 selected: root.selected-object;
                 cursor-kind: root.selected-tool == root.object-tool-index ? 1
@@ -258,25 +266,26 @@ export component ViewerPane inherits Rectangle {
             }
             bar := Rectangle {
                 clip: true;
-                width: clamp(bar-layout.preferred-width, root.drawing ? 416px : 342px, parent.width - 24px);
+                width: clamp(bar-layout.preferred-width, root.drawing ? 514px : 342px, parent.width - 24px);
                 height: bar-layout.preferred-height;
                 x: clamp((parent.width - self.width) / 2 + root.bar-offset-x, 12px, max(12px, parent.width - self.width - 12px));
                 y: clamp(parent.height - self.height - 16px + root.bar-offset-y, 12px, max(12px, parent.height - self.height - 16px));
-                background: ClippyTheme.elevated;
-                border-color: ClippyTheme.control-border;
-                border-radius: 9px; border-width: 1px;
-                drop-shadow-color: ClippyTheme.floating-shadow-color;
-                drop-shadow-blur: 12px;
-                drop-shadow-offset-y: 3px;
+                background: #1c1d22f0;
+                border-color: #ffffff28;
+                border-radius: 10px; border-width: 1px;
+                drop-shadow-color: #00000058;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 5px;
                 TouchArea { }
                 bar-layout := VerticalLayout {
                     padding: 5px;
                     spacing: 4px;
                     HorizontalLayout {
+                        height: 30px;
                         spacing: 4px; alignment: center;
                         Rectangle {
-                            width: 19px; height: 29px;
-                            Text { text: "⠿"; font-size: 15px; color: ClippyTheme.subtle; horizontal-alignment: center; vertical-alignment: center; }
+                            width: 19px; height: 30px;
+                            Text { text: "⠿"; font-size: 15px; color: #9ca3af; horizontal-alignment: center; vertical-alignment: center; }
                             TouchArea {
                                 mouse-cursor: move;
                                 property <length> origin-x;
@@ -300,49 +309,54 @@ export component ViewerPane inherits Rectangle {
                                 double-clicked => { root.bar-offset-x = 0px; root.bar-offset-y = 0px; }
                             }
                         }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Pan"); icon: "M12 4v16 M4 12h16 M9 7l3-3 3 3 M9 17l3 3 3-3 M7 9l-3 3 3 3 M17 9l3 3-3 3"; selected: !root.drawing; clicked => { root.drawing = false; } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Draw"); icon: CanvasIcons.edit; selected: root.drawing; enabled: !root.busy; clicked => { root.drawing = !root.drawing; } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Recognize text"); icon: CanvasIcons.recognize; enabled: root.output-ready && !root.busy && root.ocr-enabled; clicked => { root.recognize(); } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Scan code"); icon: CanvasIcons.scan; enabled: root.output-ready && !root.busy; clicked => { root.scan-code(); } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Copy image"); icon: CanvasIcons.copy; enabled: root.output-ready && !root.busy; clicked => { root.copy(); } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Save PNG"); icon: CanvasIcons.save; enabled: root.output-ready && !root.busy; clicked => { root.save(); } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Pin image"); icon: CanvasIcons.pin; enabled: root.output-ready && !root.busy; clicked => { root.pin(); } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Pan"); icon: "M12 4v16 M4 12h16 M9 7l3-3 3 3 M9 17l3 3 3-3 M7 9l-3 3 3 3 M17 9l3 3-3 3"; selected: !root.drawing; clicked => { root.drawing = false; } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Draw"); icon: CanvasIcons.edit; selected: root.drawing; enabled: !root.busy; clicked => { root.drawing = !root.drawing; } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Recognize text"); icon: CanvasIcons.recognize; enabled: root.output-ready && !root.busy && root.ocr-enabled; clicked => { root.recognize(); } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Scan code"); icon: CanvasIcons.scan; enabled: root.output-ready && !root.busy; clicked => { root.scan-code(); } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Copy image"); icon: CanvasIcons.copy; enabled: root.output-ready && !root.busy; clicked => { root.copy(); } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Save PNG"); icon: CanvasIcons.save; enabled: root.output-ready && !root.busy; clicked => { root.save(); } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Pin image"); icon: CanvasIcons.pin; enabled: root.output-ready && !root.busy; clicked => { root.pin(); } }
                     }
+                    if root.drawing: Rectangle { height: 1px; background: #ffffff1a; }
                     if root.drawing: HorizontalLayout {
                         alignment: center;
                         viewer-tools := UnifiedAnnotationBar {
+                            frameless: true;
                             max-width: max(320px, stage.width - 34px);
                             tools: root.tools;
-                        selected-tool <=> root.selected-tool;
-                        selected-color <=> root.selected-color;
-                        stroke-width <=> root.stroke-value;
-                        can-undo: root.can-undo;
-                        can-redo: root.can-redo;
-                        has-selection: root.selected-object.active;
-                        show-adjustments: root.show-adjustments;
-                        text-capsule <=> root.text-capsule;
-                        next-step-number: root.next-step-number;
-                        enabled: !root.busy;
-                        select-tool(tid) => {
-                            root.inline-text-active = false;
-                            root.inline-text-value = "";
-                            root.tool-changed(tid);
-                        }
-                        undo => { root.undo(); }
-                        redo => { root.redo(); }
-                        delete-selected => { root.delete-selected(); }
-                            toggle-adjustments => { root.show-adjustments = !root.show-adjustments; }
-                            reset-step => { root.reset-step(); }
+                            selected-tool <=> root.selected-tool;
+                            selected-color <=> root.selected-color;
+                            stroke-width <=> root.stroke-value;
+                            can-undo: root.can-undo;
+                            can-redo: root.can-redo;
+                            has-selection: root.selected-object.active;
+                            show-adjustments: root.show-adjustments;
+                            has-adjustments: root.has-adjustments;
+                            text-capsule <=> root.text-capsule;
+                            next-step-number: root.next-step-number;
+                            enabled: !root.busy;
+                            select-tool(tid) => {
+                                root.inline-text-active = false;
+                                root.inline-text-value = "";
+                                root.tool-changed(tid);
+                                viewer-keys.focus();
+                            }
+                            undo => { root.undo(); viewer-keys.focus(); }
+                            redo => { root.redo(); viewer-keys.focus(); }
+                            delete-selected => { root.delete-selected(); viewer-keys.focus(); }
+                            toggle-adjustments => { root.show-adjustments = !root.show-adjustments; viewer-keys.focus(); }
+                            reset-step => { root.reset-step(); viewer-keys.focus(); }
                         }
                     }
-                    Rectangle { height: 1px; background: ClippyTheme.border; }
+                    Rectangle { height: 1px; background: #ffffff1a; }
                     HorizontalLayout {
-                        spacing: 7px; alignment: center;
-                        SurfaceButton { label: @tr("Zoom out"); caption: "−"; clicked => { root.zoom-by(0.8); } }
-                        Text { text: "" + round(root.display-scale * 100) + "%"; color: ClippyTheme.foreground; font-size: 12px; vertical-alignment: center; width: 54px; horizontal-alignment: center; }
-                        SurfaceButton { label: @tr("Zoom in"); caption: "+"; clicked => { root.zoom-by(1.25); } }
-                        SurfaceButton { label: @tr("Fit"); selected: root.fit-to-view; clicked => { root.fit-to-view = true; root.recenter(); } }
-                        SurfaceButton { label: @tr("Actual size"); caption: "1:1"; clicked => { root.zoom = 1; root.fit-to-view = false; root.recenter(); } }
+                        height: 24px;
+                        spacing: 6px; alignment: center;
+                        AnnotationPillChip { min-width: 28px; preferred-width: 28px; label: @tr("Zoom out"); chip-caption: "−"; clicked => { root.zoom-by(0.8); } }
+                        Text { text: "" + round(root.display-scale * 100) + "%"; color: #e2e8f0; font-size: 11px; font-weight: 600; vertical-alignment: center; width: 48px; horizontal-alignment: center; }
+                        AnnotationPillChip { min-width: 28px; preferred-width: 28px; label: @tr("Zoom in"); chip-caption: "+"; clicked => { root.zoom-by(1.25); } }
+                        AnnotationPillChip { label: @tr("Fit"); selected: root.fit-to-view; clicked => { root.fit-to-view = true; root.recenter(); } }
+                        AnnotationPillChip { label: @tr("Actual size"); chip-caption: "1:1"; selected: !root.fit-to-view && abs(root.zoom - 1) < 0.01; clicked => { root.zoom = 1; root.fit-to-view = false; root.recenter(); } }
                     }
                 }
             }

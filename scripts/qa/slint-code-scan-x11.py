@@ -178,7 +178,7 @@ def run(binary, root):
         desktop.move(desktop.display, 0, x + w // 2, y + h // 2, 0)
         desktop.sync(desktop.display, 0)
         time.sleep(0.12)
-        desktop.click(x + w // 2 - round(5 * SCALE), y + round(20 * SCALE))
+        desktop.click(x + w // 2 - round(7 * SCALE), y + round(25 * SCALE))
         scan_id, bounds = window(SCAN_TITLE)
         lower = wait_for(lambda: marker(bounds, blue, lower=True), "pin barcode marker missing")
         desktop.click(*lower)

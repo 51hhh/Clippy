@@ -129,6 +129,10 @@ impl Composition {
         (self.width, self.height)
     }
 
+    pub fn selection(self) -> DesktopSelection {
+        self.selection
+    }
+
     pub fn desktop_point(self, [x, y]: [f32; 2]) -> [f64; 2] {
         // 识别点以合成帧的像素为原点，与 paint 使用同一像素中心取样。
         [
@@ -219,6 +223,7 @@ mod tests {
         assert_eq!(forward, reverse);
         let layers = [fixture(left, 42), fixture(right, 83)];
         let composition = reverse.composition([left, right], 24).unwrap();
+        assert_eq!(composition.selection(), forward);
         let image = composition.render([left, right].into_iter().zip(&layers).map(
             |(output, source)| Frame {
                 output,

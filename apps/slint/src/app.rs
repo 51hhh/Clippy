@@ -335,13 +335,19 @@ enum Event {
         action: CaptureAction,
     },
     CaptureScan(capture::ScanMessage),
-    CaptureClipboard(Result<image::RgbaImage>, Instant, clipboard::Origin),
+    CaptureClipboard(
+        Result<image::RgbaImage>,
+        Instant,
+        clipboard::Origin,
+        Option<pins::PinOrigin>,
+    ),
     CaptureFinished(Result<String>, Instant),
-    CapturePin(Result<capture::EditedCapture>),
+    CapturePin(Result<capture::EditedCapture>, Option<pins::PinOrigin>),
     CaptureRecognize(Result<Arc<image::RgbaImage>>),
     CaptureFormula(Result<Arc<image::RgbaImage>>),
-    EditorOpen(Result<capture::EditedCapture>),
+    EditorOpen(Result<capture::EditedCapture>, Option<pins::PinOrigin>),
     EditorAction(editor::Action),
+    EditorRenderSlow(u64, u64),
     EditorRendered(u64, Result<image::RgbaImage>),
     EditorOutput(u64, Result<String>),
     EditorRevisionSaved(u64, Result<PathBuf>, clipboard::Origin),
@@ -822,8 +828,11 @@ impl App {
                 }
             }
             Event::CaptureScan(message) => self.capture_scan_message(message),
-            Event::CaptureClipboard(result, started, origin) => {
+            Event::CaptureClipboard(result, started, origin, pin_origin) => {
                 let result = result.and_then(|image| {
+                    if let Some(pin_origin) = pin_origin {
+                        self.pins.remember_origin(&image, pin_origin);
+                    }
                     self.clipboard.submit_origin(
                         clipboard::Request::WriteImage {
                             image: Arc::new(image),
@@ -861,13 +870,15 @@ impl App {
                     Err(error) => self.capture_error(error),
                 }
             }
-            Event::CapturePin(result) => {
+            Event::CapturePin(result, origin) => {
                 if let Err(error) = result.and_then(|(image, project)| {
-                    self.pins.create(
+                    self.pins.create_with_origin(
                         pins::PinRequest::Capture,
                         project,
                         image,
                         self.storage.client(),
+                        false,
+                        origin,
                     )
                 }) {
                     self.capture_error(error);
@@ -887,14 +898,15 @@ impl App {
                     self.capture_error(error);
                 }
             }
-            Event::EditorOpen(result) => match result {
+            Event::EditorOpen(result, origin) => match result {
                 Ok((image, project)) => {
-                    if let Err(error) = self.pins.create_with_editing(
+                    if let Err(error) = self.pins.create_with_origin(
                         pins::PinRequest::CaptureEdit,
                         project,
                         image,
                         self.storage.client(),
                         true,
+                        origin,
                     ) {
                         self.capture_error(error);
                     }
@@ -902,6 +914,7 @@ impl App {
                 Err(error) => self.capture_error(error),
             },
             Event::EditorAction(action) => self.edit(action),
+            Event::EditorRenderSlow(id, generation) => self.editor_render_slow(id, generation),
             Event::EditorRendered(id, result) => self.editor_rendered(id, result),
             Event::EditorOutput(id, result) => self.editor_output(id, result),
             Event::EditorRevisionSaved(id, result, origin) => {
