@@ -18,7 +18,9 @@ use clippy_storage::NewTranslation;
 use clippy_translate::{
     direction::resolve_direction,
     recognize_formula_vision, secrets,
-    service::{endpoint_allows_anonymous_auth, is_embedded_token_endpoint},
+    service::{
+        endpoint_allows_anonymous_auth, is_workers_dev_endpoint, parse_legacy_token_endpoint,
+    },
     shutdown_offline_worker,
     types::{
         ProviderCredentials, ProviderOptions, TranslationError, TranslationProvider,
@@ -49,7 +51,7 @@ use std::{
     rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -511,8 +513,20 @@ impl SelectionState {
     }
 }
 
+static LATEX_FONT_DB: OnceLock<Arc<LatexPreviewFontDb>> = OnceLock::new();
+
+fn shared_latex_fontdb() -> Arc<LatexPreviewFontDb> {
+    LATEX_FONT_DB
+        .get_or_init(|| Arc::new(LatexPreviewFontDb::load()))
+        .clone()
+}
+
+fn peek_latex_fontdb() -> Option<Arc<LatexPreviewFontDb>> {
+    LATEX_FONT_DB.get().cloned()
+}
+
 pub(super) enum Recognition {
-    Ocr(StructuredOcr),
+    Ocr(StructuredOcr, Vec<VisualTableGrid>),
     Codes(code_detection::CodeScanResponse),
 }
 
@@ -729,7 +743,6 @@ struct FormulaView {
     original_latex: String,
     active_model_override: Option<String>,
     preview_scale_idx: usize,
-    fontdb: Arc<LatexPreviewFontDb>,
     debounce_timer: Timer,
     pending_latex: Rc<RefCell<Option<String>>>,
     cancelled: Arc<AtomicBool>,
@@ -798,9 +811,9 @@ impl FormulaView {
         appearance.set_index(settings::theme_index(&config.theme));
         settings::connect_window_frame(&window, appearance);
         let vision_cfg = active_vision_service(config);
-        let is_cf_gateway = vision_cfg
-            .as_ref()
-            .is_some_and(|(ep, _)| is_embedded_token_endpoint(ep));
+        let is_cf_gateway = vision_cfg.as_ref().is_some_and(|(ep, _)| {
+            is_workers_dev_endpoint(ep) || parse_legacy_token_endpoint(ep).is_some()
+        });
         let selected_model = vision_cfg
             .as_ref()
             .map(|(_, model)| {
@@ -812,7 +825,6 @@ impl FormulaView {
             })
             .unwrap_or_default();
         let stacked_default = image.width().saturating_mul(10) >= image.height().saturating_mul(14);
-        let fontdb = Arc::new(LatexPreviewFontDb::load());
 
         window.set_source_image(editor::to_slint(&image));
         window.set_source_dimensions(format!("{} × {} px", image.width(), image.height()).into());
@@ -910,7 +922,6 @@ impl FormulaView {
             original_latex: String::new(),
             active_model_override: None,
             preview_scale_idx: 1,
-            fontdb,
             debounce_timer: Timer::default(),
             pending_latex: Rc::new(RefCell::new(None)),
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -974,7 +985,12 @@ impl FormulaView {
             self.window.set_status(Default::default());
             return;
         }
-        match render_latex_preview_image_with_db(latex, self.preview_font_px(), &self.fontdb) {
+        let Some(fontdb) = peek_latex_fontdb() else {
+            self.window.set_status_danger(false);
+            self.window.set_status(tr("Rendering preview…").into());
+            return;
+        };
+        match render_latex_preview_image_with_db(latex, self.preview_font_px(), &fontdb) {
             Ok(preview) => {
                 let preview = Arc::new(preview);
                 self.window.set_preview_image(editor::to_slint(&preview));
@@ -1207,7 +1223,7 @@ impl View {
     fn display(&mut self, result: Recognition) {
         match result {
             Recognition::Codes(result) => self.display_codes(result),
-            Recognition::Ocr(result) => self.layout(result),
+            Recognition::Ocr(result, visual_tables) => self.layout(result, visual_tables),
         }
     }
 
@@ -1254,7 +1270,7 @@ impl View {
         code.text
     }
 
-    fn layout(&mut self, mut result: StructuredOcr) {
+    fn layout(&mut self, mut result: StructuredOcr, visual_tables: Vec<VisualTableGrid>) {
         let (width, height) = (f64::from(result.width), f64::from(result.height));
         result.lines.sort_by_key(|line| line.reading_order);
         result
@@ -1326,7 +1342,6 @@ impl View {
 
         let mut all_boxes: Vec<LayoutBox> = self.layout_boxes.values().cloned().collect();
         all_boxes.sort_by_key(|b| b.id);
-        let visual_tables = detect_visual_table_grids(&self.source_image, &all_boxes);
         self.selection.set_visual_tables(visual_tables);
 
         let is_native_pipeline = result.pipeline.id == clippy_vision::NATIVE_OCR_ENGINE_ID;
@@ -1679,7 +1694,7 @@ impl App {
                         .map(Recognition::Codes)
                         .map_err(Into::into),
                         Mode::Recognize => recognize_with_table_recovery(image, native, cancelled)
-                            .map(Recognition::Ocr),
+                            .map(|(ocr, visual_tables)| Recognition::Ocr(ocr, visual_tables)),
                     };
                     send(Message::Recognized(id, result));
                 })?;
@@ -1707,7 +1722,6 @@ impl App {
                 force_vision: false,
                 ocr_enabled: self.config.ocr_enabled,
                 preview_font_px: formula_view.preview_font_px(),
-                fontdb: formula_view.fontdb.clone(),
                 cancelled: formula_view.cancelled.clone(),
             },
         )?;
@@ -1721,7 +1735,6 @@ impl App {
         model_override: Option<String>,
         force_vision: bool,
         preview_font_px: f32,
-        fontdb: Arc<LatexPreviewFontDb>,
         cancelled: Arc<AtomicBool>,
     ) -> FormulaTaskParams {
         let vision_cfg = active_vision_service(&self.config)
@@ -1733,7 +1746,6 @@ impl App {
             force_vision,
             ocr_enabled: self.config.ocr_enabled,
             preview_font_px,
-            fontdb,
             cancelled,
         }
     }
@@ -1939,7 +1951,7 @@ impl App {
                 if self.vision.active_formula_id.is_some() {
                     return Ok(());
                 }
-                let (new_id, image, cancelled, model_override, preview_font_px, fontdb) = {
+                let (new_id, image, cancelled, model_override, preview_font_px) = {
                     let Some(formula) = self.vision.formula.as_mut().filter(|v| v.id == id) else {
                         return Ok(());
                     };
@@ -1963,16 +1975,10 @@ impl App {
                         cancelled,
                         formula.active_model_override.clone(),
                         formula.preview_font_px(),
-                        formula.fontdb.clone(),
                     )
                 };
-                let params = self.formula_task_params(
-                    model_override,
-                    true,
-                    preview_font_px,
-                    fontdb,
-                    cancelled,
-                );
+                let params =
+                    self.formula_task_params(model_override, true, preview_font_px, cancelled);
                 self.spawn_formula_worker(new_id, image, params)?;
                 self.vision.active_formula_id = Some(new_id);
                 Ok(())
@@ -1981,7 +1987,7 @@ impl App {
                 if self.vision.active_formula_id.is_some() {
                     return Ok(());
                 }
-                let (new_id, selected_model, image, cancelled, preview_font_px, fontdb) = {
+                let (new_id, selected_model, image, cancelled, preview_font_px) = {
                     let Some(formula) = self.vision.formula.as_mut().filter(|v| v.id == id) else {
                         return Ok(());
                     };
@@ -2013,14 +2019,12 @@ impl App {
                         formula.source_image.clone(),
                         cancelled,
                         formula.preview_font_px(),
-                        formula.fontdb.clone(),
                     )
                 };
                 let params = self.formula_task_params(
                     Some(selected_model),
                     true,
                     preview_font_px,
-                    fontdb,
                     cancelled,
                 );
                 self.spawn_formula_worker(new_id, image, params)?;
@@ -2344,7 +2348,9 @@ pub(super) fn active_cloud_model(config: &AppConfig) -> String {
             let model = service.model.trim();
             if !model.is_empty() {
                 model.to_string()
-            } else if is_embedded_token_endpoint(&service.endpoint) {
+            } else if is_workers_dev_endpoint(&service.endpoint)
+                || parse_legacy_token_endpoint(&service.endpoint).is_some()
+            {
                 "gemma4".to_string()
             } else {
                 String::new()
@@ -2532,7 +2538,7 @@ fn recognize_with_table_recovery(
     image: Arc<RgbaImage>,
     native: Option<Arc<NativeOcr>>,
     cancelled: Arc<AtomicBool>,
-) -> Result<StructuredOcr> {
+) -> Result<(StructuredOcr, Vec<VisualTableGrid>)> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -2577,7 +2583,10 @@ fn recognize_with_table_recovery(
     } else if ocr.pipeline.id != clippy_vision::NATIVE_OCR_ENGINE_ID {
         relayout_structured_ocr_with_image(Some(&image), &mut ocr);
     }
-    Ok(ocr)
+    let mut final_boxes = ocr_layout_boxes(&ocr);
+    final_boxes.sort_by_key(|b| b.id);
+    let visual_tables = detect_visual_table_grids(&image, &final_boxes);
+    Ok((ocr, visual_tables))
 }
 
 fn active_vision_service(config: &AppConfig) -> Option<(String, Option<String>)> {
@@ -2594,7 +2603,9 @@ fn active_vision_service(config: &AppConfig) -> Option<(String, Option<String>)>
             let trimmed = service.model.trim();
             let model = if !trimmed.is_empty() {
                 Some(trimmed.to_string())
-            } else if is_embedded_token_endpoint(&trimmed_ep) {
+            } else if is_workers_dev_endpoint(&trimmed_ep)
+                || parse_legacy_token_endpoint(&trimmed_ep).is_some()
+            {
                 Some("gemma4".to_string())
             } else {
                 None
@@ -2610,7 +2621,6 @@ struct FormulaTaskParams {
     force_vision: bool,
     ocr_enabled: bool,
     preview_font_px: f32,
-    fontdb: Arc<LatexPreviewFontDb>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -2670,10 +2680,11 @@ fn run_formula_recognition(
                         let latex = strip_latex_fences(&vision_res.latex);
                         let preview = (!latex.is_empty())
                             .then(|| {
+                                let fontdb = shared_latex_fontdb();
                                 render_latex_preview_image_with_db(
                                     &latex,
                                     params.preview_font_px,
-                                    &params.fontdb,
+                                    &fontdb,
                                 )
                                 .ok()
                             })
@@ -2715,7 +2726,8 @@ fn run_formula_recognition(
     let latex = offline_formula_from_ocr(&ocr);
     let preview = (!latex.is_empty())
         .then(|| {
-            render_latex_preview_image_with_db(&latex, params.preview_font_px, &params.fontdb).ok()
+            let fontdb = shared_latex_fontdb();
+            render_latex_preview_image_with_db(&latex, params.preview_font_px, &fontdb).ok()
         })
         .flatten();
     let engine_badge = format!(
@@ -2871,11 +2883,13 @@ mod tests {
             },
             2,
         );
-        let embedded_creds = credentials_for_request(&embedded_token_req, || {
-            Err(TranslationError::KeyringUnavailable)
-        })
-        .unwrap();
-        assert!(embedded_creds.is_empty());
+        assert_eq!(
+            credentials_for_request(&embedded_token_req, || {
+                Err(TranslationError::KeyringUnavailable)
+            })
+            .err(),
+            Some(TranslationError::KeyringUnavailable)
+        );
 
         let remote_req = TranslationRequest::with_options(
             "Hello".into(),

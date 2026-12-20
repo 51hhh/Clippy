@@ -69,7 +69,11 @@ export component ToolsWindow inherits ClippyWindow {
                 }
                 if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt
                     && event.text == Key.Return && !root.show-history && !root.busy && !root.source.is-empty {
-                    root.run-action(root.action-index, root.source);
+                    if root.action-index == 0 && root.can-cloud-retranslate && root.cloud-translation-available {
+                        root.translate-cloud(root.source);
+                    } else {
+                        root.run-action(root.action-index, root.source);
+                    }
                     return accept;
                 }
                 reject

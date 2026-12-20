@@ -33,6 +33,7 @@ thread_local! {
     static ACTIVATION_TOKEN: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
 }
 
+/// 仅在同步创建/显示原生窗口的窄作用域内禁止抢占焦点，严禁跨越 `.await` 持有。
 pub(super) struct NonActivating {
     previous: bool,
 }

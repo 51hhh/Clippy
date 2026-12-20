@@ -14,9 +14,11 @@ use clippy_core::{
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
 const AUTO_EVAL_LIMIT: usize = 100 * 1024;
+const SYNC_EVAL_LIMIT: usize = 16 * 1024;
 
 struct DocState {
     serial: u64,
+    eval_generation: u64,
     clip_id: Option<i64>,
     op_index: i32,
     category: i32,
@@ -30,6 +32,7 @@ impl Default for DocState {
     fn default() -> Self {
         Self {
             serial: 0,
+            eval_generation: 0,
             clip_id: None,
             op_index: codec_index(CodecOp::Base64Encode),
             category: 0,
@@ -56,6 +59,7 @@ pub(super) enum Message {
     CategoryChanged(i32),
     SourceChanged(String),
     Run(i32, String),
+    Evaluated(u64, u64, Result<tools::TextOutput>),
     CopyText(String),
     Copied(u64, Result<()>),
     OpenFullTools,
@@ -229,6 +233,7 @@ fn sync_hints(doc: &DocState, window: &CodecWindow) {
 }
 
 fn clear_output(doc: &mut DocState, window: &CodecWindow) {
+    doc.eval_generation = doc.eval_generation.wrapping_add(1);
     doc.result.clear();
     doc.has_error = false;
     window.set_result(Default::default());
@@ -241,26 +246,8 @@ fn clear_output(doc: &mut DocState, window: &CodecWindow) {
     window.set_error_message(Default::default());
 }
 
-fn evaluate(doc: &mut DocState, window: &CodecWindow) {
-    let Some(op) = op_from_index(doc.op_index) else {
-        window.set_note(tr("Select a text action").into());
-        return;
-    };
-    if doc.source.is_empty() {
-        clear_output(doc, window);
-        window.set_note(Default::default());
-        return;
-    }
-    if doc.source.len() > MAX_CLIPBOARD_TEXT_BYTES {
-        clear_output(doc, window);
-        doc.has_error = true;
-        window.set_has_error(true);
-        let msg = tr("Text exceeds the clipboard limit").to_owned();
-        window.set_error_message(msg.as_str().into());
-        window.set_note(msg.as_str().into());
-        return;
-    }
-    match tools::run_codec_op(op, &doc.source) {
+fn apply_eval_result(doc: &mut DocState, window: &CodecWindow, outcome: Result<tools::TextOutput>) {
+    match outcome {
         Ok(output) => {
             doc.has_error = false;
             window.set_has_error(false);
@@ -298,6 +285,47 @@ fn evaluate(doc: &mut DocState, window: &CodecWindow) {
             window.set_error_message(text.as_str().into());
             window.set_note(text.as_str().into());
         }
+    }
+}
+
+fn evaluate(doc: &mut DocState, window: &CodecWindow) {
+    let Some(op) = op_from_index(doc.op_index) else {
+        window.set_note(tr("Select a text action").into());
+        return;
+    };
+    doc.eval_generation = doc.eval_generation.wrapping_add(1);
+    if doc.source.is_empty() {
+        clear_output(doc, window);
+        window.set_note(Default::default());
+        return;
+    }
+    if doc.source.len() > MAX_CLIPBOARD_TEXT_BYTES {
+        clear_output(doc, window);
+        doc.has_error = true;
+        window.set_has_error(true);
+        let msg = tr("Text exceeds the clipboard limit").to_owned();
+        window.set_error_message(msg.as_str().into());
+        window.set_note(msg.as_str().into());
+        return;
+    }
+    if doc.source.len() <= SYNC_EVAL_LIMIT {
+        let outcome = tools::run_codec_op(op, &doc.source);
+        apply_eval_result(doc, window, outcome);
+        return;
+    }
+    // 较大输入（包含语法高亮/JSON 格式化）转后台线程执行，避免阻塞 Slint 主线程。
+    let serial = doc.serial;
+    let eval_gen = doc.eval_generation;
+    let source = doc.source.clone();
+    window.set_note(tr("Processing…").into());
+    if let Err(error) = std::thread::Builder::new()
+        .name("clippy-codec-eval".into())
+        .spawn(move || {
+            let outcome = tools::run_codec_op(op, &source);
+            send(Message::Evaluated(serial, eval_gen, outcome));
+        })
+    {
+        apply_eval_result(doc, window, Err(error.into()));
     }
 }
 
@@ -470,6 +498,14 @@ impl App {
                 sync_hints(&self.codec.doc, window);
                 evaluate(&mut self.codec.doc, window);
             }
+            Message::Evaluated(serial, eval_gen, outcome)
+                if serial == self.codec.doc.serial
+                    && eval_gen == self.codec.doc.eval_generation =>
+            {
+                if let Some(window) = &self.codec.window {
+                    apply_eval_result(&mut self.codec.doc, window, outcome);
+                }
+            }
             Message::CopyText(text) => {
                 let serial = self.codec.doc.serial;
                 self.clipboard.submit(clipboard::Request::WriteText {
@@ -489,7 +525,7 @@ impl App {
                 self.codec.close();
                 self.tools_message(tools::Message::ShowWithSource { source, op_index });
             }
-            Message::PreloadReady(..) | Message::Copied(..) => {}
+            Message::PreloadReady(..) | Message::Evaluated(..) | Message::Copied(..) => {}
         }
         Ok(())
     }

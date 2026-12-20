@@ -118,6 +118,10 @@ pub fn run(identity: &'static DeploymentIdentity) -> Result<()> {
     #[cfg(target_os = "macos")]
     let macos_acknowledgement =
         macos_startup.and_then(clippy_update::macos::Startup::after_instance);
+    let allow_dev_env_overrides =
+        identity.channel == DistributionChannel::Qa || cfg!(debug_assertions);
+    clippy_vision::set_allow_dev_env_overrides(allow_dev_env_overrides);
+    clippy_translate::service::set_allow_dev_env_overrides(allow_dev_env_overrides);
     host::initialize_window_backend()?;
     let config = load_config(&paths, identity)?;
     if identity.channel == DistributionChannel::Production {
@@ -260,6 +264,11 @@ fn load_config(paths: &AppPaths, identity: &DeploymentIdentity) -> Result<AppCon
         Ok(json) => {
             let mut config = parse_config_json(&json).context("Invalid Clippy configuration")?;
             config.migrate();
+            if migrate_legacy_translation_endpoints(&mut config, identity) {
+                if let Err(error) = App::write_config(&paths.config_file, &config) {
+                    eprintln!("Clippy: Could not persist migrated translation endpoint: {error:#}");
+                }
+            }
             Ok(config)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -276,6 +285,45 @@ fn load_config(paths: &AppPaths, identity: &DeploymentIdentity) -> Result<AppCon
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// 将遗留 `/s/<token>/v1` 翻译端点迁移至系统钥匙串 + 规范 `/v1` 地址。
+/// 若系统钥匙串不可用则保留原配置不做破坏性丢弃，界面展示侧由脱敏函数掩码处理。
+fn migrate_legacy_translation_endpoints(
+    config: &mut AppConfig,
+    identity: &DeploymentIdentity,
+) -> bool {
+    let ns = settings::namespace(identity);
+    let mut changed = false;
+    for service in &mut config.translation_services {
+        if service.provider
+            != clippy_translate::types::TranslationProvider::OpenAiCompatible.as_str()
+        {
+            continue;
+        }
+        let Some((clean_endpoint, token)) =
+            clippy_translate::service::parse_legacy_token_endpoint(&service.endpoint)
+        else {
+            continue;
+        };
+        match clippy_translate::secrets::set_credentials_in(
+            &ns,
+            clippy_translate::types::TranslationProvider::OpenAiCompatible,
+            &token,
+            None,
+        ) {
+            Ok(()) => {
+                service.endpoint = clean_endpoint;
+                changed = true;
+            }
+            Err(error) => {
+                eprintln!(
+                    "Clippy: Legacy translation token could not be migrated to system keychain ({error}); endpoint stays redacted until API key is entered."
+                );
+            }
+        }
+    }
+    changed
 }
 
 enum Event {
@@ -1455,9 +1503,14 @@ impl App {
     }
 
     fn write_config(path: &Path, config: &AppConfig) -> Result<()> {
+        // 保留固定 `.tmp` 目标名以兼容 X11 故障注入契约（config.tmp）；
+        // `write_private` 内部已使用 PID + 原子计数 + `O_NOFOLLOW` 临时文件原子替换 `temporary`。
         let temporary = path.with_extension("tmp");
         write_private(&temporary, serialize_config_json(config)?.as_bytes())?;
-        commit_private_replacement(&temporary, path)?;
+        if let Err(error) = commit_private_replacement(&temporary, path) {
+            let _ = fs::remove_file(&temporary);
+            return Err(error.into());
+        }
         Ok(())
     }
 

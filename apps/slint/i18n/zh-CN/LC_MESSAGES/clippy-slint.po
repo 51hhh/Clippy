@@ -10,8 +10,8 @@ msgstr "清空增强清单并保存，即可使用内置 OCR。"
 msgid " Review the enhanced manifest and recheck OCR."
 msgstr "请检查增强清单，再重查 OCR。"
 
-msgid " Update or remove CLIPPY_OCR_MANIFEST."
-msgstr "修改或移除 CLIPPY_OCR_MANIFEST。"
+msgid " Review the OCR configuration and recheck OCR."
+msgstr "请检查 OCR 配置后重新检测。"
 
 msgid "0 = unlimited. Favorites are kept."
 msgstr "填 0 表示不限数量。收藏的记录会保留。"
@@ -2203,8 +2203,8 @@ msgstr "请输入有效的 HTTP(S) 接口地址"
 msgid "Enter both App Key and API Secret for Youdao."
 msgstr "有道翻译需同时填写应用 Key 与 API 密钥。"
 
-msgid "Environment (CLIPPY_OCR_MANIFEST)"
-msgstr "环境变量（CLIPPY_OCR_MANIFEST）"
+msgid "Development override"
+msgstr "开发调试覆盖"
 
 msgid "Favorites only"
 msgstr "仅收藏"
@@ -2721,14 +2721,14 @@ msgstr "下载 PP-OCRv6 模型"
 msgid "Runs locally on your device via CTranslate2 (English ↔ Chinese). Download language packs below; no API key required."
 msgstr "通过 CTranslate2 在本地离线运行（英译中 / 中译英），在下方下载语言模型包即可使用，无需 API Key。"
 
-msgid "Paste your Cloudflare Worker random URL (https://.../s/.../v1), an HTTPS OpenAI-compatible endpoint, or http://localhost:11434/v1."
-msgstr "粘贴 Cloudflare Worker 生成的随机链接（https://.../s/.../v1）、通用 HTTPS 接口或本地回环地址（如 http://localhost:11434/v1）。"
+msgid "Paste your Cloudflare Worker endpoint (https://<host>/v1), an HTTPS OpenAI-compatible endpoint, or http://localhost:11434/v1."
+msgstr "粘贴 Cloudflare Worker 接口地址（https://<host>/v1）、通用 HTTPS OpenAI 兼容接口或本地回环地址（如 http://localhost:11434/v1）。"
 
 msgid "Switch Cloudflare models freely here at any time, or type any custom model ID (e.g. gpt-4o-mini or @cf/...)."
 msgstr "可随时在此自由切换 Cloudflare 预设模型，或手动输入任意模型 ID（例如 gpt-4o-mini 或 @cf/...）。"
 
-msgid "Required for standard HTTPS APIs. Optional for Cloudflare Worker random links (/s/.../v1) and loopback servers (e.g. Ollama)."
-msgstr "常规 HTTPS 接口需要 API Key；Cloudflare 随机连接地址（/s/.../v1）与本地回环服务（如 Ollama）可留空。"
+msgid "Required for Cloudflare Worker and standard HTTPS APIs. Optional for loopback servers (e.g. Ollama)."
+msgstr "Cloudflare Worker 与常规 HTTPS 接口需要填写 API Key；本地回环服务（如 Ollama）可留空。"
 
 msgid "Offline Models"
 msgstr "离线模型"
@@ -3464,3 +3464,12 @@ msgstr "已重路由"
 
 msgid "fallback"
 msgstr "降级"
+
+msgid "Could not save the legacy endpoint token to the system keychain"
+msgstr "无法将旧版端点令牌保存到系统钥匙串"
+
+msgid "Rendering preview…"
+msgstr "正在渲染预览…"
+
+msgid "Processing…"
+msgstr "正在处理…"

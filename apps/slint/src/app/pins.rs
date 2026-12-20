@@ -37,7 +37,10 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     thread,
     time::Duration,
 };
@@ -89,9 +92,9 @@ pub(super) enum Message {
     History(i64, ImageDestination),
     HistoryReady(ImageDestination, Result<(Arc<RgbaImage>, ImageProject)>),
     View(i64, Action),
-    Status(i64, Result<String>),
-    Copied(i64, Result<()>),
-    EditableSaved(i64, Arc<RgbaImage>, Result<PathBuf>, clipboard::Origin),
+    Status(i64, u64, Result<String>),
+    Copied(i64, u64, Result<()>),
+    EditableSaved(i64, u64, Arc<RgbaImage>, Result<PathBuf>, clipboard::Origin),
     ClearStatus(i64, u64),
     ClearCopied(i64, u64),
     EditRenderSlow(i64, u64),
@@ -216,8 +219,9 @@ impl InlineEditor {
     }
 
     fn start_render(&mut self, id: i64, window: &PinnedWindow) {
-        self.render_generation += 1;
-        let generation = self.render_generation;
+        static NEXT_RENDER_GENERATION: AtomicU64 = AtomicU64::new(1);
+        let generation = NEXT_RENDER_GENERATION.fetch_add(1, Ordering::Relaxed);
+        self.render_generation = generation;
         self.busy = true;
         // 常规渲染在 10~35ms 内完成；仅在耗时超过 120ms 时显示忙态与提示，避免工具栏和状态框闪灰。
         Timer::single_shot(Duration::from_millis(120), move || {
@@ -272,10 +276,20 @@ impl Drop for View {
     }
 }
 
+struct ClosingFlush {
+    rev_gen: u64,
+    project: ImageProject,
+    old_viewport: (f64, f64),
+    old_pixels: (u32, u32),
+}
+
 #[derive(Default)]
 pub(super) struct Pins {
     workspace: Option<Workspace>,
     views: HashMap<i64, View>,
+    next_instance_id: u64,
+    view_instances: HashMap<i64, u64>,
+    closing_flushes: HashMap<(i64, u64), ClosingFlush>,
     writing: bool,
     thumbnail_pending: bool,
     // 修订代次放在 Pins 上而不是 View.editor，避免用户画完立刻关窗时丢失尚未写回 SQLite 的修订。
@@ -521,6 +535,21 @@ impl Pins {
 
     fn is_current_revision(&self, id: i64, generation: u64) -> bool {
         self.revision_generations.get(&id).copied() == Some(generation)
+    }
+
+    fn next_view_instance(&mut self, id: i64) -> u64 {
+        self.next_instance_id += 1;
+        let instance = self.next_instance_id;
+        self.view_instances.insert(id, instance);
+        instance
+    }
+
+    fn view_instance(&self, id: i64) -> u64 {
+        self.view_instances.get(&id).copied().unwrap_or(0)
+    }
+
+    fn is_current_instance(&self, id: i64, instance: u64) -> bool {
+        self.view_instances.get(&id).copied() == Some(instance)
     }
 
     fn queue_presentation(&mut self, id: i64, state: PinWorkspacePresentation) -> bool {
@@ -1188,6 +1217,7 @@ impl Pins {
             }
         }
 
+        self.next_view_instance(id);
         self.views.insert(
             id,
             View {
@@ -1760,6 +1790,10 @@ impl App {
                 self.pins.clear_placement_generation(id);
                 self.pins.aux_placement.clear_pin(id);
                 self.pins.revision_generations.remove(&id);
+                self.pins.view_instances.remove(&id);
+                self.pins
+                    .closing_flushes
+                    .retain(|(pin_id, _), _| *pin_id != id);
                 self.pins.status_generations.remove(&id);
                 self.pins.copy_generations.remove(&id);
                 self.pins.resize_generations.remove(&id);
@@ -1983,43 +2017,62 @@ impl App {
                 }
             }
             Message::View(id, action) => self.pin_action(id, action)?,
-            Message::Status(id, result) => match result {
-                Ok(text) => self.pins.show_status_toast(id, text, false),
-                Err(error) => self.pins.show_status_toast(id, error.to_string(), true),
-            },
-            Message::Copied(id, result) => match result {
-                Ok(()) => {
-                    self.pins.show_copied_feedback(id);
-                    self.pins
-                        .show_status_toast(id, tr("Copied").to_owned(), false);
+            Message::Status(id, instance, result) => {
+                if !self.pins.is_current_instance(id, instance) {
+                    return Ok(());
                 }
-                Err(error) => self.pins.show_status_toast(id, error.to_string(), true),
-            },
-            Message::EditableSaved(id, image, result, origin) => match result {
-                Ok(path) => {
-                    let copied_path = path.clone();
-                    let clipboard_result = self.clipboard.submit_origin(
-                        clipboard::Request::WriteImage {
-                            image,
-                            finish: Box::new(move |result| {
-                                send(Message::Status(
-                                    id,
-                                    Ok(super::editor::editable_save_status(&copied_path, result)),
-                                ))
-                            }),
-                        },
-                        origin,
-                    );
-                    if let Err(error) = clipboard_result {
-                        self.pins.show_status_toast(
-                            id,
-                            super::editor::editable_save_status(&path, Err(error)),
-                            false,
-                        );
+                match result {
+                    Ok(text) => self.pins.show_status_toast(id, text, false),
+                    Err(error) => self.pins.show_status_toast(id, error.to_string(), true),
+                }
+            }
+            Message::Copied(id, instance, result) => {
+                if !self.pins.is_current_instance(id, instance) {
+                    return Ok(());
+                }
+                match result {
+                    Ok(()) => {
+                        self.pins.show_copied_feedback(id);
+                        self.pins
+                            .show_status_toast(id, tr("Copied").to_owned(), false);
                     }
+                    Err(error) => self.pins.show_status_toast(id, error.to_string(), true),
                 }
-                Err(error) => self.pins.show_status_toast(id, error.to_string(), true),
-            },
+            }
+            Message::EditableSaved(id, instance, image, result, origin) => {
+                if !self.pins.is_current_instance(id, instance) {
+                    return Ok(());
+                }
+                match result {
+                    Ok(path) => {
+                        let copied_path = path.clone();
+                        let clipboard_result = self.clipboard.submit_origin(
+                            clipboard::Request::WriteImage {
+                                image,
+                                finish: Box::new(move |result| {
+                                    send(Message::Status(
+                                        id,
+                                        instance,
+                                        Ok(super::editor::editable_save_status(
+                                            &copied_path,
+                                            result,
+                                        )),
+                                    ))
+                                }),
+                            },
+                            origin,
+                        );
+                        if let Err(error) = clipboard_result {
+                            self.pins.show_status_toast(
+                                id,
+                                super::editor::editable_save_status(&path, Err(error)),
+                                false,
+                            );
+                        }
+                    }
+                    Err(error) => self.pins.show_status_toast(id, error.to_string(), true),
+                }
+            }
             Message::ClearStatus(id, generation) => {
                 if self.pins.status_generations.get(&id).copied() == Some(generation) {
                     if let Some(view) = self.pins.views.get(&id).filter(|view| !view_is_busy(view))
@@ -2065,6 +2118,41 @@ impl App {
         generation: u64,
         result: Result<RgbaImage>,
     ) -> Result<()> {
+        if let Some(ClosingFlush {
+            rev_gen,
+            project,
+            old_viewport,
+            old_pixels,
+        }) = self.pins.closing_flushes.remove(&(id, generation))
+        {
+            if self.pins.is_current_revision(id, rev_gen) {
+                let _ = thread::Builder::new()
+                    .name("clippy-pin-close-encode".into())
+                    .spawn(move || {
+                        let (viewport, encoded) = match result {
+                            Ok(rendered) => {
+                                let viewport = scaled_viewport(
+                                    old_viewport,
+                                    old_pixels,
+                                    rendered.dimensions(),
+                                );
+                                let encoded =
+                                    image_project::EncodedRevision::encode(&project, &rendered)
+                                        .map(|(encoded, _)| encoded);
+                                (viewport, encoded)
+                            }
+                            Err(error) => (old_viewport, Err(error)),
+                        };
+                        crate::memory::reclaim_unused();
+                        send(Message::RevisionEncoded(id, rev_gen, viewport, encoded));
+                    });
+            } else {
+                drop(result);
+                crate::memory::reclaim_unused();
+                self.schedule_idle_reclaim();
+            }
+            return Ok(());
+        }
         let Some(view) = self.pins.views.get_mut(&id) else {
             drop(result);
             crate::memory::reclaim_unused();
@@ -2223,6 +2311,7 @@ impl App {
     fn pin_action(&mut self, id: i64, action: Action) -> Result<()> {
         let theme = settings::theme_index(&self.config.theme);
         let aux_trackers = self.pins.aux_placement.clone();
+        let instance = self.pins.view_instance(id);
         let Some(view) = self.pins.views.get_mut(&id) else {
             return Ok(());
         };
@@ -2507,6 +2596,7 @@ impl App {
                             finish: Box::new(move |result| {
                                 send(Message::Status(
                                     id,
+                                    instance,
                                     result.map(|()| message("Copied {0}", &[&color])),
                                 ))
                             }),
@@ -2536,7 +2626,8 @@ impl App {
                 if view_is_busy(view) {
                     return Ok(());
                 }
-                let finish = Box::new(move |result: Result<()>| send(Message::Copied(id, result)));
+                let finish =
+                    Box::new(move |result: Result<()>| send(Message::Copied(id, instance, result)));
                 self.clipboard.submit(match &view.content {
                     Content::Image { rendered, .. } => clipboard::Request::WriteImage {
                         image: rendered.clone(),
@@ -2563,6 +2654,7 @@ impl App {
                         .spawn(move || {
                             send(Message::Status(
                                 id,
+                                instance,
                                 capture::save_png(&rendered, &target)
                                     .map(|path| message("Saved to {0}", &[&path.display()])),
                             ));
@@ -2599,7 +2691,7 @@ impl App {
                     .spawn(move || {
                         let result =
                             image_project::save_editable(&project, &image, &target, &storage);
-                        send(Message::EditableSaved(id, image, result, origin));
+                        send(Message::EditableSaved(id, instance, image, result, origin));
                     })?;
             }
             Action::StepOpacity(steps) => {
@@ -2812,39 +2904,66 @@ impl App {
                                     project.source.height().max(1),
                                 ),
                             };
-                            (project, view.viewport, old_pixels)
+                            let needs_rerender = inline.pending_adjustments.is_some();
+                            (
+                                inline.render_generation,
+                                project,
+                                view.viewport,
+                                old_pixels,
+                                needs_rerender,
+                            )
                         });
                 self.pins.clear_placement_generation(id);
                 self.pins.aux_placement.clear_pin(id);
+                self.pins.view_instances.remove(&id);
                 self.pins.status_generations.remove(&id);
                 self.pins.copy_generations.remove(&id);
                 self.pins.resize_generations.remove(&id);
                 self.pins.ensure_bar_generations.remove(&id);
                 self.pins.reposition_generations.remove(&id);
-                if let Some((project, old_viewport, old_pixels)) = pending_flush {
+                self.pins.cancel_pending_presentation(id);
+                if let Some((render_gen, project, old_viewport, old_pixels, needs_rerender)) =
+                    pending_flush
+                {
                     let rev_gen = self.pins.next_revision_generation(id);
-                    let _ = thread::Builder::new()
-                        .name("clippy-pin-close-flush".into())
-                        .spawn(move || {
-                            let (viewport, encoded) =
-                                match project.render().map_err(anyhow::Error::msg) {
-                                    Ok(rendered) => {
-                                        let viewport = scaled_viewport(
-                                            old_viewport,
-                                            old_pixels,
-                                            rendered.dimensions(),
-                                        );
-                                        let encoded = image_project::EncodedRevision::encode(
-                                            &project, &rendered,
-                                        )
-                                        .map(|(encoded, _)| encoded);
-                                        (viewport, encoded)
-                                    }
-                                    Err(error) => (old_viewport, Err(error)),
-                                };
-                            crate::memory::reclaim_unused();
-                            send(Message::RevisionEncoded(id, rev_gen, viewport, encoded));
-                        });
+                    if needs_rerender {
+                        // 在途渲染已落后于最新的 pending_adjustments，仅此时补一次最终渲染。
+                        let _ = thread::Builder::new()
+                            .name("clippy-pin-close-flush".into())
+                            .spawn(move || {
+                                let (viewport, encoded) =
+                                    match project.render().map_err(anyhow::Error::msg) {
+                                        Ok(rendered) => {
+                                            let viewport = scaled_viewport(
+                                                old_viewport,
+                                                old_pixels,
+                                                rendered.dimensions(),
+                                            );
+                                            let encoded = image_project::EncodedRevision::encode(
+                                                &project, &rendered,
+                                            )
+                                            .map(|(encoded, _)| encoded);
+                                            (viewport, encoded)
+                                        }
+                                        Err(error) => (old_viewport, Err(error)),
+                                    };
+                                crate::memory::reclaim_unused();
+                                send(Message::RevisionEncoded(id, rev_gen, viewport, encoded));
+                            });
+                    } else {
+                        // 复用在途渲染线程产出的像素，避免关闭时重复执行全图 project.render()。
+                        self.pins.closing_flushes.insert(
+                            (id, render_gen),
+                            ClosingFlush {
+                                rev_gen,
+                                project,
+                                old_viewport,
+                                old_pixels,
+                            },
+                        );
+                    }
+                } else {
+                    self.pins.revision_generations.remove(&id);
                 }
                 self.save_pin_state_now(id, state)?;
                 self.pins.views.remove(&id);

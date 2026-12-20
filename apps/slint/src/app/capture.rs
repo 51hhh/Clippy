@@ -51,7 +51,10 @@ use std::{
     fs, io,
     path::PathBuf,
     rc::Rc,
-    sync::{atomic::AtomicBool, Arc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -330,7 +333,7 @@ impl slint::winit_030::CustomApplicationHandler for CaptureWindowEvents {
 
 impl Drop for View {
     fn drop(&mut self) {
-        REDACT_HANDLERS.with(|map| map.borrow_mut().clear());
+        clear_redact_handlers();
         self.window.set_frame(slint::Image::default());
         self.window.set_marks(ModelRc::default());
         let _ = self.window.hide();
@@ -429,7 +432,11 @@ pub(super) fn present(
     monitors: &[MonitorHandle],
     native_ocr: Option<Arc<NativeOcr>>,
 ) -> Result<Selection> {
-    REDACT_HANDLERS.with(|map| map.borrow_mut().clear());
+    REDACT_HANDLERS.with(|map| {
+        for entry in map.borrow_mut().drain() {
+            entry.1.cancel.store(true, Ordering::Release);
+        }
+    });
     let single_output = capture.output_count == 1;
     let portal_stream = capture.uses_portal();
     let views: Vec<_> = capture
@@ -1046,6 +1053,7 @@ fn configure_annotations(
             state.history.clear();
             state.step_next = 1;
             state.redact_generation = state.redact_generation.wrapping_add(1);
+            clear_redact_handlers();
             window.set_redact_pending(false);
             sync_overlay_annotations(&window, &marks, &state);
             window.invoke_invalidate_scan();
@@ -1418,10 +1426,23 @@ fn configure_smart_snap_and_corners(
 
 type RedactApplyHandler = Rc<dyn Fn(Result<Vec<clippy_capture::redact::RedactMatch>>, [u32; 4])>;
 
+struct RedactEntry {
+    cancel: Arc<AtomicBool>,
+    apply: RedactApplyHandler,
+}
+
 thread_local! {
-    static REDACT_HANDLERS: RefCell<std::collections::HashMap<u64, RedactApplyHandler>> =
+    static REDACT_HANDLERS: RefCell<std::collections::HashMap<u64, RedactEntry>> =
         RefCell::new(std::collections::HashMap::new());
     static NEXT_REDACT_TOKEN: Cell<u64> = const { Cell::new(1) };
+}
+
+fn clear_redact_handlers() {
+    REDACT_HANDLERS.with(|map| {
+        for (_, entry) in map.borrow_mut().drain() {
+            entry.cancel.store(true, Ordering::Release);
+        }
+    });
 }
 
 fn next_redact_token() -> u64 {
@@ -1543,47 +1564,72 @@ fn start_smart_redact(
             }
         }
     });
-    REDACT_HANDLERS.with(|map| map.borrow_mut().insert(token, apply));
+    let cancel = Arc::new(AtomicBool::new(false));
+    clear_redact_handlers();
+    REDACT_HANDLERS.with(|map| {
+        map.borrow_mut().insert(
+            token,
+            RedactEntry {
+                cancel: cancel.clone(),
+                apply,
+            },
+        );
+    });
 
     window.set_annotation_error(Default::default());
     window.set_redact_pending(true);
-    thread::Builder::new()
+    let worker_cancel = cancel.clone();
+    if let Err(error) = thread::Builder::new()
         .name("clippy-smart-redact".into())
         .spawn(move || {
-            let cancel = Arc::new(AtomicBool::new(false));
-            let result = vision::recognize(Arc::new(cropped), native_ocr, cancel).map(|ocr| {
-                let quad_buf: Vec<(String, [[f32; 2]; 4])> = ocr
-                    .lines
-                    .iter()
-                    .filter(|l| l.accepted && l.quad.len() == 4)
-                    .map(|l| {
-                        (
-                            l.text.clone(),
-                            [
-                                [l.quad[0][0] as f32, l.quad[0][1] as f32],
-                                [l.quad[1][0] as f32, l.quad[1][1] as f32],
-                                [l.quad[2][0] as f32, l.quad[2][1] as f32],
-                                [l.quad[3][0] as f32, l.quad[3][1] as f32],
-                            ],
-                        )
-                    })
-                    .collect();
-                let line_refs: Vec<RedactOcrLine<'_>> = quad_buf
-                    .iter()
-                    .map(|(text, quad)| RedactOcrLine {
-                        text: text.as_str(),
-                        quad: *quad,
-                    })
-                    .collect();
-                detect_sensitive_regions(&line_refs, None)
-            });
+            let result = vision::recognize(Arc::new(cropped), native_ocr, worker_cancel.clone())
+                .map(|ocr| {
+                    let quad_buf: Vec<(String, [[f32; 2]; 4])> = ocr
+                        .lines
+                        .iter()
+                        .filter(|l| l.accepted && l.quad.len() == 4)
+                        .map(|l| {
+                            (
+                                l.text.clone(),
+                                [
+                                    [l.quad[0][0] as f32, l.quad[0][1] as f32],
+                                    [l.quad[1][0] as f32, l.quad[1][1] as f32],
+                                    [l.quad[2][0] as f32, l.quad[2][1] as f32],
+                                    [l.quad[3][0] as f32, l.quad[3][1] as f32],
+                                ],
+                            )
+                        })
+                        .collect();
+                    let line_refs: Vec<RedactOcrLine<'_>> = quad_buf
+                        .iter()
+                        .map(|(text, quad)| RedactOcrLine {
+                            text: text.as_str(),
+                            quad: *quad,
+                        })
+                        .collect();
+                    detect_sensitive_regions(&line_refs, None)
+                });
 
+            if worker_cancel.load(Ordering::Acquire) {
+                let _ = slint::invoke_from_event_loop(move || {
+                    REDACT_HANDLERS.with(|map| map.borrow_mut().remove(&token));
+                });
+                return;
+            }
             let _ = slint::invoke_from_event_loop(move || {
-                if let Some(handler) = REDACT_HANDLERS.with(|map| map.borrow_mut().remove(&token)) {
-                    handler(result, viewport);
+                if let Some(entry) = REDACT_HANDLERS.with(|map| map.borrow_mut().remove(&token)) {
+                    if !entry.cancel.load(Ordering::Acquire) {
+                        (entry.apply)(result, viewport);
+                    }
                 }
             });
-        })?;
+        })
+    {
+        cancel.store(true, Ordering::Release);
+        REDACT_HANDLERS.with(|map| map.borrow_mut().remove(&token));
+        window.set_redact_pending(false);
+        return Err(error.into());
+    }
     Ok(())
 }
 

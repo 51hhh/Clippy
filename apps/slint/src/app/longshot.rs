@@ -35,12 +35,26 @@ use std::{
     cell::Cell,
     rc::Rc,
     sync::{
+        atomic::{AtomicU64, Ordering},
         mpsc::{self, SyncSender},
         Arc,
     },
     thread,
     time::Duration,
 };
+
+#[cfg(target_os = "linux")]
+static LONGSHOT_PLACE_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_os = "linux")]
+fn next_place_generation() -> u64 {
+    LONGSHOT_PLACE_GEN.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+#[cfg(not(target_os = "linux"))]
+fn next_place_generation() -> u64 {
+    0
+}
 
 mod worker;
 
@@ -109,6 +123,8 @@ pub(super) struct View {
     id: u64,
     commands: SyncSender<Command>,
     cancellation: RegionCancellation,
+    place_generation: u64,
+    finished_image: Option<RgbaImage>,
     hud: Option<LongshotHudWindow>,
     preview: Option<LongshotPreviewWindow>,
     border: Option<SelectionBorder>,
@@ -291,7 +307,12 @@ fn safe_outside_selection(window: &slint::Window, selection: PhysicalRect) -> bo
 }
 
 #[cfg(target_os = "linux")]
-fn place_gnome_window(marker: String, rect: PhysicalRect, cancellation: RegionCancellation) {
+fn place_gnome_window(
+    marker: String,
+    rect: PhysicalRect,
+    cancellation: RegionCancellation,
+    generation: u64,
+) {
     if !session::is_wayland() || !session::is_gnome() {
         return;
     }
@@ -299,12 +320,16 @@ fn place_gnome_window(marker: String, rect: PhysicalRect, cancellation: RegionCa
     let _ = thread::Builder::new()
         .name("clippy-longshot-place".into())
         .spawn(move || {
+            let is_stale = || {
+                cancellation.is_cancelled()
+                    || LONGSHOT_PLACE_GEN.load(Ordering::Acquire) != generation
+            };
             let mut placed = false;
             for delay in [0_u64, 30, 60, 100, 160, 260, 420] {
                 if delay > 0 {
                     thread::sleep(Duration::from_millis(delay));
                 }
-                if cancellation.is_cancelled() {
+                if is_stale() {
                     return;
                 }
                 if matches!(
@@ -323,7 +348,7 @@ fn place_gnome_window(marker: String, rect: PhysicalRect, cancellation: RegionCa
             // 初次映射后 Mutter 可能短暂重置层级，成功后再补确认一次。
             if placed {
                 thread::sleep(Duration::from_millis(120));
-                if !cancellation.is_cancelled() {
+                if !is_stale() {
                     let _ = clippy_platform::gnome_extension::place_window(
                         pid,
                         &marker,
@@ -336,7 +361,13 @@ fn place_gnome_window(marker: String, rect: PhysicalRect, cancellation: RegionCa
 }
 
 #[cfg(not(target_os = "linux"))]
-fn place_gnome_window(_marker: String, _rect: PhysicalRect, _cancellation: RegionCancellation) {}
+fn place_gnome_window(
+    _marker: String,
+    _rect: PhysicalRect,
+    _cancellation: RegionCancellation,
+    _generation: u64,
+) {
+}
 
 fn configure_native_window(native: &Window) {
     native.set_window_level(WindowLevel::AlwaysOnTop);
@@ -384,6 +415,7 @@ impl View {
 
         let (commands, receiver) = mpsc::sync_channel(8);
         let cancellation = RegionCancellation::default();
+        let place_generation = next_place_generation();
 
         let mut hud: Option<LongshotHudWindow> = None;
         let mut preview: Option<LongshotPreviewWindow> = None;
@@ -508,6 +540,7 @@ impl View {
                         tr("Clippy Scrolling Capture").to_owned(),
                         compact_rect,
                         cancellation.clone(),
+                        place_generation,
                     );
                     if let (Some(preview_win), Some(p_rect)) = (&preview, preview_rect) {
                         set_window_bounds(preview_win.window(), p_rect, hud_place.use_logical);
@@ -519,6 +552,7 @@ impl View {
                             tr("Clippy Scrolling Preview").to_owned(),
                             p_rect,
                             cancellation.clone(),
+                            place_generation,
                         );
                     }
                 }
@@ -552,7 +586,6 @@ impl View {
                 let mut region = Some(region);
                 let mut first = Some(first);
                 slint::spawn_local(async move {
-                    let _no_activate = host::NonActivating::for_next_window();
                     if check_cancel.is_cancelled() {
                         return;
                     }
@@ -611,42 +644,50 @@ impl View {
                         return;
                     }
 
-                    if hud_ok {
-                        set_window_bounds(hud_strong.window(), compact_rect, hud_place.use_logical);
-                        if let Err(error) = hud_strong.show() {
-                            send(Message::Failed(id, error.into()));
-                            return;
-                        }
-                        place_gnome_window(
-                            tr("Clippy Scrolling Capture").to_owned(),
-                            compact_rect,
-                            place_cancel.clone(),
-                        );
-                    } else {
-                        let _ = hud_strong.hide();
-                    }
-                    if let Some(preview_strong) = preview_weak.and_then(|p| p.upgrade()) {
-                        if preview_ok {
-                            if let Some(p_rect) = preview_rect {
-                                set_window_bounds(
-                                    preview_strong.window(),
-                                    p_rect,
-                                    hud_place.use_logical,
-                                );
-                                let _ = preview_strong.show();
-                                place_gnome_window(
-                                    tr("Clippy Scrolling Preview").to_owned(),
-                                    p_rect,
-                                    place_cancel,
-                                );
+                    {
+                        let _no_activate = host::NonActivating::for_next_window();
+                        if hud_ok {
+                            set_window_bounds(
+                                hud_strong.window(),
+                                compact_rect,
+                                hud_place.use_logical,
+                            );
+                            if let Err(error) = hud_strong.show() {
+                                send(Message::Failed(id, error.into()));
+                                return;
                             }
+                            place_gnome_window(
+                                tr("Clippy Scrolling Capture").to_owned(),
+                                compact_rect,
+                                place_cancel.clone(),
+                                place_generation,
+                            );
                         } else {
-                            let _ = preview_strong.hide();
-                            hud_strong.set_has_preview(false);
-                            hud_strong.set_preview_open(false);
+                            let _ = hud_strong.hide();
+                        }
+                        if let Some(preview_strong) = preview_weak.and_then(|p| p.upgrade()) {
+                            if preview_ok {
+                                if let Some(p_rect) = preview_rect {
+                                    set_window_bounds(
+                                        preview_strong.window(),
+                                        p_rect,
+                                        hud_place.use_logical,
+                                    );
+                                    let _ = preview_strong.show();
+                                    place_gnome_window(
+                                        tr("Clippy Scrolling Preview").to_owned(),
+                                        p_rect,
+                                        place_cancel,
+                                        place_generation,
+                                    );
+                                }
+                            } else {
+                                let _ = preview_strong.hide();
+                                hud_strong.set_has_preview(false);
+                                hud_strong.set_preview_open(false);
+                            }
                         }
                     }
-                    drop(_no_activate);
 
                     if let (Some(region), Some(first), Some(receiver)) =
                         (region.take(), first.take(), receiver.take())
@@ -668,6 +709,8 @@ impl View {
             id,
             commands,
             cancellation,
+            place_generation,
+            finished_image: None,
             hud,
             preview,
             border,
@@ -721,6 +764,7 @@ impl View {
             tr("Clippy Scrolling Capture").to_owned(),
             rect,
             self.cancellation.clone(),
+            self.place_generation,
         );
     }
 
@@ -763,6 +807,7 @@ impl View {
                     tr("Clippy Scrolling Preview").to_owned(),
                     p_rect,
                     self.cancellation.clone(),
+                    self.place_generation,
                 );
             }
         } else {
@@ -851,8 +896,12 @@ impl App {
                 if view.busy {
                     return;
                 }
-                view.set_busy(true);
                 let id = view.id;
+                if let Some(image) = view.finished_image.clone() {
+                    send(Message::Finish(id, Ok(image)));
+                    return;
+                }
+                view.set_busy(true);
                 if view.commands.try_send(Command::Finish).is_err() {
                     send(Message::Failed(
                         id,
@@ -861,8 +910,41 @@ impl App {
                 }
             }
             Message::Action(action) if !view.busy => {
-                view.set_busy(true);
                 let id = view.id;
+                if let Some(image) = view.finished_image.clone() {
+                    match action {
+                        Action::Undo => {}
+                        Action::Copy => {
+                            view.set_busy(true);
+                            send(Message::Export(id, ExportImage::Copy, Ok(image)));
+                        }
+                        Action::Pin => {
+                            view.set_busy(true);
+                            send(Message::Export(id, ExportImage::Pin, Ok(image)));
+                        }
+                        Action::Save => {
+                            view.set_busy(true);
+                            let target = SaveTarget::from_config(
+                                &self.config,
+                                &self.paths.screenshot_default(self.identity),
+                            );
+                            if let Err(error) = thread::Builder::new()
+                                .name("clippy-longshot-save".into())
+                                .spawn(move || {
+                                    let result = capture::save_png(&image, &target).map(|path| {
+                                        crate::locale::message("Saved to {0}", &[&path.display()])
+                                    });
+                                    send(Message::Exported(id, result));
+                                })
+                            {
+                                send(Message::Exported(id, Err(error.into())));
+                            }
+                        }
+                        _ => unreachable!("其他长截图动作已处理"),
+                    }
+                    return;
+                }
+                view.set_busy(true);
                 let command = match action {
                     Action::Undo => Command::Undo,
                     Action::Copy => Command::Export(ExportImage::Copy),
@@ -903,8 +985,8 @@ impl App {
                 }
                 view.sync_visual_state();
             }
-            Message::Finish(id, result) if id == view.id => {
-                match result.and_then(|image| self.open_viewer(image)) {
+            Message::Finish(id, result) if id == view.id => match result {
+                Ok(image) => match self.open_viewer(image.clone()) {
                     Ok(()) => {
                         self.longshot.take();
                         self.tray.set_scrolling(false);
@@ -912,19 +994,33 @@ impl App {
                         self.schedule_idle_reclaim();
                     }
                     Err(error) => {
-                        if let Some(view) = self.longshot.as_mut() {
-                            if view.hud.is_some() {
+                        let keep_hud = self.longshot.as_ref().is_some_and(|view| {
+                            view.hud.is_some()
+                                && view.placement.is_some_and(|place| place.can_expand)
+                        });
+                        if keep_hud {
+                            if let Some(view) = self.longshot.as_mut() {
+                                // 工作线程在 Finish 时已退出，保留成图以便用户在 HUD 内重试或另存/复制/贴图，避免僵尸通道。
+                                view.finished_image = Some(image);
+                                if let Some(hud) = &view.hud {
+                                    hud.set_can_undo(false);
+                                }
                                 view.set_busy(false);
                                 view.set_notice(format!("{error:#}"));
-                            } else {
-                                self.longshot.take();
-                                self.tray.set_scrolling(false);
-                                self.capture_error(error);
                             }
+                        } else {
+                            self.longshot.take();
+                            self.tray.set_scrolling(false);
+                            self.capture_error(error);
                         }
                     }
+                },
+                Err(error) => {
+                    self.longshot.take();
+                    self.tray.set_scrolling(false);
+                    self.capture_error(error);
                 }
-            }
+            },
             Message::Export(id, destination, result) if id == view.id => {
                 let result = result.and_then(|image| {
                     let image = Arc::new(image);
