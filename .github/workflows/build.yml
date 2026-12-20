@@ -49,6 +49,7 @@ jobs:
         run: |
           node scripts/verify-recording-codec-supply-chain.mjs
           node scripts/verify-xcap-patch.mjs
+          bash scripts/check-gnome-extension.sh
           node --test scripts/slint-release.test.mjs
           node --test scripts/check-slint-ui-contracts.test.mjs
           node --test workers/cf-translate/test/worker.test.mjs
@@ -63,7 +64,8 @@ jobs:
             tests/qa-build-info.test.js \
             tests/release-backend.test.js \
             tests/slint-workspace.test.js \
-            tests/toolchain-pinning.test.js
+            tests/toolchain-pinning.test.js \
+            tests/rust-audit-workflow.test.js
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action
@@ -148,6 +150,13 @@ jobs:
           CLIPPY_QA_OCR_DIR: ${{ github.workspace }}/target/packager/slint-ocr
         run: bash scripts/test-slint-x11.sh
 
+      - name: Slint Linux Skia Software X11 desktop regression
+        env:
+          CLIPPY_QA_OCR_DIR: ${{ github.workspace }}/target/packager/slint-ocr
+        run: |
+          cargo build --locked -p clippy-slint --bin clippy-slint-qa --no-default-features --features qa-build,linux-release
+          bash scripts/test-slint-x11.sh target/debug/clippy-slint-qa winit-skia-software
+
       # rustsec/audit-check 依赖 GitHub Checks API，workflow_dispatch 下会留下 queued check
       # 并以 404 终止 job；直接执行固定版本，让审计退出码成为唯一门禁结果。
       # 固定官方二进制的摘要，避免冷编译耗尽 Ubuntu 门禁时间。
@@ -163,6 +172,7 @@ jobs:
           install -d target/cargo-audit/bin
           tar -xzf "$archive" -C target/cargo-audit/bin --strip-components=1 "$release/cargo-audit"
 
+      # vendor/xcap 作为 workspace path 依赖由根 Cargo.lock 解析审计，不审计其未参与构建的上游快照锁文件。
       - name: Rust dependency audit
         run: |
           target/cargo-audit/bin/cargo-audit audit

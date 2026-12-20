@@ -7,7 +7,8 @@ use cpal::{
 };
 use std::{
     ffi::CStr,
-    sync::Arc,
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::{Arc, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -45,7 +46,10 @@ pub(super) fn prepare_stream(
                 callback.write(output, at, delay);
             },
             move |error| {
-                *shared.error.lock().expect("播放设备错误锁被污染") = Some(error.to_string());
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    *shared.error.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(error.to_string());
+                }));
             },
             Some(Duration::from_secs(2)),
         )

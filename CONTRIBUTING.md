@@ -7,10 +7,11 @@
 ./scripts/ci-local.sh
 ```
 
-约定：代码注释、commit message、文档用**中文**；前端 UI 文本用**英文**（legacy 多语言走
-`apps/legacy-tauri/frontend/i18n/`）。
+约定：代码注释、commit message、文档用**中文**；前端 UI 源文案用**英文**（当前 Slint v2.0 简体中文维护于 `apps/slint/i18n/zh-CN/LC_MESSAGES/clippy-slint.po` 并须通过 `node --test scripts/check-slint-ui-contracts.test.mjs`；legacy 维护线位于 `apps/legacy-tauri/frontend/i18n/`）。
 
-## 一个 json 就是一条有效 PR：截图几何
+## 一个 json 就是一条有效 PR：截图几何（legacy v0.1.x）
+
+> 注：以下 `--emit-test-case` / `--capture-diagnose` CLI 参数与 `monitor-layouts/*.json` 夹具仅属于 legacy v0.1.x 维护线（当前 `apps/slint/src/` 尚未移植这两个命令行参数）。
 
 截图这块最难缠的一类 bug 是"在我这台机器上是对的"。显示器的位置、尺寸、缩放、旋转、
 镜像组合起来的环境几乎无穷多，而**几何算错时代码路径完全不报错**——它只是算出一组

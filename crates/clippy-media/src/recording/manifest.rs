@@ -330,7 +330,7 @@ impl RecordingJournal {
             return Err("录屏根路径不是普通目录".to_string());
         }
         restrict_directory(&root).map_err(|error| format!("收紧录屏根目录权限失败: {error}"))?;
-        if directory_entry_count(&root)? >= MAX_SESSIONS {
+        if valid_session_count(&root)? >= MAX_SESSIONS {
             return Err("录屏会话数量已达到 128 个上限".to_string());
         }
 
@@ -1180,27 +1180,13 @@ pub fn delete_library_session(app_data_dir: &Path, session_id: &str) -> Result<(
     let (session_directory, manifest) = load_library_manifest(app_data_dir, session_id)?;
     let mut expected = HashSet::from([MANIFEST_FILE.to_string()]);
     for segment in &manifest.segments {
-        let artifact = ResolvedRecordingArtifact {
-            path: session_directory.join(&segment.file_name),
-            suggested_file_name: segment.file_name.clone(),
-            byte_length: segment.byte_length,
-            sha256: segment.sha256.clone(),
-        };
-        verify_library_artifact(&artifact)?;
         expected.insert(segment.file_name.clone());
     }
     if let Some(output) = &manifest.final_output {
-        let artifact = ResolvedRecordingArtifact {
-            path: session_directory.join(&output.file_name),
-            suggested_file_name: output.file_name.clone(),
-            byte_length: output.byte_length,
-            sha256: output.sha256.clone(),
-        };
-        verify_library_artifact(&artifact)?;
         expected.insert(output.file_name.clone());
     }
 
-    let mut observed = HashSet::new();
+    let mut to_remove = Vec::new();
     let mut entries = fs::read_dir(&session_directory)
         .map_err(|error| format!("读取录屏会话目录失败: {error}"))?;
     for _ in 0..=MAX_DIRECTORY_ENTRIES {
@@ -1217,18 +1203,21 @@ pub fn delete_library_session(app_data_dir: &Path, session_id: &str) -> Result<(
             .map_err(|_| "录屏会话包含非 Unicode 文件名".to_string())?;
         let metadata = fs::symlink_metadata(entry.path())
             .map_err(|error| format!("读取录屏会话文件失败: {error}"))?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() || !expected.contains(&name) {
+        if metadata.file_type().is_symlink()
+            || !metadata.is_file()
+            || (!expected.contains(&name)
+                && !is_known_crash_leftover_name(&name, &manifest.video.container))
+        {
             return Err("录屏会话包含未知或不安全文件，拒绝删除".to_string());
         }
-        observed.insert(name);
+        if name != MANIFEST_FILE {
+            to_remove.push(name);
+        }
     }
-    if entries.next().is_some() || observed != expected {
-        return Err("录屏会话文件集合与恢复清单不一致".to_string());
+    if entries.next().is_some() {
+        return Err("录屏会话目录项超过安全上限，拒绝删除".to_string());
     }
-    for file_name in expected
-        .iter()
-        .filter(|name| name.as_str() != MANIFEST_FILE)
-    {
+    for file_name in to_remove {
         fs::remove_file(session_directory.join(file_name))
             .map_err(|error| format!("删除录屏产物失败: {error}"))?;
     }
@@ -1327,6 +1316,7 @@ fn bounded_session_entries(root: &Path) -> Result<Option<Vec<fs::DirEntry>>, Str
             MAX_DIRECTORY_ENTRIES
         );
     }
+    entries.retain(is_valid_session_directory);
     entries.sort_by_key(|entry| {
         std::cmp::Reverse(
             fs::symlink_metadata(entry.path())
@@ -1573,11 +1563,13 @@ fn reconcile_session(
     validate_manifest(&manifest, session_id)?;
     if manifest.state == RecordingState::Interrupted {
         // 恢复 remux 若在提交清单以前被进程终止，只会留下固定名称的 final partial。Interrupted
-        // 清单仍是事实源；启动时清掉该临时文件，避免结果库删除永远被未知目录项阻塞。
+        // 清单仍是事实源；启动时清掉该临时文件与孤儿残留，避免结果库删除永远被阻塞。
         discard_final_output_files(path, &manifest.video.container)?;
+        cleanup_orphan_session_files(path, &manifest)?;
         return Ok(None);
     }
     if manifest.state == RecordingState::Complete {
+        cleanup_orphan_session_files(path, &manifest)?;
         return Ok(None);
     }
 
@@ -1591,6 +1583,7 @@ fn reconcile_session(
         manifest.recovery = None;
         discard_uncommitted_partial(path, &manifest)?;
         write_manifest(path, &manifest)?;
+        cleanup_orphan_session_files(path, &manifest)?;
         return Ok(None);
     }
     let first_invalid_segment = (verified_prefix < original_segment_count)
@@ -1607,6 +1600,7 @@ fn reconcile_session(
     discard_uncommitted_partial(path, &manifest)?;
     discard_final_output_files(path, &manifest.video.container)?;
     write_manifest(path, &manifest)?;
+    cleanup_orphan_session_files(path, &manifest)?;
     Ok(Some(verified_prefix))
 }
 
@@ -2006,20 +2000,136 @@ fn hash_recording(
 }
 
 #[allow(dead_code)]
-fn directory_entry_count(path: &Path) -> Result<usize, String> {
+fn valid_session_count(path: &Path) -> Result<usize, String> {
     let mut count = 0_usize;
     let mut entries = fs::read_dir(path).map_err(|error| format!("读取录屏根目录失败: {error}"))?;
-    while count <= MAX_SESSIONS {
-        let Some(_) = entries
+    for _ in 0..MAX_DIRECTORY_ENTRIES {
+        let Some(entry) = entries
             .next()
             .transpose()
             .map_err(|error| format!("读取录屏根目录项失败: {error}"))?
         else {
             break;
         };
-        count += 1;
+        if is_valid_session_directory(&entry) {
+            count += 1;
+            if count >= MAX_SESSIONS {
+                break;
+            }
+        }
     }
     Ok(count)
+}
+
+fn is_valid_session_directory(entry: &fs::DirEntry) -> bool {
+    let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+        return false;
+    };
+    if !valid_identifier(&name, 64) {
+        return false;
+    }
+    let path = entry.path();
+    let Ok(metadata) = fs::symlink_metadata(&path) else {
+        return false;
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return false;
+    }
+    let manifest_path = path.join(MANIFEST_FILE);
+    let Ok(manifest_metadata) = fs::symlink_metadata(&manifest_path) else {
+        return false;
+    };
+    !manifest_metadata.file_type().is_symlink() && manifest_metadata.is_file()
+}
+
+fn is_manifest_recovery_temp_name(name: &str) -> bool {
+    name.strip_prefix(".manifest-recovery-")
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+        .is_some_and(|body| {
+            let Some((pid, nonce)) = body.split_once('-') else {
+                return false;
+            };
+            !pid.is_empty()
+                && pid.bytes().all(|byte| byte.is_ascii_digit())
+                && !nonce.is_empty()
+                && nonce.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+fn is_known_segment_file_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("segment-") else {
+        return false;
+    };
+    let Some((digits, ext)) = rest.split_once('.') else {
+        return false;
+    };
+    digits.len() == 6
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && matches!(ext, "mkv" | "webm" | "avi")
+}
+
+fn is_known_crash_leftover_name(name: &str, container: &str) -> bool {
+    if is_manifest_recovery_temp_name(name) {
+        return true;
+    }
+    if let Some(inner) = name
+        .strip_prefix('.')
+        .and_then(|stem| stem.strip_suffix(".partial"))
+    {
+        if inner == format!("recording.{container}")
+            || matches!(inner, "recording.mkv" | "recording.webm" | "recording.avi")
+            || is_known_segment_file_name(inner)
+        {
+            return true;
+        }
+    }
+    is_known_segment_file_name(name)
+}
+
+fn cleanup_orphan_session_files(
+    session_directory: &Path,
+    manifest: &RecordingManifest,
+) -> Result<(), String> {
+    let mut referenced = HashSet::from([MANIFEST_FILE.to_string()]);
+    for segment in &manifest.segments {
+        referenced.insert(segment.file_name.clone());
+    }
+    if let Some(output) = &manifest.final_output {
+        referenced.insert(output.file_name.clone());
+    }
+    let mut entries = fs::read_dir(session_directory)
+        .map_err(|error| format!("读取录屏会话目录失败: {error}"))?;
+    let mut removed = false;
+    for _ in 0..=MAX_DIRECTORY_ENTRIES {
+        let Some(entry) = entries
+            .next()
+            .transpose()
+            .map_err(|error| format!("读取录屏会话目录项失败: {error}"))?
+        else {
+            break;
+        };
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if referenced.contains(&name)
+            || !is_known_crash_leftover_name(&name, &manifest.video.container)
+        {
+            continue;
+        }
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| format!("读取录屏残留文件失败: {error}"))?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err("录屏会话残留文件不是普通文件".to_string());
+        }
+        fs::remove_file(&path).map_err(|error| format!("删除录屏残留文件失败: {error}"))?;
+        removed = true;
+    }
+    if removed {
+        sync_directory(session_directory)
+            .map_err(|error| format!("同步录屏残留清理目录失败: {error}"))?;
+    }
+    Ok(())
 }
 
 #[allow(dead_code)]
@@ -3245,5 +3355,51 @@ mod tests {
         assert!(session.join("segment-000000.webm").exists());
         assert!(!session.join("recording.webm").exists());
         assert!(!session.join(".recording.webm.partial").exists());
+    }
+
+    #[test]
+    fn recovery_cleans_orphan_crash_leftovers_and_allows_delete() {
+        let temporary = tempfile::tempdir().unwrap();
+        let session = create_session(temporary.path(), "orphan-cleanup");
+        let mut manifest = fixture_manifest("orphan-cleanup", RecordingState::Recording);
+        add_segment(&session, &mut manifest, b"valid prefix");
+        add_segment(&session, &mut manifest, b"truncated tail");
+        fs::write(session.join("segment-000001.webm"), b"short").unwrap();
+        fs::write(session.join(".segment-000001.webm.partial"), b"partial").unwrap();
+        fs::write(session.join(".segment-000002.mkv.partial"), b"stale").unwrap();
+        fs::write(session.join(".manifest-recovery-1234-5678.tmp"), b"tmp").unwrap();
+        write_manifest_fixture(&session, &manifest);
+
+        let summary = recover_interrupted_sessions(temporary.path()).unwrap();
+        assert_eq!(summary.interrupted_sessions, 1);
+        assert_eq!(summary.recoverable_segments, 1);
+        assert!(session.join("segment-000000.webm").exists());
+        assert!(!session.join("segment-000001.webm").exists());
+        assert!(!session.join(".segment-000001.webm.partial").exists());
+        assert!(!session.join(".segment-000002.mkv.partial").exists());
+        assert!(!session.join(".manifest-recovery-1234-5678.tmp").exists());
+
+        // 即使已有分段被篡改且仍有已知崩溃残留，仍可安全删除该会话。
+        fs::write(session.join("segment-000000.webm"), b"corrupted").unwrap();
+        fs::write(session.join(".manifest-recovery-999-111.tmp"), b"tmp").unwrap();
+        delete_library_session(temporary.path(), "orphan-cleanup").unwrap();
+        assert!(!session.exists());
+    }
+
+    #[test]
+    fn non_session_directories_do_not_consume_session_limit() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join(RECORDINGS_DIRECTORY);
+        fs::create_dir_all(&root).unwrap();
+        for index in 0..(MAX_SESSIONS + 5) {
+            fs::create_dir(root.join(format!("garbage-{index}"))).unwrap();
+        }
+        let journal =
+            RecordingJournal::create(temporary.path(), journal_config("valid-after-garbage"))
+                .unwrap();
+        assert!(journal.session_directory().exists());
+        let entries = bounded_session_entries(&root).unwrap().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].file_name(), OsStr::new("valid-after-garbage"));
     }
 }

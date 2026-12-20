@@ -11,30 +11,52 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 const MAX_WORKER_REPLY_BYTES: u64 = 4 * 1024 * 1024;
 const WORKER_TRANSLATE_TIMEOUT: Duration = Duration::from_secs(30);
+const WORKER_SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
+const WORKER_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const WORKER_BINARY: &str = if cfg!(windows) {
     "clippy-translate-worker.exe"
 } else {
     "clippy-translate-worker"
 };
 
+static ALLOW_DEV_ENV_OVERRIDES: AtomicBool = AtomicBool::new(cfg!(debug_assertions));
+static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+
+pub fn set_allow_dev_env_overrides(allow: bool) {
+    ALLOW_DEV_ENV_OVERRIDES.store(allow, Ordering::Release);
+}
+
+fn allow_dev_env_overrides() -> bool {
+    ALLOW_DEV_ENV_OVERRIDES.load(Ordering::Acquire)
+}
+
 pub(crate) struct LocalOfflineProvider;
 
 struct WorkerProcess {
+    instance_id: u64,
     worker_path: PathBuf,
     models_dir: PathBuf,
-    child: Child,
+    child: Arc<Mutex<Child>>,
     stdin: BufWriter<ChildStdin>,
     stdout_rx: Receiver<std::io::Result<String>>,
     next_id: u64,
 }
 
-static WORKER: LazyLock<Mutex<Option<WorkerProcess>>> = LazyLock::new(|| Mutex::new(None));
+#[derive(Default)]
+struct WorkerPool {
+    idle: Option<WorkerProcess>,
+    active: Vec<(u64, Arc<Mutex<Child>>)>,
+    generation: u64,
+}
+
+static WORKER: LazyLock<Mutex<WorkerPool>> = LazyLock::new(|| Mutex::new(WorkerPool::default()));
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -121,9 +143,10 @@ impl WorkerProcess {
             return Err(TranslationError::Internal);
         }
         Ok(Self {
+            instance_id: NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
             worker_path,
             models_dir,
-            child,
+            child: Arc::new(Mutex::new(child)),
             stdin: BufWriter::new(stdin),
             stdout_rx,
             next_id: 1,
@@ -132,6 +155,16 @@ impl WorkerProcess {
 
     fn matches(&self, worker_path: &Path, models_dir: &Path) -> bool {
         self.worker_path == worker_path && self.models_dir == models_dir
+    }
+
+    fn has_exited(&self) -> bool {
+        self.child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .try_wait()
+            .ok()
+            .flatten()
+            .is_some()
     }
 
     fn translate(
@@ -198,25 +231,102 @@ impl WorkerProcess {
         })
     }
 
-    fn shutdown(mut self) {
+    fn shutdown(self) {
+        let mut stdin = self.stdin;
         if let Ok(payload) = serde_json::to_string(&WorkerRequest::Shutdown) {
-            let _ = self.stdin.write_all(payload.as_bytes());
-            let _ = self.stdin.write_all(b"\n");
-            let _ = self.stdin.flush();
+            let _ = stdin.write_all(payload.as_bytes());
+            let _ = stdin.write_all(b"\n");
+            let _ = stdin.flush();
         }
-        drop(self.stdin);
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+        drop(stdin);
+
+        let deadline = Instant::now() + WORKER_SHUTDOWN_GRACE;
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            std::thread::sleep(remaining.min(WORKER_SHUTDOWN_POLL_INTERVAL));
+        }
+        if child.try_wait().ok().flatten().is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
 
 pub fn shutdown_worker() {
-    if let Ok(mut guard) = WORKER.lock() {
-        if let Some(worker) = guard.take() {
-            worker.shutdown();
+    let (idle, active) = {
+        let mut pool = WORKER.lock().unwrap_or_else(PoisonError::into_inner);
+        pool.generation = pool.generation.wrapping_add(1);
+        let idle = pool.idle.take();
+        let active: Vec<Arc<Mutex<Child>>> = pool
+            .active
+            .iter()
+            .map(|(_, child)| Arc::clone(child))
+            .collect();
+        (idle, active)
+    };
+
+    if let Some(worker) = idle {
+        worker.shutdown();
+    }
+    for child in active {
+        let mut guard = child.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.try_wait().ok().flatten().is_none() {
+            let _ = guard.kill();
         }
+    }
+}
+
+fn checkout_worker(
+    worker_path: &Path,
+    models_dir: &Path,
+) -> Result<(u64, WorkerProcess), TranslationError> {
+    let (generation, existing) = {
+        let mut pool = WORKER.lock().unwrap_or_else(PoisonError::into_inner);
+        (pool.generation, pool.idle.take())
+    };
+    let worker = match existing {
+        Some(existing) if existing.matches(worker_path, models_dir) && !existing.has_exited() => {
+            existing
+        }
+        Some(stale) => {
+            stale.shutdown();
+            WorkerProcess::spawn(worker_path.to_path_buf(), models_dir.to_path_buf())?
+        }
+        None => WorkerProcess::spawn(worker_path.to_path_buf(), models_dir.to_path_buf())?,
+    };
+    {
+        let mut pool = WORKER.lock().unwrap_or_else(PoisonError::into_inner);
+        if pool.generation != generation {
+            drop(pool);
+            worker.shutdown();
+            return Err(TranslationError::Network);
+        }
+        pool.active
+            .push((worker.instance_id, Arc::clone(&worker.child)));
+    }
+    Ok((generation, worker))
+}
+
+fn release_active_worker(instance_id: u64, generation: u64, worker: WorkerProcess, reusable: bool) {
+    let displaced = {
+        let mut pool = WORKER.lock().unwrap_or_else(PoisonError::into_inner);
+        pool.active.retain(|(id, _)| *id != instance_id);
+        if reusable && pool.generation == generation && pool.idle.is_none() {
+            pool.idle = Some(worker);
+            None
+        } else {
+            Some(worker)
+        }
+    };
+    if let Some(worker) = displaced {
+        worker.shutdown();
     }
 }
 
@@ -240,43 +350,29 @@ impl ProviderClient for LocalOfflineProvider {
         let worker_path = resolve_worker_path(request.options.worker_path.as_deref())
             .ok_or(TranslationError::Internal)?;
 
-        let mut guard = WORKER.lock().map_err(|_| TranslationError::Internal)?;
         for attempt in 0..2 {
-            let needs_respawn = match guard.as_mut() {
-                Some(existing) if existing.matches(&worker_path, models_dir) => {
-                    existing.child.try_wait().ok().flatten().is_some()
-                }
-                _ => true,
-            };
-            if needs_respawn {
-                if let Some(old) = guard.take() {
-                    old.shutdown();
-                }
-                *guard = Some(WorkerProcess::spawn(
-                    worker_path.clone(),
-                    models_dir.to_path_buf(),
-                )?);
-            }
-
-            let worker = guard.as_mut().ok_or(TranslationError::Internal)?;
+            let (generation, mut worker) = checkout_worker(&worker_path, models_dir)?;
+            let instance_id = worker.instance_id;
             match worker.translate(source, target, &request.text) {
-                Ok(result) => return Ok(result),
+                Ok(result) => {
+                    release_active_worker(instance_id, generation, worker, true);
+                    return Ok(result);
+                }
                 Err(TranslationError::Network) if attempt == 0 => {
-                    if let Some(stale) = guard.take() {
-                        stale.shutdown();
-                    }
+                    release_active_worker(instance_id, generation, worker, false);
                 }
                 Err(
                     error @ (TranslationError::Network
                     | TranslationError::Timeout
                     | TranslationError::InvalidResponse),
                 ) => {
-                    if let Some(broken) = guard.take() {
-                        broken.shutdown();
-                    }
+                    release_active_worker(instance_id, generation, worker, false);
                     return Err(error);
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    release_active_worker(instance_id, generation, worker, true);
+                    return Err(error);
+                }
             }
         }
         Err(TranslationError::Internal)
@@ -331,10 +427,12 @@ fn resolve_worker_path(explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = explicit {
         return path.is_file().then(|| path.to_path_buf());
     }
-    if let Ok(env_path) = std::env::var("CLIPPY_TRANSLATE_WORKER_PATH") {
-        let candidate = PathBuf::from(env_path.trim());
-        if candidate.is_file() {
-            return Some(candidate);
+    if allow_dev_env_overrides() {
+        if let Ok(env_path) = std::env::var("CLIPPY_TRANSLATE_WORKER_PATH") {
+            let candidate = PathBuf::from(env_path.trim());
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
 

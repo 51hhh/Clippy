@@ -1526,7 +1526,7 @@ export component SettingsPane inherits Rectangle {
                                             placeholder-text: root.endpoint-placeholder(root.active-provider-draft);
                                         }
                                         SettingHint {
-                                            text: @tr("Paste your Cloudflare Worker random URL (https://.../s/.../v1), an HTTPS OpenAI-compatible endpoint, or http://localhost:11434/v1.");
+                                            text: @tr("Paste your Cloudflare Worker endpoint (https://<host>/v1), an HTTPS OpenAI-compatible endpoint, or http://localhost:11434/v1.");
                                         }
                                         HorizontalLayout {
                                             alignment: start;
@@ -1634,7 +1634,7 @@ export component SettingsPane inherits Rectangle {
                                     placeholder-text: @tr("API key");
                                 }
                                 SettingHint {
-                                    text: @tr("Required for standard HTTPS APIs. Optional for Cloudflare Worker random links (/s/.../v1) and loopback servers (e.g. Ollama).");
+                                    text: @tr("Required for Cloudflare Worker and standard HTTPS APIs. Optional for loopback servers (e.g. Ollama).");
                                 }
                                 HorizontalLayout {
                                     alignment: start;

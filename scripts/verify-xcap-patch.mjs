@@ -27,7 +27,7 @@ const patchedFiles = {
   "src/windows/mod.rs":
     "516efd4b9d3cef62bd17d4bf4f0f253d33256da6dfe7d3b5ba4c20fc6dbe7b8c",
   "src/windows/wgc_frame_slot.rs":
-    "b9856b154564f5a825808076c056d28def32c428960189dcbde49956a9ffa3d5",
+    "c839eaae6a6b0545b0fbc6db776bd375acbe217ca1c062b9db5a9b7bfa4fef5a",
   "src/windows/wgc_region_reader.rs":
     "72ea0a94f93fc56d7486887112b1932d6bae704004d3ada886abbae4b7c99fcd",
   "src/windows/registry_build.rs":

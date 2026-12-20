@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -26,6 +27,8 @@ const MAX_ENTRIES: usize = 50_000;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_BLOB_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_EXPANDED_SNAPSHOT_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_ENTRY_PREALLOC_BYTES: usize = 64 * 1024;
 const MAX_ARCHIVE_FILE_BYTES: u64 = MAX_TOTAL_BYTES + 8 * 1024 * 1024;
 const MAX_ITEMS: usize = 10_000;
 const MAX_IMAGE_DIMENSION: u32 = 16_384;
@@ -287,7 +290,7 @@ pub fn read_archive(path: &Path) -> Result<ArchiveSnapshot, String> {
         return Err("归档文件数量无效".to_string());
     }
     let mut names = HashSet::new();
-    let mut blobs = HashMap::new();
+    let mut blobs: HashMap<String, Arc<[u8]>> = HashMap::new();
     let mut manifest_bytes = None;
     let mut total = 0u64;
     for index in 0..archive.len() {
@@ -322,7 +325,7 @@ pub fn read_archive(path: &Path) -> Result<ArchiveSnapshot, String> {
         }
         let entry_size = entry.size();
         let capacity = usize::try_from(entry_size).map_err(|error| error.to_string())?;
-        let mut bytes = Vec::with_capacity(capacity);
+        let mut bytes = Vec::with_capacity(capacity.min(MAX_ENTRY_PREALLOC_BYTES));
         let mut limited = entry.take(limit + 1);
         limited
             .read_to_end(&mut bytes)
@@ -337,7 +340,7 @@ pub fn read_archive(path: &Path) -> Result<ArchiveSnapshot, String> {
             if hash(&bytes) != expected {
                 return Err(format!("归档 blob 哈希错误: {name}"));
             }
-            blobs.insert(expected.to_string(), bytes);
+            blobs.insert(expected.to_string(), Arc::from(bytes));
         }
     }
     let manifest_bytes = manifest_bytes.ok_or_else(|| "归档缺少 manifest.json".to_string())?;
@@ -507,9 +510,160 @@ fn manifest_placement(value: &StoredPinPlacement) -> ManifestPlacement {
     }
 }
 
+struct DecodeContext<'a> {
+    blobs: &'a HashMap<String, Arc<[u8]>>,
+    used: HashSet<String>,
+    expanded_bytes: u64,
+    expanded_limit: u64,
+    validated_pngs: HashSet<String>,
+    validated_png_dims: HashMap<String, (u32, u32)>,
+    rendered_revisions: HashMap<(String, String), String>,
+    #[cfg(test)]
+    png_validate_calls: usize,
+    #[cfg(test)]
+    render_calls: usize,
+}
+
+impl<'a> DecodeContext<'a> {
+    fn new(blobs: &'a HashMap<String, Arc<[u8]>>, expanded_limit: u64) -> Self {
+        Self {
+            blobs,
+            used: HashSet::new(),
+            expanded_bytes: 0,
+            expanded_limit,
+            validated_pngs: HashSet::new(),
+            validated_png_dims: HashMap::new(),
+            rendered_revisions: HashMap::new(),
+            #[cfg(test)]
+            png_validate_calls: 0,
+            #[cfg(test)]
+            render_calls: 0,
+        }
+    }
+
+    fn charge_expanded(&mut self, byte_len: usize) -> Result<(), String> {
+        self.expanded_bytes = self
+            .expanded_bytes
+            .checked_add(byte_len as u64)
+            .ok_or_else(|| "归档展开大小溢出".to_string())?;
+        if self.expanded_bytes > self.expanded_limit {
+            return Err("归档展开内容超过 512 MiB 上限".to_string());
+        }
+        Ok(())
+    }
+
+    fn required_blob_arc(
+        &mut self,
+        reference: BlobRef,
+        media_type: &str,
+    ) -> Result<(String, Arc<[u8]>), String> {
+        if !valid_hash(&reference.sha256) || reference.media_type != media_type {
+            return Err("归档 blob 引用或媒体类型无效".to_string());
+        }
+        let bytes = self
+            .blobs
+            .get(&reference.sha256)
+            .ok_or_else(|| format!("归档缺少 blob {}", reference.sha256))?;
+        if bytes.len() as u64 != reference.byte_length || hash(bytes) != reference.sha256 {
+            return Err(format!("归档 blob 长度或哈希无效: {}", reference.sha256));
+        }
+        let sha256 = reference.sha256;
+        let arc = Arc::clone(bytes);
+        self.used.insert(sha256.clone());
+        Ok((sha256, arc))
+    }
+
+    fn materialize_blob(&mut self, bytes: &Arc<[u8]>) -> Result<Vec<u8>, String> {
+        self.charge_expanded(bytes.len())?;
+        Ok(bytes.as_ref().to_vec())
+    }
+
+    fn materialize_utf8(&mut self, bytes: &Arc<[u8]>) -> Result<String, String> {
+        let text =
+            std::str::from_utf8(bytes).map_err(|_| "归档文本 blob 不是 UTF-8".to_string())?;
+        self.charge_expanded(text.len())?;
+        Ok(text.to_owned())
+    }
+
+    fn required_blob(
+        &mut self,
+        reference: BlobRef,
+        media_type: &str,
+    ) -> Result<(String, Vec<u8>), String> {
+        let (sha256, arc) = self.required_blob_arc(reference, media_type)?;
+        let bytes = self.materialize_blob(&arc)?;
+        Ok((sha256, bytes))
+    }
+
+    fn optional_blob(
+        &mut self,
+        reference: Option<BlobRef>,
+        media_type: &str,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
+        reference
+            .map(|value| self.required_blob(value, media_type))
+            .transpose()
+    }
+
+    fn optional_utf8(
+        &mut self,
+        reference: Option<BlobRef>,
+        media_type: &str,
+    ) -> Result<Option<String>, String> {
+        reference
+            .map(|value| {
+                let (_, arc) = self.required_blob_arc(value, media_type)?;
+                self.materialize_utf8(&arc)
+            })
+            .transpose()
+    }
+
+    fn validate_png_cached(&mut self, sha256: &str, bytes: &[u8]) -> Result<(), String> {
+        if self.validated_pngs.contains(sha256) {
+            return Ok(());
+        }
+        #[cfg(test)]
+        {
+            self.png_validate_calls += 1;
+        }
+        let dims = validate_png(bytes)?;
+        self.validated_pngs.insert(sha256.to_string());
+        self.validated_png_dims.insert(sha256.to_string(), dims);
+        Ok(())
+    }
+
+    fn validate_png_dimensions_cached(
+        &mut self,
+        sha256: &str,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
+        let dims = if let Some(&cached) = self.validated_png_dims.get(sha256) {
+            cached
+        } else {
+            let parsed = png_dimensions(bytes)?;
+            self.validated_png_dims.insert(sha256.to_string(), parsed);
+            parsed
+        };
+        if dims != (width, height) {
+            return Err("归档根图尺寸与 manifest 不一致".to_string());
+        }
+        Ok(())
+    }
+}
+
 fn snapshot_from_manifest(
     manifest: Manifest,
-    blobs: &HashMap<String, Vec<u8>>,
+    blobs: &HashMap<String, Arc<[u8]>>,
+) -> Result<ArchiveSnapshot, String> {
+    let mut ctx = DecodeContext::new(blobs, MAX_EXPANDED_SNAPSHOT_BYTES);
+    snapshot_from_manifest_with_ctx(manifest, &mut ctx)
+}
+
+fn snapshot_from_manifest_with_ctx(
+    manifest: Manifest,
+    ctx: &mut DecodeContext<'_>,
 ) -> Result<ArchiveSnapshot, String> {
     if manifest
         .clips
@@ -532,11 +686,10 @@ fn snapshot_from_manifest(
     {
         return Err("归档 Pin 分组无效或 ID 重复".to_string());
     }
-    let mut used = HashSet::new();
     let clips = manifest
         .clips
         .into_iter()
-        .map(|clip| clip_snapshot(clip, blobs, &mut used))
+        .map(|clip| clip_snapshot(clip, ctx))
         .collect::<Result<Vec<_>, _>>()?;
     let groups = manifest
         .groups
@@ -563,7 +716,7 @@ fn snapshot_from_manifest(
             let content = match workspace.content {
                 ManifestWorkspaceContent::Image { revision } => {
                     ArchiveWorkspaceContentSnapshot::Image {
-                        revision: revision_snapshot(revision, blobs, &mut used)?,
+                        revision: revision_snapshot(revision, ctx)?,
                     }
                 }
                 ManifestWorkspaceContent::Snapshot {
@@ -572,10 +725,8 @@ fn snapshot_from_manifest(
                     html,
                     content_hash,
                 } => {
-                    let text_content =
-                        optional_utf8(text, blobs, &mut used, "text/plain; charset=utf-8")?;
-                    let html_content =
-                        optional_utf8(html, blobs, &mut used, "text/html; charset=utf-8")?;
+                    let text_content = ctx.optional_utf8(text, "text/plain; charset=utf-8")?;
+                    let html_content = ctx.optional_utf8(html, "text/html; charset=utf-8")?;
                     let snapshot_bytes = text_content
                         .as_deref()
                         .map(str::len)
@@ -635,7 +786,7 @@ fn snapshot_from_manifest(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    if used.len() != blobs.len() {
+    if ctx.used.len() != ctx.blobs.len() {
         return Err("归档包含未被 manifest 引用的 blob".to_string());
     }
     Ok(ArchiveSnapshot {
@@ -648,19 +799,26 @@ fn snapshot_from_manifest(
 
 fn clip_snapshot(
     clip: ManifestClip,
-    blobs: &HashMap<String, Vec<u8>>,
-    used: &mut HashSet<String>,
+    ctx: &mut DecodeContext<'_>,
 ) -> Result<ArchiveClipSnapshot, String> {
-    let text_content = optional_utf8(clip.text, blobs, used, "text/plain; charset=utf-8")?;
-    let html_content = optional_utf8(clip.html, blobs, used, "text/html; charset=utf-8")?;
-    let image_png = optional_blob(clip.image, blobs, used, "image/png")?;
-    let ocr_text = optional_utf8(clip.ocr_text, blobs, used, "text/plain; charset=utf-8")?;
-    validate_clip_shape(
-        &clip.content_type,
-        text_content.as_deref(),
-        html_content.as_deref(),
-        image_png.as_deref(),
-    )?;
+    let text_content = ctx.optional_utf8(clip.text, "text/plain; charset=utf-8")?;
+    let html_content = ctx.optional_utf8(clip.html, "text/html; charset=utf-8")?;
+    let image_entry = ctx.optional_blob(clip.image, "image/png")?;
+    let ocr_text = ctx.optional_utf8(clip.ocr_text, "text/plain; charset=utf-8")?;
+    match &clip.content_type {
+        ContentType::Text
+            if text_content.is_some() && html_content.is_none() && image_entry.is_none() => {}
+        ContentType::Html
+            if text_content.is_some() && html_content.is_some() && image_entry.is_none() => {}
+        ContentType::Image if text_content.is_none() && html_content.is_none() => {
+            let (image_sha, image_bytes) = image_entry
+                .as_ref()
+                .ok_or_else(|| "归档历史条目的内容类型与 blob 不一致".to_string())?;
+            ctx.validate_png_cached(image_sha, image_bytes)?;
+        }
+        _ => return Err("归档历史条目的内容类型与 blob 不一致".to_string()),
+    }
+    let image_png = image_entry.map(|(_, bytes)| bytes);
     validate_primary_hash(
         &clip.content_type,
         text_content.as_deref(),
@@ -682,7 +840,7 @@ fn clip_snapshot(
     }
     let revision = clip
         .revision
-        .map(|value| revision_snapshot(value, blobs, used))
+        .map(|value| revision_snapshot(value, ctx))
         .transpose()?;
     if let Some(revision) = &revision {
         let image = image_png
@@ -709,31 +867,30 @@ fn clip_snapshot(
 
 fn revision_snapshot(
     revision: ManifestRevision,
-    blobs: &HashMap<String, Vec<u8>>,
-    used: &mut HashSet<String>,
+    ctx: &mut DecodeContext<'_>,
 ) -> Result<ArchiveRevisionSnapshot, String> {
-    let source_blob_hash = revision.source.sha256.clone();
-    let source_png = required_blob(revision.source, blobs, used, "image/png")?;
-    validate_png_dimensions(&source_png, revision.source_width, revision.source_height)?;
-    let annotations_json = required_utf8(revision.annotations, blobs, used, "application/json")?;
-    let adjustments_json = required_utf8(revision.adjustments, blobs, used, "application/json")?;
-    if annotations_json
-        .len()
-        .saturating_add(adjustments_json.len())
-        > MAX_REVISION_DOCUMENT_BYTES
-    {
+    let (source_blob_hash, source_arc) = ctx.required_blob_arc(revision.source, "image/png")?;
+    ctx.validate_png_dimensions_cached(
+        &source_blob_hash,
+        &source_arc,
+        revision.source_width,
+        revision.source_height,
+    )?;
+    let (_, annotations_arc) = ctx.required_blob_arc(revision.annotations, "application/json")?;
+    let (_, adjustments_arc) = ctx.required_blob_arc(revision.adjustments, "application/json")?;
+    let annotations_str = std::str::from_utf8(&annotations_arc)
+        .map_err(|_| "归档文本 blob 不是 UTF-8".to_string())?;
+    let adjustments_str = std::str::from_utf8(&adjustments_arc)
+        .map_err(|_| "归档文本 blob 不是 UTF-8".to_string())?;
+    if annotations_str.len().saturating_add(adjustments_str.len()) > MAX_REVISION_DOCUMENT_BYTES {
         return Err("归档图片修订文档超过 96 MiB 上限".to_string());
     }
-    let annotations: serde_json::Value = serde_json::from_str(&annotations_json)
-        .map_err(|error| format!("归档标注 JSON 无效: {error}"))?;
-    let adjustments: serde_json::Value = serde_json::from_str(&adjustments_json)
-        .map_err(|error| format!("归档调整 JSON 无效: {error}"))?;
     let document_hash = project_hash(
         revision.renderer_version,
         revision.source_width,
         revision.source_height,
-        &annotations_json,
-        &adjustments_json,
+        annotations_str,
+        adjustments_str,
     );
     if document_hash != revision.document_hash || !valid_hash(&revision.rendered_hash) {
         return Err("归档图片修订文档哈希无效".to_string());
@@ -741,16 +898,36 @@ fn revision_snapshot(
     if revision.renderer_version != render_v2::RENDERER_VERSION {
         return Err("仅接受 renderer v2 操作文档".into());
     }
-    let rendered = render_v2::render(
-        &source_png,
-        revision.source_width,
-        revision.source_height,
-        &annotations,
-        &adjustments,
-    )?;
-    if hash(&rendered) != revision.rendered_hash {
-        return Err("归档图片修订无法重放到 declared renderedHash".to_string());
+    let render_key = (source_blob_hash.clone(), document_hash);
+    if let Some(cached_rendered_hash) = ctx.rendered_revisions.get(&render_key) {
+        if cached_rendered_hash != &revision.rendered_hash {
+            return Err("归档图片修订无法重放到 declared renderedHash".to_string());
+        }
+    } else {
+        let annotations: serde_json::Value = serde_json::from_str(annotations_str)
+            .map_err(|error| format!("归档标注 JSON 无效: {error}"))?;
+        let adjustments: serde_json::Value = serde_json::from_str(adjustments_str)
+            .map_err(|error| format!("归档调整 JSON 无效: {error}"))?;
+        #[cfg(test)]
+        {
+            ctx.render_calls += 1;
+        }
+        let rendered = render_v2::render(
+            &source_arc,
+            revision.source_width,
+            revision.source_height,
+            &annotations,
+            &adjustments,
+        )?;
+        let rendered_hash = hash(&rendered);
+        if rendered_hash != revision.rendered_hash {
+            return Err("归档图片修订无法重放到 declared renderedHash".to_string());
+        }
+        ctx.rendered_revisions.insert(render_key, rendered_hash);
     }
+    let source_png = ctx.materialize_blob(&source_arc)?;
+    let annotations_json = ctx.materialize_utf8(&annotations_arc)?;
+    let adjustments_json = ctx.materialize_utf8(&adjustments_arc)?;
     Ok(ArchiveRevisionSnapshot {
         source_hash: source_blob_hash,
         source_png,
@@ -783,73 +960,6 @@ fn validate_manifest_identity(manifest: &Manifest) -> Result<(), String> {
         return Err("归档 manifest 身份校验失败".to_string());
     }
     Ok(())
-}
-
-fn required_blob(
-    reference: BlobRef,
-    blobs: &HashMap<String, Vec<u8>>,
-    used: &mut HashSet<String>,
-    media_type: &str,
-) -> Result<Vec<u8>, String> {
-    if !valid_hash(&reference.sha256) || reference.media_type != media_type {
-        return Err("归档 blob 引用或媒体类型无效".to_string());
-    }
-    let bytes = blobs
-        .get(&reference.sha256)
-        .ok_or_else(|| format!("归档缺少 blob {}", reference.sha256))?;
-    if bytes.len() as u64 != reference.byte_length || hash(bytes) != reference.sha256 {
-        return Err(format!("归档 blob 长度或哈希无效: {}", reference.sha256));
-    }
-    used.insert(reference.sha256);
-    Ok(bytes.clone())
-}
-
-fn optional_blob(
-    reference: Option<BlobRef>,
-    blobs: &HashMap<String, Vec<u8>>,
-    used: &mut HashSet<String>,
-    media_type: &str,
-) -> Result<Option<Vec<u8>>, String> {
-    reference
-        .map(|value| required_blob(value, blobs, used, media_type))
-        .transpose()
-}
-
-fn required_utf8(
-    reference: BlobRef,
-    blobs: &HashMap<String, Vec<u8>>,
-    used: &mut HashSet<String>,
-    media_type: &str,
-) -> Result<String, String> {
-    String::from_utf8(required_blob(reference, blobs, used, media_type)?)
-        .map_err(|_| "归档文本 blob 不是 UTF-8".to_string())
-}
-
-fn optional_utf8(
-    reference: Option<BlobRef>,
-    blobs: &HashMap<String, Vec<u8>>,
-    used: &mut HashSet<String>,
-    media_type: &str,
-) -> Result<Option<String>, String> {
-    reference
-        .map(|value| required_utf8(value, blobs, used, media_type))
-        .transpose()
-}
-
-fn validate_clip_shape(
-    content_type: &ContentType,
-    text: Option<&str>,
-    html: Option<&str>,
-    image: Option<&[u8]>,
-) -> Result<(), String> {
-    match content_type {
-        ContentType::Text if text.is_some() && html.is_none() && image.is_none() => Ok(()),
-        ContentType::Html if text.is_some() && html.is_some() && image.is_none() => Ok(()),
-        ContentType::Image if text.is_none() && html.is_none() && image.is_some() => {
-            validate_png(image.unwrap()).map(|_| ())
-        }
-        _ => Err("归档历史条目的内容类型与 blob 不一致".to_string()),
-    }
 }
 
 fn validate_snapshot_shape(
@@ -909,14 +1019,6 @@ fn png_dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
         return Err("归档 PNG 尺寸超过安全上限".to_string());
     }
     Ok((width, height))
-}
-
-fn validate_png_dimensions(bytes: &[u8], width: u32, height: u32) -> Result<(), String> {
-    // 修订随后会由权威渲染器完整解码；这里先在分配 RGBA 前执行归档的更窄尺寸预算。
-    if png_dimensions(bytes)? != (width, height) {
-        return Err("归档根图尺寸与 manifest 不一致".to_string());
-    }
-    Ok(())
 }
 
 fn validate_presentation(
@@ -1358,5 +1460,55 @@ mod tests {
         }
         writer.finish().unwrap();
         assert_eq!(read_archive(&path).unwrap(), snapshot);
+    }
+
+    #[test]
+    fn shared_blobs_are_memoized_and_expanded_budget_is_enforced() {
+        let mut base = image_snapshot();
+        let clip = base.clips.remove(0);
+        base.clips = (0..20).map(|_| clip.clone()).collect();
+        let (mut manifest, store) = manifest_from_snapshot(&base).unwrap();
+        manifest.archive_id.clear();
+        manifest.archive_id = hash(&serde_json::to_vec(&manifest).unwrap());
+        let blobs: HashMap<String, Arc<[u8]>> = store
+            .0
+            .into_iter()
+            .map(|(k, v)| (k, Arc::from(v)))
+            .collect();
+
+        let mut ctx = DecodeContext::new(&blobs, MAX_EXPANDED_SNAPSHOT_BYTES);
+        let decoded = snapshot_from_manifest_with_ctx(manifest.clone(), &mut ctx).unwrap();
+        assert_eq!(decoded.clips.len(), 20);
+        assert_eq!(ctx.png_validate_calls, 1);
+        assert_eq!(ctx.render_calls, 1);
+
+        let mut tiny_budget_ctx = DecodeContext::new(&blobs, 1024);
+        let err = snapshot_from_manifest_with_ctx(manifest, &mut tiny_budget_ctx).unwrap_err();
+        assert!(err.contains("512 MiB"));
+    }
+
+    #[test]
+    fn forged_entry_size_cannot_trigger_unbounded_read_or_panic() {
+        // 构造一个声称超大未压缩尺寸但实际仅几字节的 Stored ZIP 条目，read_archive 必须拒之门外而不 OOM/panic。
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("forged.clippy.zip");
+        let file = File::create(&path).unwrap();
+        let mut writer = ZipWriter::new(file);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        writer.start_file(MANIFEST_NAME, options).unwrap();
+        writer.write_all(b"{}").unwrap();
+        writer.finish().unwrap();
+
+        let mut bytes = std::fs::read(&path).unwrap();
+        // 找到 local file header 与 central directory 中的 uncompressed size 并改成 100 MiB（仍小于 MAX_BLOB_BYTES 但远大于实际数据）。
+        let forged_size = (100u32 * 1024 * 1024).to_le_bytes();
+        // local header offset 22..26
+        bytes[22..26].copy_from_slice(&forged_size);
+        // central directory signature 0x02014b50, uncompressed size at +24..+28
+        if let Some(cd) = bytes.windows(4).position(|w| w == [0x50, 0x4b, 0x01, 0x02]) {
+            bytes[cd + 24..cd + 28].copy_from_slice(&forged_size);
+        }
+        std::fs::write(&path, bytes).unwrap();
+        assert!(read_archive(&path).is_err());
     }
 }

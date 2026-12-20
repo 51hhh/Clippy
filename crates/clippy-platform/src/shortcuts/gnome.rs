@@ -60,9 +60,8 @@ impl Endpoint {
         true
     }
 
-    fn shell_helper_ready(&self, token: &str) -> bool {
-        gnome_extension::capture_token_matches(token)
-            && self.commands.try_send(Command::ShellHelperReady).is_ok()
+    fn shell_helper_ready(&self) -> bool {
+        self.commands.try_send(Command::ShellHelperReady).is_ok()
     }
 
     fn capture_from_shell(
@@ -163,6 +162,8 @@ pub(super) async fn run(
     if !startup_errors.is_empty() {
         report(Status::Message(startup_errors.join("; ")));
     }
+    let mut last_ready_claim: Option<std::time::Instant> = None;
+    const SHELL_HELPER_READY_THROTTLE: Duration = Duration::from_millis(500);
     loop {
         let command = tokio::select! {
             _ = &mut stop => break,
@@ -193,6 +194,13 @@ pub(super) async fn run(
                 (update.completed)(result);
             }
             Command::ShellHelperReady if has_capture => {
+                let now = std::time::Instant::now();
+                if last_ready_claim.is_some_and(|previous| {
+                    now.saturating_duration_since(previous) < SHELL_HELPER_READY_THROTTLE
+                }) {
+                    continue;
+                }
+                last_ready_claim = Some(now);
                 if let Some(message) = claim_current(&bus, &service).await {
                     eprintln!("Clippy GNOME shortcuts: {message}");
                     report(Status::Message(message));

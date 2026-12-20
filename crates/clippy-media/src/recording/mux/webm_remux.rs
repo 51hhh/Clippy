@@ -390,6 +390,9 @@ impl StrictWebmReader {
                     tracks = Some(self.read_tracks(header.data_end)?);
                 }
                 CLUSTER => {
+                    if !info_seen || timecode_scale != WEBM_TIMECODE_SCALE_NS {
+                        return Err("录屏恢复分段时间基不受支持".to_string());
+                    }
                     cluster_seen = true;
                     let tracks = tracks
                         .as_ref()

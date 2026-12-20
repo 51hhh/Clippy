@@ -360,6 +360,8 @@ impl StorageEngine {
                 if clip.is_sensitive {
                     self.conn
                         .execute("DELETE FROM clips_fts WHERE rowid = ?1", params![id])?;
+                } else if clip.ocr_text.is_some() {
+                    self.sync_clip_fts(id)?;
                 }
                 summary.clips_merged += 1;
                 id
@@ -386,10 +388,13 @@ impl StorageEngine {
                 )?;
                 let id = self.conn.last_insert_rowid();
                 if !clip.is_sensitive {
-                    if let Some(text) = clip.text_content.as_deref() {
+                    if let Some(combined) = super::combined_fts_text(
+                        clip.text_content.as_deref(),
+                        clip.ocr_text.as_deref(),
+                    ) {
                         self.conn.execute(
                             "INSERT INTO clips_fts(rowid, text_content) VALUES (?1, ?2)",
-                            params![id, text],
+                            params![id, combined],
                         )?;
                     }
                 }

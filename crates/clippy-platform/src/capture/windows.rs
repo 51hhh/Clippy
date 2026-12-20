@@ -28,7 +28,7 @@ impl std::error::Error for Cancelled {}
 impl Cancellation {
     pub(super) fn cancel(&self) {
         let reader = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.cancelled = true;
             state.reader.take()
         };
@@ -38,12 +38,19 @@ impl Cancellation {
     }
 
     pub(super) fn check_active(&self) -> Result<()> {
-        ensure!(!self.state.lock().unwrap().cancelled, Cancelled);
+        ensure!(
+            !self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .cancelled,
+            Cancelled
+        );
         Ok(())
     }
 
     fn attach(&self, reader: WgcRegionCancel) -> Result<Attached<'_>> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         ensure!(!state.cancelled, Cancelled);
         ensure!(
             state.reader.is_none(),
@@ -60,7 +67,12 @@ struct Attached<'a> {
 
 impl Drop for Attached<'_> {
     fn drop(&mut self) {
-        self.cancellation.state.lock().unwrap().reader.take();
+        self.cancellation
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reader
+            .take();
     }
 }
 

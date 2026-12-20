@@ -129,7 +129,7 @@ fn contains_secret_token(text: &str) -> bool {
         "pypi-",
     ];
     text.split(|ch: char| {
-        !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '+' | '~'))
+        !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '+' | '~'))
     })
     .filter(|token| token.len() >= 8)
     .any(|token| {
@@ -137,8 +137,15 @@ fn contains_secret_token(text: &str) -> bool {
         PREFIXES
             .iter()
             .any(|prefix| lower.starts_with(prefix) && lower.len() >= prefix.len() + 4)
+            || is_clippy_secret_token(&lower)
             || (token.starts_with("eyJ") && token.matches('.').count() == 2)
     })
+}
+
+fn is_clippy_secret_token(lower: &str) -> bool {
+    lower
+        .strip_prefix("clippy_")
+        .is_some_and(|rest| rest.len() >= 16 && rest.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 fn has_nonempty_assignment(lower: &str, key: &str) -> bool {
@@ -208,6 +215,20 @@ mod tests {
         assert!(!is_sensitive_text("a bearskin is not a bearer credential"));
         assert!(!is_sensitive_text("ordinary clipboard text"));
         assert!(!is_sensitive_text("short"));
+    }
+
+    #[test]
+    fn sensitive_detection_matches_clippy_hex_tokens_without_crate_names() {
+        let token = "clippy_0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert!(is_sensitive_text(token));
+        assert!(is_sensitive_text(&format!(
+            "https://example.workers.dev/s/{token}/v1"
+        )));
+        assert!(is_sensitive_text("clippy_0123456789ABCDEF"));
+        assert!(!is_sensitive_text("clippy_0123456789abcde"));
+        assert!(!is_sensitive_text("clippy_storage"));
+        assert!(!is_sensitive_text("clippy_core"));
+        assert!(!is_sensitive_text("clippy_meta"));
     }
 
     /// 指纹要认出"同一张图"，也要认出"字节一样但宽高不同"——后者是不同的图，

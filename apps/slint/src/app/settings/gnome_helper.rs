@@ -14,7 +14,7 @@ pub(super) fn connect(window: &AppWindow) {
     });
 }
 
-fn request(app: &mut App, action: GnomeHelperAction) {
+pub(super) fn request(app: &mut App, action: GnomeHelperAction) {
     let window = app.window.as_ref().expect("扩展操作来自设置页");
     window.set_gnome_helper_busy(true);
     if app.gnome_helper_busy {

@@ -113,6 +113,8 @@ pub(in crate::app) fn collect_report(
         "ocr: enabled={} engine={} state={}",
         config.ocr_enabled, ocr_status.engine, ocr_status.enhanced_state
     );
+    // 安全契约：诊断报告严禁输出翻译端点 URL 或任何 API Key/路径令牌。
+    // 若后续扩展翻译状态字段，必须经 clippy_translate::service::redact_endpoint_for_display 脱敏。
 
     let started = Instant::now();
     let capture_result = freeze();

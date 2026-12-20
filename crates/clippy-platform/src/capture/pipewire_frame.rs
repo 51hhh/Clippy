@@ -315,6 +315,9 @@ fn repack_region_to_rgba(
     if width == 0 || height == 0 {
         bail!("PipeWire 帧的尺寸是 {width}x{height}");
     }
+    if left >= right || right > width || top >= bottom || bottom > height {
+        bail!("PipeWire 裁剪区域 [{left}, {top}, {right}, {bottom}] 超出 {width}x{height} 边界");
+    }
     let row = width.checked_mul(4).context("帧宽度溢出")?;
     if stride < row {
         bail!("PipeWire 帧的 stride {stride} 装不下一行 {row} 字节");
@@ -330,11 +333,24 @@ fn repack_region_to_rgba(
         );
     }
 
-    let cropped_row = (right - left) * 4;
-    let mut out = vec![0u8; cropped_row * (bottom - top)];
+    let cropped_width = right.checked_sub(left).context("裁剪宽度溢出")?;
+    let cropped_height = bottom.checked_sub(top).context("裁剪高度溢出")?;
+    let cropped_row = cropped_width.checked_mul(4).context("裁剪行宽溢出")?;
+    let out_len = cropped_row
+        .checked_mul(cropped_height)
+        .context("裁剪输出大小溢出")?;
+    let left_offset = left.checked_mul(4).context("裁剪左偏移溢出")?;
+    let mut out = vec![0u8; out_len];
     for (y, line) in out.chunks_exact_mut(cropped_row).enumerate() {
-        let start = (y + top) * stride + left * 4;
-        let source = &src[start..start + cropped_row];
+        let start = y
+            .checked_add(top)
+            .and_then(|row_index| row_index.checked_mul(stride))
+            .and_then(|offset| offset.checked_add(left_offset))
+            .context("裁剪源偏移溢出")?;
+        let end = start.checked_add(cropped_row).context("裁剪源边界溢出")?;
+        let source = src
+            .get(start..end)
+            .context("PipeWire 帧数据不足以覆盖裁剪区域")?;
         let (targets, _) = line.as_chunks_mut::<4>();
         let (pixels, _) = source.as_chunks::<4>();
         for (target, pixel) in targets.iter_mut().zip(pixels) {
@@ -386,6 +402,11 @@ mod tests {
             [1, 100, 2, 255, 1, 100, 3, 255, 2, 100, 2, 255, 2, 100, 3, 255]
         );
         assert!(repack_region_to_rgba(&source[..103], (5, 4), 28, layout, [2, 1, 4, 3]).is_err());
+        assert!(repack_region_to_rgba(&source, (5, 4), 28, layout, [4, 1, 2, 3]).is_err());
+        assert!(repack_region_to_rgba(&source, (5, 4), 28, layout, [2, 3, 4, 1]).is_err());
+        assert!(repack_region_to_rgba(&source, (5, 4), 28, layout, [2, 1, 6, 3]).is_err());
+        assert!(repack_region_to_rgba(&source, (5, 4), 28, layout, [2, 1, 4, 5]).is_err());
+        assert!(repack_region_to_rgba(&source, (5, 4), 28, layout, [2, 1, 2, 3]).is_err());
     }
 
     #[test]

@@ -27,7 +27,7 @@ impl<T: Clone> LatestFrames<T> {
 
     pub fn publish(&self, frame: Result<Option<T>, String>) {
         let previous = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if state.frame.is_err() {
                 return;
             }
@@ -39,18 +39,19 @@ impl<T: Clone> LatestFrames<T> {
     }
 
     pub fn wait(&self, seen: u64, timeout: Duration) -> Result<(u64, T)> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let (state, _) = self
             .changed
-            .wait_timeout_while(self.state.lock().unwrap(), timeout, |state| {
+            .wait_timeout_while(guard, timeout, |state| {
                 matches!(&state.frame, Ok(None))
                     || (matches!(&state.frame, Ok(Some(_))) && state.sequence == seen)
             })
-            .unwrap();
+            .unwrap_or_else(|e| e.into_inner());
         Ok((state.sequence, Self::active_frame(&state)?.clone()))
     }
 
     pub fn check_active(&self) -> Result<()> {
-        Self::active_frame(&self.state.lock().unwrap()).map(|_| ())
+        Self::active_frame(&self.state.lock().unwrap_or_else(|e| e.into_inner())).map(|_| ())
     }
 
     fn active_frame(state: &FrameState<T>) -> Result<&T> {

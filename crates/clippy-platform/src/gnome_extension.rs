@@ -12,7 +12,7 @@ use std::{
 use zbus::{connection::Builder, zvariant::OwnedValue, Connection, Proxy};
 
 const UUID: &str = "clippy-windows@clippy.local";
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 const LEGACY_SHORTCUT_PROTOCOL_VERSION: u32 = 6;
 const METADATA: &str =
     include_str!("../../../gnome-extension/clippy-windows@clippy.local/metadata.json");

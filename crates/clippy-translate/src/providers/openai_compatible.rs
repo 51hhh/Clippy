@@ -1,7 +1,6 @@
 use super::super::http::{get_json, post_json};
 use super::super::service::{
-    append_endpoint_path, endpoint_allows_anonymous_auth, is_embedded_token_endpoint,
-    validate_endpoint, ProviderClient,
+    append_endpoint_path, endpoint_allows_anonymous_auth, validate_endpoint, ProviderClient,
 };
 use super::super::types::{
     OpenAiModelInfo, ProviderCredentials, ProviderTranslation, TranslationError, TranslationRequest,
@@ -41,13 +40,7 @@ fn resolve_api_key<'a>(
 }
 
 fn request_body(request: &TranslationRequest) -> serde_json::Value {
-    let model = request.model().unwrap_or_else(|| {
-        if is_embedded_token_endpoint(request.endpoint()) {
-            "gemma4"
-        } else {
-            "gpt-4o-mini"
-        }
-    });
+    let model = request.model().unwrap_or("gpt-4o-mini");
     let source = if request.source_language.eq_ignore_ascii_case("auto") {
         "the automatically detected source language".to_string()
     } else {
@@ -125,7 +118,7 @@ pub(crate) fn recognize_formula_vision(
     validate_endpoint(endpoint)?;
     let api_key = resolve_api_key(endpoint, credentials)?;
     let url = append_endpoint_path(endpoint, "/chat/completions");
-    let body = formula_request_body(endpoint, model, png_bytes);
+    let body = formula_request_body(model, png_bytes);
     let response = post_json(&url, &body, api_key)?;
     let parsed = parse_response(&response)?;
     let model_name = non_empty_str_field(&response, "model");
@@ -148,21 +141,11 @@ pub(crate) fn recognize_formula_vision(
     })
 }
 
-fn formula_request_body(
-    endpoint: &str,
-    model: Option<&str>,
-    png_bytes: &[u8],
-) -> serde_json::Value {
+fn formula_request_body(model: Option<&str>, png_bytes: &[u8]) -> serde_json::Value {
     let model = model
         .map(str::trim)
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| {
-            if is_embedded_token_endpoint(endpoint) {
-                "gemma4"
-            } else {
-                "gpt-4o-mini"
-            }
-        });
+        .unwrap_or("gpt-4o-mini");
     let max_tokens = if model.to_ascii_lowercase().contains("deep")
         || model.to_ascii_lowercase().contains("reason")
         || model.to_ascii_lowercase().contains("think")
@@ -378,7 +361,7 @@ mod tests {
             },
             10,
         );
-        assert_eq!(request_body(&gateway_default)["model"], "gemma4");
+        assert_eq!(request_body(&gateway_default)["model"], "gpt-4o-mini");
     }
 
     #[test]
@@ -427,7 +410,7 @@ mod tests {
                 "https://clippy-translate.example.workers.dev/s/clippy_0123456789abcdef0123456789abcdef/v1",
                 &ProviderCredentials::default()
             ),
-            Ok(None)
+            Err(TranslationError::MissingApiKey)
         );
     }
 
@@ -570,10 +553,10 @@ mod tests {
     #[test]
     fn formula_request_embeds_png_data_url_and_parses_mock_response() {
         let png = [0x89u8, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        let body = formula_request_body("https://example.test/v1", Some("gpt-4o"), &png);
+        let body = formula_request_body(Some("gpt-4o"), &png);
         assert_eq!(body["model"], "gpt-4o");
         assert_eq!(body["max_tokens"], 1024);
-        let deep_body = formula_request_body("https://example.test/v1", Some("gemma4-deep"), &png);
+        let deep_body = formula_request_body(Some("gemma4-deep"), &png);
         assert_eq!(deep_body["max_tokens"], 3072);
         assert!(body["messages"][0]["content"]
             .as_str()

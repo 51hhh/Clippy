@@ -25,7 +25,7 @@ impl Lease {
     }
 
     fn bind(path: PathBuf, activation: PathBuf) -> io::Result<Option<Self>> {
-        let listener = match UnixListener::bind(&path) {
+        let listener = match bind_private_socket(&path) {
             Ok(listener) => listener,
             Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
                 let previous = SocketPath::inspect(&path)?;
@@ -38,7 +38,7 @@ impl Lease {
                     }
                     Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
                         previous.remove_if_current()?;
-                        UnixListener::bind(&path)?
+                        bind_private_socket(&path)?
                     }
                     Err(error) => return Err(error),
                 }
@@ -46,14 +46,13 @@ impl Lease {
             Err(error) => return Err(error),
         };
         let socket = OwnedSocket(SocketPath::inspect(&path)?);
-        restrict_file(&path)?;
         listener.set_nonblocking(true)?;
         let (stop, shutdown) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("clippy-legacy-activation".into())
             .spawn(move || loop {
                 while let Ok((stream, _)) = listener.accept() {
-                    if drain_activation(stream) {
+                    if peer_matches_current_user(&stream) && drain_activation(stream) {
                         let _ = signal_activation(&activation);
                     }
                 }
@@ -70,6 +69,39 @@ impl Lease {
             thread: Some(thread),
         }))
     }
+}
+
+fn bind_private_socket(path: &Path) -> io::Result<UnixListener> {
+    use std::sync::{Mutex, PoisonError};
+
+    static UMASK_LOCK: Mutex<()> = Mutex::new(());
+
+    struct UmaskGuard(libc::mode_t);
+    impl Drop for UmaskGuard {
+        fn drop(&mut self) {
+            unsafe {
+                libc::umask(self.0);
+            }
+        }
+    }
+
+    let _lock = UMASK_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let previous = unsafe { libc::umask(0o177) };
+    let _guard = UmaskGuard(previous);
+    let listener = UnixListener::bind(path)?;
+    drop(_guard);
+    drop(_lock);
+    restrict_file(path)?;
+    Ok(listener)
+}
+
+fn peer_matches_current_user(stream: &UnixStream) -> bool {
+    use std::os::unix::io::AsRawFd;
+
+    let mut uid: libc::uid_t = 0;
+    let mut gid: libc::gid_t = 0;
+    let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
+    rc == 0 && uid == unsafe { libc::geteuid() }
 }
 
 impl Drop for Lease {
@@ -97,6 +129,13 @@ impl SocketPath {
                 "Legacy activation path is not a socket",
             ));
         }
+        let current_uid = unsafe { libc::geteuid() };
+        if meta.uid() != current_uid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Legacy activation socket is owned by another user",
+            ));
+        }
         Ok(Self {
             path: path.to_owned(),
             device: meta.dev(),
@@ -106,7 +145,11 @@ impl SocketPath {
 
     fn remove_if_current(&self) -> io::Result<()> {
         let meta = fs::symlink_metadata(&self.path)?;
-        if meta.file_type().is_socket() && (meta.dev(), meta.ino()) == (self.device, self.inode) {
+        let current_uid = unsafe { libc::geteuid() };
+        if meta.file_type().is_socket()
+            && meta.uid() == current_uid
+            && (meta.dev(), meta.ino()) == (self.device, self.inode)
+        {
             fs::remove_file(&self.path)?;
         }
         Ok(())

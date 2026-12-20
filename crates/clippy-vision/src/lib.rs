@@ -18,7 +18,7 @@ pub mod table_recovery;
 mod tesseract;
 
 pub use clippy_ocr_protocol::ENGINE_ID as NATIVE_OCR_ENGINE_ID;
-pub use enhanced::OcrHealthStatus;
+pub use enhanced::{set_allow_dev_env_overrides, OcrHealthStatus};
 pub use formula::{
     offline_formula_from_ocr, preprocess_formula_image, strip_latex_fences, wrap_latex, LatexWrap,
 };

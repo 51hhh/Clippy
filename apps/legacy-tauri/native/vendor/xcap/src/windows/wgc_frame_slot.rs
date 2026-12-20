@@ -1,5 +1,5 @@
 use std::{
-    sync::{Condvar, Mutex},
+    sync::{Condvar, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -24,7 +24,7 @@ impl<T> Default for FrameSlot<T> {
 
 impl<T> FrameSlot<T> {
     pub(super) fn publish(&self, frame: T) {
-        let replaced = match &mut *self.state.lock().unwrap() {
+        let replaced = match &mut *self.state.lock().unwrap_or_else(PoisonError::into_inner) {
             State::Open(pending) => {
                 let old = pending.replace(frame);
                 self.changed.notify_one();
@@ -39,10 +39,12 @@ impl<T> FrameSlot<T> {
     pub(super) fn take(&self, timeout: Duration) -> Result<Option<T>, String> {
         let (mut state, _) = self
             .changed
-            .wait_timeout_while(self.state.lock().unwrap(), timeout, |state| {
-                matches!(state, State::Open(None))
-            })
-            .unwrap();
+            .wait_timeout_while(
+                self.state.lock().unwrap_or_else(PoisonError::into_inner),
+                timeout,
+                |state| matches!(state, State::Open(None)),
+            )
+            .unwrap_or_else(PoisonError::into_inner);
         match &mut *state {
             State::Open(pending) => Ok(pending.take()),
             State::Closed(reason) => Err(reason.clone()),
@@ -50,7 +52,7 @@ impl<T> FrameSlot<T> {
     }
 
     pub(super) fn check_open(&self) -> Result<(), String> {
-        match &*self.state.lock().unwrap() {
+        match &*self.state.lock().unwrap_or_else(PoisonError::into_inner) {
             State::Open(_) => Ok(()),
             State::Closed(reason) => Err(reason.clone()),
         }
@@ -58,7 +60,7 @@ impl<T> FrameSlot<T> {
 
     pub(super) fn close(&self, reason: String) {
         let replaced = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if matches!(*state, State::Closed(_)) {
                 return;
             }

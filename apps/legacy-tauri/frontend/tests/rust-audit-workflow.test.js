@@ -8,11 +8,21 @@ const workflow = readFileSync(resolve(repository, ".github/workflows/build.yml")
   .replace(/\r\n/g, "\n");
 
 describe("Rust 依赖审计使用进程退出码作为门禁", () => {
-  it("固定 cargo-audit 版本且不依赖 GitHub Checks API", () => {
+  it("固定 cargo-audit 官方二进制与摘要且不依赖 GitHub Checks API", () => {
+    expect(workflow).toContain('release="cargo-audit-x86_64-unknown-linux-musl-v0.22.2"');
     expect(workflow).toContain(
-      "cargo install cargo-audit --version 0.22.2 --locked --root target/cargo-audit",
+      "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.2/$release.tgz",
+    );
+    expect(workflow).toContain(
+      "7fb9497f8594b389e5fce5ef9b92db08432996895b2e0c5a0167a69ed445c428",
     );
     expect(workflow).toContain("target/cargo-audit/bin/cargo-audit audit");
+    expect(workflow).toContain(
+      "target/cargo-audit/bin/cargo-audit audit --no-fetch --file apps/ocr-worker/Cargo.lock",
+    );
+    expect(workflow).toContain(
+      "target/cargo-audit/bin/cargo-audit audit --no-fetch --file apps/translate-worker/Cargo.lock",
+    );
     expect(workflow).not.toContain("rustsec/audit-check@");
     expect(workflow).not.toContain("checks: write");
   });

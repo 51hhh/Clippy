@@ -92,13 +92,19 @@ pub(super) fn refresh_for_candidate(
 
 /// 在 Linux 上触发系统包管理器安装 Tesseract 与中英文语言包。
 pub(super) fn install_tesseract(owner: Weak<AppWindow>) {
-    thread::Builder::new()
+    let worker_owner = owner.clone();
+    if let Err(error) = thread::Builder::new()
         .name("clippy-install-tesseract".into())
         .spawn(move || {
             let outcome = run_tesseract_install();
-            send(Message::TesseractInstallFinished(owner, outcome));
+            send(Message::TesseractInstallFinished(worker_owner, outcome));
         })
-        .ok();
+    {
+        send(Message::TesseractInstallFinished(
+            owner,
+            Err(error.to_string()),
+        ));
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -208,7 +214,7 @@ pub(in crate::app) fn format_health_status(
     };
     let config_source = match health.configuration_source {
         "settings" => tr("Settings manifest"),
-        "environment" => tr("Environment (CLIPPY_OCR_MANIFEST)"),
+        "environment" => tr("Development override"),
         _ => tr("None"),
     };
     let pipeline = [
@@ -270,7 +276,7 @@ pub(in crate::app) fn format_health_status(
                 _ => "The enhanced OCR configuration could not be verified.",
             };
             let action = if health.configuration_source == "environment" {
-                " Update or remove CLIPPY_OCR_MANIFEST."
+                " Review the OCR configuration and recheck OCR."
             } else if bundled {
                 " Clear the enhanced manifest and save to use bundled OCR."
             } else {

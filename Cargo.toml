@@ -93,3 +93,8 @@ lto = "fat"
 codegen-units = 1
 opt-level = "s"
 panic = "abort"
+
+[profile.release.package.brotli]
+opt-level = 3
+[profile.release.package.brotli-decompressor]
+opt-level = 3

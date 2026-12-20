@@ -143,9 +143,11 @@ const OBJECT_PATH = '/org/gnome/Shell/Extensions/ClippyWindows';
 /// gnome-shell 只在登录时加载扩展（ReloadExtension 实测已废弃，直接报
 /// "is deprecated and does not work"），所以升级后磁盘上是新版、跑着的是旧版，
 /// 这个版本号就是区分两者的唯一依据。
-const PROTOCOL_VERSION = 9;
+const PROTOCOL_VERSION = 10;
 const PENDING_PLACEMENT_TTL_MS = 5000;
 const MAX_PENDING_PLACEMENTS = 32;
+const MAX_CAPTURE_SCALE = 8;
+const MAX_CAPTURE_PIXELS = 64_000_000;
 
 /// 截图落地目录名，挂在 XDG_RUNTIME_DIR 下（tmpfs、0700、注销即清）。
 /// 必须与 Rust 侧 shell_extension.rs 的 SCREENSHOT_DIR_NAME 一致。
@@ -183,13 +185,12 @@ export default class ClippyWindowsExtension extends Extension {
                     this._activateCapture(key);
             }
         });
+        this._cachedToken = null;
+        this._cachedTokenMtime = null;
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
         this._dbus.export(Gio.DBus.session, OBJECT_PATH);
-        const token = this._readToken();
-        if (token) {
-            for (const service of SHORTCUT_SERVICES)
-                this._callApp(service, 'ShellHelperReady', new GLib.Variant('(s)', [token]));
-        }
+        for (const service of SHORTCUT_SERVICES)
+            this._callApp(service, 'ShellHelperReady');
     }
 
     disable() {
@@ -222,6 +223,8 @@ export default class ClippyWindowsExtension extends Extension {
         global.display.disconnect(this._accelerator);
         this._dbus?.unexport();
         this._dbus = null;
+        this._cachedToken = null;
+        this._cachedTokenMtime = null;
     }
 
     GetVersion() {
@@ -348,6 +351,7 @@ export default class ClippyWindowsExtension extends Extension {
             return GLib.SOURCE_REMOVE;
         });
         key.scene = {modal, popup, overview, serial, timeout};
+        // CaptureFromShell 仅发给已通过 ClaimCaptureShortcut 验密且由 bus_watch_name_on_connection 监听存活的 key.service。
         this._callApp(key.service, 'CaptureFromShell', new GLib.Variant('(su)', [token, serial]),
             accepted => {
                 if (!accepted && key.scene?.serial === serial)
@@ -540,7 +544,27 @@ export default class ClippyWindowsExtension extends Extension {
         }
     }
 
-    _captureAreaToRawFile(x, y, width, height, scale) {
+    _writeAllBytesAsync(stream, data, offset, done) {
+        const chunk = offset === 0 ? data : data.subarray(offset);
+        stream.write_bytes_async(new GLib.Bytes(chunk), GLib.PRIORITY_DEFAULT, null, (output, result) => {
+            try {
+                const written = output.write_bytes_finish(result);
+                if (!(written > 0))
+                    throw new Error('short write returned 0 bytes');
+                const nextOffset = offset + written;
+                if (nextOffset < data.byteLength) {
+                    this._writeAllBytesAsync(stream, data, nextOffset, done);
+                    return;
+                }
+                output.close(null);
+                done(null);
+            } catch (error) {
+                done(error);
+            }
+        });
+    }
+
+    _captureAreaToRawFile(x, y, width, height, scale, done) {
         const content = global.stage.paint_to_content(
             new Mtk.Rectangle({x, y, width, height}),
             scale,
@@ -554,6 +578,8 @@ export default class ClippyWindowsExtension extends Extension {
         const pixelHeight = texture.get_height();
         if (!(pixelWidth > 0) || !(pixelHeight > 0))
             throw new Error(`texture is ${pixelWidth}x${pixelHeight}`);
+        if (pixelWidth * pixelHeight > MAX_CAPTURE_PIXELS)
+            throw new Error(`texture ${pixelWidth}x${pixelHeight} exceeds pixel limit`);
         if (!texture.is_get_data_supported())
             throw new Error('this texture cannot be read back');
 
@@ -578,19 +604,19 @@ export default class ClippyWindowsExtension extends Extension {
             throw new Error('the pixel buffer never reached Cogl');
 
         const [path, stream] = this._createScreenshotStream('rgba');
-        try {
-            stream.write_all(data, null);
-            stream.close(null);
-        } catch (error) {
-            try {
-                stream.close(null);
-            } catch (_closeError) {
-                // 已经关掉或写坏了都无所谓，下面照样删文件。
+        this._writeAllBytesAsync(stream, data, 0, error => {
+            if (error) {
+                try {
+                    stream.close(null);
+                } catch (_closeError) {
+                    // 已经关掉或写坏了都无所谓，下面照样删文件。
+                }
+                GLib.unlink(path);
+                done(error, null);
+                return;
             }
-            GLib.unlink(path);
-            throw error;
-        }
-        return [path, pixelWidth, pixelHeight, stride, 'RGBA'];
+            done(null, [path, pixelWidth, pixelHeight, stride, 'RGBA']);
+        });
     }
 
     /**
@@ -612,27 +638,41 @@ export default class ClippyWindowsExtension extends Extension {
                 `Clippy capture area ${width}x${height} is empty`));
             return;
         }
-        if (!(scale > 0)) {
+        if (!Number.isFinite(scale) || !(scale > 0) || scale > MAX_CAPTURE_SCALE) {
             invocation.return_gerror(Gio.DBusError.new_for_dbus_error(
                 'org.freedesktop.DBus.Error.InvalidArgs',
-                `Clippy capture scale ${scale} is not positive`));
+                `Clippy capture scale ${scale} is out of range`));
+            return;
+        }
+        const estimatedPixels = width * scale * height * scale;
+        if (!Number.isFinite(estimatedPixels) || estimatedPixels > MAX_CAPTURE_PIXELS) {
+            invocation.return_gerror(Gio.DBusError.new_for_dbus_error(
+                'org.freedesktop.DBus.Error.InvalidArgs',
+                `Clippy capture area ${width}x${height} at scale ${scale} exceeds pixel limit`));
             return;
         }
 
-        try {
-            invocation.return_value(new GLib.Variant('(siiis)',
-                this._captureAreaToRawFile(x, y, width, height, scale)));
-            return;
-        } catch (error) {
+        const fallbackToPng = error => {
             // 只在这里打日志：真跑起来才知道这套 GI 编排在哪个 Shell 版本上不通，
             // 而 journal 里这一行就是唯一线索。退回 PNG 只是慢，画面仍然是对的。
             console.warn(`Clippy raw capture failed, falling back to PNG: ${error}`);
-        }
+            this._captureToFile(invocation,
+                (shooter, stream, done) => shooter.screenshot_area(x, y, width, height, stream, done),
+                (shooter, result) => shooter.screenshot_area_finish(result),
+                path => new GLib.Variant('(siiis)', [path, 0, 0, 0, 'PNG']));
+        };
 
-        this._captureToFile(invocation,
-            (shooter, stream, done) => shooter.screenshot_area(x, y, width, height, stream, done),
-            (shooter, result) => shooter.screenshot_area_finish(result),
-            path => new GLib.Variant('(siiis)', [path, 0, 0, 0, 'PNG']));
+        try {
+            this._captureAreaToRawFile(x, y, width, height, scale, (error, value) => {
+                if (error) {
+                    fallbackToPng(error);
+                    return;
+                }
+                invocation.return_value(new GLib.Variant('(siiis)', value));
+            });
+        } catch (error) {
+            fallbackToPng(error);
+        }
     }
 
     /// 三个 PNG 截图方法共用的收尾：开一个私有文件、发起截图、成败都把文件处置干净。
@@ -982,15 +1022,27 @@ export default class ClippyWindowsExtension extends Extension {
 
     _readToken() {
         const path = GLib.build_filenamev([this.path, TOKEN_FILE_NAME]);
+        const file = Gio.File.new_for_path(path);
         try {
-            // 每次调用都重读：Clippy 轮换令牌后不需要注销重启 Shell。
-            const [ok, bytes] = Gio.File.new_for_path(path).load_contents(null);
-            if (!ok)
+            // 按 mtime 缓存令牌：Clippy 轮换后 mtime 变化会自动重读，避免每次 D-Bus 调用同步读盘。
+            const info = file.query_info('time::modified,time::modified-usec', Gio.FileQueryInfoFlags.NONE, null);
+            const mtimeKey = `${info.get_attribute_uint64('time::modified')}:${info.get_attribute_uint32('time::modified-usec')}`;
+            if (this._cachedTokenMtime === mtimeKey)
+                return this._cachedToken;
+            const [ok, bytes] = file.load_contents(null);
+            if (!ok) {
+                this._cachedToken = null;
+                this._cachedTokenMtime = null;
                 return null;
+            }
             const value = new TextDecoder().decode(bytes).trim();
-            return value.length >= MIN_TOKEN_LENGTH ? value : null;
+            this._cachedToken = value.length >= MIN_TOKEN_LENGTH ? value : null;
+            this._cachedTokenMtime = mtimeKey;
+            return this._cachedToken;
         } catch (_error) {
             // 文件不存在就是"没授权过"，属于正常状态，不打日志刷屏。
+            this._cachedToken = null;
+            this._cachedTokenMtime = null;
             return null;
         }
     }

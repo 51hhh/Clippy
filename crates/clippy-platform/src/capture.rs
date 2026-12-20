@@ -317,13 +317,13 @@ impl RegionCancellation {
             .store(true, std::sync::atomic::Ordering::Release);
         #[cfg(target_os = "windows")]
         self.signal.cancel();
-        if let Some(reader) = self.reader.lock().unwrap().take() {
+        if let Some(reader) = self.reader.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = reader.try_send(RegionCommand::Stop);
         }
     }
 
     fn register_reader(&self, commands: SyncSender<RegionCommand>) -> Result<RegisteredReader> {
-        let mut reader = self.reader.lock().unwrap();
+        let mut reader = self.reader.lock().unwrap_or_else(|e| e.into_inner());
         self.check_active()?;
         ensure!(reader.is_none(), "A capture reader is already active");
         *reader = Some(commands);
@@ -366,7 +366,7 @@ struct RegisteredReader(Arc<Mutex<Option<SyncSender<RegionCommand>>>>);
 
 impl Drop for RegisteredReader {
     fn drop(&mut self) {
-        self.0.lock().unwrap().take();
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 }
 

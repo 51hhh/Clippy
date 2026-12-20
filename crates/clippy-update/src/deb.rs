@@ -4,6 +4,7 @@ use std::{
     env, io,
     path::{Path, PathBuf},
     process::{Command, Output},
+    time::Duration,
 };
 use zbus::{zvariant::OwnedObjectPath, Connection, Proxy};
 
@@ -17,6 +18,7 @@ const SERVICE: &str = "org.freedesktop.PackageKit";
 const MANAGER: &str = "/org/freedesktop/PackageKit";
 const EXIT_SUCCESS: u32 = 1;
 const ERROR_NOT_AUTHORIZED: u32 = 48;
+const PACKAGEKIT_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[zbus::proxy(
     interface = "org.freedesktop.PackageKit.Transaction",
@@ -189,6 +191,17 @@ fn command_error(output: Output) -> io::Error {
 }
 
 async fn install_with_packagekit(path: &str) -> Result<(), InstallError> {
+    tokio::time::timeout(PACKAGEKIT_TIMEOUT, run_packagekit_transaction(path))
+        .await
+        .map_err(|_| {
+            InstallError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "PackageKit transaction timed out",
+            ))
+        })?
+}
+
+async fn run_packagekit_transaction(path: &str) -> Result<(), InstallError> {
     let bus = Connection::system().await?;
     let manager = Proxy::new(&bus, SERVICE, MANAGER, SERVICE).await?;
     let mut owners = manager.receive_owner_changed().await?;

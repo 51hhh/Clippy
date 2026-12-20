@@ -3,6 +3,7 @@
 ## v2.0.2
 
 关联设计规格：[docs/superpowers/specs/2026-12-15-capture-pin-vision-redesign.md](docs/superpowers/specs/2026-12-15-capture-pin-vision-redesign.md)
+关联审查修复蓝图：基于 `dev` @ `af6a1db2`（`v2.0.2` 初始草稿）执行全仓安全、稳定性与 CI/文档加固（Wave 1+2）。
 
 ### 核心亮点
 
@@ -10,7 +11,7 @@
 - **贴图净图区、纯等比满屏缩放、原位贴图与拆离式无抖动编辑（A2）**：
   - **净图区与截图级顶栏对齐**：移除 `PinnedWindow` 常驻右竖条与内部 `2px` 边框内缩，闲置态呈现无外框 1:1 圆角卡片（`snap-fill` 像素对齐防模糊），鼠标悬停顶部展示 `#1c1d22f0` 深色毛玻璃顶栏（`38px`，窄窗 `<188px` 自动切为 `34px`）及可滚动 `⋯` / 右键菜单；
   - **方案 A 纯等比桌面满屏缩放**：移除二级内部裁切缩放与平移状态，支持 `10%` 至桌面工作区可用上限（预留 `64px / 96px` 顶栏与 Dock 安全边距）的无级指数滚轮/触控板纯等比扩张（运行时最高 `2400%`，`>= 400%` 启用邻近像素锐化，SQLite 维持 `0.25..=4.0` 持久化零迁移兼容），监听 `ScaleFactorChanged` 并按物理像素差分触发 `Action::SyncScale`；
-  - **原位原大小全链路闭环**：单屏/跨屏直接贴图及基于 RGBA 像素指纹 `PinOriginRegistry`（容量 16）的 `Capture → Copy → Ctrl+F10 PinLatest / 历史或启动器 Pin` 均按原选区左上角 1:1 逻辑尺寸原位弹出并持久化 `placement`（近右/底边时自动钳位并由 `image_offset_x` 补齐坐标）；将 GNOME Shell 扩展升级至 **v9**（[extension.js](gnome-extension/clippy-windows@clippy.local/extension.js)），新增 `PrepareWindowPlacement`（在 `window-created` / `notify::title` 提前消费并跳过默认映射动画）与 `GetWindows` 矩形查询；
+  - **原位原大小全链路闭环**：单屏/跨屏直接贴图及基于 RGBA 像素指纹 `PinOriginRegistry`（容量 16）的 `Capture → Copy → Ctrl+F10 PinLatest / 历史或启动器 Pin` 均按原选区左上角 1:1 逻辑尺寸原位弹出并持久化 `placement`（近右/底边时自动钳位并由 `image_offset_x` 补齐坐标）；`v2.0.2` 最终搭载 GNOME Shell 扩展 **v10**（[extension.js](gnome-extension/clippy-windows@clippy.local/extension.js)）：包含 v9 的 `PrepareWindowPlacement`（在 `window-created` / `notify::title` 提前消费并跳过默认映射动画）与 `GetWindows` 矩形查询，以及 v10 的无密 `ShellHelperReady` 就绪通知与 `CaptureAreaAsync` 缩放/像素上限加固；
   - **拆离式无边框顶置编辑栏与调色面板**：`PinnedWindow` 切换「编辑 ✎ / 完成」或展开外观调节不再改变自身窗口尺寸与位置，改为打开独立无边框窗口 [PinEditBarWindow](apps/slint/ui/pins.slint)（`536×78`）与 [PinAdjustmentsWindow](apps/slint/ui/pins.slint)（`312×212` / 水印展开 `278`），同步 `above` 置顶状态、键盘焦点与自动贴边/跨屏定位，配合 `Action::EnsureEditBar` 延迟补建与 `X11/Windows/macOS` / `GNOME Wayland` 原生驱动（保留非 GNOME Wayland 窗内 `84px` / `edit-dock-overlay` 浮动底栏兜底）；彻底消除 Wayland 分数缩放 + Mesa EGL (`wl_egl_window_resize` / `wp_viewport`) 首帧 1 帧拉伸/压扁闪变与窄图撑宽；
   - **三端统一标注与无闪烁防丢帧渲染**：[UnifiedAnnotationBar](apps/slint/ui/canvas-tools.slint)（17 项界面工具）与 [CanvasAdjustmentsPopover](apps/slint/ui/canvas-tools.slint) 统一深色毛玻璃双行交互、`120 ms` 延迟显示忙态、`EditorRenderSlow` 独立 `rendering` 状态锁与快速参数调节合并队列（`pending_adjustments`），兼顾原位点击文字与可选胶囊底色。
 - **跨平台核心引擎与 OCR / 表格 / 公式 LaTeX 链路升级**：
@@ -18,14 +19,51 @@
   - 新增像素级视觉表格网格引擎 [table_grid.rs](crates/clippy-vision/src/table_grid.rs)，重做 [layout_rules.rs](crates/clippy-vision/src/layout_rules.rs) 多行折行/3+ 列表与排序比较器严格全序（修复密集 OCR 框触发 `smallsort` panic），并在 [table_recovery.rs](crates/clippy-vision/src/table_recovery.rs) 串联空白格检墨补识；
   - 重构 `ImageTextWindow` 为淡化画布框线 + 右侧 `Text / Table / Translation` 分页工作区与 `Copy Markdown / TSV` 导出；升级 Cloudflare 网关 `workers/cf-translate`（`image_url` 透传、4 MiB 多模态支持、视觉降级链及 `npm run bench:formula`）、`clippy-vision` 公式深底反色/`Lanczos3` 预处理及 [latex_preview.rs](crates/clippy-capture/src/latex_preview.rs) 离线矢量渲染与 `FormulaWindow`（自适应 `Stacked / Split` 与 `75%–160%` 逻辑像素缩放）。
 
+### 破坏性变更与安全加固
+
+- **`cf-translate` 网关升级为 Bearer-only `/v1` 鉴权（破坏性变更）**：
+  - 规范端点统一为 `https://<host>/v1` + 严格 `Authorization: Bearer <token>` 请求头；旧路径令牌 URL（`/s/<token>/...`）统一返回 **`410 Gone`**（`path_token_deprecated`）。用户需将自定义端点更新为 `/v1` 并将令牌填入系统钥匙串 API Key；`apps/slint` 启动与设置保存支持将旧 `/s/<token>/v1` 自动拆分为 `/v1` 并迁入钥匙串（失败不丢弃配置，展示脱敏）。
+  - 封堵 3 条 `API_KEY` 绕过链（配置 `API_KEY` 时 `GET /` 不调 DO `/init` 不回显令牌、`POST /rotate` 返回 `403 rotation_disabled`、`verifyPresentedToken` 不 fall through 到 DO），DO 未初始化 `/rotate` fail-closed 返回 `409 not_initialized` 且附 `Cache-Control: no-store`。
+  - 默认关闭 `observability.enabled`、`ALLOW_ANY_CF_MODEL`（默认 `"false"`）与 `CACHE_TTL_SECONDS`（默认 `0`，显式开启时按 `sha256Hex(token)` 隔离并附 `Cache-Control: private`）；`image_url` 仅放行 `data:image/(png|jpeg|webp);base64`、`msg.role` 校验枚举、CORS 仅精确匹配 `ALLOWED_ORIGIN`、`GET /` 增随机 nonce CSP（去内联 `onclick`）及 `no-store`/`no-referrer`/`X-Frame-Options: DENY`/`nosniff`、502 错误脱敏；同步更新 `benchmark-models.mjs`/`benchmark-formula.mjs` 与 `README.md`。
+- **GNOME Shell 扩展协议升级至 v10（无密 `ShellHelperReady`）**：
+  - `extension.js`、`metadata.json` 与 `crates/clippy-platform/src/gnome_extension.rs` 同步升级至 **v10**；`enable()` 改为无参 `ShellHelperReady` 通知并配合 500ms claim 防抖（不再通过 D-Bus 广播明文 token）；`CaptureAreaAsync` 增加 `Number.isFinite(scale)`、`scale <= 8` 与 64M 像素上限并改用 `write_bytes_async`；`_readToken()` 按 mtime 缓存。旧版冻结维护线 `apps/legacy-tauri/native/src/capture/shell_extension.rs` 维持 v7 不变。
+- **Release 正式构建禁用外部覆盖环境变量**：
+  - `clippy-vision`（`CLIPPY_OCR_MANIFEST`、`CLIPPY_TESSERACT_PATH` 及未签名 Python manifest）与 `clippy-translate`（`CLIPPY_TRANSLATE_WORKER_PATH`）仅在 `debug_assertions` 或 `DistributionChannel::Qa` 模式下通过 `set_allow_dev_env_overrides(true)` 开放，正式 Release 默认禁用并清理相关设置页/缺失提示文案。
+- **供应链、敏感数据隔离与 FFI/私有文件加固**：
+  - `clippy-translate/src/models.rs` 对非回环下载强制 `.https_only(true)`（回环保留独立 agent 兼容测试），`import_translate_model_zip` 解压前强制校验 SHA-256，`verify_expected_pair_metadata` 对缺失/空元数据 fail-closed，`download_ocr_models_with_pins` 切换前复验 staging 哈希并用备份守卫防中断损坏。
+  - `clippy-core/src/clipboard.rs` 分隔符剔除 `/` 并新增 `is_clippy_secret_token`（精确匹配 `clippy_` + ≥16 位 ASCII hex，避免误伤 `clippy_storage`/`clippy_core`）；`clippy-storage` 启用 `PRAGMA secure_delete = ON`，`set_ocr_text` 事务内复检敏感标记（只升不降）并同步/排除 FTS5（`search_v4_ocr_no_sensitive`）。
+  - `clippy-private-files` Unix 打开路径接入 `O_NOFOLLOW` 并拒绝 symlink，`write_private` 改为同目录 PID+原子计数临时文件原子替换（保留 `write_private_with_permissions` 失败保护契约）。
+  - `clippy-media`（`pulse.rs`、`system_cpal.rs`、`windows_audio.rs`）、`clippy-platform`（`windows_events.rs`、`capture/macos.rs`、`instance/macos.rs`）、`vendor/webm/src/lib/mux/writer.rs` 与 `vendor/xcap/src/windows/wgc_frame_slot.rs`（同步更新 `PATCHES.md` 与 `verify-xcap-patch.mjs` 摘要）统一补齐 FFI `catch_unwind`、空指针/边界/对齐校验与 poison-safe 锁。
+
+### 稳定性、资源与体验修复
+
+- **核心与存储**：修复 `codec.rs` UTF-8 切片越界、`html_decode`/`\u{...}` $O(n^2)$ 扫描及 `i64::MIN`/`-i128::MIN` 溢出与双符号解析；`archive_format.rs` 内部改用 `Arc<[u8]>` + 512 MiB 展开预算 + 渲染/`validate_png` 记忆化并封顶读取预分配；`latex_preview.rs` 限制 token/网格行列上限；`formula.rs` 先缩放到 1600px 并改线性 `strip_tag_block`；`table_grid.rs` 增递归深度上限 `16`；`native.rs` 文件探测移入 `spawn_blocking` 并消除锁 `.expect()`；`clippy-storage` 接入 `gc_orphan_image_data` 清理孤儿图片资产/修订、`pin_workspace.rs` 改用 `octet_length` UTF-8 字节预算、搜索与计数统一纯 ASCII FTS-first / 其余及无命中 LIKE-fallback 路由并钳位 `offset`/`limit`。
+- **平台、媒体与独立 Worker**：`manifest.rs` 完善崩溃残留（孤儿 `segment-*` / `*.partial` / `.manifest-recovery-*.tmp`）白名单清理并移除删除前全量 SHA-256 校验（保留 symlink/未知文件/活动会话拒删不变量），`MAX_SESSIONS = 128` 先过滤有效目录；`pulse.rs` 支持超队列分块写入与延迟查询失败降级；`linux_audio.rs` 超时主动发送停止信号；`webm_remux.rs` 在 `CLUSTER` 前校验头部状态；`pipewire_frame.rs` 严格边界与 checked 算术；`deb.rs` PackageKit 安装增 300s 超时；`windows/handoff.rs` 清理超 24h 孤儿暂存目录；`local_offline.rs` 拆分 `WORKER` 锁边界避免 `shutdown_worker()` 被阻塞并增 500ms grace 轮询；`apps/translate-worker` stdin 改为有界通道+限长读取且限制 `batch <= 512`；消除 `clippy-platform`（`capture/latest.rs`、`capture/windows.rs`、`capture.rs`、`shortcuts.rs`）全部 13 处生产锁/条件变量 `.unwrap()`，统一改为 poison-safe 恢复。
+- **Slint 应用层**：`gnome_helper::request` 去同步回流 `invoke_*` 修复 `BorrowMutError`；收窄 `NonActivating` 守卫不跨 `.await`；长截图增代次守卫与 `open_viewer` 失败干净收尾；`Editor` 允许忙态 `Action::Close`；修复 4 处 `.spawn(...).ok()` 永锁 `busy`；`start_smart_redact` 补回滚与取消令牌；`tools.rs`/`tools.slint` 修复 `Ctrl+Enter` 云端重译路由；`pins.rs` 补窗口实例单调代次校验与 `ClosingFlush` 关闭重开竞态清理。
+
+### 构建、CI 与文档
+
+- 根 `Cargo.toml` 为 `[profile.release]` 增加 `brotli` 与 `brotli-decompressor` `opt-level = 3`。
+- `scripts/check-gnome-extension.sh` 注释修正指向 `crates/clippy-platform/src/gnome_extension.rs` 与现行单测名，并从 `ci-local.sh` legacy 段移入默认 `run_slint_segment()`、接入 `.github/workflows/build.yml` Linux 检查。
+- `.github/workflows/build.yml` 新增 `linux-release`（`Skia Software`）X11 桌面回归步（`ci-local.sh` 支持 `CLIPPY_TEST_SKIA=1` 或 `SLINT_SKIA_CACHE` 触发）；保持根、`apps/ocr-worker` 与 `apps/translate-worker` 三份实际构建锁文件的固定二进制 `cargo-audit` 门禁。
+- 修复 `apps/legacy-tauri/frontend/tests/rust-audit-workflow.test.js` 对齐固定 `cargo-audit-x86_64-unknown-linux-musl-v0.22.2` 二进制与 SHA-256，重新接入 `build.yml` 与 `ci-local.sh` 默认 Vitest 列表。
+- 移除 `.github/dependabot.yml` 中无 `package-lock.json` 的 `/workers/cf-translate` 虚挂条目；同步修复 `apps/slint/README.md`（版本号 `v2.0.2`、移除失效 `--runtime-only`、补全 `prepare-slint-appimage-runtime.sh` 目录参数与 `inject-deb-postrm.sh`）、`docs/architecture.md`（GNOME v10/v7 区分、工具数、Bearer-only 与 Release 环境变量门控）、`docs/CI.md`、`docs/windows-development.md` 与 `CONTRIBUTING.md`。
+
 ### 跨平台与验证说明
 
 - **Linux `x86_64` 已验证**：
-  - 全量本地门禁 `CLIPPY_SLINT_QA_ARTIFACTS=target/test-artifacts TMPDIR=/tmp ./scripts/ci-local.sh` **24 通过，0 失败，0 跳过**（覆盖共享 crates、Slint `clippy -D warnings`、单元/集成测试、`.po` 与 UI 契约 `REG-01` ~ `REG-07`、Workers 单测、发布契约与 Xvfb 无头 X11 全套回归含 `PinEditBarWindow` / `PinAdjustmentsWindow` / `PinLatest` 原位回归）；
-  - GNOME Shell 扩展静态语法与清单校验 `./scripts/check-gnome-extension.sh` 通过（单独执行，默认 `ci-local.sh` current 段未包含该脚本），且已于本机 GNOME Wayland 会话完成贴图缩放、原位贴图与切换编辑视觉实机验证。
-- **尚未验证边界**：
-  - `Windows`（`windows-latest`）与 `macOS`（`macos-latest`）条件编译及拆离式 `PinEditBarWindow` / `PinAdjustmentsWindow` 跨屏跟随、混合 DPI `SyncScale` 与原位恢复尚未在本机验证，需后续推送后由 GitHub Actions 同 SHA 多平台 CI 矩阵与真机完成复验；
-  - 非 GNOME Wayland（如 KDE KWin / Sway）窗内 `84px` / `edit-dock-overlay` 回退路径未在本机自动化运行；GNOME Shell 扩展 v9 更新需用户注销重新登录 GNOME 会话后完整生效（重登前安全回退 v8 `PlaceWindow`）。
+  - 全量本地门禁 `TMPDIR=/tmp ./scripts/ci-local.sh` **25 通过，0 失败，1 跳过**（唯一跳过项为依赖预置 `SLINT_SKIA_CACHE` 的可选本地 Skia Software X11；其余全部通过，含共享 crates、POSIX `0o600` 权限测试、Slint `clippy -D warnings`、单元/集成测试、`.po` 与 UI 契约、`workers/cf-translate` 单测、发布契约、`check-gnome-extension.sh`、`verify-xcap-patch.mjs`、6 项共享 Vitest 套件与 Xvfb 无头 X11 全套回归）。
+  - 本机 GNOME Wayland 会话已完成贴图缩放、原位贴图与切换编辑视觉实机验证。
+- **尚未验证边界（待同 SHA 原生 CI 与真机复验）**：
+  - 以下 **7 处跨平台条件编译文件**不在 Linux `x86_64` 编译图内，须通过同 SHA `Native Check (windows-latest)` / `Native Check (macos-latest)` 编译与测试验证：
+    1. `crates/clippy-media/src/recording/platform/windows_audio.rs`
+    2. `crates/clippy-platform/src/windows_events.rs`
+    3. `crates/clippy-platform/src/capture/windows.rs`
+    4. `crates/clippy-platform/src/capture/macos.rs`
+    5. `crates/clippy-platform/src/instance/macos.rs`
+    6. `crates/clippy-update/src/windows/handoff.rs`
+    7. `apps/legacy-tauri/native/vendor/xcap/src/windows/wgc_frame_slot.rs`
+  - 非 GNOME Wayland（如 KDE KWin / Sway）窗内 `84px` / `edit-dock-overlay` 回退路径未在本机自动化运行；GNOME Shell 扩展 **v10** 更新需用户注销重新登录 GNOME 会话后完整生效（重登前安全回退旧版能力）；`apps/translate-worker` 加载期单文件 SHA-256 仍待补充独立 pin 与依赖（目前仅下载/导入 ZIP 强校验 SHA-256）。
 
 ## v2.0.1
 

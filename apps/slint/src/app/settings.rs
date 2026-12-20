@@ -20,8 +20,8 @@ use clippy_storage::{read_archive, write_new_archive, ArchiveScope};
 use clippy_translate::{
     secrets,
     service::{
-        endpoint_allows_anonymous_auth, fetch_openai_model_catalog, is_embedded_token_endpoint,
-        validate_endpoint,
+        endpoint_allows_anonymous_auth, fetch_openai_model_catalog, is_workers_dev_endpoint,
+        parse_legacy_token_endpoint, redact_endpoint_for_display, validate_endpoint,
     },
     types::{OpenAiModelInfo, ProviderCredentials, TranslationError, TranslationProvider},
 };
@@ -653,7 +653,10 @@ fn destination_summary(services: &[TranslationServiceConfig]) -> String {
             if entry.endpoint.trim().is_empty() {
                 name.to_string()
             } else {
-                format!("{name} ({})", entry.endpoint.trim())
+                format!(
+                    "{name} ({})",
+                    redact_endpoint_for_display(entry.endpoint.trim())
+                )
             }
         })
         .collect();
@@ -806,7 +809,9 @@ fn effective_cloud_model(service: &TranslationServiceConfig) -> &str {
     let model = service.model.trim();
     if !model.is_empty() {
         model
-    } else if is_embedded_token_endpoint(&service.endpoint) {
+    } else if is_workers_dev_endpoint(&service.endpoint)
+        || parse_legacy_token_endpoint(&service.endpoint).is_some()
+    {
         "gemma4"
     } else {
         ""
@@ -901,30 +906,40 @@ fn start_translation_test(app: &App, endpoint: &str, api_key_draft: &str) {
     window.set_translation_test_tone(2);
     window.set_translation_test_status(tr("Testing connection…").into());
 
-    thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name("clippy-translation-test".into())
         .spawn(move || {
             let result = (|| -> std::result::Result<Vec<OpenAiModelInfo>, TranslationError> {
-                validate_endpoint(&endpoint)?;
+                let (clean_endpoint, legacy_token) = match parse_legacy_token_endpoint(&endpoint) {
+                    Some((clean, token)) => (clean, Some(token)),
+                    None => (endpoint.clone(), None),
+                };
+                validate_endpoint(&clean_endpoint)?;
                 let credentials = if !api_key_draft.is_empty() {
                     ProviderCredentials::new(Some(api_key_draft), None)
+                } else if let Some(token) = legacy_token {
+                    ProviderCredentials::new(Some(token), None)
                 } else {
                     match secrets::get_credentials_in(&ns, TranslationProvider::OpenAiCompatible) {
                         Ok(creds) => creds,
                         Err(TranslationError::KeyringUnavailable)
-                            if endpoint_allows_anonymous_auth(&endpoint) =>
+                            if endpoint_allows_anonymous_auth(&clean_endpoint) =>
                         {
                             ProviderCredentials::default()
                         }
                         Err(err) => return Err(err),
                     }
                 };
-                fetch_openai_model_catalog(&endpoint, &credentials)
+                fetch_openai_model_catalog(&clean_endpoint, &credentials)
             })()
             .map_err(|err| err.to_string());
             send(Message::TranslationTested(owner, gen, result));
         })
-        .ok();
+    {
+        window.set_translation_testing(false);
+        window.set_translation_test_tone(3);
+        window.set_translation_test_status(error.to_string().into());
+    }
 }
 
 fn start_keychain_check(app: &App, index: i32) {
@@ -947,8 +962,8 @@ fn start_keychain_check(app: &App, index: i32) {
     let ns = namespace(app.identity);
     let mut current = window.get_translation_settings();
     current.credentials_checking = true;
-    window.set_translation_settings(current);
-    thread::Builder::new()
+    window.set_translation_settings(current.clone());
+    if let Err(error) = thread::Builder::new()
         .name("clippy-keychain-probe".into())
         .spawn(move || {
             let result = secrets::get_credentials_in(&ns, prov)
@@ -956,7 +971,11 @@ fn start_keychain_check(app: &App, index: i32) {
                 .map_err(|e| e.to_string());
             send(Message::KeychainChecked(owner, gen, idx, result));
         })
-        .ok();
+    {
+        current.credentials_checking = false;
+        current.credentials_status = error.to_string().into();
+        window.set_translation_settings(current);
+    }
 }
 
 fn translation(window: &AppWindow, config: &AppConfig, index: i32) -> Result<()> {
@@ -1276,6 +1295,8 @@ impl App {
         self.config = next;
         self.sync_open_window_themes(theme_index(&self.config.theme));
         if let Some(owner) = self.window.as_ref().map(ComponentHandle::as_weak) {
+            #[cfg(target_os = "linux")]
+            let mut refresh_gnome_helper = false;
             if let Some(window) = owner.upgrade() {
                 let active_provider = window.get_provider_index();
                 populate(&window, &self.config);
@@ -1293,9 +1314,14 @@ impl App {
                     self.update.show(&window, self.identity);
                     #[cfg(target_os = "linux")]
                     if window.get_wayland_session() && window.get_gnome_session() {
-                        window.invoke_gnome_helper_action(crate::GnomeHelperAction::Refresh);
+                        refresh_gnome_helper = true;
                     }
                 }
+            }
+            #[cfg(target_os = "linux")]
+            if refresh_gnome_helper {
+                // 直接调用内部请求入口，避免在 APP.borrow_mut() 作用域内同步触发 invoke 导致 RefCell 重入 panic。
+                gnome_helper::request(self, crate::GnomeHelperAction::Refresh);
             }
             if language_changed || ocr_changed {
                 ocr_status::refresh(self, owner);
@@ -1311,6 +1337,24 @@ impl App {
         let _provider = provider(index)?;
         let source = language(value.source.as_str(), true)?;
         let target = language(value.target.as_str(), false)?;
+        let mut endpoint_input = value.endpoint.trim().to_owned();
+        let mut migrated_token: Option<String> = None;
+        if _provider == TranslationProvider::OpenAiCompatible {
+            if let Some((clean_url, token)) = parse_legacy_token_endpoint(&endpoint_input) {
+                let ns = namespace(self.identity);
+                secrets::set_credentials_in(
+                    &ns,
+                    TranslationProvider::OpenAiCompatible,
+                    &token,
+                    None,
+                )
+                .context(tr(
+                    "Could not save the legacy endpoint token to the system keychain",
+                ))?;
+                endpoint_input = clean_url;
+                migrated_token = Some(token);
+            }
+        }
         let mut drafts = SETTINGS_UI.with(|state| {
             let mut s = state.borrow_mut();
             if s.provider_drafts.is_empty() {
@@ -1318,8 +1362,13 @@ impl App {
             }
             if let Some(entry) = s.provider_drafts.get_mut(index as usize) {
                 entry.enabled = value.enabled;
-                entry.endpoint = value.endpoint.trim().into();
+                entry.endpoint = endpoint_input.clone();
                 entry.model = value.model.trim().into();
+            }
+            if migrated_token.is_some() {
+                if let Some(slot) = s.keychain_status.get_mut(index as usize) {
+                    *slot = Some(true);
+                }
             }
             s.source_draft = Some(source.clone());
             s.target_draft = Some(target.clone());
@@ -1608,7 +1657,7 @@ impl App {
         let gnome_helper = window.get_gnome_helper();
         let ocr_status = window.get_ocr_status();
         let build_label = window.get_build_label().to_string();
-        thread::Builder::new()
+        if let Err(error) = thread::Builder::new()
             .name("clippy-diagnostics".into())
             .spawn(move || {
                 let report = diagnostics::collect_report(
@@ -1622,7 +1671,12 @@ impl App {
                 );
                 send(Message::DiagnosticsReady(owner, report));
             })
-            .ok();
+        {
+            let mut view = window.get_update_view();
+            view.overview.diagnostics_busy = false;
+            window.set_update_view(view);
+            self.set_settings_error(error.to_string());
+        }
     }
 
     fn handle_diagnostics_action(&mut self, action: &str) -> Result<()> {

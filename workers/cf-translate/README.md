@@ -2,9 +2,9 @@
 
 一个零配置、零第三方运行时依赖的轻量级 Cloudflare Worker，为 [Clippy](https://github.com/51hhh/Clippy) 提供：
 - **一键部署零表单填写**：无需提前在 Cloudflare 配置 `API_KEY`、环境变量或固定模型；
-- **一行随机连接地址**：部署后首次访问网关首页自动生成并持久化 `https://<你的子域>.workers.dev/s/clippy_.../v1`，直接粘贴到 Clippy Endpoint 即可使用（无需单独填 API Key）；
-- **Clippy 内随时切换模型**：部署时不绑定单一模型，可在 Clippy 设置页一键切换 `gemma4` / `glm` / `sealion` / `qwen` / `gemma4-deep` / `mistral` 或任意 `@cf/...` 模型，主模型异常时自动降级到 `glm`；
-- **语言自动识别与优先级互转** + **24 小时 Edge Cache**（免费账号每日 **10,000 Neurons** 额度，`gemma4` 默认约 **3,000 次/天**、`glm` 约 **3,800 次/天**，重复译文消耗 0 Neurons）；
+- **标准 `/v1` + Bearer Token 鉴权**：部署后首次访问网关首页自动生成并持久化随机 `clippy_...` 令牌，分别填入 Clippy 的 **Endpoint（`https://<你的域名>/v1`）** 与 **System keychain API Key**（旧路径令牌 `/s/<token>/v1` 已废弃并返回 `410 Gone`）；
+- **Clippy 内随时切换模型**：部署时不绑定单一模型，可在 Clippy 设置页一键切换 `gemma4` / `glm` / `sealion` / `qwen` / `gemma4-deep` / `mistral`（显式配置 `ALLOW_ANY_CF_MODEL=true` 时支持任意 `@cf/...` 模型），主模型异常时自动降级到 `glm`；
+- **语言自动识别与优先级互转** + **可选 Edge Cache**（默认 `CACHE_TTL_SECONDS=0` 关闭缓存；显式开启时按 token 哈希隔离并标记 `private`）；
 - **支持自定义域名直连**：绑定自有域名后，无需梯子即可在国内网络环境下流畅调用。
 
 ---
@@ -45,21 +45,23 @@ npx wrangler deploy
 
 ## 二、重要注意事项与如何在 Cloudflare 中重置地址
 
-1. **随机连接地址只会展示一次**：
-   - 部署成功后，**首次**在浏览器访问 Worker 根路径 `https://<你的域名>/` 时，内置 Free 方案 SQLite Durable Object（`GatewayState`）会自动生成一个 `clippy_<48位十六进制>` 随机密钥，仅把它的 **SHA-256 哈希**存入持久化存储，并把完整的 `https://<你的域名>/s/clippy_.../v1` 展示给你。
-   - **请当场点击复制并妥善保存**。再次刷新或他人打开根路径 `/` 时页面不会再回显明文地址，防止公网访客窃取你的连接链接。
-2. **重新部署不会刷新链接**：
-   - 推送代码触发 Cloudflare 自动构建/重新部署后，已持久化在 Durable Object 中的密钥哈希依然保留，原来的 `/s/clippy_.../v1` 可无缝继续使用。
-3. **如何在 Cloudflare 中重置或轮换随机链接**：
-   - **仍记得旧链接（直接轮换）**：运行一次轮换接口，旧地址立即作废并返回新地址：
+1. **Bearer Token 只会展示一次**：
+   - 部署成功后，**首次**在浏览器访问 Worker 根路径 `https://<你的域名>/` 时，内置 Free 方案 SQLite Durable Object（`GatewayState`）会自动生成一个 `clippy_<48位十六进制>` 随机令牌，仅把它的 **SHA-256 哈希**存入持久化存储，并分别展示 `https://<你的域名>/v1` 与该 Bearer Token。
+   - **请当场点击复制并妥善保存**。再次刷新或他人打开根路径 `/` 时页面不会再回显明文令牌，防止公网访客窃取你的凭据。
+2. **重新部署不会刷新令牌**：
+   - 推送代码触发 Cloudflare 自动构建/重新部署后，已持久化在 Durable Object 中的令牌哈希依然保留，原来的 Bearer Token 可无缝继续使用。
+3. **如何在 Cloudflare 中重置或轮换令牌**：
+   - **仍记得旧令牌（直接轮换）**：携带旧令牌调用 `POST /rotate`，旧令牌立即作废并返回新令牌：
      ```bash
-     curl -X POST https://<你的域名>/s/<旧token>/rotate
+     curl -X POST https://<你的域名>/rotate -H "Authorization: Bearer <旧token>"
      ```
-   - **已忘记旧链接或怀疑泄露（推荐：修改 `TOKEN_EPOCH`，保留自定义域名）**：
+   - **已忘记旧令牌或怀疑泄露（推荐：修改 `TOKEN_EPOCH`，保留自定义域名）**：
      1. 打开 Cloudflare Dashboard → 进入你的 `clippy-translate` Worker → **Settings → Variables and Secrets**。
      2. 点击 **Add** → Type 选 Plaintext，Variable name 填 **`TOKEN_EPOCH`**，Value 填任意新版本号（例如 `2` 或 `20261208`）→ **Save and Deploy**。
-     3. 在浏览器重新打开一次 `https://<你的域名>/`，即可立刻领到全新的一行随机连接地址（旧地址即刻失效）。
+     3. 在浏览器重新打开一次 `https://<你的域名>/`，即可立刻领到全新的 Bearer Token（旧令牌即刻失效）。
    - **彻底重建**：也可直接在 Cloudflare Dashboard → Worker → **Settings → Delete** 删除该 Worker 后按「方式 1」重新创建（注意需重新绑定自定义域名）。
+
+> 若配置了 `API_KEY` Secret：根路径 `/` 将不再初始化或回显 DO 令牌，`POST /rotate` 返回 `403 rotation_disabled`，鉴权严格仅校验 `API_KEY`（不会回落到 DO 令牌）。
 
 ---
 
@@ -72,9 +74,9 @@ npx wrangler deploy
 3. 切到 **Settings → Domains & Routes** → 点击 **Add** → 选择 **Custom Domain**。
 4. 输入想使用的子域名（例如 `translate.yourdomain.com`）→ 点击 **Add Custom Domain**。
 5. 等待约 1–2 分钟，Cloudflare 会自动添加 DNS 记录并签发 HTTPS 证书，状态变为 **Active** 即可在国内直接访问。
-6. **在 Clippy 中使用自定义域名**：只需把原先复制地址中的主机名替换为你的自定义域名（路径里的 `/s/clippy_.../v1` 令牌**保持不变**，无需重新生成）：
-   - 原 `workers.dev`：`https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1`
-   - 绑定域名后：**`https://translate.yourdomain.com/s/clippy_.../v1`**
+6. **在 Clippy 中使用自定义域名**：只需把 Endpoint 主机名替换为你的自定义域名（Bearer Token **保持不变**）：
+   - 原 `workers.dev`：`https://clippy-translate.<你的子域>.workers.dev/v1`
+   - 绑定域名后：**`https://translate.yourdomain.com/v1`**
 
 ---
 
@@ -82,9 +84,10 @@ npx wrangler deploy
 
 1. 打开 **Clippy 设置 → Translation（翻译）**：
    - 将上方 **Provider** 下拉框选为 **OpenAI-compatible（兼容 OpenAI）**。
-   - **Endpoint**：粘贴你的一行随机连接地址（`https://<你的域名>/s/clippy_.../v1`），**System keychain API Key 留空即可**。
+   - **Endpoint**：粘贴 **`https://<你的域名>/v1`**。
+   - **System keychain API Key**：粘贴首次访问 `/` 获得的 Bearer Token（或你配置的 `API_KEY` Secret）。
    - 点击 **Test & Fetch Models**：确认连接成功并自动拉取推荐模型卡片。
-   - **Model**：点击任意实测推荐卡片随时切换（推荐默认 **`gemma4`**，或按场景切 `glm` / `sealion` / `qwen` / `gemma4-deep` / `mistral`），也可以手填任意 `@cf/...` 模型 ID。
+   - **Model**：点击任意实测推荐卡片随时切换（推荐默认 **`gemma4`**，或按场景切 `glm` / `sealion` / `qwen` / `gemma4-deep` / `mistral`），开启 `ALLOW_ANY_CF_MODEL=true` 后也可以手填任意 `@cf/...` 模型 ID。
    - **Alternate Languages**：按顺序勾选目标语言优先级（例如 `1: zh`, `2: en`），自动检测原文并在中英及日/欧多语间按优先级翻译。
    - 打开 **Enable** 并点击 **Save provider settings**。
 2. **默认本地优先，再点击一次即可使用云端**：
@@ -97,7 +100,7 @@ npx wrangler deploy
 
 ## 五、图片公式转 LaTeX 与多模态视觉透传
 
-网关的 `POST /s/<token>/v1/chat/completions` 同时支持 OpenAI 风格的多模态图文载荷（Clippy v2.1 的 **公式转 LaTeX** 功能默认直接复用同一条随机连接地址，无需额外密钥或端点）：
+网关的 `POST /v1/chat/completions` 同时支持 OpenAI 风格的多模态图文载荷（仅接受 `data:image/(png|jpeg|webp);base64,...`，Clippy v2.1 的 **公式转 LaTeX** 功能默认直接复用同一端点与 Bearer Token）：
 
 - **体积上限**：纯文本请求沿用 **`MAX_INPUT_BYTES`（默认 64 KiB）**；含 `image_url` / `input_image` 的多模态 `/v1/chat/completions` 请求放宽至 **`MAX_MULTIMODAL_BYTES`（默认 4 MiB）**，由 `readJsonBody` 结合精确字节预算分流校验（纯文本超 64 KiB 仍返回 `413 payload_too_large`）。
 - **视觉载荷规整**：`prepareMessagesForModel`（[models.js](src/models.js)）在检测到多模态内容时原样透传 `messages` 中的文本与 `image_url` 块，显式剥离 Cloudflare Workers AI 严格 Schema 拒绝的 `detail` 等扩展字段，不再把图片消息当成纯文本改写或写入跨图片缓存。
@@ -129,23 +132,24 @@ npx wrangler deploy
 # 运行 Worker 单元测试（含随机地址生成/鉴权/轮换、自由切模型与多模态 image_url 透传校验）
 npm test
 
-# 使用真实 Cloudflare Workers AI 实测对比各模型翻译效果与耗时（方式 A：用已部署随机链接直接测）
-WORKER_URL="https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1" npm run bench
+# 使用真实 Cloudflare Workers AI 实测对比各模型翻译效果与耗时（方式 A：用已部署 Worker + Bearer Token）
+WORKER_URL="https://clippy-translate.<你的子域>.workers.dev/v1" WORKER_API_KEY="clippy_..." npm run bench
 
 # 方式 B：使用 Account ID + API Token 直连 Cloudflare REST API 测各模型
 CLOUDFLARE_ACCOUNT_ID="你的AccountID" CLOUDFLARE_API_TOKEN="你的Token" npm run bench
 
 # 横向对比公式转 LaTeX 视觉模型效果（支持 Worker / CF 直连 / 任意 OpenAI Vision 端点）
-WORKER_URL="https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1" npm run bench:formula -- ./equation.png
+WORKER_URL="https://clippy-translate.<你的子域>.workers.dev/v1" WORKER_API_KEY="clippy_..." npm run bench:formula -- ./equation.png
 ```
 
 ## 接口速览
 
-- `GET /`：首次访问生成并一次性展示随机连接地址，同时提供在线多模型测试页。
-- `GET /health`：健康检查（不暴露随机密钥）。
-- `POST /s/<token>/rotate`：立即作废旧随机地址并返回新随机地址。
-- `GET /s/<token>/v1/models`：列出内置模型目录。
-- `POST /s/<token>/v1/chat/completions`：标准 OpenAI Chat Completions 接口（兼容 Clippy）。
-- `POST /s/<token>/v1/translate`：轻量 JSON 接口 `{ text, source?, target?, model?, priority? }`。
+- `GET /`：首次访问（未配置 `API_KEY` 时）生成并一次性展示随机 Bearer Token，同时提供在线多模型测试页（附带 nonce CSP、no-store、no-referrer、X-Frame-Options: DENY、nosniff）。
+- `GET /health`：健康检查（不暴露令牌）。
+- `POST /rotate`：携带 `Authorization: Bearer <旧token>` 立即作废旧令牌并返回新令牌（`API_KEY` 模式下返回 `403 rotation_disabled`；未初始化返回 `409 not_initialized`；所有响应附 `Cache-Control: no-store`）。
+- `GET /v1/models`：列出内置模型目录（需 Bearer Token）。
+- `POST /v1/chat/completions`：标准 OpenAI Chat Completions 接口（需 Bearer Token）。
+- `POST /v1/translate`：轻量 JSON 接口 `{ text, source?, target?, model?, priority? }`（需 Bearer Token）。
+- `/s/<token>/...`：已废弃，一律返回 `410 Gone`（`path_token_deprecated`）。
 
-> 也完全兼容传统的 `Authorization: Bearer <token>` 请求头（若通过可选运维 Secret 传入 `API_KEY`，同样支持作为备用 Bearer 密钥）。
+> 鉴权仅接受严格的 `Authorization: Bearer <token>` 请求头。可选环境变量：`ALLOWED_ORIGIN`（精确匹配 CORS Origin，默认不返回 `Access-Control-Allow-Origin`）、`ALLOW_ANY_CF_MODEL`（默认 `false`）、`CACHE_TTL_SECONDS`（默认 `0`）。

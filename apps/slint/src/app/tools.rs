@@ -389,7 +389,14 @@ impl App {
                 }
             }
             Message::Run(action, source) => {
-                self.run_text_action(action, source, vision::TranslationAttempt::Default)?
+                let attempt = if action == 0 {
+                    self.tools
+                        .translation_memory
+                        .attempt_for(&source, vision::has_cloud_translation(&self.config))
+                } else {
+                    vision::TranslationAttempt::Default
+                };
+                self.run_text_action(action, source, attempt)?
             }
             Message::TranslateCloud(source) => {
                 self.run_text_action(0, source, vision::TranslationAttempt::CloudOnly)?

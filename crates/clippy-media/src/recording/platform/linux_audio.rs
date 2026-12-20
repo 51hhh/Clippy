@@ -26,6 +26,7 @@ use std::collections::VecDeque;
 use std::mem::size_of;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -385,6 +386,7 @@ struct PipeWireCommand {
 
 struct PipeWireAudioThread {
     commands: pw::channel::Sender<PipeWireCommand>,
+    stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -398,8 +400,10 @@ impl PipeWireAudioThread {
         let (commands, receiver) = pw::channel::channel();
         let (initialized_tx, initialized_rx) = mpsc::sync_channel(1);
         let initialization = Arc::new(Initialization::new(initialized_tx));
+        let stopped = Arc::new(AtomicBool::new(false));
         let thread_bridge = Arc::clone(&bridge);
         let thread_initialization = Arc::clone(&initialization);
+        let thread_stopped = Arc::clone(&stopped);
         let thread = thread::Builder::new()
             .name("clippy-recording-linux-audio".to_string())
             .spawn(move || {
@@ -410,6 +414,7 @@ impl PipeWireAudioThread {
                     Arc::clone(&thread_bridge),
                     clock,
                     Arc::clone(&thread_initialization),
+                    thread_stopped,
                 ) {
                     thread_initialization.complete(Err(error.clone()));
                     thread_bridge.fail(error);
@@ -419,6 +424,7 @@ impl PipeWireAudioThread {
         match initialized_rx.recv_timeout(PIPEWIRE_INIT_TIMEOUT) {
             Ok(Ok(())) => Ok(Self {
                 commands,
+                stopped,
                 thread: Some(thread),
             }),
             Ok(Err(error)) => {
@@ -426,11 +432,13 @@ impl PipeWireAudioThread {
                 Err(LinuxPipeWireAudioSourceError::Initialize(error))
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                stopped.store(true, Ordering::Release);
                 let (reply, _reply_rx) = mpsc::sync_channel(1);
                 let _ = commands.send(PipeWireCommand {
                     action: PipeWireAction::Stop,
                     reply,
                 });
+                log::warn!("PipeWire 音频初始化超时，已发送停止信号并放弃等待");
                 drop(thread);
                 Err(LinuxPipeWireAudioSourceError::InitializeTimeout)
             }
@@ -481,11 +489,17 @@ impl PipeWireAudioThread {
             Ok(())
         };
         if let Err(error) = command_result {
+            self.stopped.store(true, Ordering::Release);
             let should_join = self.thread.as_ref().is_some_and(JoinHandle::is_finished);
             if should_join {
                 let _ = self.thread.take().and_then(|thread| thread.join().ok());
             } else {
-                // 第三方 loop 卡住时 Rust 无法安全终止线程；分离句柄可保证调用方仍受五秒边界保护。
+                // 第三方 loop 卡住时 Rust 无法安全终止线程；已标记停止并分离句柄保证五秒退出边界。
+                let (reply, _reply_rx) = mpsc::sync_channel(1);
+                let _ = self.commands.send(PipeWireCommand {
+                    action: PipeWireAction::Stop,
+                    reply,
+                });
                 drop(self.thread.take());
             }
             return Err(error);
@@ -535,8 +549,13 @@ fn run_pipewire_audio(
     bridge: Arc<AudioBridge>,
     clock: RecordingSessionClock,
     initialization: Arc<Initialization>,
+    stopped: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let setup = || -> anyhow::Result<()> {
+        if stopped.load(Ordering::Acquire) {
+            bridge.close();
+            return Ok(());
+        }
         init_pipewire();
         let mainloop = pw::main_loop::MainLoopRc::new(None)?;
         let context = pw::context::ContextRc::new(&mainloop, None)?;
@@ -556,6 +575,7 @@ fn run_pipewire_audio(
                 bridge: Arc::clone(&bridge),
                 mainloop: mainloop.clone(),
                 initialization: Arc::clone(&initialization),
+                stopped: Arc::clone(&stopped),
                 mapper,
                 next_sequence: 0,
                 format_ready: false,
@@ -593,7 +613,9 @@ fn run_pipewire_audio(
             pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS,
             &mut params,
         )?;
-        mainloop.run();
+        if !stopped.load(Ordering::Acquire) {
+            mainloop.run();
+        }
         drop(control);
         drop(listener);
         drop(stream);
@@ -630,6 +652,7 @@ struct PipeWireAudioUserData {
     bridge: Arc<AudioBridge>,
     mainloop: pw::main_loop::MainLoopRc,
     initialization: Arc<Initialization>,
+    stopped: Arc<AtomicBool>,
     mapper: LinuxAudioPtsMapper,
     next_sequence: u64,
     format_ready: bool,
@@ -639,6 +662,10 @@ struct PipeWireAudioUserData {
 
 impl PipeWireAudioUserData {
     fn state_changed(&mut self, new: pw::stream::StreamState) {
+        if self.stopped.load(Ordering::Acquire) {
+            self.mainloop.quit();
+            return;
+        }
         match new {
             pw::stream::StreamState::Streaming => {
                 self.streaming = true;
@@ -661,6 +688,10 @@ impl PipeWireAudioUserData {
     }
 
     fn param_changed(&mut self, stream: &pw::stream::Stream, id: u32, param: Option<&Pod>) {
+        if self.stopped.load(Ordering::Acquire) {
+            self.mainloop.quit();
+            return;
+        }
         if id != spa::param::ParamType::Format.as_raw() {
             return;
         }
@@ -682,6 +713,10 @@ impl PipeWireAudioUserData {
     }
 
     fn process(&mut self, stream: &pw::stream::Stream) {
+        if self.stopped.load(Ordering::Acquire) {
+            self.mainloop.quit();
+            return;
+        }
         if !self.format_ready || !self.streaming {
             return;
         }

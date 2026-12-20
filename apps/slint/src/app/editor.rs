@@ -1192,10 +1192,17 @@ impl App {
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
-        // 渲染进行中时合并保留最新的参数调节，避免快速拖滑条/输入水印字被静默丢弃并回弹。
+        // 渲染进行中时仍允许随时关闭窗口，并合并保留最新参数调节，避免快速拖滑条/输入水印字被静默丢弃并回弹。
         if editor.busy {
-            if let Action::Adjust(adjustments) = action {
-                editor.pending_adjustments = Some(adjustments);
+            match action {
+                Action::Close => {
+                    self.editor.take();
+                    self.schedule_idle_reclaim();
+                }
+                Action::Adjust(adjustments) => {
+                    editor.pending_adjustments = Some(adjustments);
+                }
+                _ => {}
             }
             return;
         }

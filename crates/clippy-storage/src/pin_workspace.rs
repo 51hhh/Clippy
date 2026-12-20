@@ -285,10 +285,15 @@ impl StorageEngine {
     }
 
     pub fn delete_pin_workspace_item(&self, id: i64) -> Result<bool, StorageError> {
+        let tx = self.conn.unchecked_transaction()?;
         let deleted = self
             .conn
             .execute("DELETE FROM pin_workspace_items WHERE id = ?1", [id])?
             == 1;
+        if deleted {
+            self.gc_orphan_image_data()?;
+        }
+        tx.commit()?;
         if deleted {
             self.reclaim_freelist(Some(super::INCREMENTAL_VACUUM_BATCH_PAGES), false);
         }
@@ -380,6 +385,7 @@ impl StorageEngine {
                 "Pin 工作区内容哈希无效".to_string(),
             ));
         }
+        let tx = self.conn.unchecked_transaction()?;
         let changed = self.conn.execute(
             "UPDATE pin_workspace_items SET revision_id=?1, content_hash=?2, content_width=?3,
                     content_height=?4, updated_at=?5
@@ -393,6 +399,10 @@ impl StorageEngine {
                 id,
             ],
         )?;
+        if changed == 1 {
+            self.gc_orphan_image_data()?;
+        }
+        tx.commit()?;
         Ok(changed == 1)
     }
 
@@ -426,8 +436,8 @@ impl StorageEngine {
         max_pixels: u32,
     ) -> Result<Option<StoredPinWorkspaceItem>, StorageError> {
         self.select_pin_workspace_item(
-            "WHERE w.id = ?1 AND length(a.png) <= ?2 AND r.source_width * r.source_height <= ?3
-                   AND length(r.annotations_json) + length(r.adjustments_json) <= ?2",
+            "WHERE w.id = ?1 AND octet_length(a.png) <= ?2 AND r.source_width * r.source_height <= ?3
+                   AND octet_length(r.annotations_json) + octet_length(r.adjustments_json) <= ?2",
             params![id, max_png_bytes, max_pixels],
         )
     }

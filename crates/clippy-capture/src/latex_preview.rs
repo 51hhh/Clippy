@@ -10,6 +10,10 @@ const TEXT_FONT_FAMILY: &str =
     "Noto Sans CJK SC, Segoe UI, PingFang SC, DejaVu Sans, Liberation Sans, Noto Serif, DejaVu Serif";
 const FALLBACK_FONT_FAMILY: &str = "Noto Sans CJK SC";
 const MAX_AST_DEPTH: usize = 64;
+const MAX_TOKENS: usize = 16_384;
+const MAX_GRID_ROWS: usize = 256;
+const MAX_GRID_COLS: usize = 128;
+const MAX_GRID_CELLS: usize = 4_096;
 const INK_COLOR: &str = "#0f172a";
 const PAPER_COLOR: &str = "#ffffff";
 
@@ -416,7 +420,7 @@ fn tokenize(input: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
     let chars: Vec<char> = input.chars().collect();
     let mut i = 0usize;
-    while i < chars.len() {
+    while i < chars.len() && tokens.len() < MAX_TOKENS {
         match chars[i] {
             '{' => {
                 tokens.push(Token::LBrace);
@@ -1014,6 +1018,7 @@ fn parse_grid_rows(
     let stop: &[&str] = if stop_at_end { &["end"] } else { &[] };
     let mut rows = Vec::new();
     let mut row = Vec::new();
+    let mut total_cells = 0usize;
     while *pos < tokens.len() {
         let iter_start = *pos;
         while tokens.get(*pos) == Some(&Token::Space) {
@@ -1024,8 +1029,15 @@ fn parse_grid_rows(
             let _ = read_braced_env_name(tokens, pos);
             break;
         }
+        if rows.len() >= MAX_GRID_ROWS || total_cells >= MAX_GRID_CELLS {
+            skip_remaining_grid(tokens, pos, stop_at_end);
+            break;
+        }
         let cell = parse_sequence(tokens, pos, stop, depth + 1);
-        row.push(Node::Group(cell));
+        if row.len() < MAX_GRID_COLS {
+            row.push(Node::Group(cell));
+            total_cells += 1;
+        }
         match tokens.get(*pos) {
             Some(Token::Amp) => {
                 *pos += 1;
@@ -1052,10 +1064,31 @@ fn parse_grid_rows(
             }
         }
     }
-    if !row.is_empty() && !is_trailing_empty_row(&row) {
+    if !row.is_empty() && !is_trailing_empty_row(&row) && rows.len() < MAX_GRID_ROWS {
         rows.push(row);
     }
     rows
+}
+
+fn skip_remaining_grid(tokens: &[Token], pos: &mut usize, stop_at_end: bool) {
+    let mut env_depth = 0usize;
+    while *pos < tokens.len() {
+        match tokens.get(*pos) {
+            Some(Token::Command(c)) if stop_at_end && c == "begin" => {
+                env_depth += 1;
+                *pos += 1;
+            }
+            Some(Token::Command(c)) if stop_at_end && c == "end" => {
+                *pos += 1;
+                let _ = read_braced_env_name(tokens, pos);
+                if env_depth == 0 {
+                    break;
+                }
+                env_depth -= 1;
+            }
+            _ => *pos += 1,
+        }
+    }
 }
 
 fn is_trailing_empty_row(row: &[Node]) -> bool {
@@ -1127,20 +1160,20 @@ fn layout_nodes(nodes: &[Node], ctx: LayoutCtx, depth: usize) -> BoxLayout {
         Some(MathStyle::Roman | MathStyle::Text | MathStyle::Bold)
     );
 
-    for (idx, node) in nodes.iter().enumerate() {
+    let mut prev_node: Option<&Node> = None;
+    for node in nodes {
         if matches!(node, Node::Empty) {
             continue;
         }
         let b = layout_node(node, ctx, depth + 1);
-        let prev = nodes[..idx].iter().rfind(|n| !matches!(n, Node::Empty));
-        let gap = match prev {
+        let gap = match prev_node {
             None => 0.0,
-            Some(prev_node) => {
-                if matches!(node, Node::Space(_)) || matches!(prev_node, Node::Space(_)) {
+            Some(prev) => {
+                if matches!(node, Node::Space(_)) || matches!(prev, Node::Space(_)) {
                     0.0
-                } else if is_binary_rel(node) || is_binary_rel(prev_node) {
+                } else if is_binary_rel(node) || is_binary_rel(prev) {
                     ctx.font_px * 0.22
-                } else if tight_run && is_letter_or_digit(node) && is_letter_or_digit(prev_node) {
+                } else if tight_run && is_letter_or_digit(node) && is_letter_or_digit(prev) {
                     ctx.font_px * 0.01
                 } else {
                     ctx.font_px * 0.05
@@ -1155,6 +1188,7 @@ fn layout_nodes(nodes: &[Node], ctx: LayoutCtx, depth: usize) -> BoxLayout {
         ascent = ascent.max(b.ascent);
         descent = descent.max(b.descent);
         last_limit_op = b.limit_op;
+        prev_node = Some(node);
     }
 
     BoxLayout {
@@ -1545,7 +1579,7 @@ fn layout_matrix(
     let mut laid = Vec::with_capacity(rows.len());
     let mut col_w = vec![0.0f32; cols];
     for row in rows {
-        let mut lrow = Vec::with_capacity(cols);
+        let mut lrow = Vec::with_capacity(row.len());
         for (c, cell) in row.iter().enumerate() {
             let b = layout_node(cell, cell_ctx, depth + 1);
             col_w[c] = col_w[c].max(b.width);
@@ -2162,5 +2196,22 @@ mod tests {
         assert!(tokens.contains(&Token::Command("tag*".to_string())));
         assert!(tokens.contains(&Token::Command("hspace*".to_string())));
         assert_non_blank_png(r"a + \hspace*{1em} b \tag*{S1}");
+    }
+
+    #[test]
+    fn grid_bomb_input_is_bounded_and_layouts_without_oom() {
+        let payload = format!("{}{}", "&".repeat(10_000), r"\\".repeat(10_000));
+        assert!(tokenize(&payload).len() <= MAX_TOKENS);
+        let nodes = parse_latex(&payload);
+        if let Some(Node::Matrix { rows, .. }) = nodes.first() {
+            assert!(rows.len() <= MAX_GRID_ROWS);
+            assert!(rows.iter().all(|row| row.len() <= MAX_GRID_COLS));
+            assert!(rows.iter().map(Vec::len).sum::<usize>() <= MAX_GRID_CELLS);
+        }
+        let ctx = LayoutCtx {
+            font_px: 20.0,
+            style: None,
+        };
+        let _ = layout_nodes(&nodes, ctx, 0);
     }
 }

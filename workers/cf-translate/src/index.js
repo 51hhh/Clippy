@@ -19,11 +19,11 @@ export { handleRequest };
 
 export default {
   fetch(request, env, ctx) {
-    return handleRequest(request, env, ctx).catch((error) =>
+    return handleRequest(request, env, ctx).catch(() =>
       new Response(
         JSON.stringify({
           error: {
-            message: error?.message || "Upstream Workers AI invocation failed.",
+            message: "Upstream Workers AI invocation failed.",
             code: "upstream_error",
           },
         }),
@@ -31,7 +31,15 @@ export default {
           status: 502,
           headers: {
             "Content-Type": "application/json; charset=utf-8",
-            "Access-Control-Allow-Origin": "*",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            ...(String(env?.ALLOWED_ORIGIN ?? "").trim() &&
+            request.headers.get("Origin") === String(env.ALLOWED_ORIGIN).trim()
+              ? {
+                  "Access-Control-Allow-Origin": String(env.ALLOWED_ORIGIN).trim(),
+                  Vary: "Origin",
+                }
+              : {}),
           },
         }
       )

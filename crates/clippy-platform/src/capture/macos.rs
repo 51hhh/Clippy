@@ -123,7 +123,8 @@ fn framework() -> Result<&'static Library> {
 
 fn frame_key(name: &CStr) -> Result<&'static NSString> {
     let symbol = unsafe { framework()?.get::<*const *const NSString>(name.to_bytes_with_nul())? };
-    unsafe { (**symbol).as_ref() }.with_context(|| format!("Missing ScreenCaptureKit key {name:?}"))
+    unsafe { (*symbol).as_ref().and_then(|ptr| (*ptr).as_ref()) }
+        .with_context(|| format!("Missing ScreenCaptureKit key {name:?}"))
 }
 
 fn class(name: &CStr) -> Result<&'static AnyClass> {
@@ -182,7 +183,9 @@ define_class!(
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         unsafe fn did_output(&self, _stream: &NSObject, sample: &CMSampleBuffer, kind: isize) {
             if kind == SCREEN {
-                autoreleasepool(|_| self.ivars().capture(sample));
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    autoreleasepool(|_| self.ivars().capture(sample));
+                }));
             }
         }
     }
@@ -190,11 +193,13 @@ define_class!(
     unsafe impl SCStreamDelegate for FrameOutput {
         #[unsafe(method(stream:didStopWithError:))]
         unsafe fn did_stop(&self, _stream: &NSObject, error: &NSError) {
-            autoreleasepool(|_| {
-                self.ivars()
-                    .frames
-                    .publish(Err(error.localizedDescription().to_string()))
-            });
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                autoreleasepool(|_| {
+                    self.ivars()
+                        .frames
+                        .publish(Err(error.localizedDescription().to_string()))
+                });
+            }));
         }
     }
 );
@@ -286,10 +291,9 @@ impl SurfaceLease {
         let surface =
             CVPixelBufferGetIOSurface(Some(buffer)).context("Missing capture IOSurface")?;
         // IOSurfaceRef 与 IOSurface 可桥接。占用计数让系统在消费者读完前保留画面。
-        let surface = unsafe {
-            Retained::retain(ptr::from_ref(&*surface).cast_mut().cast::<IOSurface>())
-                .expect("IOSurfaceRef 持有非空对象")
-        };
+        let surface =
+            unsafe { Retained::retain(ptr::from_ref(&*surface).cast_mut().cast::<IOSurface>()) }
+                .context("Retaining IOSurface failed")?;
         surface.incrementUseCount();
         Ok(Self(surface))
     }
@@ -555,46 +559,49 @@ fn request_selection(
     let control_ids: Vec<u32> = controls.iter().map(|control| control.0.get()).collect();
     let has_controls = !control_ids.is_empty();
     let completion = RcBlock::new(move |content: *mut NSObject, error: *mut NSError| {
-        let result = autoreleasepool(|_| unsafe {
-            if let Some(error) = error.as_ref() {
-                Err(anyhow!("{}", error.localizedDescription()))
-            } else {
-                let content = content.as_ref().context("Empty SCShareableContent")?;
-                let displays: Retained<NSArray<NSObject>> = msg_send![content, displays];
-                let display = unique_item(
-                    displays.to_vec().into_iter().filter(|display| {
-                        let display_id: u32 = msg_send![&**display, displayID];
-                        display_id == id
-                    }),
-                    "capture output",
-                )?;
-                let mut excluded_windows = Vec::with_capacity(control_ids.len());
-                if !control_ids.is_empty() {
-                    let windows: Retained<NSArray<NSObject>> = msg_send![content, windows];
-                    let list = windows.to_vec();
-                    for target_id in &control_ids {
-                        let window = unique_item(
-                            list.iter().filter(|window| {
-                                let id: u32 = msg_send![&***window, windowID];
-                                id == *target_id
-                            }),
-                            "recording control",
-                        )?
-                        .clone();
-                        let application: Option<Retained<NSObject>> =
-                            msg_send![&*window, owningApplication];
-                        check_control_owner(
-                            application.map(|owner| msg_send![&*owner, processID]),
-                        )?;
-                        excluded_windows.push(window);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            autoreleasepool(|_| unsafe {
+                if let Some(error) = error.as_ref() {
+                    Err(anyhow!("{}", error.localizedDescription()))
+                } else {
+                    let content = content.as_ref().context("Empty SCShareableContent")?;
+                    let displays: Retained<NSArray<NSObject>> = msg_send![content, displays];
+                    let display = unique_item(
+                        displays.to_vec().into_iter().filter(|display| {
+                            let display_id: u32 = msg_send![&**display, displayID];
+                            display_id == id
+                        }),
+                        "capture output",
+                    )?;
+                    let mut excluded_windows = Vec::with_capacity(control_ids.len());
+                    if !control_ids.is_empty() {
+                        let windows: Retained<NSArray<NSObject>> = msg_send![content, windows];
+                        let list = windows.to_vec();
+                        for target_id in &control_ids {
+                            let window = unique_item(
+                                list.iter().filter(|window| {
+                                    let id: u32 = msg_send![&***window, windowID];
+                                    id == *target_id
+                                }),
+                                "recording control",
+                            )?
+                            .clone();
+                            let application: Option<Retained<NSObject>> =
+                                msg_send![&*window, owningApplication];
+                            check_control_owner(
+                                application.map(|owner| msg_send![&*owner, processID]),
+                            )?;
+                            excluded_windows.push(window);
+                        }
                     }
+                    Ok(ShareableSelection {
+                        display,
+                        windows: excluded_windows,
+                    })
                 }
-                Ok(ShareableSelection {
-                    display,
-                    windows: excluded_windows,
-                })
-            }
-        });
+            })
+        }))
+        .unwrap_or_else(|_| Err(anyhow!("ScreenCaptureKit source callback panicked")));
         let _ = sender.try_send(result);
     });
     unsafe {
@@ -615,11 +622,14 @@ fn request_selection(
 fn request_running(stream: &NSObject, start: bool, deadline: Instant) -> Result<()> {
     let (sender, receiver) = mpsc::sync_channel(1);
     let completion = RcBlock::new(move |error: *mut NSError| {
-        let error = autoreleasepool(|_| unsafe {
-            error
-                .as_ref()
-                .map(|error| error.localizedDescription().to_string())
-        });
+        let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            autoreleasepool(|_| unsafe {
+                error
+                    .as_ref()
+                    .map(|error| error.localizedDescription().to_string())
+            })
+        }))
+        .unwrap_or_else(|_| Some("ScreenCaptureKit state callback panicked".to_string()));
         let _ = sender.try_send(error);
     });
     unsafe {

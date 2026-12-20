@@ -4,8 +4,12 @@ use std::{
     cell::UnsafeCell,
     ffi::{c_void, CStr, CString},
     mem::size_of,
+    panic::{catch_unwind, AssertUnwindSafe},
     ptr::{self, NonNull},
-    sync::atomic::{AtomicI32, Ordering},
+    sync::{
+        atomic::{AtomicI32, Ordering},
+        PoisonError,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -179,34 +183,43 @@ impl Writer {
         if bytes == 0 {
             return Ok(());
         }
-        if !bytes.is_multiple_of(FRAME_BYTES) || bytes / FRAME_BYTES > QUEUE_FRAMES {
-            return Err(format!("PulseAudio 请求的样本数超出缓冲范围: {bytes} 字节"));
+        if !bytes.is_multiple_of(FRAME_BYTES) {
+            return Err(format!("PulseAudio 请求的字节数未按帧对齐: {bytes} 字节"));
         }
-        let at = Instant::now();
-        let (mut latency, mut negative) = (0, 0);
-        // 只写服务器已授予的字节数。PulseAudio 在返回前复制本次缓冲。
-        unsafe {
-            if pa::pa_stream_get_latency(stream, &mut latency, &mut negative) != 0 || negative != 0
-            {
-                return Err("PulseAudio 未提供有效的播放延迟".into());
+        let max_bytes = QUEUE_FRAMES * FRAME_BYTES;
+        let mut remaining = bytes;
+        // 只写服务器已授予的字节数；大请求分块写入，避免蓝牙/高延迟 sink 超出本地缓冲后中断播放。
+        while remaining > 0 {
+            let chunk_bytes = remaining.min(max_bytes);
+            let at = Instant::now();
+            let (mut latency, mut negative) = (0, 0);
+            unsafe {
+                let latency_duration =
+                    if pa::pa_stream_get_latency(stream, &mut latency, &mut negative) == 0
+                        && negative == 0
+                    {
+                        Duration::from_micros(latency)
+                    } else {
+                        Duration::ZERO
+                    };
+                let samples = &mut self.pcm[..chunk_bytes / size_of::<f32>()];
+                self.callback.write(samples, at, latency_duration);
+                if pa::pa_stream_write(
+                    stream,
+                    samples.as_ptr().cast(),
+                    chunk_bytes,
+                    None,
+                    0,
+                    pa::PA_SEEK_RELATIVE,
+                ) != 0
+                {
+                    return Err(context_error(
+                        pa::pa_stream_get_context(stream),
+                        "写入 PulseAudio 流",
+                    ));
+                }
             }
-            let samples = &mut self.pcm[..bytes / size_of::<f32>()];
-            self.callback
-                .write(samples, at, Duration::from_micros(latency));
-            if pa::pa_stream_write(
-                stream,
-                samples.as_ptr().cast(),
-                bytes,
-                None,
-                0,
-                pa::PA_SEEK_RELATIVE,
-            ) != 0
-            {
-                return Err(context_error(
-                    pa::pa_stream_get_context(stream),
-                    "写入 PulseAudio 流",
-                ));
-            }
+            remaining -= chunk_bytes;
         }
         Ok(())
     }
@@ -217,21 +230,29 @@ impl Writer {
             .shared
             .error
             .lock()
-            .expect("播放设备错误锁被污染");
+            .unwrap_or_else(PoisonError::into_inner);
         slot.get_or_insert(error);
     }
 }
 
 extern "C" fn write_requested(stream: *mut pa::pa_stream, bytes: usize, data: *mut c_void) {
-    // libpulse 在持有主循环锁时调用回调。预填和 Drop 也使用同一把锁。
-    let writer = unsafe { &mut *data.cast::<Writer>() };
-    if let Err(error) = writer.write(stream, bytes) {
-        writer.report(error);
+    if stream.is_null() || data.is_null() {
+        return;
     }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // libpulse 在持有主循环锁时调用回调。预填和 Drop 也使用同一把锁。
+        let writer = unsafe { &mut *data.cast::<Writer>() };
+        if let Err(error) = writer.write(stream, bytes) {
+            writer.report(error);
+        }
+    }));
 }
 
 extern "C" fn stream_state_changed(stream: *mut pa::pa_stream, data: *mut c_void) {
-    unsafe {
+    if stream.is_null() || data.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
         if !pa::pa_stream_is_good(pa::pa_stream_get_state(stream)) {
             let writer = &*data.cast::<Writer>();
             writer.report(context_error(
@@ -239,7 +260,7 @@ extern "C" fn stream_state_changed(stream: *mut pa::pa_stream, data: *mut c_void
                 "PulseAudio 播放中断",
             ));
         }
-    }
+    }));
 }
 
 pub(super) fn prepare_stream(

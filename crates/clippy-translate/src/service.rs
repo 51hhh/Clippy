@@ -111,6 +111,11 @@ pub fn shutdown_offline_worker() {
     super::providers::local_offline::shutdown_worker();
 }
 
+/// 控制是否在非 debug 构建（如 QA 包）中允许开发覆盖环境变量（如 `CLIPPY_TRANSLATE_WORKER_PATH`）。
+pub fn set_allow_dev_env_overrides(allow: bool) {
+    super::providers::local_offline::set_allow_dev_env_overrides(allow);
+}
+
 /// 查询 OpenAI 兼容服务或 Cloudflare 网关公开的模型/别名列表，供设置页连接测试与快捷切换使用。
 pub fn fetch_openai_models(
     endpoint: &str,
@@ -206,7 +211,93 @@ pub fn is_loopback_http(endpoint: &str) -> bool {
     }
 }
 
+/// 判断端点是否为 `https://*.workers.dev` 网关（用于默认模型提示，不授予匿名鉴权）。
+pub fn is_workers_dev_endpoint(endpoint: &str) -> bool {
+    let Ok(parsed) = Url::parse(endpoint.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    matches!(
+        parsed.host(),
+        Some(Host::Domain(host)) if host.to_ascii_lowercase().ends_with(".workers.dev")
+    )
+}
+
+/// 解析遗留的路径令牌端点（`https://<host>/.../s/<token>(/v1)?`），返回 `(clean_v1_url, token)`。
+pub fn parse_legacy_token_endpoint(endpoint: &str) -> Option<(String, String)> {
+    let parsed = Url::parse(endpoint.trim()).ok()?;
+    if parsed.scheme() != "https"
+        || parsed.host().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
+    let segments: Vec<&str> = parsed.path_segments()?.collect();
+    let s_pos = segments.iter().position(|seg| *seg == "s")?;
+    let token = *segments.get(s_pos + 1)?;
+    if token.len() < 24
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return None;
+    }
+    let trailing = &segments[s_pos + 2..];
+    let trailing_ok = matches!(trailing, [] | [""] | ["v1"] | ["v1", ""]);
+    if !trailing_ok {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    let port_suffix = parsed.port().map(|p| format!(":{p}")).unwrap_or_default();
+    let prefix_segments: Vec<&str> = segments[..s_pos]
+        .iter()
+        .copied()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let clean_url = if prefix_segments.is_empty() {
+        format!("https://{host}{port_suffix}/v1")
+    } else {
+        format!(
+            "https://{host}{port_suffix}/{}/v1",
+            prefix_segments.join("/")
+        )
+    };
+    Some((clean_url, token.to_string()))
+}
+
+/// 将任意 `/s/<segment>` 路径段（含短或畸形令牌）掩码为 `/s/<redacted>` 以便安全展示。
+pub fn redact_endpoint_for_display(endpoint: &str) -> String {
+    let trimmed = endpoint.trim();
+    let bytes = trimmed.as_bytes();
+    let mut out = String::with_capacity(trimmed.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx..].starts_with(b"/s/") {
+            let after_s = idx + 3;
+            let seg_end = trimmed[after_s..]
+                .find(['/', '?', '#'])
+                .map(|rel| after_s + rel)
+                .unwrap_or(trimmed.len());
+            if seg_end > after_s {
+                out.push_str("/s/<redacted>");
+                idx = seg_end;
+                continue;
+            }
+        }
+        let ch = trimmed[idx..].chars().next().expect("non-empty slice");
+        out.push(ch);
+        idx += ch.len_utf8();
+    }
+    out
+}
+
 /// 判断端点是否携带自托管路径随机密钥（如 `https://host/s/<token>/v1`）。
+#[deprecated(note = "use parse_legacy_token_endpoint")]
 pub fn is_embedded_token_endpoint(endpoint: &str) -> bool {
     let Ok(parsed) = Url::parse(endpoint.trim()) else {
         return false;
@@ -233,9 +324,9 @@ pub fn is_embedded_token_endpoint(endpoint: &str) -> bool {
     false
 }
 
-/// 是否允许不单独填写系统钥匙串 API Key（本地回环或自带路径随机密钥的自部署网关）。
+/// 是否允许不单独填写系统钥匙串 API Key（仅本地回环明文 HTTP 允许匿名直连）。
 pub fn endpoint_allows_anonymous_auth(endpoint: &str) -> bool {
-    is_loopback_http(endpoint) || is_embedded_token_endpoint(endpoint)
+    is_loopback_http(endpoint)
 }
 
 pub(super) fn append_endpoint_path(endpoint: &str, path: &str) -> String {
@@ -332,11 +423,12 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn embedded_token_endpoints_require_https_and_long_token() {
         assert!(is_embedded_token_endpoint(
             "https://clippy-translate.example.workers.dev/s/clippy_0123456789abcdef0123456789abcdef/v1"
         ));
-        assert!(endpoint_allows_anonymous_auth(
+        assert!(!endpoint_allows_anonymous_auth(
             "https://clippy-translate.example.workers.dev/s/clippy_0123456789abcdef0123456789abcdef/v1"
         ));
         assert!(endpoint_allows_anonymous_auth("http://127.0.0.1:11434/v1"));
@@ -347,6 +439,59 @@ mod tests {
             "https://clippy-translate.example.workers.dev/s/short_token/v1"
         ));
         assert!(!is_embedded_token_endpoint("https://api.openai.com/v1"));
+    }
+
+    #[test]
+    fn legacy_endpoint_parser_redactor_and_workers_dev_helpers() {
+        let token = "clippy_0123456789abcdef0123456789abcdef";
+        let legacy = format!("https://clippy-translate.example.workers.dev/s/{token}/v1");
+        assert_eq!(
+            parse_legacy_token_endpoint(&legacy),
+            Some((
+                "https://clippy-translate.example.workers.dev/v1".to_string(),
+                token.to_string(),
+            ))
+        );
+        assert_eq!(
+            parse_legacy_token_endpoint(&format!("https://host.example/proxy/s/{token}")),
+            Some((
+                "https://host.example/proxy/v1".to_string(),
+                token.to_string(),
+            ))
+        );
+        assert_eq!(
+            parse_legacy_token_endpoint(&format!("http://host.example/s/{token}/v1")),
+            None
+        );
+        assert_eq!(
+            parse_legacy_token_endpoint("https://host.example/s/short/v1"),
+            None
+        );
+        assert_eq!(
+            parse_legacy_token_endpoint("https://api.openai.com/v1"),
+            None
+        );
+
+        assert_eq!(
+            redact_endpoint_for_display(&legacy),
+            "https://clippy-translate.example.workers.dev/s/<redacted>/v1"
+        );
+        assert_eq!(
+            redact_endpoint_for_display("https://host.example/s/clippy_short/v1"),
+            "https://host.example/s/<redacted>/v1"
+        );
+        assert_eq!(
+            redact_endpoint_for_display("https://api.openai.com/v1"),
+            "https://api.openai.com/v1"
+        );
+
+        assert!(is_workers_dev_endpoint(
+            "https://my-app.example.workers.dev/v1"
+        ));
+        assert!(!is_workers_dev_endpoint(
+            "http://my-app.example.workers.dev/v1"
+        ));
+        assert!(!is_workers_dev_endpoint("https://api.openai.com/v1"));
     }
 
     #[test]
