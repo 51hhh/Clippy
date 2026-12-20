@@ -1419,6 +1419,7 @@ dependencies = [
  "futures-util",
  "global-hotkey",
  "image 0.25.10",
+ "libc",
  "libloading 0.8.9",
  "libwayshot-xcap",
  "log",
@@ -1456,6 +1457,7 @@ dependencies = [
 name = "clippy-private-files"
 version = "2.0.2"
 dependencies = [
+ "libc",
  "tempfile",
  "windows-sys 0.61.2",
 ]

@@ -122,6 +122,14 @@ ScreenCaptureKit 并完成原生权限、Retina、旋转屏和混合 DPI 真机�
 `src/windows/impl_window.rs` 为 `490dab7251fd2406cc53d7b3abfe3a77786a8ffe3db45524ea77d821166ca2b0`。
 需求 `SLINT-MIGRATION-CLOSURE-01`。
 
+## Windows WGC 帧槽锁中毒恢复
+
+`src/windows/wgc_frame_slot.rs` 的 5 处 `Mutex::lock()` 与 `Condvar::wait_timeout_while()`
+改为 `.unwrap_or_else(PoisonError::into_inner)`，避免某个线程 panic 后在 WGC 回调或读取路径上
+触发二次 panic/FFI unwind。此前该文件 SHA-256 为
+`b9856b154564f5a825808076c056d28def32c428960189dcbde49956a9ffa3d5`，修改后为
+`c839eaae6a6b0545b0fbc6db776bd375acbe217ca1c062b9db5a9b7bfa4fef5a`。所有上游来源哈希保持不变。
+
 ## 维护门禁
 
 仓库 `.gitattributes` 限定本目录的文本保持 LF 检出，使 Windows 的 `core.autocrlf=true` 也保留

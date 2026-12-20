@@ -41,7 +41,8 @@ pub fn restrict_directory(path: &Path) -> io::Result<()> {
 
 /// 确保文件存在，并在调用方打开前就具有私有权限。
 pub fn ensure_private_file(path: &Path) -> io::Result<()> {
-    if path.exists() {
+    reject_symlink_if_present(path)?;
+    if path.symlink_metadata().is_ok() {
         restrict_file(path)?;
     }
     let mut options = fs::OpenOptions::new();
@@ -49,7 +50,7 @@ pub fn ensure_private_file(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     options.open(path)?;
     restrict_file(path)
@@ -61,16 +62,38 @@ pub fn create_private_new_file(path: &Path) -> io::Result<fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     let file = options.open(path)?;
     restrict_file(path)?;
     Ok(file)
 }
 
-/// 写入或截断前准备私有权限，成功写入后再次校正权限。
+fn reject_symlink_if_present(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Refusing to operate on a symbolic link",
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// 原子写入私有临时文件后再替换目标，并确保写入前后权限始终受限。
 pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
     write_private_with_permissions(path, contents, restrict_file)
+}
+
+struct TempFileGuard(Option<std::path::PathBuf>);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 /// 权限副作用作为参数传入，确保失败合同与生产写入路径执行同一组文件操作。
@@ -80,24 +103,57 @@ fn write_private_with_permissions(
     mut prepare_permissions: impl FnMut(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
-    if path.exists() {
+    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+    let target_exists = match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Refusing to overwrite a symbolic link",
+                ));
+            }
+            true
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
+    if target_exists {
         prepare_permissions(path)?;
     }
-    let mut options = fs::OpenOptions::new();
-    options.create(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
 
-    let mut file = options.open(path)?;
-    // 新文件不能先落内容再收紧权限；已有文件也要等本次准备成功后才能截断。
-    prepare_permissions(path)?;
-    file.set_len(0)?;
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let pid = std::process::id();
+    let (temp_path, mut file) = loop {
+        let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".clippy-private-{pid}-{id}.tmp"));
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        match options.open(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let mut guard = TempFileGuard(Some(temp_path.clone()));
+
+    // 临时文件必须在写入任何字节之前完成权限准备，避免敏感内容以宽松权限落盘。
+    prepare_permissions(&temp_path)?;
     file.write_all(contents)?;
     file.sync_all()?;
+    drop(file);
+    commit_private_replacement(&temp_path, path)?;
+    guard.0 = None;
     prepare_permissions(path)
 }
 
@@ -183,7 +239,8 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        assert!(fs::read(&path).unwrap().is_empty());
+        assert!(!path.exists());
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 
     #[test]
@@ -295,5 +352,21 @@ mod tests {
             fs::metadata(path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_operations_reject_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().expect("创建临时目录失败");
+        let target = directory.path().join("target");
+        let link = directory.path().join("link");
+        fs::write(&target, b"keep").unwrap();
+        symlink(&target, &link).unwrap();
+
+        assert!(ensure_private_file(&link).is_err());
+        assert!(write_private(&link, b"overwrite").is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
     }
 }

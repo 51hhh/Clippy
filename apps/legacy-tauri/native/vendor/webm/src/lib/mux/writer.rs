@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 use std::io::{Seek, Write};
 use std::marker::PhantomPinned;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 use std::ptr::NonNull;
 
@@ -70,10 +71,13 @@ where
     #[inline]
     pub fn new_non_seek(dest: T) -> Self {
         extern "C" fn get_pos_fn<T>(data: *mut c_void) -> u64 {
-            // The user-supplied writer does not track its own position.
-            // Use our own based on how much has been written
-            let data = unsafe { data.cast::<MuxWriterData<T>>().as_ref() };
-            data.map_or(0, |d| d.bytes_written)
+            catch_unwind(AssertUnwindSafe(|| {
+                // The user-supplied writer does not track its own position.
+                // Use our own based on how much has been written
+                let data = unsafe { data.cast::<MuxWriterData<T>>().as_ref() };
+                data.map_or(0, |d| d.bytes_written)
+            }))
+            .unwrap_or(!0)
         }
 
         Self::make_writer(dest, get_pos_fn::<T>, None)
@@ -96,22 +100,25 @@ where
 
     fn make_writer(dest: T, get_pos_fn: WriterGetPosFn, set_pos_fn: Option<WriterSetPosFn>) -> Self {
         extern "C" fn write_fn<T>(data: *mut c_void, buf: *const c_void, len: usize) -> bool where T: Write {
-            let Some(data) = (unsafe { data.cast::<MuxWriterData<T>>().as_mut() }) else {
-                return false;
-            };
-
-            if buf.is_null() {
+            if buf.is_null() || len > isize::MAX as usize {
                 return false;
             }
-            let buf = unsafe { std::slice::from_raw_parts(buf.cast::<u8>(), len) };
+            catch_unwind(AssertUnwindSafe(|| {
+                let Some(data) = (unsafe { data.cast::<MuxWriterData<T>>().as_mut() }) else {
+                    return false;
+                };
 
-            match data.dest.write_all(buf) {
-                Ok(()) => {
-                    data.bytes_written += buf.len() as u64;
-                    true
-                },
-                Err(_) => false,
-            }
+                let buf = unsafe { std::slice::from_raw_parts(buf.cast::<u8>(), len) };
+
+                match data.dest.write_all(buf) {
+                    Ok(()) => {
+                        data.bytes_written += buf.len() as u64;
+                        true
+                    },
+                    Err(_) => false,
+                }
+            }))
+            .unwrap_or(false)
         }
 
         let mut writer_data = Box::pin(MuxWriterData {
@@ -150,15 +157,21 @@ where
         use std::io::SeekFrom;
 
         extern "C" fn get_pos_fn<T>(data: *mut c_void) -> u64 where T: Write + Seek {
-            let data = unsafe { data.cast::<MuxWriterData<T>>().as_mut() };
-            data.and_then(|d| d.dest.stream_position().ok()).unwrap_or(!0)
+            catch_unwind(AssertUnwindSafe(|| {
+                let data = unsafe { data.cast::<MuxWriterData<T>>().as_mut() };
+                data.and_then(|d| d.dest.stream_position().ok()).unwrap_or(!0)
+            }))
+            .unwrap_or(!0)
         }
 
         extern "C" fn set_pos_fn<T>(data: *mut c_void, pos: u64) -> bool where T: Write + Seek {
-            let Some(data) = (unsafe { data.cast::<MuxWriterData<T>>().as_mut() }) else {
-                return false;
-            };
-            data.dest.seek(SeekFrom::Start(pos)).is_ok()
+            catch_unwind(AssertUnwindSafe(|| {
+                let Some(data) = (unsafe { data.cast::<MuxWriterData<T>>().as_mut() }) else {
+                    return false;
+                };
+                data.dest.seek(SeekFrom::Start(pos)).is_ok()
+            }))
+            .unwrap_or(false)
         }
 
         Self::make_writer(dest, get_pos_fn::<T>, Some(set_pos_fn::<T>))

@@ -19,6 +19,7 @@ use std::{
     path::{Path, PathBuf},
     process::{self, Command, Stdio},
     ptr::null_mut,
+    time::{Duration, SystemTime},
 };
 use tempfile::TempPath;
 use windows_sys::{
@@ -38,6 +39,7 @@ const HELPER_ARG: &str = "--apply-windows-update";
 const RESTART_STATUS: &str = "CLIPPY_WINDOWS_UPDATE_RESULT";
 const HANDOFF_STATE: &str = "handoff-process.json";
 const MAX_JOB_BYTES: u64 = 256 * 1024;
+const ORPHAN_STAGING_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub fn download_root() -> io::Result<PathBuf> {
     let root = staging_root()?;
@@ -229,6 +231,7 @@ impl UpdateHandoff {
     pub fn finish(self, result: Result<InstallOutcome, InstallError>) -> io::Result<()> {
         let installer = self.current.installer().file_name(&self.version);
         let _ = fs::remove_file(self.directory.join(installer));
+        cleanup_staging_leftovers(&self.directory);
         match result {
             Ok(InstallOutcome::Installed) => restart(&self.current.executable, "installed"),
             Ok(InstallOutcome::RestartWindows) => {
@@ -329,6 +332,42 @@ fn is_staging_directory(path: &Path) -> io::Result<bool> {
             .is_some_and(|name| name.starts_with(".clippy-update-")))
 }
 
+fn cleanup_staging_leftovers(directory: &Path) {
+    let current_helper = env::current_exe()
+        .ok()
+        .and_then(|path| fs::canonicalize(path).ok());
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name == HANDOFF_STATE {
+            continue;
+        }
+        let path = entry.path();
+        if current_helper
+            .as_ref()
+            .is_some_and(|helper| fs::canonicalize(&path).ok().as_ref() == Some(helper))
+        {
+            continue;
+        }
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if meta.is_file() && !meta.file_type().is_symlink() {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+fn is_expired_orphan(path: &Path, max_age: Duration) -> bool {
+    fs::symlink_metadata(path)
+        .ok()
+        .filter(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age >= max_age)
+}
+
 pub fn cleanup_finished() {
     let Ok(root) = staging_root().and_then(fs::canonicalize) else {
         return;
@@ -342,6 +381,12 @@ pub fn cleanup_finished() {
         0
     };
     for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() || file_type.is_symlink() {
+            continue;
+        }
         let Ok(path) = fs::canonicalize(entry.path()) else {
             continue;
         };
@@ -349,9 +394,15 @@ pub fn cleanup_finished() {
             continue;
         }
         let Ok(marker) = File::open(path.join(HANDOFF_STATE)) else {
+            if is_expired_orphan(&path, ORPHAN_STAGING_MAX_AGE) {
+                let _ = fs::remove_dir_all(&path);
+            }
             continue;
         };
         let Ok(process) = serde_json::from_reader::<_, ProcessStamp>(marker.take(256)) else {
+            if is_expired_orphan(&path, ORPHAN_STAGING_MAX_AGE) {
+                let _ = fs::remove_dir_all(&path);
+            }
             continue;
         };
         if process.wait(wait).unwrap_or(false) {

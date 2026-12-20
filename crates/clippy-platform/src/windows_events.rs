@@ -128,14 +128,19 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    match message {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match message {
         WM_NCCREATE => {
-            let create = &*(lparam as *const CREATESTRUCTW);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
+            if lparam != 0 {
+                let create = &*(lparam as *const CREATESTRUCTW);
+                if !create.lpCreateParams.is_null() {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
+                }
+            }
+            DefWindowProcW(hwnd, message, wparam, lparam)
         }
         WM_DESTROY => {
             PostQuitMessage(0);
-            return 0;
+            0
         }
         _ => {
             let callback = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Callback;
@@ -146,7 +151,14 @@ unsafe extern "system" fn window_proc(
                 (callback.on_message)();
                 return 1;
             }
+            DefWindowProcW(hwnd, message, wparam, lparam)
         }
-    }
-    DefWindowProcW(hwnd, message, wparam, lparam)
+    }))
+    .unwrap_or_else(|_| {
+        if message == WM_NCCREATE {
+            0
+        } else {
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
+    })
 }

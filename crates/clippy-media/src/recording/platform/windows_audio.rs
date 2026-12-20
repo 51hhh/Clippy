@@ -19,7 +19,9 @@ use std::time::Duration;
 use thiserror::Error;
 use windows::core::{Error as WindowsError, HSTRING, PCWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, RPC_E_CHANGED_MODE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows::Win32::Media::Audio::{
     eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
     MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR,
@@ -332,15 +334,29 @@ impl WindowsWasapiAudioSource {
             .ok()
             .and_then(|frames| frames.checked_mul(usize::from(WASAPI_CHANNELS)))
             .ok_or(WindowsAudioContractError::SampleLengthOverflow)?;
-        let samples = if silent {
+        let mut aligned_buffer: Option<Vec<f32>> = None;
+        let samples = if silent || frame_count == 0 {
             None
         } else {
             if data.is_null() {
                 return Err(WindowsWasapiAudioSourceError::InvalidPacketPointer);
             }
-            Some(unsafe { std::slice::from_raw_parts(data.cast::<f32>(), sample_count) })
+            let float_ptr = data.cast::<f32>();
+            if float_ptr.is_aligned() {
+                Some(unsafe { std::slice::from_raw_parts(float_ptr, sample_count) })
+            } else {
+                let mut buffer = vec![0.0_f32; sample_count];
+                let byte_count = sample_count
+                    .checked_mul(std::mem::size_of::<f32>())
+                    .ok_or(WindowsAudioContractError::SampleLengthOverflow)?;
+                unsafe {
+                    ptr::copy_nonoverlapping(data, buffer.as_mut_ptr().cast::<u8>(), byte_count);
+                }
+                Some(aligned_buffer.insert(buffer).as_slice())
+            }
         };
         let packet = packet_to_chunks(self.next_sequence, captured_at_ns, frame_count, samples)?;
+        drop(aligned_buffer);
         if !packet_timestamp_is_valid(captured_at_ns, self.last_packet_end_ns) {
             return Err(WindowsWasapiAudioSourceError::PacketTimelineOverlap);
         }
@@ -502,20 +518,33 @@ impl Drop for WindowsWasapiAudioSource {
     }
 }
 
-struct ComApartment;
+struct ComApartment {
+    needs_uninit: bool,
+}
 
 impl ComApartment {
     fn initialize() -> Result<Self, WindowsWasapiAudioSourceError> {
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
-            .ok()
-            .map_err(|error| windows_api_error("初始化 COM apartment", error))?;
-        Ok(Self)
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        if hr.is_ok() {
+            Ok(Self { needs_uninit: true })
+        } else if hr == RPC_E_CHANGED_MODE {
+            Ok(Self {
+                needs_uninit: false,
+            })
+        } else {
+            Err(windows_api_error(
+                "初始化 COM apartment",
+                WindowsError::from_hresult(hr),
+            ))
+        }
     }
 }
 
 impl Drop for ComApartment {
     fn drop(&mut self) {
-        unsafe { CoUninitialize() };
+        if self.needs_uninit {
+            unsafe { CoUninitialize() };
+        }
     }
 }
 
