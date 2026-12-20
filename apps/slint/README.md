@@ -1,6 +1,6 @@
 # Clippy Slint
 
-Clippy v2.0.0 采用 Slint 1.19.0。Linux x64 正式包和默认 QA 包使用 Skia 软件渲染，Windows、macOS 和默认开发构建使用 FemtoVG。
+Clippy v2.0.2 采用 Slint 1.19.0。Linux x64 正式包和默认 QA 包使用 Skia 软件渲染，Windows、macOS 和默认开发构建使用 FemtoVG。
 应用驻留在托盘，使用 SQLite/FTS 历史，支持原生截图、编辑、贴图工作区、长截图、OCR、翻译及区域录屏。
 窗口、OCR 和媒体资源按需创建。v0.1.x Tauri 维护线位于 `apps/legacy-tauri/`。
 
@@ -19,14 +19,17 @@ cargo run -p clippy-slint --bin clippy-slint-qa --features qa-build,recording-pl
 cargo install cargo-packager --version 0.11.8 --locked
 skia_env=$(bash scripts/prepare-slint-skia.sh "${XDG_CACHE_HOME:-$HOME/.cache}/clippy/skia")
 export "$skia_env"
-bash scripts/prepare-slint-appimage-runtime.sh
+runtime_env=$(bash scripts/prepare-slint-appimage-runtime.sh "${XDG_CACHE_HOME:-$HOME/.cache}/clippy/appimage")
+export "$runtime_env"
 cargo build --locked --release -p clippy-slint --bin clippy-slint-qa --no-default-features \
   --features qa-build,linux-release
 cargo build --locked --release --manifest-path apps/ocr-worker/Cargo.toml --target-dir target
-python3 -B scripts/prepare-slint-ocr.py --worker target/release/clippy-ocr-worker --runtime-only
+python3 -B scripts/prepare-slint-ocr.py --worker target/release/clippy-ocr-worker
 (cd apps/translate-worker && cargo build --locked --release --target-dir ../../target)
-python3 -B scripts/prepare-slint-translate.py --worker target/release/clippy-translate-worker --runtime-only
+python3 -B scripts/prepare-slint-translate.py --worker target/release/clippy-translate-worker
 cargo-packager --config apps/slint/Packager.qa.toml --formats deb,appimage
+# 打包 .deb 后注入 postrm 以支持卸载清理按需下载的模型目录（保留历史库与配置）
+bash scripts/inject-deb-postrm.sh target/packager/slint-qa/clippy-slint-qa_*_amd64.deb com.clippy.qa.slint
 ```
 
 Linux 构建机用 Python 3 准备 OCR 与离线翻译运行库，用 `patchelf` 固定 AppImage 与 deb 共用的加载路径。

@@ -9,7 +9,7 @@
   `apps/legacy-tauri/frontend/package-lock.json`。
 - Rust stable，默认 host 为 `x86_64-pc-windows-msvc`，安装 rustfmt、clippy。
 - Visual Studio C++ Build Tools 与 Windows SDK；MSVC 链接器和 SDK 必须实际可用。
-- WebView2 Runtime；Windows 11 通常已经提供，仍需核对本机安装。
+- WebView2 Runtime（仅维护 legacy v0.1.x 时需要；v2.0 Slint 原生应用不依赖 WebView2）。
 - Python 3，`python.exe` 必须是真实可运行解释器，不能只使用 WindowsApps 的执行别名。
 
 系统前置依赖以 [Tauri 官方 Windows 说明](https://v2.tauri.app/start/prerequisites/#windows) 为准。
@@ -34,7 +34,7 @@ unwind 时保留自己的临时目录，测试输出中的 `CLIPPY_RECORDING_TES
 在仓库根目录的 Windows PowerShell 5.1 或 PowerShell 7 中运行：
 
 ```powershell
-# 默认构建：Python 合同、Rust、vendor WGC、前端与生产入口
+# 默认 Current 门禁：core + Slint v2.0（含双独立 Worker、vendor WGC、契约与 PE 闭合）
 ./scripts/ci-windows.ps1
 
 # 最新分支音频/设备选择等录屏 QA 实现：追加非默认 feature 编译、lint 和全量测试
@@ -48,7 +48,6 @@ unwind 时保留自己的临时目录，测试输出中的 `CLIPPY_RECORDING_TES
 
 # 开发期分段定位；任一子集都只能形成部分证据
 ./scripts/ci-windows.ps1 -Segment Core
-./scripts/ci-windows.ps1 -Segment Legacy -Quick
 ./scripts/ci-windows.ps1 -Segment Slint
 ```
 
@@ -155,7 +154,7 @@ node scripts/verify-windows-qa-runtime.mjs --manifest $runtime.manifestPath --co
 流程见 [`native-qa.md`](native-qa.md)。Windows 10/11 记录分别生成，不把模板记作通过：
 
 ```powershell
-node scripts/manual-qa.mjs template --profile windows-11-x64 --sha <完整SHA> --version 0.1.20 --output <记录路径>
+node scripts/manual-qa.mjs template --profile windows-11-x64 --sha <完整SHA> --version 2.0.2 --output <记录路径>
 node scripts/manual-qa.mjs verify --input <记录路径> --output <报告路径>
 ```
 

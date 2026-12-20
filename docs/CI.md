@@ -35,12 +35,12 @@ CI；只有真实安装包和桌面交互可以关闭 Native/人工 QA 项。
 
 | 步骤 | 命令 | 说明 |
 |------|------|------|
-| 脚本与网关契约 | `verify-recording-codec-supply-chain.mjs` / `verify-xcap-patch.mjs` / `node --test` | 核对录屏供应链、xcap patch、Slint 发布与 UI/i18n 契约、`workers/cf-translate` 网关及 `scripts/test_*.py` |
-| 共享发布脚本 Vitest | `apps/legacy-tauri/frontend` (`npm ci` + 5 个 Vitest 用例) | 验证 `windows-qa-runtime`、`qa-build-info`、`release-backend`、`slint-workspace`、`toolchain-pinning` |
+| 脚本与网关契约 | `verify-recording-codec-supply-chain.mjs` / `verify-xcap-patch.mjs` / `check-gnome-extension.sh` / `node --test` | 核对录屏供应链、xcap patch、GNOME 扩展 v10 语法与清单、Slint 发布与 UI/i18n 契约、`workers/cf-translate`（Bearer-only `/v1`）网关及 `scripts/test_*.py` |
+| 共享发布脚本 Vitest | `apps/legacy-tauri/frontend` (`npm ci` + 6 个 Vitest 用例) | 验证 `windows-qa-runtime`、`qa-build-info`、`release-backend`、`slint-workspace`、`toolchain-pinning`、`rust-audit-workflow` |
 | Rust 格式与静态检查 | `cargo fmt` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` | 检查共享 crates、`apps/slint` 与 `apps/ocr-worker` / `apps/translate-worker`，所有 warning 视为 error |
-| Rust 单元测试与 X11 回归 | `cargo test` + `xvfb-run` Slint X11 测试 | 共享层、双独立 Worker 与无头 X11 Slint 交互回归 |
-| Rust 依赖审计 | `cargo-audit 0.22.2` | 固定工具版本，以进程退出码拒绝 RustSec vulnerability；warning 保持可见 |
-| 原生平台检查 | Windows & macOS `cargo check/clippy/test` | Windows 另跑 `slint-release.test.mjs`、`check-slint-ui-contracts.test.mjs`、`worker.test.mjs`、`test_*.py` 与 OCR 质量契约 |
+| Rust 单元测试与 X11 回归 | `cargo test` + `xvfb-run` Slint X11 测试（FemtoVG & `linux-release` Skia Software） | 共享层、双独立 Worker 及无头 X11 下默认与 `winit-skia-software` 交互回归 |
+| Rust 依赖审计 | `cargo-audit 0.22.2`（固定官方二进制 SHA-256） | 以进程退出码审计根 `Cargo.lock`、`apps/ocr-worker/Cargo.lock`、`apps/translate-worker/Cargo.lock` 与 `apps/legacy-tauri/native/vendor/xcap/Cargo.lock`，拒绝 RustSec vulnerability |
+| 原生平台检查 | Windows & macOS `cargo check/clippy/test` | 另跑 `verify-recording-codec-supply-chain.mjs`、`verify-xcap-patch.mjs`、`slint-release.test.mjs`、`check-slint-ui-contracts.test.mjs`、`worker.test.mjs` 与 `scripts/test_*.py` |
 | legacy 录屏原型 | 手动 `legacy_recording_prototype=true` | 仅维护旧原型时编译，不属于 v2.0 默认门禁 |
 
 ### 环境
@@ -162,8 +162,8 @@ cd apps/legacy-tauri/native && cargo test
 cd apps/legacy-tauri/frontend && npx vitest run
 ```
 
-`ci-local.sh` 默认 `current` 运行 core/platform/storage、Slint（`apps/slint`）、双独立 Worker（`apps/ocr-worker` / `apps/translate-worker`）、`workers/cf-translate` 网关测试、Slint 发布与 UI/i18n 契约、OCR/翻译打包 Python 单测、共享 Vitest 套件与 X11 桌面回归，构成 v2.0 当前宿主完整
-门禁。legacy 段仍保留 Cargo、X11/GNOME、IPC/HTML、Node、DOM/Canvas/布局与 Vite 检查，但只有
+`ci-local.sh` 默认 `current` 运行 core/platform/storage、Slint（`apps/slint`）、双独立 Worker（`apps/ocr-worker` / `apps/translate-worker`）、`check-gnome-extension.sh`（v10）、`workers/cf-translate` 网关测试、Slint 发布与 UI/i18n 契约、OCR/翻译打包 Python 单测、6 项共享 Vitest 套件（含 `rust-audit-workflow.test.js`）与 X11 桌面回归（设置 `CLIPPY_TEST_SKIA=1` 或 `SLINT_SKIA_CACHE` 时追加 `linux-release` Skia Software X11 回归），构成 v2.0 当前宿主完整
+门禁。legacy 段仍保留 Cargo、X11、IPC/HTML、Node、DOM/Canvas/布局与 Vite 检查，但只有
 `--segment legacy` 或 `--segment all` 才执行；`--quick` 也只适用于这两种旧版维护模式。
 
 ## Release（release.yml）
@@ -290,7 +290,7 @@ git push origin vx.y.z
 | `cargo fmt -- --check` 失败 | 代码未格式化 | 根目录及 `apps/{ocr-worker,translate-worker}` 执行 `cargo fmt` |
 | `cargo clippy` 失败 | 代码有 warning | 按 clippy 提示修复（含 `apps/slint` 与双独立 worker） |
 | Release 版本验证失败 | tag 不是 SemVer、`slint-release.mjs check` 发现清单版本不一致、CHANGELOG 缺章节或 tag 不在发布分支 | 同步所有 Crate/Packager 版本、CHANGELOG 或 tag 来源 |
-| UI 契约 / 网关 / Vitest 失败 | Slint `.slint`/PO 映射缺漏、Workers 网关或发布脚本单测不通过 | 本地执行 `node --test scripts/*.test.mjs workers/cf-translate/test/worker.test.mjs` 或共享 Vitest 套件复现 |
+| UI 契约 / 网关 / GNOME / Vitest 失败 | Slint `.slint`/PO 映射缺漏、Workers 网关、GNOME 扩展 v10 或发布/审计脚本单测不通过 | 本地执行 `bash scripts/check-gnome-extension.sh`、`node --test scripts/*.test.mjs workers/cf-translate/test/worker.test.mjs` 或共享 Vitest 套件（含 `rust-audit-workflow.test.js`）复现 |
 | 默认依赖图缺少 `pipewire v` 或 vendored `libspa` | GNOME Wayland 快路径被裁掉或 Jammy 兼容补丁失效 | 恢复非可选 PipeWire 依赖，并在 Ubuntu 22/24 重跑编译和真机性能验证 |
 | macOS Ad-Hoc 校验失败 | `.app` 没有严格签名、不是 `Signature=adhoc` 或架构不匹配 | 检查 macOS 覆盖配置、目标 triple 与 Tauri bundle 输出 |
 | NSIS/macOS `.sig` 缺失 | Tauri updater 私钥未配置或构建未生成 updater artifact | 检查 `TAURI_SIGNING_PRIVATE_KEY*` 与 `createUpdaterArtifacts` |
