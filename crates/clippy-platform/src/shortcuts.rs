@@ -278,7 +278,7 @@ impl Shortcuts {
             if event.state() == HotKeyState::Pressed {
                 let action = dispatch_bindings
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .iter()
                     .find_map(|(action, key)| (key.id() == event.id()).then_some(*action));
                 if let Some(action) = action {
@@ -377,7 +377,7 @@ impl NativeShortcuts {
             );
         }
         // 交换动作使用的按键只需换分派表，仍然需要的物理按键始终保留注册。
-        *self.active.lock().unwrap() = next.0.into();
+        *self.active.lock().unwrap_or_else(|e| e.into_inner()) = next.0.into();
         Ok(())
     }
 }
