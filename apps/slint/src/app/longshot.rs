@@ -31,11 +31,12 @@ use slint::{
 use slint::{LogicalPosition, LogicalSize};
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use slint::{PhysicalPosition, PhysicalSize};
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     cell::Cell,
     rc::Rc,
     sync::{
-        atomic::{AtomicU64, Ordering},
         mpsc::{self, SyncSender},
         Arc,
     },
