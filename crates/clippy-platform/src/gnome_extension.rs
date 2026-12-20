@@ -12,7 +12,7 @@ use std::{
 use zbus::{connection::Builder, zvariant::OwnedValue, Connection, Proxy};
 
 const UUID: &str = "clippy-windows@clippy.local";
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 const LEGACY_SHORTCUT_PROTOCOL_VERSION: u32 = 6;
 const METADATA: &str =
     include_str!("../../../gnome-extension/clippy-windows@clippy.local/metadata.json");
@@ -603,12 +603,47 @@ pub(crate) fn windows() -> Result<Vec<ShellWindow>> {
     })
 }
 
+/// 查询当前进程指定标题窗口的 GNOME Shell 逻辑坐标 `(x, y)`。
+pub fn window_origin(pid: u32, title: &str) -> Result<Option<(i32, i32)>> {
+    Ok(window_rect(pid, title)?.map(|(x, y, _, _)| (x, y)))
+}
+
+/// 查询当前进程指定标题窗口的 GNOME Shell 逻辑矩形 `(x, y, width, height)`。
+pub fn window_rect(pid: u32, title: &str) -> Result<Option<(i32, i32, i32, i32)>> {
+    if title.is_empty() {
+        return Ok(None);
+    }
+    Ok(windows()?
+        .into_iter()
+        .find(|window| window.pid == pid && window.title == title)
+        .map(|window| (window.x, window.y, window.width, window.height)))
+}
+
 /// 在 GNOME Wayland 下请求扩展激活 Clippy 自己的窗口，绕过客户端聚焦限制。
 ///
 /// 扩展未安装、尚未注销升级到 v7（`UnknownMethod`）或当前找不到窗口时安全返回 `Ok(false)`。
 pub fn activate_window(pid: u32, title: &str, above: bool) -> Result<bool> {
     call_window_bool(title, "ActivateWindow", |token| {
         (token, pid, title.to_owned(), above)
+    })
+}
+
+/// 在 GNOME Wayland 下预先登记即将显示窗口的摆放坐标与置顶状态（D-Bus v9）。
+///
+/// 扩展会在窗口创建或首次映射时即刻搬到目标位置并跳过 GNOME Shell 缩放弹出动画；
+/// 若扩展尚未升级到 v9（`UnknownMethod`）则安全返回 `Ok(false)`，由调用方回退 `PlaceWindow`。
+pub fn prepare_window_placement(
+    pid: u32,
+    marker: &str,
+    position: Option<(i32, i32)>,
+    above: bool,
+) -> Result<bool> {
+    let (x, y, reposition) = match position {
+        Some((x, y)) => (x, y, true),
+        None => (0, 0, false),
+    };
+    call_window_bool(marker, "PrepareWindowPlacement", |token| {
+        (token, pid, marker.to_owned(), x, y, reposition, above)
     })
 }
 
@@ -851,6 +886,7 @@ mod tests {
         assert!(embedded().shell_versions.contains(&"50".to_owned()));
         assert!(SCRIPT.contains(&format!("const PROTOCOL_VERSION = {VERSION};")));
         assert!(SCRIPT.contains("<method name=\"PlaceWindow\">"));
+        assert!(SCRIPT.contains("<method name=\"PrepareWindowPlacement\">"));
         assert!(SCRIPT.contains("<method name=\"ActivateWindow\">"));
         assert!(SCRIPT.contains("<method name=\"ShowCaptureBorder\">"));
         assert!(SCRIPT.contains("<method name=\"HideCaptureBorder\">"));

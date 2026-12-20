@@ -9,7 +9,8 @@
     "start": "wrangler dev",
     "deploy": "wrangler deploy",
     "test": "node --test test/worker.test.mjs",
-    "bench": "node scripts/benchmark-models.mjs"
+    "bench": "node scripts/benchmark-models.mjs",
+    "bench:formula": "node scripts/benchmark-formula.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

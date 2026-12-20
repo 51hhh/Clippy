@@ -94,6 +94,16 @@ const IFACE = `
       <arg type="i" direction="out" name="stride"/>
       <arg type="s" direction="out" name="format"/>
     </method>
+    <method name="PrepareWindowPlacement">
+      <arg type="s" direction="in" name="token"/>
+      <arg type="u" direction="in" name="pid"/>
+      <arg type="s" direction="in" name="marker"/>
+      <arg type="i" direction="in" name="x"/>
+      <arg type="i" direction="in" name="y"/>
+      <arg type="b" direction="in" name="reposition"/>
+      <arg type="b" direction="in" name="above"/>
+      <arg type="b" direction="out" name="prepared"/>
+    </method>
     <method name="PlaceWindow">
       <arg type="s" direction="in" name="token"/>
       <arg type="u" direction="in" name="pid"/>
@@ -133,7 +143,9 @@ const OBJECT_PATH = '/org/gnome/Shell/Extensions/ClippyWindows';
 /// gnome-shell 只在登录时加载扩展（ReloadExtension 实测已废弃，直接报
 /// "is deprecated and does not work"），所以升级后磁盘上是新版、跑着的是旧版，
 /// 这个版本号就是区分两者的唯一依据。
-const PROTOCOL_VERSION = 8;
+const PROTOCOL_VERSION = 9;
+const PENDING_PLACEMENT_TTL_MS = 5000;
+const MAX_PENDING_PLACEMENTS = 32;
 
 /// 截图落地目录名，挂在 XDG_RUNTIME_DIR 下（tmpfs、0700、注销即清）。
 /// 必须与 Rust 侧 shell_extension.rs 的 SCREENSHOT_DIR_NAME 一致。
@@ -156,6 +168,15 @@ export default class ClippyWindowsExtension extends Extension {
         this._captureKeys = new Map();
         this._captureSerial = 0;
         this._captureBorder = [];
+        this._pendingPlacements = new Map();
+        this._watchedWindows = new Map();
+        this._mapConfirm = new WeakMap();
+        this._windowCreated = global.display.connect('window-created', (_display, window) => {
+            this._onWindowCreated(window);
+        });
+        this._windowMapped = global.window_manager.connect('map', (_shellwm, actor) => {
+            this._onWindowMapped(actor);
+        });
         this._accelerator = global.display.connect('accelerator-activated', (_display, action) => {
             for (const key of this._captureKeys.values()) {
                 if (key.action === action)
@@ -173,6 +194,29 @@ export default class ClippyWindowsExtension extends Extension {
 
     disable() {
         this._clearCaptureBorder();
+        if (this._windowCreated) {
+            global.display.disconnect(this._windowCreated);
+            this._windowCreated = 0;
+        }
+        if (this._windowMapped) {
+            global.window_manager.disconnect(this._windowMapped);
+            this._windowMapped = 0;
+        }
+        if (this._pendingPlacements) {
+            for (const entry of this._pendingPlacements.values()) {
+                if (entry.timerId)
+                    GLib.Source.remove(entry.timerId);
+            }
+            this._pendingPlacements.clear();
+            this._pendingPlacements = null;
+        }
+        if (this._watchedWindows) {
+            for (const window of [...this._watchedWindows.keys()])
+                this._unwatchWindow(window);
+            this._watchedWindows.clear();
+            this._watchedWindows = null;
+        }
+        this._mapConfirm = null;
         for (const key of this._captureKeys.values())
             this._releaseCapture(key);
         global.display.disconnect(this._accelerator);
@@ -643,9 +687,165 @@ export default class ClippyWindowsExtension extends Extension {
         if (typeof title !== 'string' || title.length === 0)
             return null;
         return global.get_window_actors()
+            .filter(actor => actor && !actor.is_destroyed?.() && actor.meta_window)
             .map(actor => actor.meta_window)
             .find(candidate => candidate.get_pid() === pid &&
                 (candidate.get_title() ?? '') === title) ?? null;
+    }
+
+    PrepareWindowPlacement(token, pid, marker, x, y, reposition, above) {
+        if (!this._tokenMatches(token)) {
+            throw Gio.DBusError.new_for_dbus_error(
+                'org.freedesktop.DBus.Error.AccessDenied',
+                'Clippy window placement requires a matching token');
+        }
+        if (typeof marker !== 'string' || marker.length === 0)
+            return false;
+
+        const key = `${pid}\0${marker}`;
+        const entry = {pid, marker, x, y, reposition, above, timerId: 0};
+        const existing = this._findOwnWindow(pid, marker);
+        if (existing) {
+            this._deletePendingKey(key);
+            this._applyPlacement(existing, entry, false);
+            return true;
+        }
+
+        this._deletePendingKey(key);
+        while (this._pendingPlacements.size >= MAX_PENDING_PLACEMENTS) {
+            const oldest = this._pendingPlacements.keys().next().value;
+            if (oldest === undefined)
+                break;
+            this._deletePendingKey(oldest);
+        }
+        entry.timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PENDING_PLACEMENT_TTL_MS, () => {
+            if (this._pendingPlacements?.get(key) === entry) {
+                entry.timerId = 0;
+                this._pendingPlacements.delete(key);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+        this._pendingPlacements.set(key, entry);
+        return true;
+    }
+
+    _deletePendingKey(key) {
+        const previous = this._pendingPlacements?.get(key);
+        if (!previous)
+            return;
+        if (previous.timerId) {
+            GLib.Source.remove(previous.timerId);
+            previous.timerId = 0;
+        }
+        this._pendingPlacements.delete(key);
+    }
+
+    _hasPendingForPid(pid) {
+        if (!this._pendingPlacements || this._pendingPlacements.size === 0)
+            return false;
+        for (const entry of this._pendingPlacements.values()) {
+            if (entry.pid === pid)
+                return true;
+        }
+        return false;
+    }
+
+    _applyPlacement(window, entry, skipEffect) {
+        // 置顶先做：move_frame 之后再 make_above 会让窗口先在旧层闪一下。
+        if (entry.above)
+            window.make_above();
+        else
+            window.unmake_above();
+        // user_op = false：这不是用户拖窗口，不该打断 Mutter 的贴边/平铺状态记忆。
+        if (entry.reposition)
+            window.move_frame(false, entry.x, entry.y);
+        if (skipEffect) {
+            const actor = window.get_compositor_private();
+            if (actor && typeof Main.wm?.skipNextEffect === 'function')
+                Main.wm.skipNextEffect(actor);
+        }
+    }
+
+    _tryConsumePlacement(window, skipEffect, rememberForMap) {
+        const title = window.get_title() ?? '';
+        if (title.length === 0)
+            return false;
+        const key = `${window.get_pid()}\0${title}`;
+        const entry = this._pendingPlacements?.get(key);
+        if (!entry)
+            return false;
+        this._deletePendingKey(key);
+        this._applyPlacement(window, entry, skipEffect);
+        if (rememberForMap)
+            this._mapConfirm?.set(window, entry);
+        return true;
+    }
+
+    _watchWindow(window) {
+        if (!this._watchedWindows || this._watchedWindows.has(window))
+            return;
+        const titleId = window.connect('notify::title', () => {
+            if (this._tryConsumePlacement(window, true, true))
+                this._unwatchWindow(window);
+        });
+        const unmanagedId = window.connect('unmanaged', () => {
+            this._mapConfirm?.delete(window);
+            this._unwatchWindow(window);
+        });
+        this._watchedWindows.set(window, {titleId, unmanagedId});
+    }
+
+    _unwatchWindow(window) {
+        const entry = this._watchedWindows?.get(window);
+        if (!entry)
+            return;
+        this._watchedWindows.delete(window);
+        try {
+            window.disconnect(entry.titleId);
+        } catch (_error) {
+        }
+        try {
+            window.disconnect(entry.unmanagedId);
+        } catch (_error) {
+        }
+    }
+
+    _onWindowCreated(window) {
+        if (!window || !this._pendingPlacements || this._pendingPlacements.size === 0)
+            return;
+        if (!this._hasPendingForPid(window.get_pid()))
+            return;
+        if (this._tryConsumePlacement(window, true, true))
+            return;
+        this._watchWindow(window);
+    }
+
+    _onWindowMapped(actor) {
+        const window = actor?.meta_window;
+        if (!window)
+            return;
+        const confirmed = this._mapConfirm?.get(window);
+        if (confirmed) {
+            this._unwatchWindow(window);
+            this._mapConfirm.delete(window);
+            if (confirmed.above)
+                window.make_above();
+            else
+                window.unmake_above();
+            if (confirmed.reposition) {
+                const rect = window.get_frame_rect();
+                if (Math.abs(rect.x - confirmed.x) > 1 || Math.abs(rect.y - confirmed.y) > 1)
+                    window.move_frame(false, confirmed.x, confirmed.y);
+            }
+            return;
+        }
+        if (this._pendingPlacements && this._pendingPlacements.size > 0 &&
+            this._tryConsumePlacement(window, false, false)) {
+            this._unwatchWindow(window);
+            return;
+        }
+        if (!this._hasPendingForPid(window.get_pid()))
+            this._unwatchWindow(window);
     }
 
     PlaceWindow(token, pid, marker, x, y, reposition, above) {
@@ -658,14 +858,7 @@ export default class ClippyWindowsExtension extends Extension {
         if (!window)
             return false;
 
-        // 置顶先做：move_frame 之后再 make_above 会让窗口先在旧层闪一下。
-        if (above)
-            window.make_above();
-        else
-            window.unmake_above();
-        // user_op = false：这不是用户拖窗口，不该打断 Mutter 的贴边/平铺状态记忆。
-        if (reposition)
-            window.move_frame(false, x, y);
+        this._applyPlacement(window, {x, y, reposition, above}, false);
         return true;
     }
 

@@ -127,6 +127,23 @@ pub fn fetch_openai_model_catalog(
     super::providers::openai_compatible::list_model_catalog(endpoint, credentials)
 }
 
+pub use super::providers::openai_compatible::FormulaVisionResult;
+
+/// 调用支持视觉输入的 OpenAI 兼容端点识别图片中的数学公式为 LaTeX（附带实际执行模型与降级信息）。
+pub fn recognize_formula_vision(
+    endpoint: &str,
+    model: Option<&str>,
+    png_bytes: &[u8],
+    credentials: &ProviderCredentials,
+) -> Result<FormulaVisionResult, TranslationError> {
+    super::providers::openai_compatible::recognize_formula_vision(
+        endpoint,
+        model,
+        png_bytes,
+        credentials,
+    )
+}
+
 /// provider 到实现的唯一映射。
 fn provider_client(provider: TranslationProvider) -> &'static dyn ProviderClient {
     match provider {

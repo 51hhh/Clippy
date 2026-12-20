@@ -1,13 +1,26 @@
 use super::layout_rules::{group_document, FormattedBlock, LayoutBox};
+use super::table_grid::group_document_with_image;
 use clippy_ocr_protocol::Line;
+use image::RgbaImage;
 
-pub(super) fn group_lines_structured(lines: &[Line]) -> Vec<FormattedBlock> {
+pub(super) fn group_lines_structured_with_image(
+    image: Option<&RgbaImage>,
+    lines: &[Line],
+) -> Vec<FormattedBlock> {
     let boxes: Vec<LayoutBox> = lines
         .iter()
         .enumerate()
         .map(|(index, line)| LayoutBox::from_quad(index as u32, line.text.as_str(), &line.quad))
         .collect();
-    group_document(&boxes)
+    match image {
+        Some(img) => group_document_with_image(img, &boxes),
+        None => group_document(&boxes),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn group_lines_structured(lines: &[Line]) -> Vec<FormattedBlock> {
+    group_lines_structured_with_image(None, lines)
 }
 
 #[cfg(test)]

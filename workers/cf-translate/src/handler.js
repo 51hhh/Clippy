@@ -5,13 +5,16 @@ import {
   buildTranslationMessages,
   cleanTranslatedOutput,
   extractAiText,
+  hasMultimodalContent,
   prepareMessagesForModel,
   resolveFallbackModel,
   resolveModel,
+  resolveVisionModel,
 } from "./models.js";
 import { renderSetupPage } from "./setup-page.js";
 
 const DEFAULT_MAX_INPUT_BYTES = 64 * 1024;
+const DEFAULT_MAX_MULTIMODAL_BYTES = 4 * 1024 * 1024;
 const DEFAULT_CACHE_TTL_SECONDS = 86_400;
 const TOKEN_HASH_KEY = "token_hash";
 
@@ -250,9 +253,11 @@ async function authorize(request, env, pathToken) {
   return verifyPresentedToken(pathToken || bearerToken, env);
 }
 
-function maxInputBytes(env) {
-  const parsed = Number.parseInt(String(env?.MAX_INPUT_BYTES ?? DEFAULT_MAX_INPUT_BYTES), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_INPUT_BYTES;
+function maxInputBytes(env, { allowMultimodal = false } = {}) {
+  const raw = allowMultimodal ? env?.MAX_MULTIMODAL_BYTES : env?.MAX_INPUT_BYTES;
+  const fallback = allowMultimodal ? DEFAULT_MAX_MULTIMODAL_BYTES : DEFAULT_MAX_INPUT_BYTES;
+  const parsed = Number.parseInt(String(raw ?? fallback), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function cacheTtlSeconds(env) {
@@ -260,18 +265,19 @@ function cacheTtlSeconds(env) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_CACHE_TTL_SECONDS;
 }
 
-async function readJsonBody(request, limitBytes) {
+async function readJsonBody(request, limitBytes, limitName = "MAX_INPUT_BYTES") {
   const declaredLength = request.headers.get("Content-Length");
   if (declaredLength !== null) {
     const parsedLength = Number(declaredLength);
     if (Number.isFinite(parsedLength) && parsedLength > limitBytes) {
       return {
-        error: errorResponse(413, "Request payload exceeds MAX_INPUT_BYTES.", "payload_too_large"),
+        error: errorResponse(413, `Request payload exceeds ${limitName}.`, "payload_too_large"),
       };
     }
   }
 
   let raw;
+  let byteLength = 0;
   if (request.body && typeof request.body.getReader === "function") {
     const reader = request.body.getReader();
     const chunks = [];
@@ -287,7 +293,7 @@ async function readJsonBody(request, limitBytes) {
           if (totalBytes > limitBytes) {
             await reader.cancel().catch(() => {});
             return {
-              error: errorResponse(413, "Request payload exceeds MAX_INPUT_BYTES.", "payload_too_large"),
+              error: errorResponse(413, `Request payload exceeds ${limitName}.`, "payload_too_large"),
             };
           }
           chunks.push(value);
@@ -296,6 +302,7 @@ async function readJsonBody(request, limitBytes) {
     } catch {
       return { error: errorResponse(400, "Malformed JSON request body.", "invalid_json") };
     }
+    byteLength = totalBytes;
     const merged = new Uint8Array(totalBytes);
     let offset = 0;
     for (const chunk of chunks) {
@@ -305,19 +312,22 @@ async function readJsonBody(request, limitBytes) {
     raw = new TextDecoder().decode(merged);
   } else {
     raw = await request.text();
-    if (new TextEncoder().encode(raw).length > limitBytes) {
-      return { error: errorResponse(413, "Request payload exceeds MAX_INPUT_BYTES.", "payload_too_large") };
+    byteLength = new TextEncoder().encode(raw).length;
+    if (byteLength > limitBytes) {
+      return {
+        error: errorResponse(413, `Request payload exceeds ${limitName}.`, "payload_too_large"),
+      };
     }
   }
 
   try {
-    return { body: JSON.parse(raw) };
+    return { body: JSON.parse(raw), byteLength };
   } catch {
     return { error: errorResponse(400, "Malformed JSON request body.", "invalid_json") };
   }
 }
 
-async function runModelWithFallback({ env, modelSpec, aiPayload }) {
+async function runModelWithFallback({ env, modelSpec, aiPayload, multimodal = false }) {
   const gatewayId = String(env?.AI_GATEWAY_ID ?? "").trim();
   const options = gatewayId ? { gateway: { id: gatewayId } } : undefined;
 
@@ -327,7 +337,7 @@ async function runModelWithFallback({ env, modelSpec, aiPayload }) {
       : await env.AI.run(spec.id, payload);
     const cleaned = cleanTranslatedOutput(extractAiText(rawResult));
     if (!cleaned) {
-      throw new Error(`Model ${spec.id} returned an empty translation`);
+      throw new Error(`Model ${spec.id} returned an empty response`);
     }
     return cleaned;
   };
@@ -336,7 +346,7 @@ async function runModelWithFallback({ env, modelSpec, aiPayload }) {
     const text = await invoke(modelSpec, aiPayload);
     return { text, modelUsed: modelSpec, fallbackUsed: false };
   } catch (primaryError) {
-    const fallback = resolveFallbackModel(modelSpec, env);
+    const fallback = resolveFallbackModel(modelSpec, env, { multimodal });
     if (!fallback) {
       throw primaryError;
     }
@@ -344,7 +354,16 @@ async function runModelWithFallback({ env, modelSpec, aiPayload }) {
   }
 }
 
-async function executeTranslation({ env, ctx, deps, modelSpec, payloadForCache, aiPayload, runFallbackBuild }) {
+async function executeTranslation({
+  env,
+  ctx,
+  deps,
+  modelSpec,
+  payloadForCache,
+  aiPayload,
+  runFallbackBuild,
+  multimodal = false,
+}) {
   const ttl = cacheTtlSeconds(env);
   const cache = deps?.cache ?? (typeof caches !== "undefined" ? caches.default : null);
   let cacheRequest = null;
@@ -359,7 +378,7 @@ async function executeTranslation({ env, ctx, deps, modelSpec, payloadForCache, 
     }
   }
 
-  let outcome = await runModelWithFallback({ env, modelSpec, aiPayload });
+  let outcome = await runModelWithFallback({ env, modelSpec, aiPayload, multimodal });
   if (outcome.fallback) {
     const fbSpec = outcome.fallback;
     const fbPrepared = runFallbackBuild(fbSpec);
@@ -488,6 +507,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
         id: entry.id,
         alias: entry.alias,
         type: entry.type,
+        vision: Boolean(entry.vision),
         tier: entry.tier,
         badge: entry.badge,
         neurons_per_call: entry.neuronsPerCall,
@@ -501,7 +521,12 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
     return errorResponse(405, "Method not allowed.", "method_not_allowed");
   }
 
-  const parsed = await readJsonBody(request, maxInputBytes(env));
+  const isChatCompletions = innerPath === "/v1/chat/completions";
+  const parsed = await readJsonBody(
+    request,
+    maxInputBytes(env, { allowMultimodal: isChatCompletions }),
+    isChatCompletions ? "MAX_MULTIMODAL_BYTES" : "MAX_INPUT_BYTES"
+  );
   if (parsed.error) {
     return parsed.error;
   }
@@ -530,6 +555,11 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
         "invalid_messages"
       );
     }
+    const multimodal = hasMultimodalContent(body.messages);
+    if (!multimodal && parsed.byteLength > maxInputBytes(env, { allowMultimodal: false })) {
+      return errorResponse(413, "Request payload exceeds MAX_INPUT_BYTES.", "payload_too_large");
+    }
+
     let temperature = 0;
     if (body?.temperature !== undefined) {
       if (
@@ -546,7 +576,18 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       }
       temperature = body.temperature;
     }
-    const modelSpec = resolveModel(body?.model, env);
+
+    let modelSpec = null;
+    let visionRerouted = false;
+    if (multimodal) {
+      const visionResolved = resolveVisionModel(body?.model, env);
+      if (visionResolved) {
+        modelSpec = visionResolved.modelSpec;
+        visionRerouted = visionResolved.rerouted;
+      }
+    } else {
+      modelSpec = resolveModel(body?.model, env);
+    }
     if (!modelSpec) {
       return errorResponse(400, `Unsupported model: ${String(body?.model ?? "")}`, "unsupported_model");
     }
@@ -562,7 +603,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       temperature,
     });
 
-    if (!prepared.sourceText.trim()) {
+    if (!prepared.multimodal && !prepared.sourceText.trim()) {
       return errorResponse(400, "Translation input is empty.", "empty_input");
     }
 
@@ -572,8 +613,9 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       ctx,
       deps,
       modelSpec,
+      multimodal: prepared.multimodal,
       payloadForCache: allowCache
-        ? { route: "chat", model: modelSpec.id, alias: modelSpec.alias, payload: prepared.aiPayload }
+        ? { version: 2, route: "chat", model: modelSpec.id, alias: modelSpec.alias, payload: prepared.aiPayload }
         : null,
       aiPayload: prepared.aiPayload,
       runFallbackBuild: (fbSpec) =>
@@ -605,9 +647,11 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
         ],
         clippy_meta: {
           alias: result.modelAlias,
+          multimodal: prepared.multimodal,
           detected_source_language: prepared.direction.detectedSource,
           target_language: prepared.direction.target,
           fallback_used: result.fallbackUsed,
+          vision_rerouted: visionRerouted,
           cache: result.cacheStatus,
         },
       },
@@ -617,6 +661,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
         "X-Clippy-Cache": result.cacheStatus,
         "X-Clippy-Direction": `${prepared.direction.detectedSource ?? prepared.direction.source}->${prepared.direction.target}`,
         ...(result.fallbackUsed ? { "X-Clippy-Fallback": "1" } : {}),
+        ...(visionRerouted ? { "X-Clippy-Vision-Rerouted": "1" } : {}),
       }
     );
   }

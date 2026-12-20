@@ -7,17 +7,20 @@ use anyhow::{anyhow, Result};
 use clippy_capture::{
     annotation::{arrow_wings, Bounds, ObjectDrag},
     editor::{Adjustments, Editor, ImageProject, Tool},
+    project::{DocumentWatermark, WatermarkMode},
 };
 use clippy_core::image_output::SaveTarget;
 use image::RgbaImage;
 use slint::{
-    CloseRequestResponse, Color, ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel,
+    CloseRequestResponse, Color, ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer,
+    VecModel,
 };
 use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
+    time::Duration,
 };
 
 pub(super) const COLORS: [&str; 6] = [
@@ -42,6 +45,40 @@ pub(super) fn text_tool_index() -> usize {
         .iter()
         .position(|tool| *tool == Tool::Text)
         .expect("文字工具可用")
+}
+
+pub(super) fn step_tool_index() -> usize {
+    Tool::ALL
+        .iter()
+        .position(|tool| *tool == Tool::Step)
+        .expect("序号工具可用")
+}
+
+pub(super) fn watermark_mode_index(wm: &DocumentWatermark) -> i32 {
+    match wm.mode {
+        WatermarkMode::Off => 0,
+        WatermarkMode::Corner => 1,
+        WatermarkMode::Tiled => 2,
+    }
+}
+
+pub(super) fn watermark_from_ui(
+    mode: i32,
+    text: &str,
+    include_date: bool,
+    opacity: f32,
+) -> DocumentWatermark {
+    let mode = match mode {
+        1 => WatermarkMode::Corner,
+        2 => WatermarkMode::Tiled,
+        _ => WatermarkMode::Off,
+    };
+    DocumentWatermark {
+        mode,
+        text: text.trim().to_string(),
+        include_date,
+        opacity: opacity.clamp(0.05, 0.85),
+    }
 }
 
 pub(super) fn tool_labels() -> ModelRc<slint::SharedString> {
@@ -112,6 +149,7 @@ pub(super) struct CanvasSession {
     pub(super) stroke: Vec<[f32; 2]>,
     pub(super) drag: Option<ObjectDrag>,
     pub(super) selected_index: Option<usize>,
+    pub(super) step_override: Option<u32>,
 }
 
 impl CanvasSession {
@@ -121,7 +159,18 @@ impl CanvasSession {
             stroke: Vec::new(),
             drag: None,
             selected_index: None,
+            step_override: None,
         }
+    }
+
+    pub(super) fn next_step_number(&self) -> i32 {
+        self.step_override
+            .unwrap_or_else(|| self.document.next_step_number())
+            .clamp(1, 999) as i32
+    }
+
+    pub(super) fn reset_step_counter(&mut self) {
+        self.step_override = Some(1);
     }
 
     pub(super) fn clear_selection(&mut self) {
@@ -348,6 +397,29 @@ impl CanvasSession {
                 label: String::new(),
                 color,
             },
+            Tool::Step => {
+                let dx = f64::from(last[0] - first[0]) * w;
+                let dy = f64::from(last[1] - first[1]) * h;
+                let path = if dx.hypot(dy) >= 12.0 {
+                    format!(
+                        "M {} {} L {} {}",
+                        f64::from(first[0]) * w,
+                        f64::from(first[1]) * h,
+                        f64::from(last[0]) * w,
+                        f64::from(last[1]) * h
+                    )
+                } else {
+                    String::new()
+                };
+                DraftPreview {
+                    active: true,
+                    kind: 12,
+                    bounds: box_bounds,
+                    path,
+                    label: self.next_step_number().to_string(),
+                    color,
+                }
+            }
             Tool::Text => {
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
@@ -489,12 +561,49 @@ impl CanvasSession {
         let Some(&color) = COLORS.get(color_idx) else {
             return FinishOutcome::Unchanged;
         };
+        let step_num = if editor_tool == Tool::Step {
+            self.step_override.take()
+        } else {
+            None
+        };
+        let result = if editor_tool == Tool::Step {
+            self.document.annotate_step(&points, color, size, step_num)
+        } else {
+            self.document
+                .annotate(editor_tool, &points, color, size, text)
+        };
+        match result {
+            Ok(true) => {
+                if let Some(n) = step_num {
+                    self.step_override = Some((n + 1).clamp(1, 999));
+                }
+                // 对齐 legacy：刚放下的标注立即处于选中态，可直接 Delete 或切对象拖动。
+                self.selected_index = self.document.annotation_count().checked_sub(1);
+                FinishOutcome::Rendered
+            }
+            Ok(false) => FinishOutcome::Unchanged,
+            Err(error) => FinishOutcome::Error(error),
+        }
+    }
+
+    pub(super) fn submit_text(
+        &mut self,
+        x: f32,
+        y: f32,
+        color_idx: usize,
+        size: f32,
+        text: &str,
+        capsule: bool,
+    ) -> FinishOutcome {
+        let [x, y] = clamp_norm(x, y);
+        let Some(&color) = COLORS.get(color_idx) else {
+            return FinishOutcome::Unchanged;
+        };
         match self
             .document
-            .annotate(editor_tool, &points, color, size, text)
+            .annotate_text([x, y], color, size, text, capsule)
         {
             Ok(true) => {
-                // 对齐 legacy：刚放下的标注立即处于选中态，可直接 Delete 或切对象拖动。
                 self.selected_index = self.document.annotation_count().checked_sub(1);
                 FinishOutcome::Rendered
             }
@@ -505,11 +614,13 @@ impl CanvasSession {
 
     pub(super) fn undo(&mut self) -> bool {
         self.clear_selection();
+        self.step_override = None;
         self.document.undo()
     }
 
     pub(super) fn redo(&mut self) -> bool {
         self.clear_selection();
+        self.step_override = None;
         self.document.redo()
     }
 
@@ -518,6 +629,7 @@ impl CanvasSession {
             return false;
         };
         self.clear_selection();
+        self.step_override = None;
         self.document.remove_object(index)
     }
 
@@ -554,6 +666,9 @@ pub(super) struct View {
     canvas: CanvasSession,
     current: Arc<RgbaImage>,
     busy: bool,
+    rendering: bool,
+    render_generation: u64,
+    pending_adjustments: Option<Adjustments>,
 }
 
 impl View {
@@ -579,6 +694,15 @@ impl View {
         self.window.set_contrast_value(adj.contrast);
         self.window.set_saturation_value(adj.saturation);
         self.window.set_corner_value(adj.corner_radius);
+        self.window
+            .set_watermark_mode(watermark_mode_index(&adj.watermark));
+        self.window
+            .set_watermark_text(adj.watermark.text.clone().into());
+        self.window
+            .set_watermark_include_date(adj.watermark.include_date);
+        self.window.set_watermark_opacity(adj.watermark.opacity);
+        self.window
+            .set_next_step_number(self.canvas.next_step_number());
         self.window.set_can_undo(self.canvas.document.can_undo());
         self.window.set_can_redo(self.canvas.document.has_redo());
         self.window.set_selected_object(self.canvas.selected_box());
@@ -625,6 +749,7 @@ impl View {
         settings::connect_window_frame(&window, appearance);
         window.set_tools(tool_labels());
         window.set_text_tool_index(text_tool_index() as i32);
+        window.set_step_tool_index(step_tool_index() as i32);
         window.set_object_tool_index(OBJECT_TOOL as i32);
         window.set_eraser_tool_index(ERASER_TOOL as i32);
         window.set_crop_tool_index(CROP_TOOL as i32);
@@ -636,6 +761,9 @@ impl View {
             canvas: CanvasSession::new(document),
             current: image,
             busy: false,
+            rendering: false,
+            render_generation: 0,
+            pending_adjustments: None,
         };
         view.sync_document_state();
 
@@ -652,6 +780,7 @@ impl View {
         window.on_start_stroke(|x, y, px, py, tool| {
             edit_sync(|editor| {
                 let tool = tool as usize;
+                editor.pending_adjustments = None;
                 editor.clear_draft();
                 match editor.canvas.start_stroke(x, y, px, py, tool) {
                     StartOutcome::Unchanged => {}
@@ -681,7 +810,7 @@ impl View {
         });
         window.on_finish_stroke(|x, y, tool, color, size, text| {
             edit_sync(|editor| {
-                editor.clear_draft();
+                editor.pending_adjustments = None;
                 match editor.canvas.finish_stroke(
                     x,
                     y,
@@ -690,17 +819,64 @@ impl View {
                     size,
                     text.as_str(),
                 ) {
-                    FinishOutcome::Unchanged => {}
+                    FinishOutcome::Unchanged => editor.clear_draft(),
                     FinishOutcome::SelectionChanged => {
+                        editor.clear_draft();
                         editor
                             .window
                             .set_selected_object(editor.canvas.selected_box());
                     }
                     FinishOutcome::Rendered => editor.render(),
-                    FinishOutcome::Sample(point) => action(Action::Sample(point)),
-                    FinishOutcome::Error(error) => editor.set_status(error),
+                    FinishOutcome::Sample(point) => {
+                        editor.clear_draft();
+                        action(Action::Sample(point));
+                    }
+                    FinishOutcome::Error(error) => {
+                        editor.clear_draft();
+                        editor.set_status(error);
+                    }
                 }
             })
+        });
+        window.on_submit_text(|x, y, color, size, text, capsule| {
+            edit_sync(|editor| {
+                editor.pending_adjustments = None;
+                match editor.canvas.submit_text(
+                    x,
+                    y,
+                    color.max(0) as usize,
+                    size,
+                    text.as_str(),
+                    capsule,
+                ) {
+                    FinishOutcome::Unchanged => editor.clear_draft(),
+                    FinishOutcome::SelectionChanged => {
+                        editor.clear_draft();
+                        editor
+                            .window
+                            .set_selected_object(editor.canvas.selected_box());
+                    }
+                    FinishOutcome::Rendered => editor.render(),
+                    FinishOutcome::Sample(point) => {
+                        editor.clear_draft();
+                        action(Action::Sample(point));
+                    }
+                    FinishOutcome::Error(error) => {
+                        editor.clear_draft();
+                        editor.set_status(error);
+                    }
+                }
+            })
+        });
+        window.on_reset_step(|| {
+            use_app(|app| {
+                if let Some(editor) = app.editor.as_mut() {
+                    editor.canvas.reset_step_counter();
+                    editor
+                        .window
+                        .set_next_step_number(editor.canvas.next_step_number());
+                }
+            });
         });
         window.on_cancel_gesture(|| {
             edit_sync(|editor| {
@@ -712,13 +888,27 @@ impl View {
         window.on_undo(|| action(Action::Undo));
         window.on_redo(|| action(Action::Redo));
         window.on_adjustments(
-            |grayscale, brightness, contrast, saturation, corner_radius| {
+            |grayscale,
+             brightness,
+             contrast,
+             saturation,
+             corner_radius,
+             watermark_mode,
+             watermark_text,
+             watermark_include_date,
+             watermark_opacity| {
                 action(Action::Adjust(Adjustments {
                     grayscale,
                     brightness,
                     contrast,
                     saturation,
                     corner_radius,
+                    watermark: watermark_from_ui(
+                        watermark_mode,
+                        watermark_text.as_str(),
+                        watermark_include_date,
+                        watermark_opacity,
+                    ),
                 }))
             },
         );
@@ -748,12 +938,16 @@ impl View {
     }
 
     fn render(&mut self) {
-        self.sync_document_state();
+        self.render_generation += 1;
+        let generation = self.render_generation;
+        self.busy = true;
+        self.rendering = true;
         let project = self.canvas.document.snapshot();
         let id = self.id;
-        self.set_busy(true);
-        self.window.set_output_ready(false);
-        self.set_status(tr("Rendering…").to_owned());
+        // 常规渲染在 10~35ms 内完成；仅在超过 120ms 时切换忙态与状态提示，避免工具栏闪烁。
+        Timer::single_shot(Duration::from_millis(120), move || {
+            post(Event::EditorRenderSlow(id, generation));
+        });
         if let Err(error) = thread::Builder::new()
             .name("clippy-render".into())
             .spawn(move || {
@@ -767,17 +961,40 @@ impl View {
         }
     }
 
+    fn render_slow(&self, generation: u64) {
+        if self.rendering && self.render_generation == generation {
+            self.window.set_busy(true);
+            self.window.set_output_ready(false);
+            self.set_status(tr("Rendering…").to_owned());
+        }
+    }
+
     fn rendered(&mut self, result: Result<RgbaImage>) {
+        self.rendering = false;
+        self.render_generation += 1;
+        self.clear_draft();
+        let clearing_render_status = self.window.get_status().as_str() == tr("Rendering…");
         match result {
             Ok(image) => {
                 self.window.set_picture(to_slint(&image));
                 self.current = Arc::new(image);
-                self.set_status(String::new());
+                if clearing_render_status {
+                    self.set_status(String::new());
+                }
                 self.window.set_output_ready(true);
             }
-            Err(error) => self.set_status(message("Could not render image: {0}", &[&error])),
+            Err(error) => {
+                self.set_status(message("Could not render image: {0}", &[&error]));
+                self.window.set_output_ready(true);
+            }
         }
         self.set_busy(false);
+        if let Some(pending) = self.pending_adjustments.take() {
+            if self.canvas.set_adjustments(pending) {
+                self.sync_document_state();
+                self.render();
+            }
+        }
     }
 }
 
@@ -915,6 +1132,12 @@ impl App {
         Ok(())
     }
 
+    pub(super) fn editor_render_slow(&self, id: u64, generation: u64) {
+        if let Some(editor) = self.editor.as_ref().filter(|editor| editor.id == id) {
+            editor.render_slow(generation);
+        }
+    }
+
     pub(super) fn editor_rendered(&mut self, id: u64, result: Result<RgbaImage>) {
         if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id == id) {
             editor.rendered(result);
@@ -969,8 +1192,11 @@ impl App {
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
-        // 保持每个编辑窗口至多一个工作任务，输出未提交时窗口继续承载它的反馈。
+        // 渲染进行中时合并保留最新的参数调节，避免快速拖滑条/输入水印字被静默丢弃并回弹。
         if editor.busy {
+            if let Action::Adjust(adjustments) = action {
+                editor.pending_adjustments = Some(adjustments);
+            }
             return;
         }
         match action {
@@ -979,6 +1205,7 @@ impl App {
                 self.schedule_idle_reclaim();
             }
             Action::Undo => {
+                editor.pending_adjustments = None;
                 if editor.canvas.undo() {
                     editor.render();
                 } else {
@@ -986,6 +1213,7 @@ impl App {
                 }
             }
             Action::Redo => {
+                editor.pending_adjustments = None;
                 if editor.canvas.redo() {
                     editor.render();
                 } else {
@@ -993,6 +1221,7 @@ impl App {
                 }
             }
             Action::DeleteSelected => {
+                editor.pending_adjustments = None;
                 if editor.canvas.delete_selected() {
                     editor.render();
                 } else {
@@ -1151,12 +1380,16 @@ mod tests {
         assert!(measure.path.matches('M').count() >= 3);
 
         assert!(matches!(
-            session.start_stroke(0.2, 0.2, 0.02, 0.02, 11),
+            session.start_stroke(0.2, 0.2, 0.02, 0.02, 12),
             StartOutcome::Draft
         ));
-        assert!(session.move_stroke(0.5, 0.6, 11));
-        assert_eq!(session.draft_preview(11, 0, 4.0, "").kind, 9);
-        assert_eq!(session.draft_preview(12, 0, 4.0, "").kind, 8);
+        assert!(session.move_stroke(0.5, 0.6, 12));
+        assert_eq!(session.draft_preview(12, 0, 4.0, "").kind, 9);
+        assert_eq!(session.draft_preview(13, 0, 4.0, "").kind, 8);
+        assert_eq!(
+            session.draft_preview(step_tool_index(), 0, 4.0, "").kind,
+            12
+        );
         assert_eq!(
             session
                 .draft_preview(text_tool_index(), 0, 4.0, " Hi ")
@@ -1169,5 +1402,50 @@ mod tests {
                 .label,
             "Hi"
         );
+    }
+
+    #[test]
+    fn reset_step_counter_continues_sequentially_and_clears_on_undo() {
+        let image = Arc::new(RgbaImage::from_pixel(160, 120, Rgba([24, 48, 72, 255])));
+        let mut session = CanvasSession::new(Editor::new(image));
+        let step_tool = step_tool_index();
+
+        assert_eq!(session.next_step_number(), 1);
+        assert!(matches!(
+            session.start_stroke(0.2, 0.2, 0.02, 0.02, step_tool),
+            StartOutcome::Draft
+        ));
+        assert!(matches!(
+            session.finish_stroke(0.2, 0.2, step_tool, 0, 4.0, ""),
+            FinishOutcome::Rendered
+        ));
+        assert_eq!(session.next_step_number(), 2);
+
+        session.reset_step_counter();
+        assert_eq!(session.next_step_number(), 1);
+
+        assert!(matches!(
+            session.start_stroke(0.4, 0.4, 0.02, 0.02, step_tool),
+            StartOutcome::Draft
+        ));
+        assert!(matches!(
+            session.finish_stroke(0.4, 0.4, step_tool, 0, 4.0, ""),
+            FinishOutcome::Rendered
+        ));
+        assert_eq!(session.next_step_number(), 2);
+
+        assert!(matches!(
+            session.start_stroke(0.6, 0.6, 0.02, 0.02, step_tool),
+            StartOutcome::Draft
+        ));
+        assert!(matches!(
+            session.finish_stroke(0.6, 0.6, step_tool, 0, 4.0, ""),
+            FinishOutcome::Rendered
+        ));
+        assert_eq!(session.next_step_number(), 3);
+
+        assert!(session.undo());
+        assert_eq!(session.step_override, None);
+        assert_eq!(session.next_step_number(), 2);
     }
 }

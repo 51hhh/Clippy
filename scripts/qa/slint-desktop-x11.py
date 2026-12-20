@@ -75,14 +75,14 @@ def assert_png(data, box, expected):
 
 def toolbar_click(desktop, output, index):
     x, y, width, height = output
-    toolbar_width = 240 * SCALE
+    toolbar_width = 318 * SCALE
     left = max(x + 8 * SCALE, min(AREA[0] + AREA[2] - toolbar_width, x + width - toolbar_width - 8 * SCALE))
     bottom = AREA[1] + AREA[3]
     assert bottom + 62 * SCALE < y + height
     top = bottom + 8 * SCALE
-    wait_for(lambda: screen((round(left + 4), round(top + 23 * SCALE), 1, 1)).get_pixels()[:3]
-             == bytes([32, 33, 36]), "cross-screen toolbar did not appear on the destination display")
-    desktop.click(round(left + (8 + (index + .5) * 32) * SCALE), round(top + 23 * SCALE))
+    wait_for(lambda: qa["is_dark_capture_bar"](screen((round(left + 4 * SCALE), round(top + 22 * SCALE), 1, 1)).get_pixels()),
+             "cross-screen toolbar did not appear on the destination display")
+    desktop.click(round(left + (6 + 15 + index * 33) * SCALE), round(top + 22 * SCALE))
 
 
 def run(binary, root):
@@ -170,25 +170,31 @@ def run(binary, root):
         desktop.focus(open_capture()[LEFT])
         drag_across(START, END)
         toolbar_click(desktop, RIGHT, 0)
-        pin, (x, y, width, _) = wait_for(lambda: qa["titled_window"](qa["PIN_TITLE"]),
-                                         "composite image did not open in the pinned editor")
+        pin, (x, y, width, height) = wait_for(lambda: qa["titled_window"](qa["PIN_TITLE"]),
+                                              "composite image did not open in the pinned editor")
+        bar_id, (bx, by, _, _) = wait_for(lambda: qa["titled_window"](qa["PIN_EDIT_BAR_TITLE"]),
+                                          "detached edit toolbar did not open for cross-screen pin")
         assert not qa["titled_window"](qa["EDITOR_TITLE"]), "standalone editor should not open"
         wait_closed()
-        desktop.focus(pin)
-        desktop.click(round(x + width - 31 * SCALE), round(y + 293 * SCALE))
+        desktop.focus(bar_id)
+        desktop.click(round(bx + 445 * SCALE), round(by + 20 * SCALE))
         clipboard(AREA, expected)
         desktop.request_close(pin)
-        wait_for(lambda: not qa["titled_window"](qa["PIN_TITLE"]), "pinned editor did not close")
+        wait_for(lambda: not qa["titled_window"](qa["PIN_TITLE"]) and not qa["titled_window"](qa["PIN_EDIT_BAR_TITLE"]),
+                 "pinned editor did not close")
         print("PASS the pinned inline editor received the same composed pixels", flush=True)
 
         desktop.focus(open_capture()[LEFT])
         drag_across(START, END)
-        toolbar_click(desktop, RIGHT, 4)
-        pin, (x, y, width, _) = wait_for(lambda: qa["titled_window"](qa["PIN_TITLE"]),
-                                        "cross-screen selection did not open as a pin")
+        toolbar_click(desktop, RIGHT, 3)
+        pin, (x, y, width, height) = wait_for(lambda: qa["titled_window"](qa["PIN_TITLE"]),
+                                              "cross-screen selection did not open as a pin")
         wait_closed()
         desktop.focus(pin)
-        desktop.click(round(x + width - 31 * SCALE), round(y + 293 * SCALE))
+        desktop.move(desktop.display, 0, x + width // 2, y + height // 2, 0)
+        desktop.sync(desktop.display, 0)
+        time.sleep(0.12)
+        desktop.click(x + width // 2 + round(23 * SCALE), y + round(25 * SCALE))
         clipboard(AREA, expected)
         desktop.request_close(pin)
         wait_for(lambda: not qa["titled_window"](qa["PIN_TITLE"]), "cross-screen pin did not close")
@@ -205,7 +211,7 @@ def run(binary, root):
         windows = open_capture(paint_scan_scene)
         desktop.focus(windows[LEFT])
         drag_across(START, END)
-        toolbar_click(desktop, RIGHT, 3)
+        toolbar_click(desktop, RIGHT, 2)
         wait_for(lambda: "capture_scan finished codes=Some(2)" in app_log.read_text(),
                  "cross-screen scan did not recognize both symbols")
         qr_area, bar_area = (268, 87, 158, 140), (733, 379, 200, 71)

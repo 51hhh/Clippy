@@ -47,6 +47,7 @@ export component SurfaceButton inherits Rectangle {
     in property <bool> danger;
     in property <bool> pill;
     in property <length> horizontal-padding: 8px;
+    in property <color> custom-foreground: transparent;
     out property <bool> hovered: touch.has-hover;
     out property <bool> pressed: touch.pressed;
     out property <bool> focused: focus.has-focus;
@@ -80,7 +81,9 @@ export component SurfaceButton inherits Rectangle {
         text: root.caption;
         font-size: 13px;
         font-weight: root.selected || root.primary ? 600 : 400;
-        color: !root.enabled ? ClippyTheme.muted.with-alpha(0.55)
+        color: root.custom-foreground != transparent
+                   ? (root.enabled ? root.custom-foreground : root.custom-foreground.with-alpha(0.42))
+               : !root.enabled ? ClippyTheme.muted.with-alpha(0.55)
                : root.primary ? (ClippyTheme.dark ? #101018 : #ffffff)
                : root.danger && touch.has-hover ? #ffffff
                : root.danger && root.outlined ? ClippyTheme.danger

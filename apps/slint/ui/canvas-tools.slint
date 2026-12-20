@@ -1,5 +1,5 @@
-import { Slider } from "std-widgets.slint";
-import { ClippyTheme, ColorSwatch, IconToolButton, SurfaceButton, SurfaceToggle } from "components.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { ClippyIcon, ClippyTheme, IconToolButton, SurfaceButton, SurfaceToggle } from "components.slint";
 
 export struct CanvasBox { active: bool, left: float, top: float, right: float, bottom: float }
 
@@ -13,6 +13,7 @@ export global CanvasIcons {
     out property <string> arrow: "M5 19L19 5M10 6l9-1-1 9";
     out property <string> measure: "M3 9h18v6H3Z M7 9v3 M11 9v2 M15 9v3 M19 9v2";
     out property <string> text: "M5 7V4h14v3M12 4v16M8 20h8";
+    out property <string> step: "M12 4a8 8 0 1 1 0 16 8 8 0 1 1 0-16 M10.5 9.5L12.5 8v8 M10.5 16h4";
     out property <string> blur: "M12 3C8.5 8 6 11 6 14.5a6 6 0 0 0 12 0C18 11 15.5 8 12 3Z";
     out property <string> mosaic: "M4 4h5v5H4Z M15 4h5v5h-5Z M9.5 9.5h5v5h-5Z M4 15h5v5H4Z M15 15h5v5h-5Z";
     out property <string> spotlight: "M9 3h6l-1 4h-4Z M10 7L5 18 M14 7l5 11 M12 15a7 3 0 1 0 0 6 7 3 0 1 0 0-6";
@@ -33,6 +34,14 @@ export global CanvasIcons {
     out property <string> save: "M12 3v12M7 10l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2";
     out property <string> copy: "M8 8h12v13H8Z M5 16H4V4h11v1";
     out property <string> cancel: "M6 6l12 12 M18 6L6 18";
+    out property <string> watermark: "M4 8h7M4 12h12M4 16h9M15 7l4 4m0-4l-4 4";
+    out property <string> corner-radius: "M4 14V7a3 3 0 0 1 3-3h7 M4 19h16v-5";
+    out property <string> snap: "M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4 M9 9h6v6H9Z";
+    out property <string> redact: "M4 7h16M4 12h7M14 10h6v4h-6ZM4 17h10";
+    out property <string> formula: "M5 5h14l-6 7 6 7H5l5-7Z";
+    out property <string> more: "M5 12h1.5M11.25 12h1.5M17.5 12h1.5";
+    out property <string> grip: "M8 6h1.5M14.5 6H16M8 12h1.5M14.5 12H16M8 18h1.5M14.5 18H16";
+    out property <string> capsule: "M6 7h12a5 5 0 0 1 0 10H6a5 5 0 0 1 0-10Z M9 12h6";
 }
 
 export component CanvasOutline inherits Rectangle {
@@ -58,6 +67,176 @@ export component CanvasOutline inherits Rectangle {
     }
 }
 
+export component AnnotationBarButton inherits SurfaceButton {
+    in property <string> icon;
+    in property <length> icon-size: 16px;
+    in property <color> ink: #e5e7eb;
+    in property <bool> has-menu: false;
+    in property <bool> active-dot: false;
+
+    caption: "";
+    horizontal-padding: 0px;
+    min-width: 20px;
+    preferred-width: 28px;
+    preferred-height: 30px;
+    border-radius: 6px;
+    border-width: root.focused ? 1px : 0px;
+    border-color: #80b6fc;
+    background: root.primary
+        ? (root.enabled ? (root.pressed ? #0066cc : root.hovered ? #2593ff : #0a84ff) : #ffffff14)
+        : root.selected ? #2d62a3
+        : root.enabled && root.hovered ? (root.danger ? #dc2626cc : #ffffff1e)
+        : transparent;
+
+    ClippyIcon {
+        x: (parent.width - self.width) / 2 - (root.has-menu ? 2px : 0px);
+        y: (parent.height - self.height) / 2;
+        width: root.icon-size;
+        height: root.icon-size;
+        drawing: root.icon;
+        ink: !root.enabled ? #7e8490
+            : (root.primary || root.selected) ? #ffffff
+            : root.danger ? (root.hovered ? #ffffff : #fca5a5)
+            : root.ink;
+    }
+
+    if root.has-menu: Path {
+        x: parent.width - 7px;
+        y: parent.height - 7px;
+        width: 5px;
+        height: 5px;
+        viewbox-width: 6;
+        viewbox-height: 6;
+        commands: "M5 1L5 5L1 5Z";
+        fill: root.enabled ? #c7cdd8 : #666b75;
+    }
+
+    if root.active-dot && !root.selected: Rectangle {
+        x: parent.width - 6px;
+        y: 3px;
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: #38bdf8;
+    }
+}
+
+export component AnnotationPillChip inherits SurfaceButton {
+    in property <string> chip-caption: root.label;
+
+    caption: "";
+    horizontal-padding: 7px;
+    min-width: chip-text.preferred-width + root.horizontal-padding * 2;
+    preferred-width: chip-text.preferred-width + root.horizontal-padding * 2;
+    height: 24px;
+    preferred-height: 24px;
+    border-radius: 6px;
+    border-width: root.focused ? 1.5px : 1px;
+    border-color: root.focused || root.selected ? #60a5fa
+        : root.danger ? #f8717166 : #ffffff24;
+    background: root.selected ? #0a84ff38
+        : root.enabled && root.hovered ? (root.danger ? #dc262644 : #ffffff18)
+        : #ffffff0c;
+
+    chip-text := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.chip-caption;
+        font-size: 11px;
+        font-weight: root.selected ? 600 : 400;
+        color: !root.enabled ? #94a3b8.with-alpha(0.45)
+            : root.selected ? #ffffff
+            : root.danger ? #fca5a5 : #e2e8f0;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component AnnotationSlider inherits Rectangle {
+    in property <float> minimum: 1;
+    in property <float> maximum: 24;
+    in property <bool> integer-step: true;
+    in-out property <float> value;
+    in property <bool> enabled: true;
+    in property <string> accessible-name: "";
+    callback changed-value(float);
+    callback released(float);
+
+    private property <float> span: max(0.0001, root.maximum - root.minimum);
+    private property <float> progress: clamp((root.value - root.minimum) / root.span, 0.0, 1.0);
+    private property <bool> dragging: false;
+    private property <float> drag-start-value: 0;
+
+    height: 24px;
+    background: transparent;
+    accessible-role: slider;
+    accessible-label: root.accessible-name;
+    accessible-value: root.integer-step ? ("" + round(root.value)) : ("" + round(root.value * 100));
+
+    function update-from-pointer(px: length) {
+        let ratio = clamp(px / max(1px, root.width), 0.0, 1.0);
+        let raw = root.minimum + ratio * root.span;
+        root.value = root.integer-step ? clamp(round(raw), root.minimum, root.maximum) : clamp(raw, root.minimum, root.maximum);
+        root.changed-value(root.value);
+    }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - 4px) / 2;
+        width: parent.width;
+        height: 4px;
+        border-radius: 2px;
+        background: #535967;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - 4px) / 2;
+        width: root.progress * parent.width;
+        height: 4px;
+        border-radius: 2px;
+        background: root.enabled ? #0a84ff : #64748b;
+    }
+
+    Rectangle {
+        x: clamp(root.progress * parent.width - 6px, 0px, max(0px, parent.width - 12px));
+        y: (parent.height - 12px) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        border-width: 1.5px;
+        border-color: root.enabled ? #0a84ff : #64748b;
+        background: root.enabled ? #ffffff : #cbd5e1;
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.cancel && root.dragging {
+                root.dragging = false;
+                root.value = root.drag-start-value;
+                root.changed-value(root.value);
+            } else if event.button == PointerEventButton.left {
+                if event.kind == PointerEventKind.down {
+                    root.drag-start-value = root.value;
+                    root.dragging = true;
+                    root.update-from-pointer(self.mouse-x);
+                } else if event.kind == PointerEventKind.up && root.dragging {
+                    root.dragging = false;
+                    root.update-from-pointer(self.mouse-x);
+                    root.released(root.value);
+                }
+            }
+        }
+        moved => {
+            if root.dragging && self.pressed {
+                root.update-from-pointer(self.mouse-x);
+            }
+        }
+    }
+}
+
 export component CanvasDeleteButton inherits IconToolButton {
     icon: CanvasIcons.remove;
     label: @tr("Delete object");
@@ -77,14 +256,26 @@ export component CanvasColorPalette inherits HorizontalLayout {
     property <[string]> names: [@tr("Red"), @tr("Yellow"), @tr("Green"), @tr("Blue"), @tr("White"), @tr("Black")];
 
     spacing: 3px;
-    for swatch-color[index] in root.colors: ColorSwatch {
-        width: 20px;
-        height: 20px;
-        border-radius: 10px;
-        swatch: swatch-color;
+    for swatch-color[index] in root.colors: SurfaceButton {
+        min-width: 20px;
+        preferred-width: 20px;
+        max-width: 20px;
+        height: 24px;
+        preferred-height: 24px;
         label: root.names[index];
-        selected: root.selected-index == index;
+        caption: "";
+        background: transparent;
         enabled: root.enabled;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            border-width: root.selected-index == index ? 2px : 1px;
+            border-color: root.selected-index == index ? #38bdf8 : parent.hovered ? #e2e8f0 : #b7bdca;
+            background: swatch-color;
+        }
         clicked => {
             root.selected-index = index;
             root.color-picked(index);
@@ -93,136 +284,21 @@ export component CanvasColorPalette inherits HorizontalLayout {
 }
 
 component CanvasToolDivider inherits Rectangle {
+    in property <length> bar-height: 18px;
     width: 5px;
     height: 26px;
     Rectangle {
         x: 2px;
-        y: 5px;
+        y: (parent.height - root.bar-height) / 2;
         width: 1px;
-        height: 16px;
-        background: ClippyTheme.border;
+        height: root.bar-height;
+        background: #ffffff22;
     }
-}
-
-component CanvasToolGroup inherits HorizontalLayout {
-    in property <[int]> tool-ids;
-    in property <[string]> tools;
-    in property <[string]> icons;
-    in property <int> selected-tool;
-    in property <bool> enabled: true;
-    callback select(int);
-    callback hover-changed(int, bool);
-
-    spacing: 2px;
-    for tool-id in root.tool-ids: IconToolButton {
-        width: 26px;
-        height: 26px;
-        icon-size: 15px;
-        outlined: true;
-        label: (tool-id >= 0 && tool-id < root.tools.length) ? root.tools[tool-id] : "";
-        icon: (tool-id >= 0 && tool-id < root.icons.length) ? root.icons[tool-id] : "";
-        selected: root.selected-tool == tool-id;
-        enabled: root.enabled;
-        changed hovered => { root.hover-changed(tool-id, self.hovered); }
-        clicked => { root.select(tool-id); }
-    }
-}
-
-/// 分组直出的标注图标栏（对齐旧版 `PinCanvasToolbar` 分组），点击直切工具无需下拉框。
-export component CanvasToolStrip inherits HorizontalLayout {
-    in property <[string]> tools;
-    in-out property <int> selected-tool: 0;
-    in property <bool> enabled: true;
-    out property <string> hovered-label: (root.hovered-tool >= 0 && root.hovered-tool < root.tools.length)
-        ? root.tools[root.hovered-tool] : "";
-    out property <string> active-label: (root.selected-tool >= 0 && root.selected-tool < root.tools.length)
-        ? root.tools[root.selected-tool] : "";
-    callback tool-selected(int);
-
-    private property <int> hovered-tool: -1;
-    private property <[string]> icons: [
-        CanvasIcons.pen,
-        CanvasIcons.marker,
-        CanvasIcons.rectangle,
-        CanvasIcons.ellipse,
-        CanvasIcons.highlight,
-        CanvasIcons.line,
-        CanvasIcons.arrow,
-        CanvasIcons.measure,
-        CanvasIcons.text,
-        CanvasIcons.blur,
-        CanvasIcons.mosaic,
-        CanvasIcons.spotlight,
-        CanvasIcons.magnifier,
-        CanvasIcons.object,
-        CanvasIcons.eraser,
-        CanvasIcons.crop,
-        CanvasIcons.picker,
-    ];
-
-    function on-hover(id: int, entered: bool) {
-        if entered {
-            root.hovered-tool = id;
-        } else if root.hovered-tool == id {
-            root.hovered-tool = -1;
-        }
-    }
-
-    function on-pick(id: int) {
-        root.selected-tool = id;
-        root.tool-selected(id);
-    }
-
-    spacing: 2px;
-    // 选择 / 橡皮
-    CanvasToolGroup {
-        tool-ids: [13, 14];
-        tools: root.tools;
-        icons: root.icons;
-        selected-tool: root.selected-tool;
-        enabled: root.enabled;
-        hover-changed(id, entered) => { root.on-hover(id, entered); }
-        select(id) => { root.on-pick(id); }
-    }
-    CanvasToolDivider { }
-    // 绘制
-    CanvasToolGroup {
-        tool-ids: [0, 1, 2, 3, 5, 6, 7, 8];
-        tools: root.tools;
-        icons: root.icons;
-        selected-tool: root.selected-tool;
-        enabled: root.enabled;
-        hover-changed(id, entered) => { root.on-hover(id, entered); }
-        select(id) => { root.on-pick(id); }
-    }
-    CanvasToolDivider { }
-    // 效果
-    CanvasToolGroup {
-        tool-ids: [4, 9, 10, 11, 12];
-        tools: root.tools;
-        icons: root.icons;
-        selected-tool: root.selected-tool;
-        enabled: root.enabled;
-        hover-changed(id, entered) => { root.on-hover(id, entered); }
-        select(id) => { root.on-pick(id); }
-    }
-    CanvasToolDivider { }
-    // 裁剪 / 取色
-    CanvasToolGroup {
-        tool-ids: [15, 16];
-        tools: root.tools;
-        icons: root.icons;
-        selected-tool: root.selected-tool;
-        enabled: root.enabled;
-        hover-changed(id, entered) => { root.on-hover(id, entered); }
-        select(id) => { root.on-pick(id); }
-    }
-    // 保留水平弹性填充，防止 VerticalLayout 将 max-width 钳死导致整列工具条缩窄。
-    Rectangle { horizontal-stretch: 1; }
 }
 
 export component EditableCanvas inherits Image {
     in property <bool> editing: true;
+    in property <bool> pixelated: false;
     in property <CanvasBox> selected;
     in property <int> cursor-kind: 0;
     in property <float> source-width: 1;
@@ -234,9 +310,17 @@ export component EditableCanvas inherits Image {
     in property <string> draft-label;
     in property <color> draft-color: #ff3b30;
     in property <float> draft-stroke: 4;
+    in-out property <bool> text-mode: false;
+    in-out property <bool> text-capsule: false;
+    in-out property <bool> text-entry-active: false;
+    in-out property <string> text-entry-value;
+    in-out property <float> text-anchor-x: 0.5;
+    in-out property <float> text-anchor-y: 0.5;
+    in property <int> next-step-number: 1;
     callback begin(float, float, float, float);
     callback update(float, float);
     callback finish(float, float);
+    callback submit-text(float, float, string, bool);
     callback cancel-gesture();
     callback remove-selected();
     callback undo();
@@ -251,6 +335,7 @@ export component EditableCanvas inherits Image {
     private property <length> pixel-scale: root.width / max(1, root.source-width);
 
     image-fit: fill;
+    image-rendering: root.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
     CanvasOutline { bounds: root.selected; }
 
     // 实时预览框：矩形 (1) 与高亮 (7) 与模糊/马赛克区域 (11)
@@ -335,14 +420,42 @@ export component EditableCanvas inherits Image {
         }
     }
 
-    // 文字工具落点实时预览 (6)
-    if root.draft-active && root.draft-kind == 6 && root.draft-label != "": Text {
-        x: clamp(root.draft-box.right * parent.width, 0px, max(0px, parent.width - 24px));
-        y: clamp(root.draft-box.bottom * parent.height, 0px, max(0px, parent.height - 16px));
-        text: root.draft-label;
-        color: root.draft-color;
-        font-size: max(14.0, root.draft-stroke * 4.0) * root.pixel-scale;
-        font-weight: 600;
+    // 序号标注实时预览 (12)
+    if root.draft-active && root.draft-kind == 12: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        if root.draft-path != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: max(1, root.source-width);
+            viewbox-height: max(1, root.source-height);
+            commands: root.draft-path;
+            stroke: root.draft-color;
+            stroke-width: max(2px, root.draft-stroke * root.pixel-scale);
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            fill: transparent;
+        }
+        Rectangle {
+            private property <length> diameter: clamp(max(20px, root.draft-stroke * 4.4 * root.pixel-scale), 20px, 44px);
+            width: self.diameter;
+            height: self.diameter;
+            border-radius: self.diameter * 0.5;
+            x: clamp(root.draft-box.left * parent.width - self.width * 0.5, 0px, max(0px, parent.width - self.width));
+            y: clamp(root.draft-box.top * parent.height - self.height * 0.5, 0px, max(0px, parent.height - self.height));
+            background: root.draft-color;
+            border-width: 1.5px;
+            border-color: #ffffff;
+            Text {
+                text: root.draft-label != "" ? root.draft-label : "" + root.next-step-number;
+                color: #ffffff;
+                font-size: parent.diameter * 0.5;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
     }
 
     // 对象工具拖动时的虚线轮廓预览 (10)
@@ -370,9 +483,20 @@ export component EditableCanvas inherits Image {
     }
 
     keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
         focus-on-click: false;
         key-pressed(event) => {
             if !root.editing {
+                return reject;
+            }
+            if root.text-entry-active {
+                if event.text == Key.Escape {
+                    root.text-entry-active = false;
+                    root.text-entry-value = "";
+                    keys.focus();
+                    return accept;
+                }
                 return reject;
             }
             if (event.text == Key.Delete || event.text == Key.Backspace) && root.selected.active {
@@ -392,88 +516,655 @@ export component EditableCanvas inherits Image {
             }
             reject
         }
-    }
-    TouchArea {
-        enabled: root.editing;
-        mouse-cursor: root.cursor-kind == 1 ? pointer : root.cursor-kind == 2 ? text : crosshair;
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.cancel {
-                root.cancel-gesture();
-            } else if event.button == PointerEventButton.left {
-                if event.kind == PointerEventKind.down {
-                    keys.focus();
-                    root.begin(self.mouse-x / self.width, self.mouse-y / self.height, 6px / self.width, 6px / self.height);
-                } else if event.kind == PointerEventKind.up {
-                    root.finish(self.mouse-x / self.width, self.mouse-y / self.height);
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            enabled: root.editing;
+            mouse-cursor: root.text-mode || root.cursor-kind == 2 ? text : root.cursor-kind == 1 ? pointer : crosshair;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.cancel {
+                    root.cancel-gesture();
+                } else if event.button == PointerEventButton.left {
+                    if root.text-mode {
+                        if event.kind == PointerEventKind.down {
+                            if root.text-entry-active && root.text-entry-value != "" {
+                                root.submit-text(root.text-anchor-x, root.text-anchor-y, root.text-entry-value, root.text-capsule);
+                            }
+                            root.text-anchor-x = clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0);
+                            root.text-anchor-y = clamp(self.mouse-y / max(1px, self.height), 0.0, 1.0);
+                            root.text-entry-value = "";
+                            root.text-entry-active = true;
+                            inline-text.focus();
+                        }
+                    } else if event.kind == PointerEventKind.down {
+                        keys.focus();
+                        root.begin(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height), 6px / max(1px, self.width), 6px / max(1px, self.height));
+                    } else if event.kind == PointerEventKind.up {
+                        root.finish(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
+                    }
+                }
+            }
+            moved => {
+                if self.pressed && !root.text-mode {
+                    root.update(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
                 }
             }
         }
-        moved => {
-            if self.pressed { root.update(self.mouse-x / self.width, self.mouse-y / self.height); }
+
+        // 画布原位点击文字输入浮层（置于 TouchArea 之上，Escape 冒泡给 keys 关闭）
+        Rectangle {
+            visible: root.editing && root.text-mode && root.text-entry-active;
+            width: clamp(root.width - 12px, 190px, 240px);
+            height: 36px;
+            x: clamp(root.text-anchor-x * parent.width, 4px, max(4px, parent.width - self.width - 4px));
+            y: clamp(root.text-anchor-y * parent.height - self.height * 0.5, 4px, max(4px, parent.height - self.height - 4px));
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: root.draft-color;
+            background: #22252cf5;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000058;
+
+            HorizontalLayout {
+                padding: 4px;
+                spacing: 4px;
+                inline-text := LineEdit {
+                    enabled: root.editing && root.text-mode && root.text-entry-active;
+                    horizontal-stretch: 1;
+                    min-width: 80px;
+                    font-size: 12px;
+                    text <=> root.text-entry-value;
+                    placeholder-text: @tr("Annotation text…");
+                    accepted(value) => {
+                        root.submit-text(root.text-anchor-x, root.text-anchor-y, value, root.text-capsule);
+                        root.text-entry-value = "";
+                        root.text-entry-active = false;
+                        keys.focus();
+                    }
+                }
+                AnnotationBarButton {
+                    min-width: 26px;
+                    preferred-width: 26px;
+                    max-width: 26px;
+                    height: 26px;
+                    icon-size: 13px;
+                    primary: true;
+                    icon: CanvasIcons.check;
+                    label: @tr("Add text");
+                    enabled: root.text-entry-value != "";
+                    clicked => {
+                        root.submit-text(root.text-anchor-x, root.text-anchor-y, root.text-entry-value, root.text-capsule);
+                        root.text-entry-value = "";
+                        root.text-entry-active = false;
+                        keys.focus();
+                    }
+                }
+                AnnotationBarButton {
+                    min-width: 26px;
+                    preferred-width: 26px;
+                    max-width: 26px;
+                    height: 26px;
+                    icon-size: 12px;
+                    icon: CanvasIcons.cancel;
+                    label: @tr("Cancel");
+                    clicked => {
+                        root.text-entry-value = "";
+                        root.text-entry-active = false;
+                        keys.focus();
+                    }
+                }
+            }
         }
     }
 }
 
-export component CanvasAdjustmentsPanel inherits Rectangle {
+export component UnifiedAnnotationBar inherits Rectangle {
+    in property <[string]> tools;
+    in-out property <int> selected-tool: 6;
+    in-out property <int> selected-color: 0;
+    in-out property <float> stroke-width: 4;
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
+    in property <bool> has-selection: false;
+    in property <bool> show-adjustments: false;
+    in property <bool> has-adjustments: false;
+    in-out property <bool> text-capsule: false;
+    in property <int> next-step-number: 1;
+    in property <bool> enabled: true;
+    in property <bool> frameless: false;
+    in property <bool> show-pin-actions: false;
+    in property <bool> copied-feedback: false;
+
+    callback select-tool(int);
+    callback color-changed(int);
+    callback stroke-changed(float);
+    callback text-capsule-changed(bool);
+    callback undo();
+    callback redo();
+    callback delete-selected();
+    callback toggle-adjustments();
+    callback reset-step();
+    callback copy-action();
+    callback done-action();
+
+    private property <int> last-shape-tool: 2;
+    private property <int> last-brush-tool: 0;
+    private property <int> last-mask-tool: 11;
+    private property <bool> is-shape: root.selected-tool == 2 || root.selected-tool == 3 || root.selected-tool == 12;
+    private property <bool> is-brush: root.selected-tool == 0 || root.selected-tool == 1 || root.selected-tool == 4 || root.selected-tool == 5;
+    private property <bool> is-mask: root.selected-tool == 10 || root.selected-tool == 11 || root.selected-tool == 13;
+    private property <bool> uses-color: root.selected-tool >= 0 && root.selected-tool <= 9;
+    private property <bool> uses-stroke: root.selected-tool >= 0 && root.selected-tool <= 13 && root.selected-tool != 12;
+    private property <length> target-width: root.show-pin-actions ? 536px : 504px;
+    private property <length> slider-width: (root.is-brush || root.is-shape || root.selected-tool == 8) ? 84px : 96px;
+
+    private property <int> hovered-tool: -1;
+    private property <string> hovered-hint: "";
+    out property <string> hovered-label: root.hovered-hint != ""
+        ? root.hovered-hint
+        : (root.hovered-tool >= 0 && root.hovered-tool < root.tools.length)
+            ? root.tools[root.hovered-tool] : "";
+    out property <string> active-label: (root.selected-tool >= 0 && root.selected-tool < root.tools.length)
+        ? root.tools[root.selected-tool] : "";
+
+    function pick-tool(id: int) {
+        if id == 2 || id == 3 || id == 12 {
+            root.last-shape-tool = id;
+        } else if id == 0 || id == 1 || id == 4 || id == 5 {
+            root.last-brush-tool = id;
+        } else if id == 10 || id == 11 || id == 13 {
+            root.last-mask-tool = id;
+        }
+        root.selected-tool = id;
+        root.select-tool(id);
+    }
+
+    function tool-name(id: int, fallback: string) -> string {
+        return (id >= 0 && id < root.tools.length) ? root.tools[id] : fallback;
+    }
+
+    function icon-for(id: int) -> string {
+        if id == 0 { return CanvasIcons.pen; }
+        if id == 1 { return CanvasIcons.marker; }
+        if id == 2 { return CanvasIcons.rectangle; }
+        if id == 3 { return CanvasIcons.ellipse; }
+        if id == 4 { return CanvasIcons.highlight; }
+        if id == 5 { return CanvasIcons.line; }
+        if id == 6 { return CanvasIcons.arrow; }
+        if id == 7 { return CanvasIcons.measure; }
+        if id == 8 { return CanvasIcons.text; }
+        if id == 9 { return CanvasIcons.step; }
+        if id == 10 { return CanvasIcons.blur; }
+        if id == 11 { return CanvasIcons.mosaic; }
+        if id == 12 { return CanvasIcons.spotlight; }
+        if id == 13 { return CanvasIcons.magnifier; }
+        if id == 14 { return CanvasIcons.object; }
+        if id == 15 { return CanvasIcons.eraser; }
+        if id == 16 { return CanvasIcons.crop; }
+        return CanvasIcons.picker;
+    }
+
+    preferred-width: root.target-width;
+    height: 78px;
+    preferred-height: 78px;
+    border-radius: root.frameless ? 0px : 10px;
+    border-width: root.frameless ? 0px : 1px;
+    border-color: #ffffff28;
+    background: root.frameless ? transparent : #1c1d22f0;
+    drop-shadow-blur: root.frameless ? 0px : 18px;
+    drop-shadow-offset-y: root.frameless ? 0px : 5px;
+    drop-shadow-color: root.frameless ? transparent : #00000058;
+
+    // 第一行：固定位置历史键 + 6+4 核心标注组 + 调节 +（可选）Pin 复制/完成胶囊
+    HorizontalLayout {
+        x: 0px;
+        y: 5px;
+        width: parent.width;
+        height: 30px;
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 2px;
+        alignment: center;
+
+        AnnotationBarButton {
+            min-width: 28px; preferred-width: 28px; max-width: 28px;
+            height: 30px;
+            icon: CanvasIcons.undo;
+            label: @tr("Undo");
+            enabled: root.enabled && root.can-undo;
+            clicked => { root.undo(); }
+            changed hovered => { if self.hovered { root.hovered-hint = self.label; } else if root.hovered-hint == self.label { root.hovered-hint = ""; } }
+        }
+        AnnotationBarButton {
+            min-width: 28px; preferred-width: 28px; max-width: 28px;
+            height: 30px;
+            icon: CanvasIcons.redo;
+            label: @tr("Redo");
+            enabled: root.enabled && root.can-redo;
+            clicked => { root.redo(); }
+            changed hovered => { if self.hovered { root.hovered-hint = self.label; } else if root.hovered-hint == self.label { root.hovered-hint = ""; } }
+        }
+
+        CanvasToolDivider { height: 30px; bar-height: 18px; }
+
+        AnnotationBarButton {
+            min-width: 30px; preferred-width: 30px; max-width: 30px;
+            height: 30px;
+            has-menu: true;
+            icon: root.icon-for(root.is-shape ? root.selected-tool : root.last-shape-tool);
+            label: root.tool-name(root.is-shape ? root.selected-tool : root.last-shape-tool, @tr("Shape"));
+            selected: root.is-shape;
+            enabled: root.enabled;
+            clicked => { root.pick-tool(root.is-shape ? root.selected-tool : root.last-shape-tool); }
+            changed hovered => {
+                let target = root.is-shape ? root.selected-tool : root.last-shape-tool;
+                if self.hovered { root.hovered-tool = target; } else if root.hovered-tool == target { root.hovered-tool = -1; }
+            }
+        }
+        AnnotationBarButton {
+            min-width: 30px; preferred-width: 30px; max-width: 30px;
+            height: 30px;
+            has-menu: true;
+            icon: root.icon-for(root.is-brush ? root.selected-tool : root.last-brush-tool);
+            label: root.tool-name(root.is-brush ? root.selected-tool : root.last-brush-tool, @tr("Brush"));
+            selected: root.is-brush;
+            enabled: root.enabled;
+            clicked => { root.pick-tool(root.is-brush ? root.selected-tool : root.last-brush-tool); }
+            changed hovered => {
+                let target = root.is-brush ? root.selected-tool : root.last-brush-tool;
+                if self.hovered { root.hovered-tool = target; } else if root.hovered-tool == target { root.hovered-tool = -1; }
+            }
+        }
+        AnnotationBarButton {
+            min-width: 28px; preferred-width: 28px; max-width: 28px; height: 30px;
+            icon: CanvasIcons.arrow;
+            label: root.tool-name(6, @tr("Arrow"));
+            selected: root.selected-tool == 6;
+            enabled: root.enabled;
+            clicked => { root.pick-tool(6); }
+            changed hovered => { if self.hovered { root.hovered-tool = 6; } else if root.hovered-tool == 6 { root.hovered-tool = -1; } }
+        }
+        AnnotationBarButton {
+            min-width: 28px; preferred-width: 28px; max-width: 28px; height: 30px;
+            icon: CanvasIcons.text;
+            label: root.tool-name(8, @tr("Text"));
+            selected: root.selected-tool == 8;
+            enabled: root.enabled;
+            clicked => { root.pick-tool(8); }
+            changed hovered => { if self.hovered { root.hovered-tool = 8; } else if root.hovered-tool == 8 { root.hovered-tool = -1; } }
+        }
+        AnnotationBarButton {
+            min-width: 30px; preferred-width: 30px; max-width: 30px;
+            height: 30px;
+            has-menu: true;
+            icon: root.icon-for(root.is-mask ? root.selected-tool : root.last-mask-tool);
+            label: root.tool-name(root.is-mask ? root.selected-tool : root.last-mask-tool, @tr("Mask"));
+            selected: root.is-mask;
+            enabled: root.enabled;
+            clicked => { root.pick-tool(root.is-mask ? root.selected-tool : root.last-mask-tool); }
+            changed hovered => {
+                let target = root.is-mask ? root.selected-tool : root.last-mask-tool;
+                if self.hovered { root.hovered-tool = target; } else if root.hovered-tool == target { root.hovered-tool = -1; }
+            }
+        }
+        AnnotationBarButton {
+            min-width: 28px; preferred-width: 28px; max-width: 28px; height: 30px;
+            icon: CanvasIcons.measure;
+            label: root.tool-name(7, @tr("Measure"));
+            selected: root.selected-tool == 7;
+            enabled: root.enabled;
+            clicked => { root.pick-tool(7); }
+            changed hovered => { if self.hovered { root.hovered-tool = 7; } else if root.hovered-tool == 7 { root.hovered-tool = -1; } }
+        }
+
+        CanvasToolDivider { height: 30px; bar-height: 18px; }
+
+        for tid in [14, 15, 16, 17]: AnnotationBarButton {
+            min-width: 28px; preferred-width: 28px; max-width: 28px; height: 30px;
+            icon: root.icon-for(tid);
+            label: root.tool-name(tid, "");
+            selected: root.selected-tool == tid;
+            enabled: root.enabled;
+            clicked => { root.pick-tool(tid); }
+            changed hovered => {
+                if self.hovered { root.hovered-tool = tid; } else if root.hovered-tool == tid { root.hovered-tool = -1; }
+            }
+        }
+
+        CanvasToolDivider { height: 30px; bar-height: 18px; }
+
+        AnnotationBarButton {
+            min-width: 28px; preferred-width: 28px; max-width: 28px; height: 30px;
+            icon: CanvasIcons.adjust;
+            label: @tr("Adjustments");
+            selected: root.show-adjustments;
+            active-dot: root.has-adjustments;
+            enabled: root.enabled;
+            clicked => { root.toggle-adjustments(); }
+            changed hovered => { if self.hovered { root.hovered-hint = self.label; } else if root.hovered-hint == self.label { root.hovered-hint = ""; } }
+        }
+
+        if root.show-pin-actions: CanvasToolDivider { height: 30px; bar-height: 18px; }
+
+        if root.show-pin-actions: AnnotationBarButton {
+            min-width: 28px; preferred-width: 28px; max-width: 28px; height: 30px;
+            icon: root.copied-feedback ? CanvasIcons.check : CanvasIcons.copy;
+            label: root.copied-feedback ? @tr("Copied") : @tr("Copy");
+            selected: root.copied-feedback;
+            enabled: root.enabled;
+            clicked => { root.copy-action(); }
+            changed hovered => {
+                if self.hovered {
+                    root.hovered-hint = self.label;
+                } else if root.hovered-hint == @tr("Copy") || root.hovered-hint == @tr("Copied") {
+                    root.hovered-hint = "";
+                }
+            }
+        }
+
+        if root.show-pin-actions: VerticalLayout {
+            alignment: center;
+            SurfaceButton {
+                min-width: 68px;
+                preferred-width: 68px;
+                max-width: 68px;
+                height: 28px;
+                preferred-height: 28px;
+                label: @tr("Done");
+                caption: "";
+                border-radius: 14px;
+                enabled: root.enabled;
+                background: !root.enabled ? #334155 : self.pressed ? #0066cc : self.hovered ? #2593ff : #0a84ff;
+                clicked => { root.done-action(); }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        ClippyIcon {
+                            width: 13px;
+                            height: 13px;
+                            drawing: CanvasIcons.check;
+                            ink: root.enabled ? #ffffff : #94a3b8;
+                        }
+                    }
+                    Text {
+                        text: @tr("Done");
+                        color: root.enabled ? #ffffff : #94a3b8;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    // 分隔线（对齐 capture.slint 的 1px 柔和分隔线，无多层嵌套边框）
+    Rectangle {
+        x: 8px;
+        y: 38px;
+        width: parent.width - 16px;
+        height: 1px;
+        background: #ffffff1a;
+    }
+
+    // 第二行：情境子栏（胶囊文字子工具芯片 + 调色板 + 连续粗细滑条 + 上下文提示）
+    HorizontalLayout {
+        x: 10px;
+        y: 43px;
+        width: parent.width - 20px;
+        height: 28px;
+        spacing: 6px;
+        alignment: start;
+
+        if root.is-shape: HorizontalLayout {
+            spacing: 4px;
+            alignment: center;
+            AnnotationPillChip {
+                label: @tr("Rectangle");
+                chip-caption: @tr("Rect");
+                selected: root.selected-tool == 2;
+                enabled: root.enabled;
+                clicked => { root.pick-tool(2); }
+            }
+            AnnotationPillChip {
+                label: @tr("Ellipse");
+                selected: root.selected-tool == 3;
+                enabled: root.enabled;
+                clicked => { root.pick-tool(3); }
+            }
+            AnnotationPillChip {
+                label: @tr("Spotlight");
+                selected: root.selected-tool == 12;
+                enabled: root.enabled;
+                clicked => { root.pick-tool(12); }
+            }
+            if root.uses-color: CanvasToolDivider { height: 24px; bar-height: 16px; }
+        }
+
+        if root.is-brush: HorizontalLayout {
+            spacing: 4px;
+            alignment: center;
+            AnnotationPillChip {
+                label: @tr("Pen");
+                selected: root.selected-tool == 0;
+                enabled: root.enabled;
+                clicked => { root.pick-tool(0); }
+            }
+            AnnotationPillChip {
+                label: @tr("Marker");
+                selected: root.selected-tool == 1;
+                enabled: root.enabled;
+                clicked => { root.pick-tool(1); }
+            }
+            AnnotationPillChip {
+                label: @tr("Highlight");
+                selected: root.selected-tool == 4;
+                enabled: root.enabled;
+                clicked => { root.pick-tool(4); }
+            }
+            AnnotationPillChip {
+                label: @tr("Line");
+                selected: root.selected-tool == 5;
+                enabled: root.enabled;
+                clicked => { root.pick-tool(5); }
+            }
+            CanvasToolDivider { height: 24px; bar-height: 16px; }
+        }
+
+        if root.is-mask: HorizontalLayout {
+            spacing: 4px;
+            alignment: center;
+            AnnotationPillChip {
+                label: @tr("Blur");
+                selected: root.selected-tool == 10;
+                enabled: root.enabled;
+                clicked => { root.pick-tool(10); }
+            }
+            AnnotationPillChip {
+                label: @tr("Mosaic");
+                selected: root.selected-tool == 11;
+                enabled: root.enabled;
+                clicked => { root.pick-tool(11); }
+            }
+            AnnotationPillChip {
+                label: @tr("Magnifier");
+                selected: root.selected-tool == 13;
+                enabled: root.enabled;
+                clicked => { root.pick-tool(13); }
+            }
+            if root.uses-stroke: CanvasToolDivider { height: 24px; bar-height: 16px; }
+        }
+
+        if root.uses-color: CanvasColorPalette {
+            selected-index <=> root.selected-color;
+            enabled: root.enabled;
+            color-picked(idx) => { root.color-changed(idx); }
+        }
+
+        if root.uses-color && root.uses-stroke: CanvasToolDivider { height: 24px; bar-height: 16px; }
+
+        if root.uses-stroke: HorizontalLayout {
+            spacing: 6px;
+            alignment: center;
+            AnnotationSlider {
+                minimum: 1;
+                maximum: 24;
+                integer-step: true;
+                value <=> root.stroke-width;
+                width: root.slider-width;
+                enabled: root.enabled;
+                accessible-name: @tr("Stroke width");
+                changed-value(val) => { root.stroke-changed(val); }
+            }
+            Text {
+                text: "" + round(root.stroke-width) + "px";
+                color: #cbd5e1;
+                font-size: 11px;
+                width: 28px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.selected-tool == 8: HorizontalLayout {
+            spacing: 4px;
+            alignment: center;
+            CanvasToolDivider { height: 24px; bar-height: 16px; }
+            AnnotationPillChip {
+                label: @tr("Capsule style");
+                chip-caption: @tr("Capsule");
+                selected: root.text-capsule;
+                enabled: root.enabled;
+                clicked => {
+                    root.text-capsule = !root.text-capsule;
+                    root.text-capsule-changed(root.text-capsule);
+                }
+            }
+        }
+
+        if root.selected-tool == 14: HorizontalLayout {
+            spacing: 8px;
+            alignment: center;
+            if root.has-selection: AnnotationPillChip {
+                label: @tr("Delete");
+                danger: true;
+                enabled: root.enabled;
+                clicked => { root.delete-selected(); }
+            }
+            Text {
+                text: @tr("Click or drag an annotation to move");
+                color: #94a3b8;
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.selected-tool == 15: Text {
+            text: @tr("Click any annotation to erase");
+            color: #94a3b8;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+
+        if root.selected-tool == 16 || root.selected-tool == 17: Text {
+            text: root.tool-name(root.selected-tool, "");
+            color: #94a3b8;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            text: root.hovered-label;
+            color: #94a3b8;
+            font-size: 11px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component CanvasAdjustmentsPopover inherits Rectangle {
     in-out property <bool> grayscale;
     in-out property <float> brightness;
     in-out property <float> contrast;
     in-out property <float> saturation;
     in-out property <float> corner-radius;
+    in-out property <int> watermark-mode;
+    in-out property <string> watermark-text: "";
+    in-out property <bool> watermark-include-date;
+    in-out property <float> watermark-opacity: 0.24;
     in property <bool> enabled: true;
-    callback apply(bool, float, float, float, float);
+    in property <bool> frameless: false;
+    in property <length> max-popover-height: 320px;
 
-    border-radius: 8px;
+    callback apply(bool, float, float, float, float, int, string, bool, float);
+    callback close();
+
+    function emit-apply() {
+        root.apply(
+            root.grayscale,
+            root.brightness,
+            root.contrast,
+            root.saturation,
+            root.corner-radius,
+            root.watermark-mode,
+            root.watermark-text,
+            root.watermark-include-date,
+            root.watermark-opacity,
+        );
+    }
+
+    width: 312px;
+    height: min(body.preferred-height + 2px, max(120px, root.max-popover-height));
+    border-radius: 10px;
     border-width: 1px;
-    border-color: ClippyTheme.border;
-    background: ClippyTheme.surface;
+    border-color: #ffffff2a;
+    background: #22252cf5;
+    drop-shadow-blur: root.frameless ? 0px : 16px;
+    drop-shadow-offset-y: root.frameless ? 0px : 4px;
+    drop-shadow-color: root.frameless ? transparent : #0000005c;
 
-    VerticalLayout {
-        padding: 8px;
-        spacing: 6px;
+    TouchArea { }
+    adj-scroll := ScrollView {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        horizontal-scrollbar-policy: always-off;
+        content-width: adj-scroll.visible-width;
+
+    body := VerticalLayout {
+        width: adj-scroll.visible-width;
+        padding: 10px;
+        spacing: 7px;
+
         HorizontalLayout {
+            height: 26px;
             spacing: 8px;
-            Text {
-                text: @tr("Grayscale");
-                color: ClippyTheme.foreground;
-                font-size: 12px;
-                vertical-alignment: center;
-            }
             SurfaceToggle {
                 label: @tr("Grayscale");
                 checked <=> root.grayscale;
                 enabled: root.enabled;
-                toggled => {
-                    root.apply(root.grayscale, root.brightness, root.contrast, root.saturation, root.corner-radius);
-                }
+                toggled => { root.emit-apply(); }
             }
             Text {
-                text: @tr("Corners");
-                color: ClippyTheme.foreground;
+                text: @tr("Grayscale");
+                color: #e2e8f0;
                 font-size: 12px;
                 vertical-alignment: center;
             }
-            Slider {
-                minimum: 0; maximum: 120;
-                value <=> root.corner-radius;
-                horizontal-stretch: 1;
-                min-width: 56px;
-                enabled: root.enabled;
-                released => {
-                    root.apply(root.grayscale, root.brightness, root.contrast, root.saturation, root.corner-radius);
-                }
-            }
-            Text {
-                text: "" + round(root.corner-radius);
-                color: ClippyTheme.muted;
-                font-size: 11px;
-                width: 24px;
-                horizontal-alignment: right;
-                vertical-alignment: center;
-            }
-            SurfaceButton {
+            Rectangle { horizontal-stretch: 1; }
+            AnnotationPillChip {
                 label: @tr("Reset");
-                outlined: true;
                 enabled: root.enabled;
                 clicked => {
                     root.grayscale = false;
@@ -481,54 +1172,144 @@ export component CanvasAdjustmentsPanel inherits Rectangle {
                     root.contrast = 0;
                     root.saturation = 0;
                     root.corner-radius = 0;
-                    root.apply(false, 0, 0, 0, 0);
+                    root.watermark-mode = 0;
+                    root.watermark-text = "";
+                    root.watermark-include-date = false;
+                    root.watermark-opacity = 0.24;
+                    root.emit-apply();
                 }
             }
+            AnnotationBarButton {
+                min-width: 24px; preferred-width: 24px; max-width: 24px; height: 24px;
+                icon-size: 12px;
+                icon: CanvasIcons.cancel;
+                label: @tr("Close");
+                clicked => { root.close(); }
+            }
+        }
+
+        HorizontalLayout {
+            height: 24px;
+            spacing: 8px;
+            Text { text: @tr("Corner radius"); color: #e2e8f0; font-size: 12px; width: 86px; vertical-alignment: center; overflow: elide; }
+            AnnotationSlider {
+                minimum: 0; maximum: 48; integer-step: true;
+                value <=> root.corner-radius;
+                horizontal-stretch: 1;
+                min-width: 56px;
+                enabled: root.enabled;
+                accessible-name: @tr("Corner radius");
+                released => { root.emit-apply(); }
+            }
+            Text { text: round(root.corner-radius) + "px"; color: #cbd5e1; font-size: 11px; width: 34px; horizontal-alignment: right; vertical-alignment: center; }
         }
         HorizontalLayout {
+            height: 24px;
             spacing: 8px;
-            Text { text: @tr("Brightness"); color: ClippyTheme.foreground; font-size: 12px; width: 66px; vertical-alignment: center; }
-            Slider {
-                minimum: -100; maximum: 100;
+            Text { text: @tr("Brightness"); color: #e2e8f0; font-size: 12px; width: 86px; vertical-alignment: center; overflow: elide; }
+            AnnotationSlider {
+                minimum: -100; maximum: 100; integer-step: true;
                 value <=> root.brightness;
                 horizontal-stretch: 1;
                 min-width: 56px;
                 enabled: root.enabled;
-                released => {
-                    root.apply(root.grayscale, root.brightness, root.contrast, root.saturation, root.corner-radius);
-                }
+                accessible-name: @tr("Brightness");
+                released => { root.emit-apply(); }
             }
-            Text { text: "" + round(root.brightness); color: ClippyTheme.muted; font-size: 11px; width: 28px; horizontal-alignment: right; vertical-alignment: center; }
+            Text { text: "" + round(root.brightness); color: #cbd5e1; font-size: 11px; width: 34px; horizontal-alignment: right; vertical-alignment: center; }
         }
         HorizontalLayout {
+            height: 24px;
             spacing: 8px;
-            Text { text: @tr("Contrast"); color: ClippyTheme.foreground; font-size: 12px; width: 66px; vertical-alignment: center; }
-            Slider {
-                minimum: -100; maximum: 100;
+            Text { text: @tr("Contrast"); color: #e2e8f0; font-size: 12px; width: 86px; vertical-alignment: center; overflow: elide; }
+            AnnotationSlider {
+                minimum: -100; maximum: 100; integer-step: true;
                 value <=> root.contrast;
                 horizontal-stretch: 1;
                 min-width: 56px;
                 enabled: root.enabled;
-                released => {
-                    root.apply(root.grayscale, root.brightness, root.contrast, root.saturation, root.corner-radius);
-                }
+                accessible-name: @tr("Contrast");
+                released => { root.emit-apply(); }
             }
-            Text { text: "" + round(root.contrast); color: ClippyTheme.muted; font-size: 11px; width: 28px; horizontal-alignment: right; vertical-alignment: center; }
+            Text { text: "" + round(root.contrast); color: #cbd5e1; font-size: 11px; width: 34px; horizontal-alignment: right; vertical-alignment: center; }
         }
         HorizontalLayout {
+            height: 24px;
             spacing: 8px;
-            Text { text: @tr("Saturation"); color: ClippyTheme.foreground; font-size: 12px; width: 66px; vertical-alignment: center; }
-            Slider {
-                minimum: -100; maximum: 100;
+            Text { text: @tr("Saturation"); color: #e2e8f0; font-size: 12px; width: 86px; vertical-alignment: center; overflow: elide; }
+            AnnotationSlider {
+                minimum: -100; maximum: 100; integer-step: true;
                 value <=> root.saturation;
                 horizontal-stretch: 1;
                 min-width: 56px;
                 enabled: root.enabled;
-                released => {
-                    root.apply(root.grayscale, root.brightness, root.contrast, root.saturation, root.corner-radius);
-                }
+                accessible-name: @tr("Saturation");
+                released => { root.emit-apply(); }
             }
-            Text { text: "" + round(root.saturation); color: ClippyTheme.muted; font-size: 11px; width: 28px; horizontal-alignment: right; vertical-alignment: center; }
+            Text { text: "" + round(root.saturation); color: #cbd5e1; font-size: 11px; width: 34px; horizontal-alignment: right; vertical-alignment: center; }
         }
+
+        Rectangle { height: 1px; background: #ffffff1a; }
+
+        HorizontalLayout {
+            height: 24px;
+            spacing: 4px;
+            Text { text: @tr("Watermark"); color: #e2e8f0; font-size: 12px; width: 72px; vertical-alignment: center; overflow: elide; }
+            AnnotationPillChip {
+                label: @tr("Off");
+                selected: root.watermark-mode == 0;
+                enabled: root.enabled;
+                clicked => { root.watermark-mode = 0; root.emit-apply(); }
+            }
+            AnnotationPillChip {
+                label: @tr("Corner");
+                selected: root.watermark-mode == 1;
+                enabled: root.enabled;
+                clicked => { root.watermark-mode = 1; root.emit-apply(); }
+            }
+            AnnotationPillChip {
+                label: @tr("Tiled");
+                selected: root.watermark-mode == 2;
+                enabled: root.enabled;
+                clicked => { root.watermark-mode = 2; root.emit-apply(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            AnnotationPillChip {
+                label: @tr("Include date");
+                chip-caption: @tr("Date");
+                selected: root.watermark-include-date;
+                enabled: root.enabled;
+                clicked => { root.watermark-include-date = !root.watermark-include-date; root.emit-apply(); }
+            }
+        }
+
+        if root.watermark-mode > 0: VerticalLayout {
+            spacing: 6px;
+            LineEdit {
+                height: 28px;
+                font-size: 12px;
+                enabled: root.enabled;
+                text <=> root.watermark-text;
+                placeholder-text: @tr("Watermark text (optional)");
+                accepted => { root.emit-apply(); }
+                changed has-focus => { if !self.has-focus { root.emit-apply(); } }
+            }
+            HorizontalLayout {
+                height: 24px;
+                spacing: 8px;
+                Text { text: @tr("Opacity"); color: #e2e8f0; font-size: 12px; width: 86px; vertical-alignment: center; overflow: elide; }
+                AnnotationSlider {
+                    minimum: 0.05; maximum: 0.85; integer-step: false;
+                    value <=> root.watermark-opacity;
+                    horizontal-stretch: 1;
+                    min-width: 56px;
+                    enabled: root.enabled;
+                    accessible-name: @tr("Opacity");
+                    released => { root.emit-apply(); }
+                }
+                Text { text: round(root.watermark-opacity * 100) + "%"; color: #cbd5e1; font-size: 11px; width: 34px; horizontal-alignment: right; vertical-alignment: center; }
+            }
+        }
+    }
     }
 }

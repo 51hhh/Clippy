@@ -236,7 +236,8 @@ def run(binary, root):
         xid, (x, y, w, h) = view
         desktop.focus(xid)
         desktop.click(x + w // 2 - 56, y + h - 97)
-        desktop.click(x + w // 2 - 133, y + h - 135)
+        # UnifiedAnnotationBar 固定 504px 居中于 514px 浮条，Shapes 位于 -126
+        desktop.click(x + w // 2 - 126, y + h - 140)
         desktop.drag(x + 330, y + 206, x + 640, y + 403)
         wait(lambda: red(view[1]), "viewer did not draw the rectangle")
         qa["save_qa_window"]("slint-viewer-editable.png", view[1])
@@ -270,10 +271,11 @@ def run(binary, root):
         print(f"reopened RGBA sha256={sha(rgba(reopened_copy))}", flush=True)
         desktop.click(x + w // 2 - 56, y + h - 97)
         qa["save_qa_window"]("slint-viewer-reopened.png", reopened[1])
-        undo_x, undo_y = x + w // 2 + 157, y + h - 106
+        # UnifiedAnnotationBar 固定 504px 居中，Undo 位于 Row 1 -194
+        undo_x, undo_y = x + w // 2 - 194, y + h - 140
         desktop.click(undo_x, undo_y)
         wait(lambda: not red(reopened[1]), "undo after restart did not restore the root image")
-        desktop.click(x + w // 2 + 79, y + h - 167)
+        desktop.click(x + w // 2 + 79, y + h - 184)
         flat_path = saves / "viewer-3.png"
         wait(flat_path.is_file, "flat save after undo did not complete")
         assert rgba(flat_path.read_bytes()) == root_pixels

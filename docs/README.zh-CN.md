@@ -47,12 +47,12 @@
 ### 2. v2.0 核心新增工作流
 
 - **多类型剪贴板与纯 Rust 富预览**：后台捕获文本、HTML、图片（SHA-256 去重）与 `tmux copy-pipe-and-cancel`（inotify 即时唤醒，禁用时原样恢复用户原按键）。按 `Tab` 展开右侧预览，内置 **21 语言词法语法高亮**、**原生 GFM Markdown 渲染**（标题、`NOTE/TIP/WARNING` 提示块、多列对比表格与代码一键复制）、HTML 安全渲染以及 **29 类结构化开发卡片**（URL、JSON、JWT、色卡、Cron、Unix 时间戳、UUID、进制与加密标识等）。
-- **多屏冻结截图、内联贴图编辑、四向长截图与区域录屏**：
-  - 统一采用 **全新高辨识度语义图标体系**，选区旁自适应双排工具栏一键覆盖标注、马赛克、高斯模糊、聚光灯、放大镜、取色、**`rxing` 全端二维码/条码扫描**、**离线 OCR**、**四向自动长截图**与 **VP9 + Opus 双声源区域录屏**（录屏库原生音视频解码回放，无需外挂 `ffplay`）；
-  - 贴图浮窗直接内联 **17 项画布标注工具与 6 色调色板**（支持实时草稿、无损裁剪、`25%..=400%` 滚轮缩放、`Ctrl/Cmd + 滚轮` 无黑底真透明调光、侧栏快捷 OCR / 扫码及基于 SQLite 的可编辑历史修订，兼容导入旧版工程 PNG）。
+- **多屏冻结截图、净图区贴图、一键隐码与公式转 LaTeX**：
+  - **渐进式 A1 截屏工具栏与统一 `UnifiedAnnotationBar`**：未激活工具时保持 `548 px` 单行胶囊，选中后按需展开子栏，撤销/重做向左伸展保持核心按钮零抖动；统一连续可拖拽粗细滑条（`px`），支持原位胶囊文字、融合式 **Style & options** 浮窗（2D L 型像素弧拟合探测窗口圆角 `R0..R32` 与边缘去色边、默认留空无损水印、纯像素局部控件吸附及 `Tab` 层级切换）、基于本地 OCR 的一键 **`Smart redact`** 敏感信息打码以及精简统一的 **`OCR` / `QR` / `LaTeX`** 识别菜单，并延续 **`LS-PASSTHROUGH-01` 桌面穿透 2D 手动长截图** 与 **VP9 + Opus 双声源区域录屏**（内置原生回放）；
+  - **原位净图区贴图与原生表格 / 公式工作台**：闲置贴图移除常驻右竖条，按原选区 `1:1` 像素对齐并支持原位弹出（含 `PinOriginRegistry` 与 GNOME Shell v9 映射前就位），悬停展示 `#1c1d22f0` 顶缘微条与可滚动 `⋯`/右键菜单；切换编辑改用**独立拆离式无边框工具栏与调色窗**（贴图主窗零缩放零位移，非 GNOME Wayland 保留窗内兜底），与查看器共享 **17 项界面标注工具**（兼容历史 `Step` 修订渲染），支持 `10%` 至桌面工作区上限纯等比缩放（`>= 400%` 像素锐化）与 `Ctrl/Cmd + 滚轮` 真透明调光。**`ImageTextWindow`** 提供 `Text / Table / Translation` 三分页与 3+ 列复合表格 Markdown/TSV 导出及空白格检墨补识；**`FormulaWindow`** 支持多模态视觉模型（直连 Cloudflare Workers AI `image_url` 透传、深底反色放大预处理）及纯 Rust AST→SVG `resvg` 离线实时预览（`Raw`、`$...$`、`$$...$$`、`\[...\]`）。
 - **独立编解码工具箱 & 动作启动器**：按 `` ` `` 呼出 `920×600` 独立编解码窗，支持 **21 项本地编解码/哈希/JWT/JSON/时间戳/进制解析** 与智能推荐（拆字段一键复制）；按 `Ctrl/Cmd+K` 呼出受限动作启动器。
 - **双引擎离线与云端翻译**：本地离线 **CTranslate2（Argos `en ↔ zh`）** 与 **OpenAI-compatible（兼容云端 API、本地 Ollama 与开源 Cloudflare Workers AI 网关）** 统一协作，在剪贴板侧栏、文本工作台与图片识字窗全线实行 **「默认本地离线优先 → 二次点击云端精译」**，保留 `snake_case`/`CamelCase`/路径等技术标识符，凭据仅存系统钥匙串，支持内存解码原生 MP3 朗读。
-- **6 套主题实时同步与双语热切换**：支持 **浅色 / 深色 / Nord / Solarized 浅色 / 玫瑰 / 午夜** 6 款主题与 **简体中文 / English** 在全部 12 扇窗口与浮动条间实时同步，并支持基于 `minisign` 验签的跨平台自动升级。
+- **6 套主题实时同步与双语热切换**：支持 **浅色 / 深色 / Nord / Solarized 浅色 / 玫瑰 / 午夜** 6 款主题与 **简体中文 / English** 在全部 15 扇窗口与浮动条间实时同步，并支持基于 `minisign` 验签的跨平台自动升级。
 
 ---
 
@@ -86,7 +86,7 @@
     </td>
     <td align="center" width="50%">
       <img src="shot-settings-appearance.png" alt="设置页 6 套主题与多语言切换">
-      <br><sub><b>设置页 · 6 套主题与界面语言</b> · 全 12 扇桌面窗实时预览与热同步</sub>
+      <br><sub><b>设置页 · 6 套主题与界面语言</b> · 全 15 扇桌面窗实时预览与热同步</sub>
     </td>
   </tr>
 </table>
@@ -112,7 +112,7 @@
 | **快速回贴** | `Enter` / `Space` / `1–9` / `0` | 确认复制并自动粘贴；数字键一键快贴前 10 条 |
 | **多窗协同** | `Tab` / `` ` `` / `Ctrl+K` / `Ctrl+P` | 开关右侧预览 / 打开编解码窗 / 打开动作启动器 / Pin 选中条目 |
 | **即时翻译** | `Ctrl+Enter` | 触发侧栏预览翻译（本地离线优先，再按一键云端精译） |
-| **贴图交互** | 滚轮 / `Ctrl(Cmd)+滚轮` | `25%..=400%` 平滑缩放 / `15%..=100%` 无黑底真透明调光 |
+| **贴图交互** | 滚轮 / `Ctrl(Cmd)+滚轮` | `10%`–工作区上限纯等比缩放（`>= 400%` 像素锐化） / `15%..=100%` 无黑底真透明调光 |
 | **设置分页** | `Ctrl+1` ~ `Ctrl+4` | 在 通用 / 截图 / 翻译 / 关于 四页间快速切换 |
 | **层级退栈** | `Esc` | 逐级退出：清空搜索 → 收起搜索 → 关扫码弹窗/浮层 → 关预览 → 隐藏窗口 |
 
@@ -123,7 +123,7 @@
 
 | 平台 | 截图与窗口抓取 | 快捷键与自动粘贴 | 音频与录屏回放 | 安装格式与签名/升级验证 |
 | --- | --- | --- | --- | --- |
-| **Linux x64** | X11 · GNOME Shell v7 / PipeWire · KDE KWin · Sway | X11 热键 + XTest · Wayland GlobalShortcuts / RemoteDesktop Portal | PulseAudio / PipeWire-Pulse | `.deb`（`postrm` 卸载清理 `models/`）· `.AppImage`（宿主 PipeWire + `minisign` 验签） |
+| **Linux x64** | X11 · GNOME Shell v9 / PipeWire · KDE KWin · Sway | X11 热键 + XTest · Wayland GlobalShortcuts / RemoteDesktop Portal | PulseAudio / PipeWire-Pulse | `.deb`（`postrm` 卸载清理 `models/`）· `.AppImage`（宿主 PipeWire + `minisign` 验签） |
 | **Windows x64** | Windows Graphics Capture (WGC) | 原生热键 + `SendInput` | WASAPI 系统声 / 麦克风 / 混音 | NSIS & MSI（WiX 卸载清理 `models/` · 随包部署并 PE 闭合校验 MSVC CRT） |
 | **macOS Arm / Intel** | ScreenCaptureKit (12.3+) · CoreGraphics | 原生热键 + `CGEvent` 授权探测 | CoreAudio · 系统声 (13+) / 麦克风 (15+) | DMG + `.app.tar.gz`（Ad-Hoc 代码签名 + `minisign` 更新源验签） |
 
@@ -140,7 +140,7 @@ flowchart LR
     TW["TmuxWatcher\n(inotify)"]
     DB[("SQLite + FTS5\n(search_v3_no_sensitive)")]
     CORE["10 个共享 Rust Crates\n(core / platform / storage / capture / media / vision / translate / update)"]
-    SLINT["Slint 1.19.0 原生桌面端\n(apps/slint · 12 扇窗口与浮动条)"]
+    SLINT["Slint 1.19.0 原生桌面端\n(apps/slint · 15 扇窗口与浮动条)"]
     OCRW["clippy-ocr-worker\n(ONNX Runtime · 按需 PP-OCRv6)"]
     TRW["clippy-translate-worker\n(CTranslate2 · 按需 Argos en↔zh)"]
     CF["Cloudflare Workers AI / OpenAI 兼容端点"]
@@ -166,9 +166,9 @@ crates/
 ├── clippy-core/         # AppConfig v3、数据模型、21 项本地 codec 引擎与消息协议
 ├── clippy-platform/     # 部署身份、跨平台截图/粘贴/长截图/热键分发与 OS 隐藏剪贴板探测
 ├── clippy-storage/      # SQLite + FTS5（敏感隔离）、真 OFFSET 分页、压缩历史与修订持久化
-├── clippy-capture/      # 17 项画布标注核心、四向长截图拼接、像素特效与不可变 PNG 修订
+├── clippy-capture/      # 17 项界面标注(+Step兼容)、水印、R0..R32 圆角/去色边/像素吸附、隐码、LaTeX SVG 与 2D 长截图拼接
 ├── clippy-media/        # VP9 + Opus 双声源录屏、WebM remux、缩略图、原生回放与 MP3 朗读解码
-├── clippy-vision/       # OCR 调度队列、四向校正、智能段落/表格重建与 rxing 条码扫描
+├── clippy-vision/       # OCR 调度队列、四向校正、3+ 列表格布局与空白格补识、公式预处理及 rxing 扫码
 ├── clippy-ocr-protocol/ # OCR Worker 二进制 IPC 与 PP-OCRv6 SHA-256 锁定清单
 ├── clippy-translate/    # 本地 CTranslate2 + OpenAI-compatible 路由与系统钥匙串凭据存储
 ├── clippy-update/       # minisign 验签跨平台自动升级（含 Windows \\?\ 路径规范化）
@@ -197,10 +197,14 @@ apps/legacy-tauri/       # v0.1.x Tauri 2.12.4 冻结维护线（日常 CI 不�
                         │  脱离 WebView · 空闲 PSS 18–23 MiB · 贴图内联 17 工具
                         │  四向长截图 · VP9/Opus 录屏原生回放 · PP-OCRv6 离线识字
                         │
-2026-12-11  v2.0.1 ── ★ [当前发布] 桌面穿透 2D 全向手动长截图（LS-PASSTHROUGH-01）
-                           runtime-only 模型解耦（安装包减负 ~183 MB）
-                           CTranslate2 离线 + CF 网关双引擎 · 原生 Markdown 富预览
-                           方案 B 语义图标重构 · OS 隐藏剪贴板与 FTS5 隐私隔离
+2026-12-11  v2.0.1 ── 桌面穿透 2D 全向手动长截图（LS-PASSTHROUGH-01）
+               │       runtime-only 模型解耦（安装包减负 ~183 MB）
+               │       CTranslate2 离线 + CF 网关双引擎 · 原生 Markdown 富预览
+               │       方案 B 语义图标重构 · OS 隐藏剪贴板与 FTS5 隐私隔离
+               │
+2026-12-18  v2.0.2 ── ★ [当前发布] 三端统一标注栏 · 离线隐码 · 2D 圆角去色边
+                          1:1 原位贴图 · 满屏纯等比缩放 · 拆离式零抖动编辑栏
+                          GNOME Shell v9 · 视觉表格网格 · 纯 Rust 离线 LaTeX 预览
 ```
 
 | 时间 | 版本节点 | 关键演进与技术里程碑 |
@@ -214,6 +218,7 @@ apps/legacy-tauri/       # v0.1.x Tauri 2.12.4 冻结维护线（日常 CI 不�
 | `2026-10-19` | **`v0.1.21`** | `v0.1.x` 维护线安全封板（URL SSRF fail-closed、tmux 0600 私有备份与 DEB 修复） |
 | `2026-12-05` | **`v2.0.0`** | **Slint 1.19.0 + Rust 原生架构发布**：PSS 降至 **18–23 MiB**，交付贴图内联 17 工具、四向长截图、VP9/Opus 原生录屏回放与 PP-OCRv6 |
 | `2026-12-11` | **`v2.0.1`** | **桌面穿透 2D 全向手动长截图（`LS-PASSTHROUGH-01`）**、`runtime-only` 模型按需解耦、CTranslate2 + CF 网关双引擎、方案 B 语义图标、原生 Markdown、表格版面重建、OS 敏感剪贴板与 `search_v3_no_sensitive` FTS 隔离 |
+| `2026-12-18` | **`v2.0.2`** | 三端统一标注工具栏与融合样式浮窗、2D 圆角圆弧拟合与透明通道去色边、纯像素吸附与离线 `Smart redact`、**1:1 原位贴图与满屏纯等比缩放**、拆离式零抖动编辑栏、GNOME Shell v9、视觉表格网格与空白格补识及 **纯 Rust 离线 LaTeX 公式预览** |
 
 ---
 

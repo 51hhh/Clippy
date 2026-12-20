@@ -1,13 +1,12 @@
-import { LineEdit, Slider } from "std-widgets.slint";
-import { ClippyTheme, IconToolButton, SurfaceButton } from "components.slint";
+import { ClippyTheme, SurfaceButton } from "components.slint";
 import {
-    CanvasAdjustmentsPanel,
+    AnnotationBarButton,
+    AnnotationPillChip,
+    CanvasAdjustmentsPopover,
     CanvasBox,
-    CanvasColorPalette,
-    CanvasDeleteButton,
     CanvasIcons,
-    CanvasToolStrip,
     EditableCanvas,
+    UnifiedAnnotationBar,
 } from "canvas-tools.slint";
 
 
@@ -17,19 +16,26 @@ export component ViewerPane inherits Rectangle {
     in property <float> source-height: 1;
     in property <[string]> tools;
     in property <int> text-tool-index: 8;
-    in property <int> object-tool-index: 13;
-    in property <int> eraser-tool-index: 14;
-    in property <int> crop-tool-index: 15;
-    in property <int> pick-tool-index: 16;
-    in-out property <int> selected-tool: 0;
+    in property <int> step-tool-index: 9;
+    in property <int> object-tool-index: 14;
+    in property <int> eraser-tool-index: 15;
+    in property <int> crop-tool-index: 16;
+    in property <int> pick-tool-index: 17;
+    in-out property <int> selected-tool: 6;
     in-out property <int> selected-color: 0;
     in-out property <float> stroke-value: 4;
     in-out property <string> annotation-text;
+    in-out property <bool> text-capsule: false;
+    in property <int> next-step-number: 1;
     in-out property <bool> grayscale-value;
     in-out property <float> brightness-value;
     in-out property <float> contrast-value;
     in-out property <float> saturation-value;
     in-out property <float> corner-value;
+    in-out property <int> watermark-mode: 0;
+    in-out property <string> watermark-text: "";
+    in-out property <bool> watermark-include-date: false;
+    in-out property <float> watermark-opacity: 0.24;
     in property <CanvasBox> selected-object;
     in property <bool> draft-active;
     in property <int> draft-kind;
@@ -49,9 +55,11 @@ export component ViewerPane inherits Rectangle {
     callback start-stroke(float, float, float, float, int);
     callback move-stroke(float, float, int);
     callback finish-stroke(float, float, int, int, float, string);
+    callback submit-text(float, float, int, float, string, bool);
+    callback reset-step();
     callback cancel-gesture();
     callback delete-selected();
-    callback adjustments(bool, float, float, float, float);
+    callback adjustments(bool, float, float, float, float, int, string, bool, float);
     callback undo();
     callback redo();
     callback copy();
@@ -62,7 +70,15 @@ export component ViewerPane inherits Rectangle {
     callback pin();
     callback close-requested();
 
+    private property <bool> inline-text-active: false;
+    private property <string> inline-text-value: "";
     private property <bool> show-adjustments;
+    private property <bool> has-adjustments: root.grayscale-value
+        || abs(root.brightness-value) > 0.5
+        || abs(root.contrast-value) > 0.5
+        || abs(root.saturation-value) > 0.5
+        || root.corner-value > 0.5
+        || root.watermark-mode > 0;
     private property <bool> fit-to-view: true;
     private property <float> zoom: 1;
     private property <float> display-scale: root.fit-to-view
@@ -79,8 +95,24 @@ export component ViewerPane inherits Rectangle {
     background: ClippyTheme.surface;
     forward-focus: viewer-keys;
 
+    changed show-adjustments => {
+        if !self.show-adjustments {
+            viewer-keys.focus();
+        }
+    }
+
     changed picture => {
         if root.fit-to-view { root.recenter(); }
+    }
+    changed drawing => {
+        if !root.drawing {
+            root.inline-text-active = false;
+            root.inline-text-value = "";
+            if root.show-adjustments {
+                root.show-adjustments = false;
+            }
+        }
+        viewer-keys.focus();
     }
     function recenter() {
         root.pan-x = 0px;
@@ -98,8 +130,18 @@ export component ViewerPane inherits Rectangle {
         height: parent.height;
         focus-on-click: false;
         capture-key-pressed(event) => {
-            if entry.has-focus {
+            if root.drawing && root.show-adjustments {
                 if event.text == Key.Escape {
+                    root.show-adjustments = false;
+                    viewer-keys.focus();
+                    return accept;
+                }
+                return reject;
+            }
+            if root.drawing && root.inline-text-active {
+                if event.text == Key.Escape {
+                    root.inline-text-active = false;
+                    root.inline-text-value = "";
                     viewer-keys.focus();
                     return accept;
                 }
@@ -170,8 +212,8 @@ export component ViewerPane inherits Rectangle {
                 source: root.picture;
                 width: max(1px, root.picture.width * root.display-scale * 1px);
                 height: max(1px, root.picture.height * root.display-scale * 1px);
-                x: (parent.width - self.width) / 2 + root.pan-x;
-                y: (parent.height - 55px - self.height) / 2 + root.pan-y;
+                x: round(((parent.width - self.width) / 2 + root.pan-x) / 1px) * 1px;
+                y: round(((parent.height - 55px - self.height) / 2 + root.pan-y) / 1px) * 1px;
                 editing: root.drawing && !root.busy;
                 selected: root.selected-object;
                 cursor-kind: root.selected-tool == root.object-tool-index ? 1
@@ -185,9 +227,15 @@ export component ViewerPane inherits Rectangle {
                 draft-label: root.draft-label;
                 draft-color: root.draft-color;
                 draft-stroke: root.stroke-value;
+                text-mode: root.selected-tool == root.text-tool-index;
+                text-capsule <=> root.text-capsule;
+                text-entry-active <=> root.inline-text-active;
+                text-entry-value <=> root.inline-text-value;
+                next-step-number: root.next-step-number;
                 begin(x, y, px, py) => { root.start-stroke(x, y, px, py, root.selected-tool); }
                 update(x, y) => { root.move-stroke(x, y, root.selected-tool); }
                 finish(x, y) => { root.finish-stroke(x, y, root.selected-tool, root.selected-color, root.stroke-value, root.annotation-text); }
+                submit-text(x, y, text, cap) => { root.submit-text(x, y, root.selected-color, root.stroke-value, text, cap); }
                 cancel-gesture => { root.cancel-gesture(); }
                 remove-selected => { root.delete-selected(); }
                 undo => { root.undo(); }
@@ -218,25 +266,26 @@ export component ViewerPane inherits Rectangle {
             }
             bar := Rectangle {
                 clip: true;
-                width: min(root.drawing ? 540px : 342px, parent.width - 24px);
+                width: clamp(bar-layout.preferred-width, root.drawing ? 514px : 342px, parent.width - 24px);
                 height: bar-layout.preferred-height;
                 x: clamp((parent.width - self.width) / 2 + root.bar-offset-x, 12px, max(12px, parent.width - self.width - 12px));
                 y: clamp(parent.height - self.height - 16px + root.bar-offset-y, 12px, max(12px, parent.height - self.height - 16px));
-                background: ClippyTheme.elevated;
-                border-color: ClippyTheme.control-border;
-                border-radius: 9px; border-width: 1px;
-                drop-shadow-color: ClippyTheme.floating-shadow-color;
-                drop-shadow-blur: 12px;
-                drop-shadow-offset-y: 3px;
+                background: #1c1d22f0;
+                border-color: #ffffff28;
+                border-radius: 10px; border-width: 1px;
+                drop-shadow-color: #00000058;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 5px;
                 TouchArea { }
                 bar-layout := VerticalLayout {
                     padding: 5px;
                     spacing: 4px;
                     HorizontalLayout {
+                        height: 30px;
                         spacing: 4px; alignment: center;
                         Rectangle {
-                            width: 19px; height: 29px;
-                            Text { text: "⠿"; font-size: 15px; color: ClippyTheme.subtle; horizontal-alignment: center; vertical-alignment: center; }
+                            width: 19px; height: 30px;
+                            Text { text: "⠿"; font-size: 15px; color: #9ca3af; horizontal-alignment: center; vertical-alignment: center; }
                             TouchArea {
                                 mouse-cursor: move;
                                 property <length> origin-x;
@@ -260,125 +309,75 @@ export component ViewerPane inherits Rectangle {
                                 double-clicked => { root.bar-offset-x = 0px; root.bar-offset-y = 0px; }
                             }
                         }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Pan"); icon: "M12 4v16 M4 12h16 M9 7l3-3 3 3 M9 17l3 3 3-3 M7 9l-3 3 3 3 M17 9l3 3-3 3"; selected: !root.drawing; clicked => { root.drawing = false; } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Draw"); icon: CanvasIcons.edit; selected: root.drawing; enabled: !root.busy; clicked => { root.drawing = !root.drawing; } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Recognize text"); icon: CanvasIcons.recognize; enabled: root.output-ready && !root.busy && root.ocr-enabled; clicked => { root.recognize(); } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Scan code"); icon: CanvasIcons.scan; enabled: root.output-ready && !root.busy; clicked => { root.scan-code(); } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Copy image"); icon: CanvasIcons.copy; enabled: root.output-ready && !root.busy; clicked => { root.copy(); } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Save PNG"); icon: CanvasIcons.save; enabled: root.output-ready && !root.busy; clicked => { root.save(); } }
-                        IconToolButton { width: 30px; height: 29px; label: @tr("Pin image"); icon: CanvasIcons.pin; enabled: root.output-ready && !root.busy; clicked => { root.pin(); } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Pan"); icon: "M12 4v16 M4 12h16 M9 7l3-3 3 3 M9 17l3 3 3-3 M7 9l-3 3 3 3 M17 9l3 3-3 3"; selected: !root.drawing; clicked => { root.drawing = false; } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Draw"); icon: CanvasIcons.edit; selected: root.drawing; enabled: !root.busy; clicked => { root.drawing = !root.drawing; } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Recognize text"); icon: CanvasIcons.recognize; enabled: root.output-ready && !root.busy && root.ocr-enabled; clicked => { root.recognize(); } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Scan code"); icon: CanvasIcons.scan; enabled: root.output-ready && !root.busy; clicked => { root.scan-code(); } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Copy image"); icon: CanvasIcons.copy; enabled: root.output-ready && !root.busy; clicked => { root.copy(); } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Save PNG"); icon: CanvasIcons.save; enabled: root.output-ready && !root.busy; clicked => { root.save(); } }
+                        AnnotationBarButton { min-width: 30px; preferred-width: 30px; max-width: 30px; height: 30px; label: @tr("Pin image"); icon: CanvasIcons.pin; enabled: root.output-ready && !root.busy; clicked => { root.pin(); } }
                     }
-                    if root.drawing: VerticalLayout {
-                        spacing: 4px;
-                        viewer-tools := CanvasToolStrip {
+                    if root.drawing: Rectangle { height: 1px; background: #ffffff1a; }
+                    if root.drawing: HorizontalLayout {
+                        alignment: center;
+                        viewer-tools := UnifiedAnnotationBar {
+                            frameless: true;
+                            max-width: max(320px, stage.width - 34px);
                             tools: root.tools;
                             selected-tool <=> root.selected-tool;
+                            selected-color <=> root.selected-color;
+                            stroke-width <=> root.stroke-value;
+                            can-undo: root.can-undo;
+                            can-redo: root.can-redo;
+                            has-selection: root.selected-object.active;
+                            show-adjustments: root.show-adjustments;
+                            has-adjustments: root.has-adjustments;
+                            text-capsule <=> root.text-capsule;
+                            next-step-number: root.next-step-number;
                             enabled: !root.busy;
-                            tool-selected(tool) => {
-                                root.tool-changed(tool);
-                                if tool == root.text-tool-index {
-                                    entry.focus();
-                                }
+                            select-tool(tid) => {
+                                root.inline-text-active = false;
+                                root.inline-text-value = "";
+                                root.tool-changed(tid);
+                                viewer-keys.focus();
                             }
-                        }
-                        HorizontalLayout {
-                            spacing: 5px;
-                            Text {
-                                width: 68px;
-                                text: viewer-tools.hovered-label != "" ? viewer-tools.hovered-label : viewer-tools.active-label;
-                                color: ClippyTheme.muted;
-                                font-size: 11px;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                CanvasColorPalette {
-                                    selected-index <=> root.selected-color;
-                                    enabled: !root.busy;
-                                }
-                            }
-                            Text {
-                                text: @tr("Size");
-                                color: ClippyTheme.muted;
-                                font-size: 11px;
-                                vertical-alignment: center;
-                            }
-                            Slider {
-                                minimum: 1; maximum: 24;
-                                value <=> root.stroke-value;
-                                enabled: !root.busy;
-                                horizontal-stretch: 1;
-                                min-width: 52px;
-                            }
-                            Text {
-                                width: 20px;
-                                text: "" + round(root.stroke-value);
-                                color: ClippyTheme.muted;
-                                font-size: 11px;
-                                horizontal-alignment: right;
-                                vertical-alignment: center;
-                            }
-                            Rectangle {
-                                width: 5px; height: 26px;
-                                Rectangle { x: 2px; y: 5px; width: 1px; height: 16px; background: ClippyTheme.border; }
-                            }
-                            IconToolButton {
-                                width: 26px; height: 26px; icon-size: 15px; outlined: true;
-                                label: @tr("Undo");
-                                icon: CanvasIcons.undo;
-                                enabled: root.can-undo && !root.busy;
-                                clicked => { root.undo(); }
-                            }
-                            IconToolButton {
-                                width: 26px; height: 26px; icon-size: 15px; outlined: true;
-                                label: @tr("Redo");
-                                icon: CanvasIcons.redo;
-                                enabled: root.can-redo && !root.busy;
-                                clicked => { root.redo(); }
-                            }
-                            CanvasDeleteButton {
-                                enabled: !root.busy && root.selected-object.active;
-                                clicked => { root.delete-selected(); }
-                            }
-                            IconToolButton {
-                                width: 26px; height: 26px; icon-size: 15px; outlined: true;
-                                label: @tr("Adjustments");
-                                icon: CanvasIcons.adjust;
-                                selected: root.show-adjustments;
-                                enabled: !root.busy;
-                                clicked => { root.show-adjustments = !root.show-adjustments; }
-                            }
+                            undo => { root.undo(); viewer-keys.focus(); }
+                            redo => { root.redo(); viewer-keys.focus(); }
+                            delete-selected => { root.delete-selected(); viewer-keys.focus(); }
+                            toggle-adjustments => { root.show-adjustments = !root.show-adjustments; viewer-keys.focus(); }
+                            reset-step => { root.reset-step(); viewer-keys.focus(); }
                         }
                     }
-                    entry := LineEdit {
-                        visible: root.drawing && root.selected-tool == root.text-tool-index;
-                        height: self.visible ? 26px : 0px;
-                        text: root.annotation-text;
-                        enabled: !root.busy;
-                        placeholder-text: @tr("Type text, then click on the image");
-                        edited(value) => { root.annotation-text = value; }
-                        accepted(value) => { root.annotation-text = value; }
-                    }
-                    if root.drawing && root.show-adjustments: CanvasAdjustmentsPanel {
-                        grayscale <=> root.grayscale-value;
-                        brightness <=> root.brightness-value;
-                        contrast <=> root.contrast-value;
-                        saturation <=> root.saturation-value;
-                        corner-radius <=> root.corner-value;
-                        enabled: !root.busy;
-                        apply(g, b, c, s, cr) => { root.adjustments(g, b, c, s, cr); }
-                    }
-                    Rectangle { height: 1px; background: ClippyTheme.border; }
+                    Rectangle { height: 1px; background: #ffffff1a; }
                     HorizontalLayout {
-                        spacing: 7px; alignment: center;
-                        SurfaceButton { label: @tr("Zoom out"); caption: "−"; clicked => { root.zoom-by(0.8); } }
-                        Text { text: "" + round(root.display-scale * 100) + "%"; color: ClippyTheme.foreground; font-size: 12px; vertical-alignment: center; width: 54px; horizontal-alignment: center; }
-                        SurfaceButton { label: @tr("Zoom in"); caption: "+"; clicked => { root.zoom-by(1.25); } }
-                        SurfaceButton { label: @tr("Fit"); selected: root.fit-to-view; clicked => { root.fit-to-view = true; root.recenter(); } }
-                        SurfaceButton { label: @tr("Actual size"); caption: "1:1"; clicked => { root.zoom = 1; root.fit-to-view = false; root.recenter(); } }
+                        height: 24px;
+                        spacing: 6px; alignment: center;
+                        AnnotationPillChip { min-width: 28px; preferred-width: 28px; label: @tr("Zoom out"); chip-caption: "−"; clicked => { root.zoom-by(0.8); } }
+                        Text { text: "" + round(root.display-scale * 100) + "%"; color: #e2e8f0; font-size: 11px; font-weight: 600; vertical-alignment: center; width: 48px; horizontal-alignment: center; }
+                        AnnotationPillChip { min-width: 28px; preferred-width: 28px; label: @tr("Zoom in"); chip-caption: "+"; clicked => { root.zoom-by(1.25); } }
+                        AnnotationPillChip { label: @tr("Fit"); selected: root.fit-to-view; clicked => { root.fit-to-view = true; root.recenter(); } }
+                        AnnotationPillChip { label: @tr("Actual size"); chip-caption: "1:1"; selected: !root.fit-to-view && abs(root.zoom - 1) < 0.01; clicked => { root.zoom = 1; root.fit-to-view = false; root.recenter(); } }
                     }
                 }
+            }
+            if root.drawing && root.show-adjustments: CanvasAdjustmentsPopover {
+                x: clamp(bar.x + (bar.width - self.width) / 2, 12px, max(12px, parent.width - self.width - 12px));
+                y: max(12px, bar.y - self.height - 8px);
+                max-popover-height: max(120px, bar.y - 20px);
+                grayscale <=> root.grayscale-value;
+                brightness <=> root.brightness-value;
+                contrast <=> root.contrast-value;
+                saturation <=> root.saturation-value;
+                corner-radius <=> root.corner-value;
+                watermark-mode <=> root.watermark-mode;
+                watermark-text <=> root.watermark-text;
+                watermark-include-date <=> root.watermark-include-date;
+                watermark-opacity <=> root.watermark-opacity;
+                enabled: !root.busy;
+                apply(g, b, c, s, cr, wm, wt, wd, wo) => {
+                    root.adjustments(g, b, c, s, cr, wm, wt, wd, wo);
+                }
+                close => { root.show-adjustments = false; viewer-keys.focus(); }
             }
         }
         Rectangle {

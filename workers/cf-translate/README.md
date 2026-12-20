@@ -95,6 +95,17 @@ npx wrangler deploy
 
 ---
 
+## 五、图片公式转 LaTeX 与多模态视觉透传
+
+网关的 `POST /s/<token>/v1/chat/completions` 同时支持 OpenAI 风格的多模态图文载荷（Clippy v2.1 的 **公式转 LaTeX** 功能默认直接复用同一条随机连接地址，无需额外密钥或端点）：
+
+- **体积上限**：纯文本请求沿用 **`MAX_INPUT_BYTES`（默认 64 KiB）**；含 `image_url` / `input_image` 的多模态 `/v1/chat/completions` 请求放宽至 **`MAX_MULTIMODAL_BYTES`（默认 4 MiB）**，由 `readJsonBody` 结合精确字节预算分流校验（纯文本超 64 KiB 仍返回 `413 payload_too_large`）。
+- **视觉载荷规整**：`prepareMessagesForModel`（[models.js](src/models.js)）在检测到多模态内容时原样透传 `messages` 中的文本与 `image_url` 块，显式剥离 Cloudflare Workers AI 严格 Schema 拒绝的 `detail` 等扩展字段，不再把图片消息当成纯文本改写或写入跨图片缓存。
+- **视觉模型自动改道与同系降级**：若设置页当前选择了纯文本模型（如 `glm`、`eco`、`sealion`、`gemma`、`fast`、`llama70b`、`m2m100`），多模态请求会自动改道至默认视觉模型 `gemma4`（并在响应 `clippy_meta.vision_rerouted: true` / 请求头 `X-Clippy-Vision-Rerouted: 1` 标明）；视觉请求异常时仅在支持视觉的模型链（`llama4-scout` → `mistral` → `qwen` → `gemma4`）内自动降级并标记 `clippy_meta.fallback_used: true`，绝不错误降级到纯文本 `glm`。
+- **实际模型元数据 (`clippy_meta`)**：响应 JSON 附带 `model` 与 `clippy_meta: { alias, multimodal, detected_source_language, target_language, fallback_used, vision_rerouted, cache }`，供 `FormulaWindow` 标题副栏实时展示真实执行/重路由/降级模型。
+
+---
+
 ## 支持的预设模型与自由切换说明
 
 所有模型均可在 **Clippy 设置页** 随时切换，也可直接填写 Workers AI 任意 `@cf/...` 模型 ID：
@@ -108,21 +119,24 @@ npx wrangler deploy
 | `gemma4-deep` / `literary` / `quality` | `@cf/google/gemma-4-26b-a4b-it`（开启思考） | ~12–25s · ~28 Neurons/次（~355 次/天） | **文学韵味精译**：深度推敲古诗意象、双关与反讽语气，长散文与金句最佳 |
 | `mistral` / `eu` | `@cf/mistralai/mistral-small-3.1-24b-instruct` | ~2.5s · ~10.4 Neurons/次（~960 次/天） | **欧洲语种与长文档**：128K 上下文，法/德/西等欧洲语及长技术文档稳健 |
 
-> 向后兼容保留的旧别名：`fast`/`llama`（Llama 3.1 8B，性价比与安全性低于 `glm`）、`llama70b`、`m2m100`（纯 seq2seq NMT，会破坏行内代码）仍可在 Model 中手动指定。
+> 视觉与兼容别名：`gemma4` / `qwen` / `mistral` / `gemma4-deep` 与 `llama4-scout`（`@cf/meta/llama-4-scout-17b-16e-instruct`，支持多模态视觉并兼作视觉请求降级兜底）、`llama-vision`（`@cf/meta/llama-3.2-11b-vision-instruct`）均支持多模态图文识别；向后兼容保留的旧别名：`fast`/`llama`、`llama70b`、`m2m100` 仍可手动指定。若设置页当前选择了纯文本模型（如 `glm`/`sealion`），发送带图片的 LaTeX 公式识别请求时网关会自动改道至默认多模态模型 `gemma4`。
 
 ---
 
 ## 多模型实测与单元测试
 
 ```bash
-# 运行 Worker 单元测试（11 项，包含随机地址生成/鉴权/轮换与自由切模型）
+# 运行 Worker 单元测试（含随机地址生成/鉴权/轮换、自由切模型与多模态 image_url 透传校验）
 npm test
 
-# 使用真实 Cloudflare Workers AI 实测对比各模型效果与耗时（方式 A：用已部署随机链接直接测）
+# 使用真实 Cloudflare Workers AI 实测对比各模型翻译效果与耗时（方式 A：用已部署随机链接直接测）
 WORKER_URL="https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1" npm run bench
 
 # 方式 B：使用 Account ID + API Token 直连 Cloudflare REST API 测各模型
 CLOUDFLARE_ACCOUNT_ID="你的AccountID" CLOUDFLARE_API_TOKEN="你的Token" npm run bench
+
+# 横向对比公式转 LaTeX 视觉模型效果（支持 Worker / CF 直连 / 任意 OpenAI Vision 端点）
+WORKER_URL="https://clippy-translate.<你的子域>.workers.dev/s/clippy_.../v1" npm run bench:formula -- ./equation.png
 ```
 
 ## 接口速览

@@ -113,13 +113,11 @@ def run(binary, root):
         _, _, width, height = open_capture(2)
         desktop.click(145, 155)
         scale = float(env.get("SLINT_SCALE_FACTOR", "1"))
-        toolbar_width = min(560, width / scale - 16)
-        toolbar_x = max(8, min((lower_box[0] + lower_box[2]) / scale - toolbar_width,
-                               width / scale - toolbar_width - 8))
-        toolbar_y = (lower_box[1] + lower_box[3]) / scale + 8
-        assert toolbar_y + 76 <= height / scale
-        save_x = toolbar_x + toolbar_width - 6 - 2.5 * qa["capture_button_width"](toolbar_width)
-        desktop.click(round(save_x * scale), round((toolbar_y + 57) * scale))
+        toolbar_x, toolbar_y, _, _, _ = qa["capture_toolbar_rect"](
+            lower_box[0] + lower_box[2], lower_box[1] + lower_box[3], lower_box[1], width, height, scale=scale,
+        )
+        assert toolbar_y + 40 <= height / scale
+        desktop.click(*qa["capture_row1_xy"](toolbar_x, toolbar_y, "save", scale=scale))
         output = shots / "window.png"
         wait_for(output.is_file, "window selection was not saved")
         assert_png(output.read_bytes(), expected)

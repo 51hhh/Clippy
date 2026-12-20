@@ -10,24 +10,31 @@ export component EditorWindow inherits ClippyWindow {
     in property <float> source-height: 1;
     in property <[string]> tools;
     in property <int> text-tool-index: 8;
-    in property <int> object-tool-index: 13;
-    in property <int> eraser-tool-index: 14;
-    in property <int> crop-tool-index: 15;
-    in property <int> pick-tool-index: 16;
+    in property <int> step-tool-index: 9;
+    in property <int> object-tool-index: 14;
+    in property <int> eraser-tool-index: 15;
+    in property <int> crop-tool-index: 16;
+    in property <int> pick-tool-index: 17;
     in property <bool> busy;
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <bool> output-ready: true;
     in property <bool> ocr-enabled: true;
-    in-out property <int> selected-tool: 0;
+    in-out property <int> selected-tool: 6;
     in-out property <int> selected-color: 0;
     in-out property <float> stroke-value: 4;
     in-out property <string> annotation-text;
+    in-out property <bool> text-capsule: false;
+    in property <int> next-step-number: 1;
     in-out property <bool> grayscale-value;
     in-out property <float> brightness-value;
     in-out property <float> contrast-value;
     in-out property <float> saturation-value;
     in-out property <float> corner-value;
+    in-out property <int> watermark-mode: 0;
+    in-out property <string> watermark-text: "";
+    in-out property <bool> watermark-include-date: false;
+    in-out property <float> watermark-opacity: 0.24;
     in property <CanvasBox> selected-object;
     in property <bool> draft-active;
     in property <int> draft-kind;
@@ -40,9 +47,11 @@ export component EditorWindow inherits ClippyWindow {
     callback start-stroke(float, float, float, float, int);
     callback move-stroke(float, float, int);
     callback finish-stroke(float, float, int, int, float, string);
+    callback submit-text(float, float, int, float, string, bool);
+    callback reset-step();
     callback cancel-gesture();
     callback delete-selected();
-    callback adjustments(bool, float, float, float, float);
+    callback adjustments(bool, float, float, float, float, int, string, bool, float);
     callback undo();
     callback redo();
     callback copy();
@@ -61,7 +70,7 @@ export component EditorWindow inherits ClippyWindow {
     forward-focus: viewer;
     preferred-width: 1000px;
     preferred-height: 720px;
-    min-width: viewer.drawing ? 564px : 420px;
+    min-width: viewer.drawing ? 540px : 420px;
     min-height: viewer.drawing ? 460px : 380px;
 
     viewer := ViewerPane {
@@ -70,6 +79,7 @@ export component EditorWindow inherits ClippyWindow {
         source-height: root.source-height;
         tools: root.tools;
         text-tool-index: root.text-tool-index;
+        step-tool-index: root.step-tool-index;
         object-tool-index: root.object-tool-index;
         eraser-tool-index: root.eraser-tool-index;
         crop-tool-index: root.crop-tool-index;
@@ -78,11 +88,17 @@ export component EditorWindow inherits ClippyWindow {
         selected-color <=> root.selected-color;
         stroke-value <=> root.stroke-value;
         annotation-text <=> root.annotation-text;
+        text-capsule <=> root.text-capsule;
+        next-step-number: root.next-step-number;
         grayscale-value <=> root.grayscale-value;
         brightness-value <=> root.brightness-value;
         contrast-value <=> root.contrast-value;
         saturation-value <=> root.saturation-value;
         corner-value <=> root.corner-value;
+        watermark-mode <=> root.watermark-mode;
+        watermark-text <=> root.watermark-text;
+        watermark-include-date <=> root.watermark-include-date;
+        watermark-opacity <=> root.watermark-opacity;
         selected-object: root.selected-object;
         draft-active: root.draft-active;
         draft-kind: root.draft-kind;
@@ -101,9 +117,11 @@ export component EditorWindow inherits ClippyWindow {
         start-stroke(x, y, px, py, tool) => { root.start-stroke(x, y, px, py, tool); }
         move-stroke(x, y, tool) => { root.move-stroke(x, y, tool); }
         finish-stroke(x, y, tool, shade, stroke, text) => { root.finish-stroke(x, y, tool, shade, stroke, text); }
+        submit-text(x, y, color, size, text, capsule) => { root.submit-text(x, y, color, size, text, capsule); }
+        reset-step => { root.reset-step(); }
         cancel-gesture => { root.cancel-gesture(); }
         delete-selected => { root.delete-selected(); }
-        adjustments(g, b, c, s, cr) => { root.adjustments(g, b, c, s, cr); }
+        adjustments(g, b, c, s, cr, wm, wt, wd, wo) => { root.adjustments(g, b, c, s, cr, wm, wt, wd, wo); }
         undo => { root.undo(); }
         redo => { root.redo(); }
         copy => { root.copy(); }

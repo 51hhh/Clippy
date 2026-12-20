@@ -1,26 +1,38 @@
-use super::{clipboard, editor, post, settings, App, Event};
+use super::{clipboard, editor, post, settings, use_app, App, Event};
 use crate::{
-    locale::tr, ClippyTheme, CodeMarker, CodeMatch, ImageTextWindow, TextBox, TextParagraph,
+    locale::tr, ClippyTheme, CodeMarker, CodeMatch, FormulaWindow, ImageTextWindow, TextBox,
+    TextParagraph,
 };
 use anyhow::{anyhow, Context, Result};
-use clippy_capture::png_io::encode_png;
+use clippy_capture::{
+    editor::Editor,
+    latex_preview::{
+        inspect_latex_syntax, render_latex_preview_image_with_db, LatexPreviewFontDb,
+        LatexSyntaxError,
+    },
+    png_io::encode_png,
+};
 use clippy_core::{clipboard::is_sensitive_text, config::AppConfig};
 use clippy_platform::identity::DistributionChannel;
 use clippy_storage::NewTranslation;
 use clippy_translate::{
     direction::resolve_direction,
-    secrets,
+    recognize_formula_vision, secrets,
     service::{endpoint_allows_anonymous_auth, is_embedded_token_endpoint},
     shutdown_offline_worker,
     types::{
         ProviderCredentials, ProviderOptions, TranslationError, TranslationProvider,
         TranslationRequest, TranslationResult,
     },
-    TranslationService,
+    FormulaVisionResult, TranslationService,
 };
 use clippy_vision::{
-    code_detection, format_selection, DetectedFormat, LayoutBox, NativeOcr, SelectionOrder,
-    StructuredOcr,
+    code_detection, detect_visual_table_grids, extract_table_grid_with_image,
+    find_ink_bearing_empty_cells, format_selection_with_visual_grids,
+    group_document_with_visual_grids, merge_recovered_cells_with_image, offline_formula_from_ocr,
+    preprocess_formula_image, relayout_structured_ocr_with_image, strip_latex_fences, wrap_latex,
+    DetectedFormat, LatexWrap, LayoutBox, NativeOcr, SelectionOrder, StructuredOcr,
+    VisualTableGrid,
 };
 use image::RgbaImage;
 use slint::{
@@ -28,16 +40,19 @@ use slint::{
         winit::{event::WindowEvent, keyboard::ModifiersState},
         EventResult,
     },
-    CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel,
+    CloseRequestResponse, ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel,
 };
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
     thread,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy)]
@@ -56,13 +71,37 @@ pub(super) enum Message {
     ClearSelection,
     SelectAllBoxes,
     ToggleSelectionOrder,
+    HoverImage(f32, f32),
+    HoverLeave,
     SelectCode(u64, i32),
     Copy(u64, Option<i32>),
+    CopyTableMarkdown(u64),
+    CopyTableTsv(u64),
+    OpenFormula(u64),
     Translate,
     TranslateCloud,
     Translated(u64, Selection, String, Result<TranslationResult>),
     Status(u64, String),
     Close,
+    FormulaReady(u64, Result<FormulaOutput>),
+    FormulaEdited(u64, String),
+    FormulaResetLatex(u64),
+    FormulaCopyLatex(u64, i32),
+    FormulaCopyImage(u64),
+    FormulaPinPreview(u64),
+    FormulaPinCreated(u64, Result<String>),
+    FormulaRerunVision(u64),
+    FormulaSelectModel(u64, String),
+    FormulaChangeScale(u64, i32),
+    FormulaStatus(u64, String),
+    FormulaClose(u64),
+}
+
+pub(super) struct FormulaOutput {
+    latex: String,
+    engine_badge: String,
+    preview: Option<RgbaImage>,
+    fallback_notice: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -241,9 +280,13 @@ struct SelectionState {
     ordered_ids: Vec<i32>,
     formatted_text: String,
     detected_format: Option<DetectedFormat>,
+    visual_tables: Vec<VisualTableGrid>,
 }
 
 impl SelectionState {
+    fn set_visual_tables(&mut self, tables: Vec<VisualTableGrid>) {
+        self.visual_tables = tables;
+    }
     fn set_initial_paragraph(&mut self, paragraph_id: i32) {
         self.selection = Some(Selection::Paragraph(paragraph_id));
         self.selection_explicit = false;
@@ -297,7 +340,7 @@ impl SelectionState {
             self.clear();
             return;
         }
-        let formatted = format_selection(&selected, order);
+        let formatted = format_selection_with_visual_grids(&selected, order, &self.visual_tables);
         let ordered: Vec<i32> = formatted
             .ordered_ids
             .into_iter()
@@ -421,7 +464,11 @@ impl SelectionState {
                 .iter()
                 .filter_map(|id| layout_boxes.get(id).cloned())
                 .collect();
-            let new_sorted = format_selection(&spatial_new, SelectionOrder::Spatial);
+            let new_sorted = format_selection_with_visual_grids(
+                &spatial_new,
+                SelectionOrder::Spatial,
+                &self.visual_tables,
+            );
             let mut merged = base_ids;
             for id in new_sorted.ordered_ids {
                 let id = id as i32;
@@ -476,6 +523,8 @@ pub(super) struct Vision {
     recognition_running: bool,
     translation_running: bool,
     window: Option<View>,
+    active_formula_id: Option<u64>,
+    formula: Option<FormulaView>,
 }
 
 impl Vision {
@@ -532,13 +581,26 @@ impl Vision {
         self.recognition_running = false;
     }
 
+    pub(super) fn formula_finished(&mut self, id: u64) {
+        if self.active_formula_id == Some(id) {
+            self.active_formula_id = None;
+        }
+    }
+
     pub(super) fn has_active_work(&self) -> bool {
-        self.window.is_some() || self.recognition_running || self.translation_running
+        self.window.is_some()
+            || self.formula.is_some()
+            || self.recognition_running
+            || self.translation_running
+            || self.active_formula_id.is_some()
     }
 
     pub(super) fn set_theme(&self, theme: i32) {
         if let Some(view) = &self.window {
             view.window.global::<ClippyTheme>().set_index(theme);
+        }
+        if let Some(formula) = &self.formula {
+            formula.window.global::<ClippyTheme>().set_index(theme);
         }
     }
 
@@ -552,6 +614,14 @@ impl Vision {
                 }
                 for p in &mut view.paragraphs {
                     p.translated = Default::default();
+                }
+                view.window.set_has_any_translation(false);
+                view.window.set_translated_source(Default::default());
+                view.window.set_translated_text(Default::default());
+                view.window
+                    .set_translation_provider_label(Default::default());
+                if view.window.get_active_tab() == 2 {
+                    view.window.set_active_tab(0);
                 }
                 view.sync_selection_ui();
             }
@@ -607,6 +677,9 @@ fn bundled_ocr_dir(executable: &Path) -> Option<PathBuf> {
 struct View {
     id: u64,
     window: ImageTextWindow,
+    source_image: Arc<RgbaImage>,
+    table_markdown: Option<String>,
+    table_tsv: Option<String>,
     lines: HashMap<i32, (i32, String)>,
     layout_boxes: HashMap<i32, LayoutBox>,
     paragraph_lines: HashMap<i32, Vec<i32>>,
@@ -623,6 +696,17 @@ impl Drop for View {
         self.cancelled.store(true, Ordering::Release);
         self.multi_translations.clear();
         self.translated_providers.clear();
+        self.window.set_has_table(false);
+        self.window.set_table_document(ModelRc::default());
+        self.window.set_has_any_translation(false);
+        self.window.set_translated_source(Default::default());
+        self.window.set_translated_text(Default::default());
+        self.window
+            .set_translation_provider_label(Default::default());
+        self.window.set_editable_text(Default::default());
+        self.window.set_has_selection(false);
+        self.window.set_hovered_line(-1);
+        self.window.set_active_tab(0);
         self.window.set_has_multi_selection(false);
         self.window.set_click_order_active(false);
         self.window.set_can_cloud_retranslate(false);
@@ -635,12 +719,374 @@ impl Drop for View {
     }
 }
 
+const FORMULA_SCALE_STEPS: [(i32, f32); 4] = [(75, 20.0), (100, 28.0), (130, 36.0), (160, 44.0)];
+
+struct FormulaView {
+    id: u64,
+    window: FormulaWindow,
+    source_image: Arc<RgbaImage>,
+    preview_image: Option<Arc<RgbaImage>>,
+    original_latex: String,
+    active_model_override: Option<String>,
+    preview_scale_idx: usize,
+    fontdb: Arc<LatexPreviewFontDb>,
+    debounce_timer: Timer,
+    pending_latex: Rc<RefCell<Option<String>>>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for FormulaView {
+    fn drop(&mut self) {
+        self.debounce_timer.stop();
+        *self.pending_latex.borrow_mut() = None;
+        self.cancelled.store(true, Ordering::Release);
+        self.preview_image = None;
+        self.window.set_preview_ready(false);
+        self.window.set_source_image(slint::Image::default());
+        self.window.set_preview_image(slint::Image::default());
+        let _ = self.window.hide();
+    }
+}
+
+fn normalize_cf_vision_model(raw: Option<&str>) -> String {
+    let trimmed = raw.unwrap_or("").trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "" | "auto" | "glm" | "eco" | "sealion" | "gemma" | "fast" | "llama" | "llama70b"
+        | "m2m100" => "gemma4".to_string(),
+        "pro" => "qwen".to_string(),
+        "eu" => "mistral".to_string(),
+        "literary" | "quality" => "gemma4-deep".to_string(),
+        "scout" | "vision" => "llama4-scout".to_string(),
+        _ => trimmed.to_string(),
+    }
+}
+
+fn format_syntax_diagnostics(latex: &str) -> (bool, String) {
+    let diag = inspect_latex_syntax(latex);
+    let issue = match diag.error {
+        None => String::new(),
+        Some(LatexSyntaxError::UnexpectedCloseBrace) => tr("Unexpected '}'").to_owned(),
+        Some(LatexSyntaxError::UnclosedOpenBrace) => tr("Unclosed '{'").to_owned(),
+        Some(LatexSyntaxError::UnmatchedRightDelim) => tr(r"Unmatched \right").to_owned(),
+        Some(LatexSyntaxError::MissingRightDelim) => tr(r"Missing \right").to_owned(),
+        Some(LatexSyntaxError::IncompleteBeginEnv) => tr(r"Incomplete \begin{...}").to_owned(),
+        Some(LatexSyntaxError::UnexpectedEndEnv(env)) => {
+            tr(r"Unexpected \end {0}").replace("{0}", &env)
+        }
+        Some(LatexSyntaxError::MismatchedEndEnv { expected, found }) => {
+            tr(r"Expected \end {0}, found \end {1}")
+                .replace("{0}", &expected)
+                .replace("{1}", &found)
+        }
+        Some(LatexSyntaxError::UnclosedBeginEnv(env)) => {
+            tr(r"Unclosed \begin {0}").replace("{0}", &env)
+        }
+    };
+    (diag.valid, issue)
+}
+
+impl FormulaView {
+    fn preview_font_px(&self) -> f32 {
+        FORMULA_SCALE_STEPS
+            .get(self.preview_scale_idx)
+            .map_or(28.0, |(_, px)| *px)
+    }
+
+    fn open(id: u64, image: Arc<RgbaImage>, config: &AppConfig) -> Result<Self> {
+        let window = FormulaWindow::new()?;
+        let appearance = window.global::<ClippyTheme>();
+        appearance.set_index(settings::theme_index(&config.theme));
+        settings::connect_window_frame(&window, appearance);
+        let vision_cfg = active_vision_service(config);
+        let is_cf_gateway = vision_cfg
+            .as_ref()
+            .is_some_and(|(ep, _)| is_embedded_token_endpoint(ep));
+        let selected_model = vision_cfg
+            .as_ref()
+            .map(|(_, model)| {
+                if is_cf_gateway {
+                    normalize_cf_vision_model(model.as_deref())
+                } else {
+                    model.clone().unwrap_or_default()
+                }
+            })
+            .unwrap_or_default();
+        let stacked_default = image.width().saturating_mul(10) >= image.height().saturating_mul(14);
+        let fontdb = Arc::new(LatexPreviewFontDb::load());
+
+        window.set_source_image(editor::to_slint(&image));
+        window.set_source_dimensions(format!("{} × {} px", image.width(), image.height()).into());
+        window.set_stacked_layout(stacked_default);
+        window.set_preview_ready(false);
+        window.set_preview_scale(100);
+        window.set_latex_dirty(false);
+        window.set_syntax_valid(true);
+        window.set_syntax_issue(Default::default());
+        window.set_busy(true);
+        window.set_has_vision_llm(vision_cfg.is_some());
+        window.set_is_cf_gateway(is_cf_gateway);
+        window.set_selected_vision_model(selected_model.into());
+        window.set_status_danger(false);
+        window.set_status(tr("Recognizing formula…").into());
+
+        window.on_latex_edited(|text| {
+            use_app(|app| {
+                if let Some(id) = app.vision.formula.as_ref().map(|view| view.id) {
+                    send(Message::FormulaEdited(id, text.to_string()));
+                }
+            });
+        });
+        window.on_reset_latex(|| {
+            use_app(|app| {
+                if let Some(id) = app.vision.formula.as_ref().map(|view| view.id) {
+                    send(Message::FormulaResetLatex(id));
+                }
+            });
+        });
+        window.on_copy_latex(|wrap_mode| {
+            use_app(|app| {
+                if let Some(id) = app.vision.formula.as_ref().map(|view| view.id) {
+                    send(Message::FormulaCopyLatex(id, wrap_mode));
+                }
+            });
+        });
+        window.on_copy_image(|| {
+            use_app(|app| {
+                if let Some(id) = app.vision.formula.as_ref().map(|view| view.id) {
+                    send(Message::FormulaCopyImage(id));
+                }
+            });
+        });
+        window.on_pin_preview(|| {
+            use_app(|app| {
+                if let Some(id) = app.vision.formula.as_ref().map(|view| view.id) {
+                    send(Message::FormulaPinPreview(id));
+                }
+            });
+        });
+        window.on_rerun_vision(|| {
+            use_app(|app| {
+                if let Some(id) = app.vision.formula.as_ref().map(|view| view.id) {
+                    send(Message::FormulaRerunVision(id));
+                }
+            });
+        });
+        window.on_select_vision_model(|model| {
+            use_app(|app| {
+                if let Some(id) = app.vision.formula.as_ref().map(|view| view.id) {
+                    send(Message::FormulaSelectModel(id, model.to_string()));
+                }
+            });
+        });
+        window.on_change_preview_scale(|delta| {
+            use_app(|app| {
+                if let Some(id) = app.vision.formula.as_ref().map(|view| view.id) {
+                    send(Message::FormulaChangeScale(id, delta));
+                }
+            });
+        });
+        window.on_dismiss(|| {
+            use_app(|app| {
+                if let Some(id) = app.vision.formula.as_ref().map(|view| view.id) {
+                    send(Message::FormulaClose(id));
+                }
+            });
+        });
+        window.window().on_close_requested(|| {
+            use_app(|app| {
+                if let Some(id) = app.vision.formula.as_ref().map(|view| view.id) {
+                    send(Message::FormulaClose(id));
+                }
+            });
+            CloseRequestResponse::KeepWindowShown
+        });
+
+        window.show()?;
+        Ok(Self {
+            id,
+            window,
+            source_image: image,
+            preview_image: None,
+            original_latex: String::new(),
+            active_model_override: None,
+            preview_scale_idx: 1,
+            fontdb,
+            debounce_timer: Timer::default(),
+            pending_latex: Rc::new(RefCell::new(None)),
+            cancelled: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    fn apply_output(&mut self, output: FormulaOutput) {
+        self.debounce_timer.stop();
+        *self.pending_latex.borrow_mut() = None;
+        self.original_latex = output.latex.clone();
+        self.window.set_latex_source(output.latex.clone().into());
+        self.window.set_latex_dirty(false);
+        self.window.set_engine_badge(output.engine_badge.into());
+        let (syntax_valid, syntax_issue) = format_syntax_diagnostics(&output.latex);
+        self.window.set_syntax_valid(syntax_valid);
+        self.window.set_syntax_issue(syntax_issue.into());
+
+        if let Some(preview) = output.preview {
+            let preview = Arc::new(preview);
+            self.window.set_preview_image(editor::to_slint(&preview));
+            self.window.set_preview_ready(true);
+            self.preview_image = Some(preview);
+        } else {
+            self.preview_image = None;
+            self.window.set_preview_image(slint::Image::default());
+            self.window.set_preview_ready(false);
+        }
+
+        if let Some(notice) = output.fallback_notice {
+            self.window.set_status_danger(true);
+            self.window.set_status(
+                format!(
+                    "{}: {notice}",
+                    tr("Vision failed, fell back to offline OCR")
+                )
+                .into(),
+            );
+        } else {
+            self.window.set_status_danger(false);
+            self.window.set_status(Default::default());
+        }
+    }
+
+    fn update_syntax_state(&self, latex: &str) {
+        self.window.set_latex_dirty(latex != self.original_latex);
+        let (syntax_valid, syntax_issue) = format_syntax_diagnostics(latex);
+        self.window.set_syntax_valid(syntax_valid);
+        self.window.set_syntax_issue(syntax_issue.into());
+    }
+
+    fn render_live_preview_now(&mut self, latex: &str) {
+        self.debounce_timer.stop();
+        *self.pending_latex.borrow_mut() = None;
+        self.update_syntax_state(latex);
+
+        if latex.trim().is_empty() {
+            self.preview_image = None;
+            self.window.set_preview_image(slint::Image::default());
+            self.window.set_preview_ready(false);
+            self.window.set_status_danger(false);
+            self.window.set_status(Default::default());
+            return;
+        }
+        match render_latex_preview_image_with_db(latex, self.preview_font_px(), &self.fontdb) {
+            Ok(preview) => {
+                let preview = Arc::new(preview);
+                self.window.set_preview_image(editor::to_slint(&preview));
+                self.window.set_preview_ready(true);
+                self.preview_image = Some(preview);
+                self.window.set_status_danger(false);
+                self.window.set_status(Default::default());
+            }
+            Err(error) => {
+                self.preview_image = None;
+                self.window.set_preview_image(slint::Image::default());
+                self.window.set_preview_ready(false);
+                self.window.set_status_danger(true);
+                self.window.set_status(error.into());
+            }
+        }
+    }
+
+    fn schedule_debounced_preview(&mut self, latex: &str) {
+        self.update_syntax_state(latex);
+        if latex.trim().is_empty() {
+            self.render_live_preview_now(latex);
+            return;
+        }
+        *self.pending_latex.borrow_mut() = Some(latex.to_string());
+        self.debounce_timer
+            .start(TimerMode::SingleShot, Duration::from_millis(120), || {
+                use_app(|app| {
+                    if let Some(formula) = app.vision.formula.as_mut() {
+                        formula.flush_pending_preview();
+                    }
+                });
+            });
+    }
+
+    fn flush_pending_preview(&mut self) {
+        let pending = self.pending_latex.borrow_mut().take();
+        if let Some(latex) = pending {
+            self.render_live_preview_now(&latex);
+        }
+    }
+}
+
 fn send(message: Message) {
     post(Event::Vision(message));
 }
 
+fn line_bounds(quad: &[[f64; 2]]) -> Option<[f64; 4]> {
+    if quad.len() != 4 {
+        return None;
+    }
+    let bounds = quad.iter().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |[left, top, right, bottom], [x, y]| {
+            [left.min(*x), top.min(*y), right.max(*x), bottom.max(*y)]
+        },
+    );
+    Some([
+        bounds[0],
+        bounds[1],
+        bounds[2].max(bounds[0] + 1.0),
+        bounds[3].max(bounds[1] + 1.0),
+    ])
+}
+
+fn ocr_layout_boxes(ocr: &StructuredOcr) -> Vec<LayoutBox> {
+    ocr.lines
+        .iter()
+        .filter(|line| line.accepted)
+        .filter_map(|line| {
+            let [left, top, right, bottom] = line_bounds(&line.quad)?;
+            Some(LayoutBox {
+                id: line.id,
+                text: line.text.clone(),
+                left,
+                top,
+                right,
+                bottom,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+fn extract_table_exports(boxes: &[LayoutBox]) -> (Option<String>, Option<String>) {
+    extract_table_exports_from_blocks(&group_document_with_visual_grids(boxes, &[]))
+}
+
+fn extract_table_exports_from_blocks(
+    blocks: &[clippy_vision::FormattedBlock],
+) -> (Option<String>, Option<String>) {
+    let (md_parts, tsv_parts): (Vec<String>, Vec<String>) = blocks
+        .iter()
+        .filter_map(|block| {
+            block
+                .table_tsv
+                .as_deref()
+                .map(|tsv| (block.text.clone(), tsv.to_string()))
+        })
+        .unzip();
+    let md = (!md_parts.is_empty()).then(|| md_parts.join("\n\n"));
+    let tsv = (!tsv_parts.is_empty()).then(|| tsv_parts.join("\n\n"));
+    (md, tsv)
+}
+
 impl View {
-    fn open(id: u64, image: &RgbaImage, config: &AppConfig, mode: Mode) -> Result<Self> {
+    fn open(id: u64, image: Arc<RgbaImage>, config: &AppConfig, mode: Mode) -> Result<Self> {
         let window = ImageTextWindow::new()?;
         let appearance = window.global::<ClippyTheme>();
         appearance.set_index(settings::theme_index(&config.theme));
@@ -658,7 +1104,7 @@ impl View {
             }
             EventResult::Propagate
         });
-        window.set_picture(editor::to_slint(image));
+        window.set_picture(editor::to_slint(&image));
         window.set_image_width(image.width() as f32);
         window.set_image_height(image.height() as f32);
         window.set_scan_mode(matches!(mode, Mode::Scan));
@@ -700,9 +1146,14 @@ impl View {
         window.on_clear_selection(|| send(Message::ClearSelection));
         window.on_select_all_boxes(|| send(Message::SelectAllBoxes));
         window.on_toggle_selection_order(|| send(Message::ToggleSelectionOrder));
+        window.on_hover_image(|x, y| send(Message::HoverImage(x, y)));
+        window.on_hover_leave(|| send(Message::HoverLeave));
         window.on_select_code(move |code| send(Message::SelectCode(id, code)));
         window.on_copy_code(move |code| send(Message::Copy(id, Some(code))));
         window.on_copy_result(move || send(Message::Copy(id, None)));
+        window.on_copy_table_markdown(move || send(Message::CopyTableMarkdown(id)));
+        window.on_copy_table_tsv(move || send(Message::CopyTableTsv(id)));
+        window.on_open_formula(move || send(Message::OpenFormula(id)));
         window.on_translate(|| send(Message::Translate));
         window.on_translate_cloud(|| send(Message::TranslateCloud));
         window.on_dismiss(|| send(Message::Close));
@@ -714,6 +1165,9 @@ impl View {
         Ok(Self {
             id,
             window,
+            source_image: image,
+            table_markdown: None,
+            table_tsv: None,
             lines: HashMap::new(),
             layout_boxes: HashMap::new(),
             paragraph_lines: HashMap::new(),
@@ -726,12 +1180,27 @@ impl View {
         })
     }
 
+    fn effective_translation_selection(&self) -> Option<Selection> {
+        if self.selection.selection_explicit || self.paragraphs.len() <= 1 {
+            self.selection()
+        } else if !self.boxes.is_empty() {
+            Some(Selection::Multi {
+                lines: self.boxes.iter().map(|b| b.line).collect(),
+                order: SelectionOrder::Spatial,
+            })
+        } else {
+            None
+        }
+    }
+
     fn sync_cloud_retranslate(&self, has_cloud: bool) {
         let can_cloud = has_cloud
-            && self.selection().is_some_and(|selection| {
-                self.translated_providers.get(&selection)
-                    == Some(&TranslationProvider::LocalOffline)
-            });
+            && self
+                .effective_translation_selection()
+                .is_some_and(|selection| {
+                    self.translated_providers.get(&selection)
+                        == Some(&TranslationProvider::LocalOffline)
+                });
         self.window.set_can_cloud_retranslate(can_cloud);
     }
 
@@ -855,6 +1324,11 @@ impl View {
             self.lines.insert(line_id, (paragraph_id, line.text));
         }
 
+        let mut all_boxes: Vec<LayoutBox> = self.layout_boxes.values().cloned().collect();
+        all_boxes.sort_by_key(|b| b.id);
+        let visual_tables = detect_visual_table_grids(&self.source_image, &all_boxes);
+        self.selection.set_visual_tables(visual_tables);
+
         let is_native_pipeline = result.pipeline.id == clippy_vision::NATIVE_OCR_ENGINE_ID;
         let native_blocks: Vec<&str> = if is_native_pipeline && !result.text.is_empty() {
             result.text.split("\n\n").collect()
@@ -887,7 +1361,11 @@ impl View {
                     para_boxes.push(lb.clone());
                 }
             }
-            let formatted = format_selection(&para_boxes, SelectionOrder::Spatial);
+            let formatted = format_selection_with_visual_grids(
+                &para_boxes,
+                SelectionOrder::Spatial,
+                &self.selection.visual_tables,
+            );
             let source = if use_native_text {
                 let text = native_blocks[native_idx].to_string();
                 native_idx += 1;
@@ -910,10 +1388,34 @@ impl View {
         }
         self.paragraphs = built_paragraphs;
 
+        let doc_blocks =
+            group_document_with_visual_grids(&all_boxes, &self.selection.visual_tables);
+        let (table_markdown, table_tsv) = extract_table_exports_from_blocks(&doc_blocks);
+        let table_doc = table_markdown
+            .as_deref()
+            .and_then(super::preview_document::markdown)
+            .map(super::preview_document::Document::into_model)
+            .unwrap_or_default();
+        self.table_markdown = table_markdown;
+        self.table_tsv = table_tsv;
+        let has_table = self.table_tsv.is_some();
+        self.window.set_has_table(has_table);
+        self.window.set_table_document(table_doc);
+
+        let table_badge = doc_blocks
+            .into_iter()
+            .find_map(|block| match block.format {
+                DetectedFormat::MarkdownTable { rows, cols } => Some(crate::locale::message(
+                    "Table ({0}×{1})",
+                    &[&rows.to_string(), &cols.to_string()],
+                )),
+                _ => None,
+            })
+            .unwrap_or_default();
+        self.window.set_status(table_badge.into());
+
         self.window.set_original(result.text.into());
-        let id = &result.pipeline.id;
-        let status = crate::locale::message("OCR · {0}", &[id]);
-        self.window.set_status(status.into());
+        self.window.set_active_tab(if has_table { 1 } else { 0 });
         if let Some(paragraph) = self.paragraphs.first() {
             self.selection.set_initial_paragraph(paragraph.id);
         } else {
@@ -1063,6 +1565,26 @@ impl View {
             }
         }
 
+        let original = self.window.get_original();
+        let selected_source = if self.selection.selection_explicit {
+            self.selection
+                .selection
+                .as_ref()
+                .and_then(|sel| self.selection_source_text(sel))
+        } else {
+            None
+        };
+        let shown = editable_source_text(
+            self.selection.selection_explicit,
+            selected_source,
+            original.as_str(),
+        );
+        self.window.set_editable_text(shown.into());
+        self.window
+            .set_has_selection(self.selection.selection_explicit);
+        if self.selection.selection_explicit && self.window.get_active_tab() == 1 {
+            self.window.set_active_tab(0);
+        }
         self.window
             .set_has_multi_selection(self.selection.has_multi());
         self.window
@@ -1095,7 +1617,14 @@ impl View {
                 if selected.is_empty() {
                     None
                 } else {
-                    Some(format_selection(&selected, *order).text)
+                    Some(
+                        format_selection_with_visual_grids(
+                            &selected,
+                            *order,
+                            &self.selection.visual_tables,
+                        )
+                        .text,
+                    )
                 }
             }
         }
@@ -1120,8 +1649,7 @@ impl View {
                     .insert(selection.clone(), translated.to_string());
             }
         }
-        if self.selection().as_ref() == Some(&selection) {
-            self.selection.selection_explicit = true;
+        if self.effective_translation_selection().as_ref() == Some(&selection) {
             self.sync_selection_ui();
         }
     }
@@ -1136,7 +1664,7 @@ impl App {
             }
             vision.serial += 1;
             let id = vision.serial;
-            let new_view = View::open(id, &image, config, mode)?;
+            let new_view = View::open(id, image.clone(), config, mode)?;
             let native = vision.native_engine();
             let cancelled = new_view.cancelled.clone();
             thread::Builder::new()
@@ -1150,9 +1678,8 @@ impl App {
                         )
                         .map(Recognition::Codes)
                         .map_err(Into::into),
-                        Mode::Recognize => {
-                            recognize(image, native, cancelled).map(Recognition::Ocr)
-                        }
+                        Mode::Recognize => recognize_with_table_recovery(image, native, cancelled)
+                            .map(Recognition::Ocr),
                     };
                     send(Message::Recognized(id, result));
                 })?;
@@ -1161,9 +1688,98 @@ impl App {
         })
     }
 
+    pub(super) fn recognize_formula(&mut self, image: Arc<RgbaImage>) -> Result<()> {
+        anyhow::ensure!(
+            self.vision.active_formula_id.is_none(),
+            "{}",
+            tr("A formula is already being recognized")
+        );
+        self.vision.serial += 1;
+        let id = self.vision.serial;
+        let formula_view = FormulaView::open(id, image.clone(), &self.config)?;
+        self.spawn_formula_worker(
+            id,
+            image,
+            FormulaTaskParams {
+                native: self.vision.native_engine(),
+                vision_cfg: active_vision_service(&self.config),
+                namespace: super::settings::namespace(self.identity),
+                force_vision: false,
+                ocr_enabled: self.config.ocr_enabled,
+                preview_font_px: formula_view.preview_font_px(),
+                fontdb: formula_view.fontdb.clone(),
+                cancelled: formula_view.cancelled.clone(),
+            },
+        )?;
+        self.vision.formula = Some(formula_view);
+        self.vision.active_formula_id = Some(id);
+        Ok(())
+    }
+
+    fn formula_task_params(
+        &self,
+        model_override: Option<String>,
+        force_vision: bool,
+        preview_font_px: f32,
+        fontdb: Arc<LatexPreviewFontDb>,
+        cancelled: Arc<AtomicBool>,
+    ) -> FormulaTaskParams {
+        let vision_cfg = active_vision_service(&self.config)
+            .map(|(endpoint, default_model)| (endpoint, model_override.or(default_model)));
+        FormulaTaskParams {
+            native: self.vision.native_engine(),
+            vision_cfg,
+            namespace: super::settings::namespace(self.identity),
+            force_vision,
+            ocr_enabled: self.config.ocr_enabled,
+            preview_font_px,
+            fontdb,
+            cancelled,
+        }
+    }
+
+    fn spawn_formula_worker(
+        &self,
+        id: u64,
+        image: Arc<RgbaImage>,
+        params: FormulaTaskParams,
+    ) -> Result<()> {
+        thread::Builder::new()
+            .name("clippy-formula-analysis".into())
+            .spawn(move || {
+                let result = run_formula_recognition(image, params);
+                send(Message::FormulaReady(id, result));
+            })?;
+        Ok(())
+    }
+
     pub(super) fn vision_message(&mut self, message: Message) {
+        let is_formula_msg = matches!(
+            message,
+            Message::FormulaReady(..)
+                | Message::FormulaEdited(..)
+                | Message::FormulaResetLatex(..)
+                | Message::FormulaCopyLatex(..)
+                | Message::FormulaCopyImage(..)
+                | Message::FormulaPinPreview(..)
+                | Message::FormulaPinCreated(..)
+                | Message::FormulaRerunVision(..)
+                | Message::FormulaSelectModel(..)
+                | Message::FormulaChangeScale(..)
+                | Message::FormulaStatus(..)
+                | Message::FormulaClose(..)
+        );
         if let Err(error) = self.handle_vision(message) {
-            if let Some(view) = self.vision.window.as_ref() {
+            if is_formula_msg {
+                if let Some(formula) = self.vision.formula.as_ref() {
+                    formula.window.set_busy(false);
+                    formula.window.set_status_danger(true);
+                    formula.window.set_status(error.to_string().into());
+                }
+            } else if let Some(view) = self.vision.window.as_ref() {
+                if view.window.get_active_tab() == 2 && !view.window.get_has_any_translation() {
+                    view.window.set_active_tab(0);
+                }
                 view.window.set_status(error.to_string().into());
             }
         }
@@ -1173,8 +1789,249 @@ impl App {
         match &message {
             Message::Recognized(..) => self.vision.recognition_finished(),
             Message::Translated(..) => self.vision.translation_running = false,
+            Message::FormulaReady(id, ..) => self.vision.formula_finished(*id),
             _ => {}
         }
+
+        match message {
+            Message::FormulaClose(id) => {
+                if self
+                    .vision
+                    .formula
+                    .as_ref()
+                    .is_some_and(|view| view.id == id)
+                {
+                    self.vision.formula.take();
+                    self.vision.formula_finished(id);
+                    self.schedule_idle_reclaim();
+                }
+                Ok(())
+            }
+            Message::FormulaStatus(id, status) => {
+                if let Some(formula) = self.vision.formula.as_ref().filter(|v| v.id == id) {
+                    formula.window.set_status_danger(false);
+                    formula.window.set_status(status.into());
+                }
+                Ok(())
+            }
+            Message::FormulaReady(id, result) => {
+                if let Some(formula) = self.vision.formula.as_mut().filter(|v| v.id == id) {
+                    formula.window.set_busy(false);
+                    formula.apply_output(result?);
+                    crate::memory::reclaim_unused();
+                }
+                Ok(())
+            }
+            Message::FormulaEdited(id, latex) => {
+                if let Some(formula) = self.vision.formula.as_mut().filter(|v| v.id == id) {
+                    formula.schedule_debounced_preview(&latex);
+                }
+                Ok(())
+            }
+            Message::FormulaResetLatex(id) => {
+                if let Some(formula) = self.vision.formula.as_mut().filter(|v| v.id == id) {
+                    let orig = formula.original_latex.clone();
+                    formula.window.set_latex_source(orig.clone().into());
+                    formula.render_live_preview_now(&orig);
+                }
+                Ok(())
+            }
+            Message::FormulaChangeScale(id, delta) => {
+                if let Some(formula) = self.vision.formula.as_mut().filter(|v| v.id == id) {
+                    let next_idx = if delta == 0 {
+                        1
+                    } else if delta < 0 {
+                        formula.preview_scale_idx.saturating_sub(1)
+                    } else {
+                        (formula.preview_scale_idx + 1).min(FORMULA_SCALE_STEPS.len() - 1)
+                    };
+                    if next_idx != formula.preview_scale_idx {
+                        formula.preview_scale_idx = next_idx;
+                        formula
+                            .window
+                            .set_preview_scale(FORMULA_SCALE_STEPS[next_idx].0);
+                        let latex = formula.window.get_latex_source().to_string();
+                        if !latex.trim().is_empty() {
+                            formula.render_live_preview_now(&latex);
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Message::FormulaCopyLatex(id, wrap_mode) => {
+                if let Some(formula) = self.vision.formula.as_ref().filter(|v| v.id == id) {
+                    let mode = match wrap_mode {
+                        1 => LatexWrap::InlineDollar,
+                        2 => LatexWrap::DisplayDollar,
+                        3 => LatexWrap::DisplayBracket,
+                        _ => LatexWrap::Raw,
+                    };
+                    let formatted = wrap_latex(formula.window.get_latex_source().as_str(), mode);
+                    self.clipboard.submit(clipboard::Request::WriteText {
+                        text: formatted,
+                        finish: Box::new(move |result| {
+                            send(Message::FormulaStatus(
+                                id,
+                                result
+                                    .map(|()| tr("Copied to clipboard").to_owned())
+                                    .unwrap_or_else(|error| error.to_string()),
+                            ))
+                        }),
+                    })?;
+                }
+                Ok(())
+            }
+            Message::FormulaCopyImage(id) => {
+                if let Some(formula) = self.vision.formula.as_ref().filter(|v| v.id == id) {
+                    let image = formula
+                        .preview_image
+                        .clone()
+                        .context(tr("Formula preview unavailable").to_owned())?;
+                    self.clipboard.submit(clipboard::Request::WriteImage {
+                        image,
+                        finish: Box::new(move |result| {
+                            send(Message::FormulaStatus(
+                                id,
+                                result
+                                    .map(|()| tr("Copied image").to_owned())
+                                    .unwrap_or_else(|error| error.to_string()),
+                            ))
+                        }),
+                    })?;
+                }
+                Ok(())
+            }
+            Message::FormulaPinPreview(id) => {
+                if let Some(formula) = self.vision.formula.as_ref().filter(|v| v.id == id) {
+                    let image = formula
+                        .preview_image
+                        .clone()
+                        .context(tr("Formula preview unavailable").to_owned())?;
+                    self.pins.create(
+                        super::pins::PinRequest::Formula(id),
+                        Editor::new(image.clone()).snapshot(),
+                        image,
+                        self.storage.client(),
+                    )?;
+                    formula.window.set_status_danger(false);
+                    formula
+                        .window
+                        .set_status(tr("Adding to the pinned workspace…").into());
+                }
+                Ok(())
+            }
+            Message::FormulaPinCreated(id, result) => {
+                if let Some(formula) = self.vision.formula.as_ref().filter(|v| v.id == id) {
+                    match result {
+                        Ok(msg) => {
+                            formula.window.set_status_danger(false);
+                            formula.window.set_status(tr(&msg).into());
+                        }
+                        Err(error) => {
+                            formula.window.set_status_danger(true);
+                            formula.window.set_status(error.to_string().into());
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Message::FormulaRerunVision(id) => {
+                if self.vision.active_formula_id.is_some() {
+                    return Ok(());
+                }
+                let (new_id, image, cancelled, model_override, preview_font_px, fontdb) = {
+                    let Some(formula) = self.vision.formula.as_mut().filter(|v| v.id == id) else {
+                        return Ok(());
+                    };
+                    self.vision.serial += 1;
+                    let new_id = self.vision.serial;
+                    formula.id = new_id;
+                    formula.cancelled.store(true, Ordering::Release);
+                    let cancelled = Arc::new(AtomicBool::new(false));
+                    formula.cancelled = cancelled.clone();
+                    formula.window.set_busy(true);
+                    formula.window.set_status_danger(false);
+                    let status_text = formula
+                        .active_model_override
+                        .as_deref()
+                        .map(|m| tr("Recognizing with {0}…").replace("{0}", m))
+                        .unwrap_or_else(|| tr("Re-running with Vision model…").to_owned());
+                    formula.window.set_status(status_text.into());
+                    (
+                        new_id,
+                        formula.source_image.clone(),
+                        cancelled,
+                        formula.active_model_override.clone(),
+                        formula.preview_font_px(),
+                        formula.fontdb.clone(),
+                    )
+                };
+                let params = self.formula_task_params(
+                    model_override,
+                    true,
+                    preview_font_px,
+                    fontdb,
+                    cancelled,
+                );
+                self.spawn_formula_worker(new_id, image, params)?;
+                self.vision.active_formula_id = Some(new_id);
+                Ok(())
+            }
+            Message::FormulaSelectModel(id, model) => {
+                if self.vision.active_formula_id.is_some() {
+                    return Ok(());
+                }
+                let (new_id, selected_model, image, cancelled, preview_font_px, fontdb) = {
+                    let Some(formula) = self.vision.formula.as_mut().filter(|v| v.id == id) else {
+                        return Ok(());
+                    };
+                    let selected_model = if formula.window.get_is_cf_gateway() {
+                        normalize_cf_vision_model(Some(&model))
+                    } else {
+                        model.trim().to_string()
+                    };
+                    self.vision.serial += 1;
+                    let new_id = self.vision.serial;
+                    formula.id = new_id;
+                    formula.active_model_override = Some(selected_model.clone());
+                    formula.cancelled.store(true, Ordering::Release);
+                    let cancelled = Arc::new(AtomicBool::new(false));
+                    formula.cancelled = cancelled.clone();
+                    formula
+                        .window
+                        .set_selected_vision_model(selected_model.clone().into());
+                    formula.window.set_busy(true);
+                    formula.window.set_status_danger(false);
+                    formula.window.set_status(
+                        tr("Recognizing with {0}…")
+                            .replace("{0}", &selected_model)
+                            .into(),
+                    );
+                    (
+                        new_id,
+                        selected_model,
+                        formula.source_image.clone(),
+                        cancelled,
+                        formula.preview_font_px(),
+                        formula.fontdb.clone(),
+                    )
+                };
+                let params = self.formula_task_params(
+                    Some(selected_model),
+                    true,
+                    preview_font_px,
+                    fontdb,
+                    cancelled,
+                );
+                self.spawn_formula_worker(new_id, image, params)?;
+                self.vision.active_formula_id = Some(new_id);
+                Ok(())
+            }
+            other => self.handle_ocr_view_message(other),
+        }
+    }
+
+    fn handle_ocr_view_message(&mut self, message: Message) -> Result<()> {
         let Some(view) = self.vision.window.as_mut() else {
             return Ok(());
         };
@@ -1248,6 +2105,17 @@ impl App {
                     view.sync_cloud_retranslate(has_cloud_translation(&self.config));
                 }
             }
+            Message::HoverImage(x, y) => {
+                let hovered = hit_test_box(&view.boxes, x, y).unwrap_or(-1);
+                if view.window.get_hovered_line() != hovered {
+                    view.window.set_hovered_line(hovered);
+                }
+            }
+            Message::HoverLeave => {
+                if view.window.get_hovered_line() != -1 {
+                    view.window.set_hovered_line(-1);
+                }
+            }
             Message::SelectCode(id, code) if view.id == id => {
                 view.select_code(code);
             }
@@ -1255,12 +2123,17 @@ impl App {
                 let text = match code {
                     Some(code) => view.select_code(code),
                     None if view.window.get_scan_mode() => view.window.get_original(),
+                    None if view.window.get_active_tab() == 2
+                        && !view.window.get_translated_text().is_empty() =>
+                    {
+                        view.window.get_translated_text()
+                    }
                     None => {
-                        let selected = view.window.get_current_text();
-                        if selected.is_empty() {
+                        let edited = view.window.get_editable_text();
+                        if edited.is_empty() {
                             view.window.get_original()
                         } else {
-                            selected
+                            edited
                         }
                     }
                 };
@@ -1276,13 +2149,53 @@ impl App {
                     }),
                 })?;
             }
+            Message::CopyTableMarkdown(id) if view.id == id => {
+                if let Some(md) = &view.table_markdown {
+                    let text = md.clone();
+                    self.clipboard.submit(clipboard::Request::WriteText {
+                        text,
+                        finish: Box::new(move |result| {
+                            send(Message::Status(
+                                id,
+                                result
+                                    .map(|()| tr("Copied Markdown table").to_owned())
+                                    .unwrap_or_else(|error| error.to_string()),
+                            ))
+                        }),
+                    })?;
+                }
+            }
+            Message::CopyTableTsv(id) if view.id == id => {
+                if let Some(tsv) = &view.table_tsv {
+                    let text = tsv.clone();
+                    self.clipboard.submit(clipboard::Request::WriteText {
+                        text,
+                        finish: Box::new(move |result| {
+                            send(Message::Status(
+                                id,
+                                result
+                                    .map(|()| tr("Copied TSV table").to_owned())
+                                    .unwrap_or_else(|error| error.to_string()),
+                            ))
+                        }),
+                    })?;
+                }
+            }
+            Message::OpenFormula(id) if view.id == id => {
+                let image = view.source_image.clone();
+                self.recognize_formula(image)?;
+            }
             Message::Translate | Message::TranslateCloud if !self.vision.translation_running => {
                 let selection = view
-                    .selection()
+                    .effective_translation_selection()
                     .context(tr("Select a line, paragraph, or region").to_owned())?;
-                let text = view
-                    .selection_source_text(&selection)
-                    .context(tr("Select a line, paragraph, or region").to_owned())?;
+                let edited = view.window.get_editable_text().to_string();
+                let text = if !edited.trim().is_empty() {
+                    edited
+                } else {
+                    view.selection_source_text(&selection)
+                        .context(tr("Select a line, paragraph, or region").to_owned())?
+                };
                 let attempt = if matches!(message, Message::TranslateCloud) {
                     TranslationAttempt::CloudOnly
                 } else {
@@ -1325,13 +2238,20 @@ impl App {
                     .insert(selection.clone(), result.provider);
                 view.remember_translation(selection, &result.translated_text);
                 view.sync_cloud_retranslate(has_cloud);
+                let provider_label = translation_provider_label(result.provider, &self.config);
+                view.window.set_has_any_translation(true);
+                view.window.set_translated_source(source.clone().into());
+                view.window
+                    .set_translated_text(result.translated_text.clone().into());
+                view.window
+                    .set_translation_provider_label(provider_label.clone().into());
+                view.window.set_active_tab(2);
                 let status = if result.provider == TranslationProvider::LocalOffline && has_cloud {
                     crate::locale::message(
                         "Translated {0} (Local) · Click again for Cloud",
                         &[&selection_name],
                     )
                 } else {
-                    let provider_label = translation_provider_label(result.provider, &self.config);
                     crate::locale::message(
                         "Translated {0} ({1})",
                         &[&selection_name, &provider_label],
@@ -1377,12 +2297,21 @@ pub(super) fn recognize(
     native: Option<Arc<NativeOcr>>,
     cancelled: Arc<AtomicBool>,
 ) -> Result<StructuredOcr> {
-    if cancelled.load(Ordering::Acquire) {
-        anyhow::bail!(tr("OCR cancelled").to_owned());
-    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
+    recognize_with_runtime(image, native, cancelled, &runtime)
+}
+
+fn recognize_with_runtime(
+    image: Arc<RgbaImage>,
+    native: Option<Arc<NativeOcr>>,
+    cancelled: Arc<AtomicBool>,
+    runtime: &tokio::runtime::Runtime,
+) -> Result<StructuredOcr> {
+    if cancelled.load(Ordering::Acquire) {
+        anyhow::bail!(tr("OCR cancelled").to_owned());
+    }
     if let Some(native) = native {
         return runtime
             .block_on(native.recognize(image, cancelled))
@@ -1585,6 +2514,221 @@ where
     }
     Err(last_error
         .unwrap_or_else(|| anyhow!(tr("Enable a translation provider in Settings").to_owned())))
+}
+
+fn editable_source_text(
+    selection_explicit: bool,
+    selected_source: Option<String>,
+    original: &str,
+) -> String {
+    if !selection_explicit {
+        original.to_string()
+    } else {
+        selected_source.unwrap_or_else(|| original.to_string())
+    }
+}
+
+fn recognize_with_table_recovery(
+    image: Arc<RgbaImage>,
+    native: Option<Arc<NativeOcr>>,
+    cancelled: Arc<AtomicBool>,
+) -> Result<StructuredOcr> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut ocr =
+        recognize_with_runtime(image.clone(), native.clone(), cancelled.clone(), &runtime)?;
+    let boxes = ocr_layout_boxes(&ocr);
+    if let Some(grid) = extract_table_grid_with_image(&image, &boxes) {
+        let empty_cells = find_ink_bearing_empty_cells(&image, &grid, &boxes, 16);
+        let mut recovered = Vec::with_capacity(empty_cells.len());
+        for cell in empty_cells {
+            if cancelled.load(Ordering::Acquire) {
+                break;
+            }
+            let [x0, y0, x1, y1] = cell.rect;
+            let w = x1.saturating_sub(x0);
+            let h = y1.saturating_sub(y0);
+            if w == 0 || h == 0 {
+                continue;
+            }
+            let crop = Arc::new(image::imageops::crop_imm(&*image, x0, y0, w, h).to_image());
+            if let Ok(cell_ocr) =
+                recognize_with_runtime(crop, native.clone(), cancelled.clone(), &runtime)
+            {
+                let text = cell_ocr
+                    .lines
+                    .into_iter()
+                    .filter(|line| line.accepted)
+                    .map(|line| line.text.trim().to_string())
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !text.is_empty() {
+                    recovered.push((cell, text));
+                }
+            }
+        }
+        if !recovered.is_empty() {
+            merge_recovered_cells_with_image(&mut ocr, recovered, Some(&image));
+        } else if ocr.pipeline.id != clippy_vision::NATIVE_OCR_ENGINE_ID {
+            relayout_structured_ocr_with_image(Some(&image), &mut ocr);
+        }
+    } else if ocr.pipeline.id != clippy_vision::NATIVE_OCR_ENGINE_ID {
+        relayout_structured_ocr_with_image(Some(&image), &mut ocr);
+    }
+    Ok(ocr)
+}
+
+fn active_vision_service(config: &AppConfig) -> Option<(String, Option<String>)> {
+    config
+        .translation_services
+        .iter()
+        .find(|service| {
+            service.enabled
+                && service.provider == TranslationProvider::OpenAiCompatible.as_str()
+                && !service.endpoint.trim().is_empty()
+        })
+        .map(|service| {
+            let trimmed_ep = service.endpoint.trim().to_string();
+            let trimmed = service.model.trim();
+            let model = if !trimmed.is_empty() {
+                Some(trimmed.to_string())
+            } else if is_embedded_token_endpoint(&trimmed_ep) {
+                Some("gemma4".to_string())
+            } else {
+                None
+            };
+            (trimmed_ep, model)
+        })
+}
+
+struct FormulaTaskParams {
+    native: Option<Arc<NativeOcr>>,
+    vision_cfg: Option<(String, Option<String>)>,
+    namespace: String,
+    force_vision: bool,
+    ocr_enabled: bool,
+    preview_font_px: f32,
+    fontdb: Arc<LatexPreviewFontDb>,
+    cancelled: Arc<AtomicBool>,
+}
+
+fn format_vision_model_badge(
+    vision_res: &FormulaVisionResult,
+    requested_model: Option<String>,
+) -> String {
+    let base_label = vision_res
+        .alias
+        .clone()
+        .or_else(|| vision_res.model.clone())
+        .or(requested_model)
+        .unwrap_or_else(|| tr("Vision LLM").to_string());
+    let mut tags = Vec::new();
+    if vision_res.vision_rerouted {
+        tags.push(tr("rerouted"));
+    }
+    if vision_res.fallback_used {
+        tags.push(tr("fallback"));
+    }
+    if tags.is_empty() {
+        base_label
+    } else {
+        format!("{base_label} ({})", tags.join(", "))
+    }
+}
+
+fn run_formula_recognition(
+    image: Arc<RgbaImage>,
+    params: FormulaTaskParams,
+) -> Result<FormulaOutput> {
+    if params.cancelled.load(Ordering::Acquire) {
+        anyhow::bail!(tr("OCR cancelled").to_owned());
+    }
+
+    let started = Instant::now();
+    let mut fallback_notice: Option<String> = None;
+    let prepared = preprocess_formula_image(&image);
+    if let Some((endpoint, model)) = params.vision_cfg {
+        let creds = match secrets::get_credentials_in(
+            &params.namespace,
+            TranslationProvider::OpenAiCompatible,
+        ) {
+            Ok(creds) => Ok(creds),
+            Err(TranslationError::KeyringUnavailable)
+                if endpoint_allows_anonymous_auth(&endpoint) =>
+            {
+                Ok(ProviderCredentials::default())
+            }
+            Err(error) => Err(error),
+        };
+        match creds {
+            Ok(credentials) => {
+                let png = encode_png(prepared.as_raw(), prepared.width(), prepared.height())?;
+                match recognize_formula_vision(&endpoint, model.as_deref(), &png, &credentials) {
+                    Ok(vision_res) => {
+                        let latex = strip_latex_fences(&vision_res.latex);
+                        let preview = (!latex.is_empty())
+                            .then(|| {
+                                render_latex_preview_image_with_db(
+                                    &latex,
+                                    params.preview_font_px,
+                                    &params.fontdb,
+                                )
+                                .ok()
+                            })
+                            .flatten();
+                        let model_label = format_vision_model_badge(&vision_res, model);
+                        let engine_badge =
+                            format!("{model_label} · {:.1}s", started.elapsed().as_secs_f32());
+                        return Ok(FormulaOutput {
+                            latex,
+                            engine_badge,
+                            preview,
+                            fallback_notice: None,
+                        });
+                    }
+                    Err(error) if params.force_vision => return Err(anyhow::Error::new(error)),
+                    Err(error) => {
+                        fallback_notice = Some(error.to_string());
+                    }
+                }
+            }
+            Err(error) if params.force_vision => return Err(anyhow::Error::new(error)),
+            Err(error) => {
+                fallback_notice = Some(error.to_string());
+            }
+        }
+    } else if params.force_vision {
+        anyhow::bail!(tr(
+            "Configure and enable OpenAI-compatible in Settings to use Vision formula recognition"
+        )
+        .to_owned());
+    }
+
+    anyhow::ensure!(
+        params.ocr_enabled,
+        "{}",
+        tr("OCR is disabled in Settings").to_owned()
+    );
+    let ocr = recognize(Arc::new(prepared), params.native, params.cancelled)?;
+    let latex = offline_formula_from_ocr(&ocr);
+    let preview = (!latex.is_empty())
+        .then(|| {
+            render_latex_preview_image_with_db(&latex, params.preview_font_px, &params.fontdb).ok()
+        })
+        .flatten();
+    let engine_badge = format!(
+        "{} · {:.1}s",
+        tr("Offline OCR"),
+        started.elapsed().as_secs_f32()
+    );
+    Ok(FormulaOutput {
+        latex,
+        engine_badge,
+        preview,
+        fallback_notice,
+    })
 }
 
 #[cfg(test)]
@@ -1927,5 +3071,65 @@ mod tests {
         // Ctrl+框选补充 [2, 3]
         assert!(state.finish_marquee(vec![3, 2], true, &layout_boxes, &para_lines));
         assert_eq!(state.ordered_ids, vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn table_export_extracts_markdown_and_tsv_without_prose_pollution() {
+        let (layout_boxes, _) = sample_layout_map();
+        let mut all_boxes: Vec<LayoutBox> = layout_boxes.into_values().collect();
+        all_boxes.sort_by_key(|b| b.id);
+        let (md, tsv) = extract_table_exports(&all_boxes);
+        assert_eq!(
+            md.as_deref(),
+            Some("| Key | Value |\n| --- | --- |\n| Engine | PP-OCRv6 |")
+        );
+        assert_eq!(tsv.as_deref(), Some("Key\tValue\nEngine\tPP-OCRv6"));
+    }
+
+    #[test]
+    fn formula_model_alias_normalization_and_syntax_formatting_work() {
+        assert_eq!(normalize_cf_vision_model(None), "gemma4");
+        assert_eq!(normalize_cf_vision_model(Some("auto")), "gemma4");
+        assert_eq!(normalize_cf_vision_model(Some("glm")), "gemma4");
+        assert_eq!(normalize_cf_vision_model(Some("eco")), "gemma4");
+        assert_eq!(normalize_cf_vision_model(Some("sealion")), "gemma4");
+        assert_eq!(normalize_cf_vision_model(Some("gemma")), "gemma4");
+        assert_eq!(normalize_cf_vision_model(Some("fast")), "gemma4");
+        assert_eq!(normalize_cf_vision_model(Some("llama")), "gemma4");
+        assert_eq!(normalize_cf_vision_model(Some("llama70b")), "gemma4");
+        assert_eq!(normalize_cf_vision_model(Some("m2m100")), "gemma4");
+        assert_eq!(normalize_cf_vision_model(Some("scout")), "llama4-scout");
+        assert_eq!(normalize_cf_vision_model(Some("vision")), "llama4-scout");
+        assert_eq!(normalize_cf_vision_model(Some("pro")), "qwen");
+        assert_eq!(normalize_cf_vision_model(Some("eu")), "mistral");
+        assert_eq!(normalize_cf_vision_model(Some("literary")), "gemma4-deep");
+        assert_eq!(normalize_cf_vision_model(Some("quality")), "gemma4-deep");
+        assert_eq!(normalize_cf_vision_model(Some("gpt-4o")), "gpt-4o");
+
+        let (ok, ok_msg) = format_syntax_diagnostics(r"\frac{1}{2}");
+        assert!(ok && ok_msg.is_empty());
+
+        let (bad_brace, brace_msg) = format_syntax_diagnostics(r"\frac{1}{2");
+        assert!(!bad_brace && !brace_msg.is_empty());
+
+        let (bad_env, env_msg) = format_syntax_diagnostics(r"\begin{aligned} a \end{cases}");
+        assert!(!bad_env);
+        assert!(env_msg.contains("aligned") && env_msg.contains("cases"));
+    }
+
+    #[test]
+    fn editable_source_text_never_leaks_translated_text_into_source_editor() {
+        assert_eq!(
+            editable_source_text(false, Some("ignored".into()), "Original full OCR"),
+            "Original full OCR"
+        );
+        assert_eq!(
+            editable_source_text(true, Some("Line source text".into()), "Original full OCR"),
+            "Line source text"
+        );
+        assert_eq!(
+            editable_source_text(true, None, "Original full OCR"),
+            "Original full OCR"
+        );
     }
 }

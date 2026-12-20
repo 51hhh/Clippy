@@ -9,4 +9,6 @@ mod test_support;
 pub mod tts;
 pub mod types;
 
-pub use service::{shutdown_offline_worker, TranslationService};
+pub use service::{
+    recognize_formula_vision, shutdown_offline_worker, FormulaVisionResult, TranslationService,
+};

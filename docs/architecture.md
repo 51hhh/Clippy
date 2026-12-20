@@ -7,8 +7,7 @@
 - `apps/slint/` 是 v2.0.0+ 的主应用入口，固定使用 Slint 1.19.0。生产版与 QA 版是两个显式宿主入口，
   共用同一 Slint 应用库；已实现剪贴板监听与 SQLite/FTS5 列表/预览、敏感条目隔离、左侧内嵌编解码侧栏与
   主面板键盘路由（`w/s`、`Space`/`1-9`/`0`、`` ` ``、`Ctrl+P`、`Ctrl+Enter`）、托盘与全局快捷键（含托盘级
-  最近可贴图 `Ctrl+2`）、启动器、截图/长截图/录屏、Pin 工作区、16 工具与 5 项调节画布编辑器/查看器、
-  OCR/扫码、独立双栏翻译/Markdown/历史工作台 `ToolsWindow`，以及除暗色截图遮罩层外覆盖 12 扇桌面窗口与
+  最近可贴图 `Ctrl+2`）、启动器、截图（A1 单行极简 + 按需子栏 + `Style & options` 融合浮窗 + 纯像素吸附与 `R0..R32` 圆角探测/去色边）/桌面穿透长截图/录屏、净图区 1:1 原位 Pin 工作区（拆离式 `PinEditBarWindow` / `PinAdjustmentsWindow` 零抖动编辑）与三端统一 `UnifiedAnnotationBar`（17 项界面工具 + 历史 `Step` 渲染兼容与 `CanvasAdjustmentsPopover`）、三分页 OCR/表格工作区与 `FormulaWindow`（[formula.slint](../apps/slint/ui/formula.slint)）、独立双栏翻译/Markdown/历史工作台 `ToolsWindow`，以及除暗色截图遮罩层外覆盖 15 扇桌面窗口与
   浮动条的统一组件库（`WindowFrameBorder`、`StatTile`、`SelectableCard`、`PanelSectionHeader`、`SearchField`、
   `StatusBanner`）与 6 主题实时同步（`sync_open_window_themes`），并在渲染与空闲周期执行字体页/堆页回收；
   Windows / macOS 原生运行与 CI 门禁仍待远端原生 runner 验证。
@@ -42,9 +41,17 @@
 
 正式宿主先协调平台单实例，再持数据目录锁加载配置和 SQLite。当前仓库中的 Tauri 入口也持同一文件锁。已经安装的旧二进制通过原有平台协议协调，QA 使用自己的身份和数据目录。Windows 和 macOS 的显示器名称继续用于界面与诊断，重新打开持续采集时核对冻结帧的原生 ID 和几何。详细的验收范围见 [SLINT-PLATFORM-COMPAT-01](superpowers/specs/2026-12-03-native-platform-compatibility.md)。
 
-冻结帧带有可转移的 `CaptureOutput`。宿主提交归一化坐标，平台生成选区并保存原生身份及授权。录屏和长截图共用 `RegionReader`，像素和采集时间交给业务层。长截图自 `LS-PASSTHROUGH-01` 起全面采用桌面穿透 + 用户驱动被动实时流式拼接路径（[2026-12-08-longshot-desktop-passthrough.md](superpowers/specs/2026-12-08-longshot-desktop-passthrough.md)，v2.0 已移除自动滚轮注入逻辑）：选区后立即归还桌面控制权，通过 `clippy-platform::longshot_border` 绘制零 Slint 选区外侧细框（X11 `x11rb override_redirect`、Win32 无阴影分层窗 + `WDA_EXCLUDEFROMCAPTURE`、GNOME Shell 扩展 v8 `St.Widget`），并以非激活紧凑悬浮条 `LongshotHudWindow` + O(1) 侧边视口预览 `LongshotPreviewWindow`（按 `WindowExclusionCapability::Native` / `GeometryOnly` / `TrayAndShortcutsOnly` 避让或原生排除，无安全空间时退回托盘及截图快捷键收尾）驱动 `clippy-capture` 四阶段 `LongshotStreamTracker`（`registration.rs` 紧凑 `DiffRoi` + 1D 方向梯度投影 ZNCC + 2D 相位相关 + `D(p)||D(q)` 有效变化像素掩码配准）与中点防重影接缝合成。快捷键共用 `Shortcuts::rebind`，完成方式和注册回滚由后端决定。后台探测仅查询已在线的 Portal 接口及版本，授权由相应的交互流程发起。维护入口及测试见 [SLINT-PLATFORM-ARCH-01](superpowers/specs/2026-12-03-platform-backends.md)。
+冻结帧带有可转移的 `CaptureOutput`。宿主提交归一化坐标，平台生成选区并保存原生身份及授权。录屏和长截图共用 `RegionReader`，像素和采集时间交给业务层。长截图自 `LS-PASSTHROUGH-01` 起全面采用桌面穿透 + 用户驱动被动实时流式拼接路径（[2026-12-08-longshot-desktop-passthrough.md](superpowers/specs/2026-12-08-longshot-desktop-passthrough.md)，v2.0 已移除自动滚轮注入逻辑）：选区后立即归还桌面控制权，通过 `clippy-platform::longshot_border` 绘制零 Slint 选区外侧细框（X11 `x11rb override_redirect`、Win32 无阴影分层窗 + `WDA_EXCLUDEFROMCAPTURE`、GNOME Shell 扩展 v9 `St.Widget` / `PrepareWindowPlacement` / `GetWindows`），并以非激活紧凑悬浮条 `LongshotHudWindow` + O(1) 侧边视口预览 `LongshotPreviewWindow`（按 `WindowExclusionCapability::Native` / `GeometryOnly` / `TrayAndShortcutsOnly` 避让或原生排除，无安全空间时退回托盘及截图快捷键收尾）驱动 `clippy-capture` 四阶段 `LongshotStreamTracker`（`registration.rs` 紧凑 `DiffRoi` + 1D 方向梯度投影 ZNCC + 2D 相位相关 + `D(p)||D(q)` 有效变化像素掩码配准）与中点防重影接缝合成。快捷键共用 `Shortcuts::rebind`，完成方式和注册回滚由后端决定。后台探测仅查询已在线的 Portal 接口及版本，授权由相应的交互流程发起。维护入口及测试见 [SLINT-PLATFORM-ARCH-01](superpowers/specs/2026-12-03-platform-backends.md)。
 
 剪贴板与粘贴通过公共接口交给系统实现。Windows 监听 Win32 剪贴板变化并核对前台窗口，Ubuntu Wayland 复用 Portal 授权，macOS 使用 NSPasteboard 的变更计数和系统辅助功能权限。`clippy-private-files` 管理 Windows DACL、Unix 所有者权限和原子文件替换。存储直接依赖这个库。更新统一验证签名，再按 Windows MSI/NSIS、Ubuntu deb/AppImage、macOS 应用包执行安装交接。参见 [clipboard](../crates/clippy-platform/src/clipboard.rs)、[paste](../crates/clippy-platform/src/paste.rs)、[clippy-private-files](../crates/clippy-private-files/src/lib.rs) 和 [clippy-update](../crates/clippy-update/src/lib.rs)。
+
+### Slint v2.1 共享 Crate 新增引擎边界
+
+| 模块 | 核心文件 | 职责 |
+|---|---|---|
+| `clippy-capture` | `redact.rs`, `corner_detect.rs`, `region_detect.rs`, `latex_preview.rs`, `project.rs` | 本地 OCR 敏感凭据/键值探测 (`detect_sensitive_regions`)、2D L 型像素弧拟合探测窗口圆角 (`R0..R32`) 与 `decontaminate_window_corners` 边缘去色边、纯像素四向射线组件吸附、`DocumentWatermark` 与 `Annotation::Step` 兼容渲染、以及纯 Rust LaTeX AST → SVG → `resvg` 光栅预览（带 `LatexPreviewFontDb` 缓存与 `MAX_AST_DEPTH = 64` 递归上限） |
+| `clippy-vision` | `table_recovery.rs`, `formula.rs`, `layout_rules.rs` | `strict_table_probe` 多行 3+ 列表格重建、GFM Markdown + TSV 双导出、`find_ink_bearing_empty_cells` 空白格检墨与越界保护重裁合并、`preprocess_formula_image`（深底反色 + `Lanczos3` 缩放 + 对称白边）、`wrap_latex`（含 `\[...\]`）与本地 OCR 公式启发式回退 |
+| `clippy-translate` & `cf-translate` | `providers/openai_compatible.rs`, `workers/cf-translate/src/{handler.js,models.js}` | `recognize_formula_vision` 返回 `FormulaVisionResult`（实际模型/alias/重路由/降级标识）；CF 网关放行 4 MiB 多模态 `/v1/chat/completions`、`image_url` 原样透传并剥离 `detail` 字段、纯文本模型自动改道视觉模型及 `llama4-scout` 等视觉降级链 |
 
 下面的领域与调用链描述 legacy v0.1.x 实现。Slint 的功能接入见迁移规格和功能矩阵。
 
