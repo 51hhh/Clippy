@@ -183,7 +183,7 @@ for (const entry of [...MODEL_CATALOG, ...COMPAT_MODEL_CATALOG]) {
 }
 
 /**
- * 解析请求中的模型名称或别名：默认允许目录内模型以及任意 `@cf/...` 模型动态切换。
+ * 解析请求中的模型名称或别名：默认仅允许目录内模型；显式开启 ALLOW_ANY_CF_MODEL=true 时放行任意 `@cf/...` 模型。
  */
 export function resolveModel(requested, env = {}) {
   const raw = String(requested ?? "").trim();
@@ -199,7 +199,7 @@ export function resolveModel(requested, env = {}) {
   if (BY_ID.has(lower)) {
     return BY_ID.get(lower);
   }
-  const allowCustom = String(env.ALLOW_ANY_CF_MODEL ?? "true").toLowerCase() !== "false";
+  const allowCustom = String(env.ALLOW_ANY_CF_MODEL ?? "false").toLowerCase() === "true";
   if (allowCustom && candidate.startsWith("@cf/")) {
     return {
       alias: candidate,
@@ -336,17 +336,19 @@ export function extractAiText(result) {
   return "";
 }
 
+const ALLOWED_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
 function extractImagePartUrl(part) {
   if (!part || typeof part !== "object") {
     return null;
   }
-  if (part.type === "image_url") {
+  if (part.type === "image_url" || part.type === "input_image") {
     const url = typeof part.image_url === "string" ? part.image_url : part.image_url?.url;
-    return typeof url === "string" && url.trim().length > 0 ? url.trim() : null;
-  }
-  if (part.type === "input_image") {
-    const url = typeof part.image_url === "string" ? part.image_url : part.image_url?.url;
-    return typeof url === "string" && url.trim().length > 0 ? url.trim() : null;
+    if (typeof url !== "string") {
+      return null;
+    }
+    const trimmed = url.trim();
+    return ALLOWED_IMAGE_DATA_URL_RE.test(trimmed) ? trimmed : null;
   }
   return null;
 }
@@ -359,6 +361,23 @@ export function hasMultimodalContent(messages) {
     (msg) =>
       Array.isArray(msg?.content) &&
       msg.content.some((part) => extractImagePartUrl(part) !== null)
+  );
+}
+
+export function hasInvalidImagePart(messages) {
+  if (!Array.isArray(messages)) {
+    return false;
+  }
+  return messages.some(
+    (msg) =>
+      Array.isArray(msg?.content) &&
+      msg.content.some(
+        (part) =>
+          part &&
+          typeof part === "object" &&
+          (part.type === "image_url" || part.type === "input_image") &&
+          extractImagePartUrl(part) === null
+      )
   );
 }
 

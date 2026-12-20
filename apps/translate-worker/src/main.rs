@@ -2,13 +2,16 @@ use ct2rs::{Config, Tokenizer, TranslationOptions, Translator};
 use sentencepiece::SentencePieceProcessor;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::{self, BufRead, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 60;
+const MAX_REQUEST_BYTES: u64 = 4 * 1024 * 1024;
+const STDIN_CHANNEL_BOUND: usize = 4;
+const MAX_BATCH_ITEMS: usize = 512;
 
 struct ArgosTokenizer {
     processor: SentencePieceProcessor,
@@ -124,7 +127,6 @@ impl Engine {
         })?;
         let translator = self.translator_for(pair)?;
         translate_preserving_lines(translator, pair, text)
-            .map_err(|error| ("internal", error.to_string()))
     }
 
     fn translator_for(
@@ -196,11 +198,21 @@ fn resolve_model_paths(pair_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((ct2_dir, sp_path))
 }
 
+fn check_batch_limit(count: usize) -> Result<(), (&'static str, String)> {
+    if count > MAX_BATCH_ITEMS {
+        return Err((
+            "input_too_large",
+            format!("Translation batch exceeds limit of {MAX_BATCH_ITEMS} items"),
+        ));
+    }
+    Ok(())
+}
+
 fn translate_preserving_lines(
     translator: &Translator<ArgosTokenizer>,
     pair: &str,
     text: &str,
-) -> Result<String, String> {
+) -> Result<String, (&'static str, String)> {
     let normalized = text.replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
     let segmented: Vec<Vec<LineSegment<'_>>> =
@@ -217,6 +229,7 @@ fn translate_preserving_lines(
     if batch.is_empty() {
         return Ok(lines.join("\n"));
     }
+    check_batch_limit(batch.len())?;
 
     let options = TranslationOptions {
         beam_size: 4,
@@ -226,9 +239,12 @@ fn translate_preserving_lines(
     };
     let translated = translator
         .translate_batch(&batch, &options, None)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| ("internal", error.to_string()))?;
     if translated.len() != batch.len() {
-        return Err("Unexpected translation batch output length".to_string());
+        return Err((
+            "internal",
+            "Unexpected translation batch output length".to_string(),
+        ));
     }
 
     let mut translated_iter = translated
@@ -740,21 +756,60 @@ where
     })
 }
 
-fn spawn_stdin_reader() -> mpsc::Receiver<Option<String>> {
-    let (tx, rx) = mpsc::channel();
+enum StdinEvent {
+    Line(String),
+    TooLarge,
+    Eof,
+}
+
+fn read_bounded_line(reader: &mut impl BufRead, max_bytes: u64) -> io::Result<StdinEvent> {
+    let mut bytes = Vec::new();
+    let read = reader.take(max_bytes + 1).read_until(b'\n', &mut bytes)?;
+    if read == 0 {
+        return Ok(StdinEvent::Eof);
+    }
+    if (read as u64) > max_bytes {
+        if bytes.last() != Some(&b'\n') {
+            loop {
+                let buf = reader.fill_buf()?;
+                if buf.is_empty() {
+                    break;
+                }
+                if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                    reader.consume(pos + 1);
+                    break;
+                }
+                let len = buf.len();
+                reader.consume(len);
+            }
+        }
+        return Ok(StdinEvent::TooLarge);
+    }
+    let line = String::from_utf8(bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    Ok(StdinEvent::Line(line))
+}
+
+fn spawn_stdin_reader() -> mpsc::Receiver<StdinEvent> {
+    let (tx, rx) = mpsc::sync_channel(STDIN_CHANNEL_BOUND);
     thread::spawn(move || {
-        let stdin = io::stdin();
-        for line in stdin.lock().lines() {
-            match line {
-                Ok(text) => {
-                    if tx.send(Some(text)).is_err() {
+        let mut reader = BufReader::new(io::stdin().lock());
+        loop {
+            match read_bounded_line(&mut reader, MAX_REQUEST_BYTES) {
+                Ok(StdinEvent::Line(text)) => {
+                    if tx.send(StdinEvent::Line(text)).is_err() {
                         break;
                     }
                 }
-                Err(_) => break,
+                Ok(StdinEvent::TooLarge) => {
+                    if tx.send(StdinEvent::TooLarge).is_err() {
+                        break;
+                    }
+                }
+                Ok(StdinEvent::Eof) | Err(_) => break,
             }
         }
-        let _ = tx.send(None);
+        let _ = tx.send(StdinEvent::Eof);
     });
     rx
 }
@@ -779,7 +834,26 @@ fn main() {
     let stdout = io::stdout();
     let mut writer = BufWriter::new(stdout.lock());
 
-    while let Ok(Some(line)) = rx.recv_timeout(args.idle_timeout) {
+    while let Ok(event) = rx.recv_timeout(args.idle_timeout) {
+        let line = match event {
+            StdinEvent::Eof => break,
+            StdinEvent::TooLarge => {
+                if write_reply(
+                    &mut writer,
+                    &WorkerReply::failure(
+                        0,
+                        "input_too_large",
+                        format!("Request exceeded {MAX_REQUEST_BYTES} bytes"),
+                    ),
+                )
+                .is_err()
+                {
+                    break;
+                }
+                continue;
+            }
+            StdinEvent::Line(line) => line,
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -1082,5 +1156,28 @@ mod tests {
             assemble_line("zh-en", &already_spaced, &mut iter),
             "eis_capture_promote_pending.sh (Boot-up strict verification)"
         );
+    }
+
+    #[test]
+    fn bounded_stdin_and_batch_limit_reject_oversized_inputs() {
+        let mut cursor = io::Cursor::new(b"hello\n1234567890overflow\nnext\n".to_vec());
+        let first = read_bounded_line(&mut cursor, 8).unwrap();
+        assert!(matches!(first, StdinEvent::Line(s) if s == "hello\n"));
+        let second = read_bounded_line(&mut cursor, 8).unwrap();
+        assert!(matches!(second, StdinEvent::TooLarge));
+        let third = read_bounded_line(&mut cursor, 8).unwrap();
+        assert!(matches!(third, StdinEvent::Line(s) if s == "next\n"));
+        let eof = read_bounded_line(&mut cursor, 8).unwrap();
+        assert!(matches!(eof, StdinEvent::Eof));
+
+        let mut utf8_cursor = io::Cursor::new("你好世界你好\n恢复\n".as_bytes().to_vec());
+        let utf8_over = read_bounded_line(&mut utf8_cursor, 8).unwrap();
+        assert!(matches!(utf8_over, StdinEvent::TooLarge));
+        let utf8_next = read_bounded_line(&mut utf8_cursor, 8).unwrap();
+        assert!(matches!(utf8_next, StdinEvent::Line(s) if s == "恢复\n"));
+
+        assert!(check_batch_limit(MAX_BATCH_ITEMS).is_ok());
+        let err = check_batch_limit(MAX_BATCH_ITEMS + 1).unwrap_err();
+        assert_eq!(err.0, "input_too_large");
     }
 }

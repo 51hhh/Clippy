@@ -5,6 +5,7 @@ import {
   buildTranslationMessages,
   cleanTranslatedOutput,
   extractAiText,
+  hasInvalidImagePart,
   hasMultimodalContent,
   prepareMessagesForModel,
   resolveFallbackModel,
@@ -15,30 +16,53 @@ import { renderSetupPage } from "./setup-page.js";
 
 const DEFAULT_MAX_INPUT_BYTES = 64 * 1024;
 const DEFAULT_MAX_MULTIMODAL_BYTES = 4 * 1024 * 1024;
-const DEFAULT_CACHE_TTL_SECONDS = 86_400;
+const DEFAULT_CACHE_TTL_SECONDS = 0;
 const TOKEN_HASH_KEY = "token_hash";
+const ALLOWED_MESSAGE_ROLES = new Set(["system", "user", "assistant"]);
 
-function jsonResponse(payload, status = 200, extraHeaders = {}) {
+function baseSecurityHeaders() {
+  return {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+  };
+}
+
+function jsonResponse(payload, status = 200, extraHeaders = {}, cors = {}) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      ...corsHeaders(),
+      ...baseSecurityHeaders(),
+      ...cors,
       ...extraHeaders,
     },
   });
 }
 
-function errorResponse(status, message, code) {
-  return jsonResponse({ error: { message, code } }, status);
+function errorResponse(status, message, code, extraHeaders = {}, cors = {}) {
+  return jsonResponse({ error: { message, code } }, status, extraHeaders, cors);
 }
 
-function corsHeaders() {
+function corsHeaders(request, env) {
+  const allowedOrigin = String(env?.ALLOWED_ORIGIN ?? "").trim();
+  const requestOrigin = request?.headers?.get("Origin") ?? "";
+  if (!allowedOrigin || !requestOrigin || requestOrigin !== allowedOrigin) {
+    return {};
+  }
   return {
-    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Origin": allowedOrigin,
+    Vary: "Origin",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Clippy-Priority",
   };
+}
+
+function generateNonce() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 async function sha256Hex(value) {
@@ -125,28 +149,33 @@ export function createGatewayStateHandler(storage) {
 
     if (request.method === "POST" && url.pathname === "/rotate") {
       const existingHash = await storage.get(TOKEN_HASH_KEY);
-      if (existingHash) {
-        let currentToken = "";
-        try {
-          const body = await request.json();
-          currentToken = String(body?.currentToken ?? "").trim();
-        } catch {
-          currentToken = "";
-        }
-        const currentHash = await sha256Hex(currentToken);
-        const valid =
-          Boolean(currentToken) &&
-          equalBytesConstantTime(
-            new TextEncoder().encode(currentHash),
-            new TextEncoder().encode(String(existingHash))
-          );
-        if (!valid) {
-          return errorResponse(401, "Invalid token for rotation.", "unauthorized");
-        }
+      if (!existingHash) {
+        return errorResponse(409, "Gateway state is not initialized.", "not_initialized", {
+          "Cache-Control": "no-store",
+        });
+      }
+      let currentToken = "";
+      try {
+        const body = await request.json();
+        currentToken = String(body?.currentToken ?? "").trim();
+      } catch {
+        currentToken = "";
+      }
+      const currentHash = await sha256Hex(currentToken);
+      const valid =
+        Boolean(currentToken) &&
+        equalBytesConstantTime(
+          new TextEncoder().encode(currentHash),
+          new TextEncoder().encode(String(existingHash))
+        );
+      if (!valid) {
+        return errorResponse(401, "Invalid token for rotation.", "unauthorized", {
+          "Cache-Control": "no-store",
+        });
       }
       const newToken = generateSecretToken();
       await storage.put(TOKEN_HASH_KEY, await sha256Hex(newToken));
-      return jsonResponse({ ok: true, token: newToken });
+      return jsonResponse({ ok: true, token: newToken }, 200, { "Cache-Control": "no-store" });
     }
 
     return errorResponse(404, "Not found.", "not_found");
@@ -205,7 +234,7 @@ async function verifyPresentedToken(presented, env) {
       ok: false,
       status: 401,
       code: "unauthorized",
-      message: "Missing secret link token (/s/<token>/v1) or Bearer token.",
+      message: "Missing Authorization: Bearer <token> header.",
     };
   }
 
@@ -219,8 +248,9 @@ async function verifyPresentedToken(presented, env) {
       }
     }
     if (matched) {
-      return { ok: true };
+      return { ok: true, token: presented };
     }
+    return { ok: false, status: 401, code: "unauthorized", message: "Invalid gateway token." };
   }
 
   if (stub) {
@@ -230,27 +260,31 @@ async function verifyPresentedToken(presented, env) {
       body: JSON.stringify({ token: presented }),
     });
     const data = await res.json();
-    if (!data?.initialized && configuredKeys.length === 0) {
+    if (!data?.initialized) {
       return {
         ok: false,
         status: 503,
         code: "gateway_not_initialized",
-        message: "Open GET / once in a browser to initialize your random connection URL.",
+        message: "Open GET / once in a browser to initialize your Bearer token.",
       };
     }
     if (data?.valid) {
-      return { ok: true };
+      return { ok: true, token: presented };
     }
   }
 
   return { ok: false, status: 401, code: "unauthorized", message: "Invalid gateway token." };
 }
 
-async function authorize(request, env, pathToken) {
-  const auth = request.headers.get("Authorization") ?? "";
-  const match = auth.match(/^Bearer\s+(.+)$/i);
-  const bearerToken = match ? match[1].trim() : "";
-  return verifyPresentedToken(pathToken || bearerToken, env);
+function extractBearerToken(request) {
+  const auth = (request.headers.get("Authorization") ?? "").trim();
+  const match = auth.match(/^Bearer\s+(\S+)$/i);
+  return match ? match[1] : "";
+}
+
+async function authorize(request, env) {
+  const bearerToken = extractBearerToken(request);
+  return verifyPresentedToken(bearerToken, env);
 }
 
 function maxInputBytes(env, { allowMultimodal = false } = {}) {
@@ -265,13 +299,13 @@ function cacheTtlSeconds(env) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_CACHE_TTL_SECONDS;
 }
 
-async function readJsonBody(request, limitBytes, limitName = "MAX_INPUT_BYTES") {
+async function readJsonBody(request, limitBytes, limitName = "MAX_INPUT_BYTES", cors = {}) {
   const declaredLength = request.headers.get("Content-Length");
   if (declaredLength !== null) {
     const parsedLength = Number(declaredLength);
     if (Number.isFinite(parsedLength) && parsedLength > limitBytes) {
       return {
-        error: errorResponse(413, `Request payload exceeds ${limitName}.`, "payload_too_large"),
+        error: errorResponse(413, `Request payload exceeds ${limitName}.`, "payload_too_large", {}, cors),
       };
     }
   }
@@ -293,14 +327,14 @@ async function readJsonBody(request, limitBytes, limitName = "MAX_INPUT_BYTES") 
           if (totalBytes > limitBytes) {
             await reader.cancel().catch(() => {});
             return {
-              error: errorResponse(413, `Request payload exceeds ${limitName}.`, "payload_too_large"),
+              error: errorResponse(413, `Request payload exceeds ${limitName}.`, "payload_too_large", {}, cors),
             };
           }
           chunks.push(value);
         }
       }
     } catch {
-      return { error: errorResponse(400, "Malformed JSON request body.", "invalid_json") };
+      return { error: errorResponse(400, "Malformed JSON request body.", "invalid_json", {}, cors) };
     }
     byteLength = totalBytes;
     const merged = new Uint8Array(totalBytes);
@@ -315,7 +349,7 @@ async function readJsonBody(request, limitBytes, limitName = "MAX_INPUT_BYTES") 
     byteLength = new TextEncoder().encode(raw).length;
     if (byteLength > limitBytes) {
       return {
-        error: errorResponse(413, `Request payload exceeds ${limitName}.`, "payload_too_large"),
+        error: errorResponse(413, `Request payload exceeds ${limitName}.`, "payload_too_large", {}, cors),
       };
     }
   }
@@ -323,7 +357,7 @@ async function readJsonBody(request, limitBytes, limitName = "MAX_INPUT_BYTES") 
   try {
     return { body: JSON.parse(raw), byteLength };
   } catch {
-    return { error: errorResponse(400, "Malformed JSON request body.", "invalid_json") };
+    return { error: errorResponse(400, "Malformed JSON request body.", "invalid_json", {}, cors) };
   }
 }
 
@@ -359,6 +393,7 @@ async function executeTranslation({
   ctx,
   deps,
   modelSpec,
+  presentedToken,
   payloadForCache,
   aiPayload,
   runFallbackBuild,
@@ -369,8 +404,9 @@ async function executeTranslation({
   let cacheRequest = null;
 
   if (cache && ttl > 0 && payloadForCache) {
-    const keyHash = await sha256Hex(JSON.stringify(payloadForCache));
-    cacheRequest = new Request(`https://cache.clippy.internal/v1/${keyHash}`, { method: "GET" });
+    const tokenHash = await sha256Hex(String(presentedToken ?? ""));
+    const keyHash = await sha256Hex(JSON.stringify({ tokenHash, ...payloadForCache }));
+    cacheRequest = new Request(`https://cache.clippy.internal/v2/${keyHash}`, { method: "GET" });
     const hit = await cache.match(cacheRequest);
     if (hit) {
       const cachedData = await hit.json();
@@ -405,7 +441,7 @@ async function executeTranslation({
     const toStore = new Response(JSON.stringify(record), {
       headers: {
         "Content-Type": "application/json",
-        "Cache-Control": `public, max-age=${ttl}`,
+        "Cache-Control": `private, max-age=${ttl}`,
       },
     });
     const writePromise = cache.put(cacheRequest, toStore);
@@ -420,112 +456,179 @@ async function executeTranslation({
 }
 
 export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
+  const cors = corsHeaders(request, env);
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders() });
+    return new Response(null, { status: 204, headers: { ...baseSecurityHeaders(), ...cors } });
   }
 
   const url = new URL(request.url);
+  const configuredKeys = parseApiKeys(env?.API_KEY);
   const stub = getGatewayStub(env);
-  const { pathToken, innerPath } = parseSecretRoute(url.pathname);
+  const { pathToken } = parseSecretRoute(url.pathname);
 
   if (request.method === "GET" && url.pathname === "/") {
     let initState = { initialized: false, firstVisit: false, token: null };
-    if (stub) {
+    const apiKeyConfigured = configuredKeys.length > 0;
+    if (!apiKeyConfigured && stub) {
       const res = await stub.fetch("https://gateway-state.internal/init", { method: "POST" });
       initState = await res.json();
     }
+    const nonce = generateNonce();
     const html = renderSetupPage({
       origin: url.origin,
-      firstVisit: Boolean(initState.firstVisit && initState.token),
-      initialized: Boolean(initState.initialized || parseApiKeys(env?.API_KEY).length > 0),
-      token: initState.token ?? "",
+      firstVisit: !apiKeyConfigured && Boolean(initState.firstVisit && initState.token),
+      initialized: Boolean(apiKeyConfigured || initState.initialized),
+      apiKeyConfigured,
+      token: apiKeyConfigured ? "" : (initState.token ?? ""),
       languagePriority: String(env?.LANGUAGE_PRIORITY ?? "zh-CN,en"),
+      nonce,
     });
     return new Response(html, {
       status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`,
       },
     });
   }
 
   if (request.method === "GET" && url.pathname === "/health") {
-    let initialized = parseApiKeys(env?.API_KEY).length > 0;
+    let initialized = configuredKeys.length > 0;
     if (!initialized && stub) {
       const res = await stub.fetch("https://gateway-state.internal/status", { method: "GET" });
       const data = await res.json();
       initialized = Boolean(data?.initialized);
     }
-    return jsonResponse({
-      ok: true,
-      service: "clippy-cf-translate",
-      initialized,
-      default_model: resolveModel("auto", env)?.id ?? null,
-      models: MODEL_CATALOG.map((m) => m.alias),
-      auth_mode: "random-url-and-bearer",
-    });
+    return jsonResponse(
+      {
+        ok: true,
+        service: "clippy-cf-translate",
+        initialized,
+        default_model: resolveModel("auto", env)?.id ?? null,
+        models: MODEL_CATALOG.map((m) => m.alias),
+        auth_mode: "bearer",
+      },
+      200,
+      {},
+      cors
+    );
   }
 
-  if (request.method === "POST" && pathToken && innerPath === "/rotate") {
+  if (pathToken) {
+    return errorResponse(
+      410,
+      "Path-token URLs (/s/<token>/v1) are deprecated. Use https://<host>/v1 with Authorization: Bearer <token>.",
+      "path_token_deprecated",
+      { "Cache-Control": "no-store" },
+      cors
+    );
+  }
+
+  if (request.method === "POST" && url.pathname === "/rotate") {
+    const noStore = { "Cache-Control": "no-store" };
+    if (configuredKeys.length > 0) {
+      return errorResponse(
+        403,
+        "Token rotation is disabled while API_KEY secret is configured.",
+        "rotation_disabled",
+        noStore,
+        cors
+      );
+    }
+    const bearerToken = extractBearerToken(request);
+    if (!bearerToken) {
+      return errorResponse(
+        401,
+        "Missing Authorization: Bearer <token> header for rotation.",
+        "unauthorized",
+        noStore,
+        cors
+      );
+    }
     if (!stub) {
-      return errorResponse(503, "GATEWAY_STATE binding is unavailable.", "missing_state_binding");
+      return errorResponse(
+        503,
+        "GATEWAY_STATE binding is unavailable.",
+        "missing_state_binding",
+        noStore,
+        cors
+      );
     }
     const res = await stub.fetch("https://gateway-state.internal/rotate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ currentToken: pathToken }),
+      body: JSON.stringify({ currentToken: bearerToken }),
     });
     const data = await res.json();
-    if (!res.ok || !data?.token) {
-      return errorResponse(401, "Invalid gateway token for rotation.", "unauthorized");
+    if (res.status === 409) {
+      return errorResponse(409, "Gateway state is not initialized.", "not_initialized", noStore, cors);
     }
-    return jsonResponse({
-      ok: true,
-      endpoint: `${url.origin}/s/${data.token}/v1`,
-      rotate_url: `${url.origin}/s/${data.token}/rotate`,
-    });
+    if (!res.ok || !data?.token) {
+      return errorResponse(401, "Invalid gateway token for rotation.", "unauthorized", noStore, cors);
+    }
+    return jsonResponse(
+      {
+        ok: true,
+        endpoint: `${url.origin}/v1`,
+        token: data.token,
+        rotate_url: `${url.origin}/rotate`,
+      },
+      200,
+      noStore,
+      cors
+    );
   }
 
+  const innerPath = url.pathname;
   if (!innerPath.startsWith("/v1/")) {
-    return errorResponse(404, "Endpoint not found.", "not_found");
+    return errorResponse(404, "Endpoint not found.", "not_found", {}, cors);
   }
 
-  const auth = await authorize(request, env, pathToken);
+  const auth = await authorize(request, env);
   if (!auth.ok) {
-    return errorResponse(auth.status, auth.message, auth.code);
+    return errorResponse(auth.status, auth.message, auth.code, {}, cors);
   }
 
   if (!env?.AI || typeof env.AI.run !== "function") {
-    return errorResponse(503, "Workers AI binding 'AI' is unavailable.", "missing_ai_binding");
+    return errorResponse(503, "Workers AI binding 'AI' is unavailable.", "missing_ai_binding", {}, cors);
   }
 
   if (request.method === "GET" && innerPath === "/v1/models") {
-    return jsonResponse({
-      object: "list",
-      data: MODEL_CATALOG.map((entry) => ({
-        id: entry.id,
-        alias: entry.alias,
-        type: entry.type,
-        vision: Boolean(entry.vision),
-        tier: entry.tier,
-        badge: entry.badge,
-        neurons_per_call: entry.neuronsPerCall,
-        daily_free_quota: entry.dailyFreeQuota,
-        description: entry.description,
-      })),
-    });
+    return jsonResponse(
+      {
+        object: "list",
+        data: MODEL_CATALOG.map((entry) => ({
+          id: entry.id,
+          alias: entry.alias,
+          type: entry.type,
+          vision: Boolean(entry.vision),
+          tier: entry.tier,
+          badge: entry.badge,
+          neurons_per_call: entry.neuronsPerCall,
+          daily_free_quota: entry.dailyFreeQuota,
+          description: entry.description,
+        })),
+      },
+      200,
+      {},
+      cors
+    );
   }
 
   if (request.method !== "POST") {
-    return errorResponse(405, "Method not allowed.", "method_not_allowed");
+    return errorResponse(405, "Method not allowed.", "method_not_allowed", {}, cors);
   }
 
   const isChatCompletions = innerPath === "/v1/chat/completions";
   const parsed = await readJsonBody(
     request,
     maxInputBytes(env, { allowMultimodal: isChatCompletions }),
-    isChatCompletions ? "MAX_MULTIMODAL_BYTES" : "MAX_INPUT_BYTES"
+    isChatCompletions ? "MAX_MULTIMODAL_BYTES" : "MAX_INPUT_BYTES",
+    cors
   );
   if (parsed.error) {
     return parsed.error;
@@ -535,14 +638,20 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
 
   if (innerPath === "/v1/chat/completions") {
     if (body?.stream === true) {
-      return errorResponse(400, "Streaming responses are not enabled on this gateway.", "stream_not_supported");
+      return errorResponse(
+        400,
+        "Streaming responses are not enabled on this gateway.",
+        "stream_not_supported",
+        {},
+        cors
+      );
     }
     const validMessage = (msg) =>
       msg !== null &&
       typeof msg === "object" &&
       !Array.isArray(msg) &&
       typeof msg.role === "string" &&
-      msg.role.trim().length > 0 &&
+      ALLOWED_MESSAGE_ROLES.has(msg.role) &&
       (typeof msg.content === "string" || Array.isArray(msg.content));
     if (
       !Array.isArray(body?.messages) ||
@@ -551,13 +660,24 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
     ) {
       return errorResponse(
         400,
-        "Expected non-empty messages array with role and content.",
-        "invalid_messages"
+        "Expected non-empty messages array with valid role (system, user, assistant) and content.",
+        "invalid_messages",
+        {},
+        cors
+      );
+    }
+    if (hasInvalidImagePart(body.messages)) {
+      return errorResponse(
+        400,
+        "Only base64 data URLs for png, jpeg, or webp images are allowed.",
+        "invalid_image_url",
+        {},
+        cors
       );
     }
     const multimodal = hasMultimodalContent(body.messages);
     if (!multimodal && parsed.byteLength > maxInputBytes(env, { allowMultimodal: false })) {
-      return errorResponse(413, "Request payload exceeds MAX_INPUT_BYTES.", "payload_too_large");
+      return errorResponse(413, "Request payload exceeds MAX_INPUT_BYTES.", "payload_too_large", {}, cors);
     }
 
     let temperature = 0;
@@ -571,7 +691,9 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
         return errorResponse(
           400,
           "Invalid temperature; expected a finite number between 0 and 2.",
-          "invalid_temperature"
+          "invalid_temperature",
+          {},
+          cors
         );
       }
       temperature = body.temperature;
@@ -589,7 +711,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       modelSpec = resolveModel(body?.model, env);
     }
     if (!modelSpec) {
-      return errorResponse(400, `Unsupported model: ${String(body?.model ?? "")}`, "unsupported_model");
+      return errorResponse(400, `Unsupported model: ${String(body?.model ?? "")}`, "unsupported_model", {}, cors);
     }
 
     const priority = body?.priority ?? headerPriority;
@@ -604,7 +726,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
     });
 
     if (!prepared.multimodal && !prepared.sourceText.trim()) {
-      return errorResponse(400, "Translation input is empty.", "empty_input");
+      return errorResponse(400, "Translation input is empty.", "empty_input", {}, cors);
     }
 
     const allowCache = temperature === 0;
@@ -613,6 +735,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       ctx,
       deps,
       modelSpec,
+      presentedToken: auth.token,
       multimodal: prepared.multimodal,
       payloadForCache: allowCache
         ? { version: 2, route: "chat", model: modelSpec.id, alias: modelSpec.alias, payload: prepared.aiPayload }
@@ -659,21 +782,25 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       {
         "X-Clippy-Model": result.modelId,
         "X-Clippy-Cache": result.cacheStatus,
+        ...(cacheTtlSeconds(env) > 0 && allowCache
+          ? { "Cache-Control": `private, max-age=${cacheTtlSeconds(env)}` }
+          : {}),
         "X-Clippy-Direction": `${prepared.direction.detectedSource ?? prepared.direction.source}->${prepared.direction.target}`,
         ...(result.fallbackUsed ? { "X-Clippy-Fallback": "1" } : {}),
         ...(visionRerouted ? { "X-Clippy-Vision-Rerouted": "1" } : {}),
-      }
+      },
+      cors
     );
   }
 
   if (innerPath === "/v1/translate") {
     const text = String(body?.text ?? "");
     if (!text.trim()) {
-      return errorResponse(400, "Translation text must not be empty.", "empty_input");
+      return errorResponse(400, "Translation text must not be empty.", "empty_input", {}, cors);
     }
     const modelSpec = resolveModel(body?.model, env);
     if (!modelSpec) {
-      return errorResponse(400, `Unsupported model: ${String(body?.model ?? "")}`, "unsupported_model");
+      return errorResponse(400, `Unsupported model: ${String(body?.model ?? "")}`, "unsupported_model", {}, cors);
     }
     const direction = resolveDirection({
       text,
@@ -716,6 +843,7 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       ctx,
       deps,
       modelSpec,
+      presentedToken: auth.token,
       payloadForCache: {
         route: "translate",
         model: modelSpec.id,
@@ -740,13 +868,17 @@ export async function handleRequest(request, env = {}, ctx = {}, deps = {}) {
       {
         "X-Clippy-Model": result.modelId,
         "X-Clippy-Cache": result.cacheStatus,
+        ...(cacheTtlSeconds(env) > 0
+          ? { "Cache-Control": `private, max-age=${cacheTtlSeconds(env)}` }
+          : {}),
         "X-Clippy-Direction": `${direction.detectedSource ?? direction.source}->${direction.target}`,
         ...(result.fallbackUsed ? { "X-Clippy-Fallback": "1" } : {}),
-      }
+      },
+      cors
     );
   }
 
-  return errorResponse(404, "Endpoint not found.", "not_found");
+  return errorResponse(404, "Endpoint not found.", "not_found", {}, cors);
 }
 
 function toM2m100(code) {

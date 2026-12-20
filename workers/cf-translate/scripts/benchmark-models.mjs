@@ -192,12 +192,12 @@ async function main() {
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
   const priority = process.env.BENCH_PRIORITY?.trim() || "zh-CN,en";
 
-  const useWorker = Boolean(workerUrl && (workerKey || /\/s\/[^/]+/.test(workerUrl)));
+  const useWorker = Boolean(workerUrl && workerKey);
   const useDirect = Boolean(accountId && apiToken);
   if (!useWorker && !useDirect) {
     console.error(
-      "请设置 WORKER_URL=https://<worker>.workers.dev/s/<token>/v1 或 (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN) 后再运行评测。\n" +
-        "示例：WORKER_URL=\"https://clippy-translate.xxx.workers.dev/s/clippy_xxx/v1\" node scripts/benchmark-models.mjs"
+      "请设置 WORKER_URL=https://<worker>.workers.dev/v1 与 WORKER_API_KEY=<token>，或 (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN) 后再运行评测。\n" +
+        "示例：WORKER_URL=\"https://clippy-translate.xxx.workers.dev/v1\" WORKER_API_KEY=\"clippy_xxx\" node scripts/benchmark-models.mjs"
     );
     process.exit(2);
   }

@@ -64,10 +64,20 @@ impl From<io::Error> for ModelDownloadError {
     }
 }
 
-/// 进程内共享的下载 Agent，允许 HTTPS 下载链接跟随 CDN 重定向，
-/// 同时把读取超时作用在分片接收上而不是整包总时长。
-fn download_agent() -> &'static ureq::Agent {
-    static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+/// 进程内共享的下载 Agent：非回环 URL 强制 `https_only(true)`（含重定向链），
+/// 仅本地回环 HTTP 测试/服务使用独立 agent。
+fn download_agent_for_url(url: &str) -> &'static ureq::Agent {
+    static HTTPS_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+        let config = ureq::config::Config::builder()
+            .https_only(true)
+            .timeout_connect(Some(DOWNLOAD_CONNECT_TIMEOUT))
+            .timeout_recv_body(Some(DOWNLOAD_RECV_TIMEOUT))
+            .max_redirects(MAX_REDIRECTS)
+            .http_status_as_error(false)
+            .build();
+        ureq::Agent::new_with_config(config)
+    });
+    static LOOPBACK_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         let config = ureq::config::Config::builder()
             .timeout_connect(Some(DOWNLOAD_CONNECT_TIMEOUT))
             .timeout_recv_body(Some(DOWNLOAD_RECV_TIMEOUT))
@@ -76,7 +86,11 @@ fn download_agent() -> &'static ureq::Agent {
             .build();
         ureq::Agent::new_with_config(config)
     });
-    &AGENT
+    if crate::service::is_loopback_http(url) {
+        &LOOPBACK_AGENT
+    } else {
+        &HTTPS_AGENT
+    }
 }
 
 pub fn translate_model_pins() -> Vec<TranslateModelPin> {
@@ -159,7 +173,7 @@ pub fn download_file_verified(
     let part_path = temp_part_path(dest_path);
     let _cleanup = PartFileGuard(&part_path);
 
-    let response = download_agent()
+    let response = download_agent_for_url(url)
         .get(url)
         .call()
         .map_err(map_download_error)?;
@@ -293,13 +307,24 @@ fn download_ocr_models_with_pins(
         )?;
     }
 
-    swap_directory(&staging, ocr_dir)?;
+    for pin in pins {
+        if !verify_file_sha256(&staging.join(pin.name), pin.sha256) {
+            return Err(ModelDownloadError::ChecksumMismatch {
+                file: pin.name.to_string(),
+            });
+        }
+    }
+
+    let backup = swap_directory(&staging, ocr_dir)?;
     for pin in pins {
         if !verify_file_sha256(&ocr_dir.join(pin.name), pin.sha256) {
             return Err(ModelDownloadError::ChecksumMismatch {
                 file: pin.name.to_string(),
             });
         }
+    }
+    if let Some(backup) = backup {
+        backup.commit();
     }
     Ok(())
 }
@@ -317,7 +342,9 @@ pub fn import_ocr_models_dir(source_dir: &Path, ocr_dir: &Path) -> Result<(), Mo
         verify_model(&staging, pin.name).map_err(ModelDownloadError::InvalidArchive)?;
     }
 
-    swap_directory(&staging, ocr_dir)?;
+    if let Some(backup) = swap_directory(&staging, ocr_dir)? {
+        backup.commit();
+    }
     Ok(())
 }
 
@@ -360,13 +387,22 @@ fn download_translate_model_with_pin(
     extract_argos_zip_for_pair(&archive_path, Some(&pin.id), &dest_dir)
 }
 
-/// 从本地 `.argosmodel` 文件导入离线翻译模型。
+/// 从本地 `.argosmodel` 文件导入离线翻译模型，解压前强制校验 SHA-256 摘要。
 pub fn import_translate_model_zip(
     zip_path: &Path,
     pair: &str,
     models_dir: &Path,
 ) -> Result<(), ModelDownloadError> {
     let pin = translate_model_pin(pair)?;
+    if !verify_file_sha256(zip_path, &pin.sha256) {
+        return Err(ModelDownloadError::ChecksumMismatch {
+            file: zip_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&pin.id)
+                .to_string(),
+        });
+    }
     fs::create_dir_all(models_dir)?;
     extract_argos_zip_for_pair(
         zip_path,
@@ -498,7 +534,9 @@ fn extract_argos_zip_for_pair(
         ));
     }
 
-    swap_directory(&staging, dest_dir)?;
+    if let Some(backup) = swap_directory(&staging, dest_dir)? {
+        backup.commit();
+    }
     Ok(())
 }
 
@@ -508,19 +546,30 @@ fn verify_expected_pair_metadata(
 ) -> Result<(), ModelDownloadError> {
     let metadata_path = staging.join("metadata.json");
     if !metadata_path.is_file() {
-        return Ok(());
+        return Err(ModelDownloadError::InvalidArchive(
+            "Archive is missing metadata.json".into(),
+        ));
     }
     let content = fs::read_to_string(&metadata_path)?;
     let metadata: ArgosMetadata = serde_json::from_str(&content)
         .map_err(|error| ModelDownloadError::InvalidArchive(error.to_string()))?;
-    let (Some(from), Some(to)) = (metadata.from_code, metadata.to_code) else {
-        return Ok(());
-    };
-    let actual_pair = format!(
-        "{}-{}",
-        from.trim().to_ascii_lowercase(),
-        to.trim().to_ascii_lowercase()
-    );
+    let from = metadata
+        .from_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            ModelDownloadError::InvalidArchive("Archive metadata.json is missing from_code".into())
+        })?;
+    let to = metadata
+        .to_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            ModelDownloadError::InvalidArchive("Archive metadata.json is missing to_code".into())
+        })?;
+    let actual_pair = format!("{}-{}", from.to_ascii_lowercase(), to.to_ascii_lowercase());
     if actual_pair != expected_pair {
         return Err(ModelDownloadError::InvalidArchive(format!(
             "Archive language pair {actual_pair} does not match {expected_pair}"
@@ -626,8 +675,37 @@ fn replace_file(src: &Path, dest: &Path) -> io::Result<()> {
     }
 }
 
-/// 将 `staging` 原子切换到 `dest_dir`，失败时尽量恢复原有目录。
-fn swap_directory(staging: &Path, dest_dir: &Path) -> Result<(), ModelDownloadError> {
+struct BackupDirGuard {
+    backup_path: PathBuf,
+    dest_dir: PathBuf,
+    committed: bool,
+}
+
+impl BackupDirGuard {
+    fn commit(mut self) {
+        self.committed = true;
+        let _ = fs::remove_dir_all(&self.backup_path);
+    }
+}
+
+impl Drop for BackupDirGuard {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        if self.dest_dir.exists() {
+            let _ = fs::remove_dir_all(&self.dest_dir);
+        }
+        let _ = fs::rename(&self.backup_path, &self.dest_dir);
+    }
+}
+
+/// 将 `staging` 原子切换到 `dest_dir`，返回备份恢复句柄；调用方在最终校验通过后须调用 `commit()`，
+/// 否则句柄析构时自动将旧目录恢复原位。
+fn swap_directory(
+    staging: &Path,
+    dest_dir: &Path,
+) -> Result<Option<BackupDirGuard>, ModelDownloadError> {
     let backup = if dest_dir.exists() {
         let backup_path = create_sibling_staging(dest_dir, "backup")?;
         let _ = fs::remove_dir(&backup_path);
@@ -644,10 +722,11 @@ fn swap_directory(staging: &Path, dest_dir: &Path) -> Result<(), ModelDownloadEr
         return Err(ModelDownloadError::Io(error.to_string()));
     }
 
-    if let Some(backup_path) = backup {
-        let _ = fs::remove_dir_all(backup_path);
-    }
-    Ok(())
+    Ok(backup.map(|backup_path| BackupDirGuard {
+        backup_path,
+        dest_dir: dest_dir.to_path_buf(),
+        committed: false,
+    }))
 }
 
 struct PartFileGuard<'a>(&'a Path);
@@ -822,7 +901,12 @@ mod tests {
         ]);
         fs::write(&zip_path, &zip_bytes).unwrap();
 
-        import_translate_model_zip(&zip_path, "en-zh", &models_dir).unwrap();
+        extract_argos_zip_for_pair(
+            &zip_path,
+            Some("en-zh"),
+            &translate_model_dir(&models_dir, "en-zh"),
+        )
+        .unwrap();
 
         assert!(translate_model_installed(&models_dir, "en-zh"));
         let pair_dir = translate_model_dir(&models_dir, "en-zh");
@@ -831,6 +915,26 @@ mod tests {
 
         // 卸载/删除只移除该语言对目录
         delete_translate_model("en-zh", &models_dir).unwrap();
+        assert!(!translate_model_installed(&models_dir, "en-zh"));
+    }
+
+    #[test]
+    fn import_translate_model_zip_rejects_unpinned_checksum() {
+        let dir = TestDir::new("import-unpinned");
+        let zip_path = dir.0.join("fake-en-zh.argosmodel");
+        let models_dir = dir.0.join("models");
+        let zip_bytes = build_zip_bytes(&[
+            (
+                "translate-en_zh-1_9/metadata.json",
+                br#"{"from_code":"en","to_code":"zh"}"#,
+            ),
+            ("translate-en_zh-1_9/sentencepiece.model", b"sp-bytes"),
+            ("translate-en_zh-1_9/model/model.bin", b"ct2-bytes"),
+        ]);
+        fs::write(&zip_path, &zip_bytes).unwrap();
+
+        let err = import_translate_model_zip(&zip_path, "en-zh", &models_dir).unwrap_err();
+        assert!(matches!(err, ModelDownloadError::ChecksumMismatch { .. }));
         assert!(!translate_model_installed(&models_dir, "en-zh"));
     }
 
@@ -860,9 +964,30 @@ mod tests {
             ("translate-zh_en-1_9/model/model.bin", b"ct2"),
         ]);
         fs::write(&wrong_pair_zip, wrong_bytes).unwrap();
-        let mismatch =
-            import_translate_model_zip(&wrong_pair_zip, "en-zh", &models_dir).unwrap_err();
+        let mismatch = extract_argos_zip_for_pair(
+            &wrong_pair_zip,
+            Some("en-zh"),
+            &translate_model_dir(&models_dir, "en-zh"),
+        )
+        .unwrap_err();
         assert!(matches!(mismatch, ModelDownloadError::InvalidArchive(_)));
+
+        let missing_meta_zip = dir.0.join("no-meta.argosmodel");
+        let missing_meta_bytes = build_zip_bytes(&[
+            ("translate-en_zh-1_9/sentencepiece.model", b"sp"),
+            ("translate-en_zh-1_9/model/model.bin", b"ct2"),
+        ]);
+        fs::write(&missing_meta_zip, missing_meta_bytes).unwrap();
+        let missing_meta = extract_argos_zip_for_pair(
+            &missing_meta_zip,
+            Some("en-zh"),
+            &translate_model_dir(&models_dir, "en-zh"),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            missing_meta,
+            ModelDownloadError::InvalidArchive(_)
+        ));
     }
 
     #[test]

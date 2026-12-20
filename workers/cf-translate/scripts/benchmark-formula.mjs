@@ -4,7 +4,7 @@
  *
  * 支持三种调用模式（按需设置环境变量）：
  *   1) 已部署 Cloudflare Worker（测试修完透传后的真实链路）：
- *      WORKER_URL="https://<your-worker>/s/<token>/v1" npm run bench:formula -- ./formula.png
+ *      WORKER_URL="https://<your-worker>/v1" WORKER_API_KEY="clippy_..." npm run bench:formula -- ./formula.png
  *   2) 直连 Cloudflare Workers AI REST API：
  *      CLOUDFLARE_ACCOUNT_ID="..." CLOUDFLARE_API_TOKEN="..." npm run bench:formula -- ./formula.png
  *   3) 任意兼容 OpenAI Vision 接口（如 Qwen2.5-VL / Gemini / GPT-4o / 本地 Ollama）：
@@ -201,14 +201,14 @@ async function main() {
   const openaiEndpoint = process.env.OPENAI_ENDPOINT?.trim();
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
 
-  const useWorker = Boolean(workerUrl && (workerKey || /\/s\/[^/]+/.test(workerUrl)));
+  const useWorker = Boolean(workerUrl && workerKey);
   const useOpenAi = Boolean(openaiEndpoint);
   const useDirect = Boolean(accountId && apiToken);
 
   if (files.length === 0 || (!useWorker && !useDirect && !useOpenAi)) {
     console.error(
       "用法:\n" +
-        "  WORKER_URL=\"https://<worker>/s/<token>/v1\" npm run bench:formula -- ./equation.png\n" +
+        "  WORKER_URL=\"https://<worker>/v1\" WORKER_API_KEY=\"clippy_...\" npm run bench:formula -- ./equation.png\n" +
         "  CLOUDFLARE_ACCOUNT_ID=\"...\" CLOUDFLARE_API_TOKEN=\"...\" npm run bench:formula -- ./equation.png\n" +
         "  OPENAI_ENDPOINT=\"https://api.example.com/v1\" OPENAI_API_KEY=\"sk-...\" BENCH_MODELS=\"qwen2.5-vl-7b-instruct\" npm run bench:formula -- ./equation.png"
     );

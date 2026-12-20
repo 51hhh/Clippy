@@ -10,12 +10,23 @@ function escapeHtml(text) {
 
 /**
  * 返回零配置网关引导页 HTML：
- * - 首次访问展示自动生成的一行随机连接地址（直接填 Clippy Endpoint，无需单独 API Key）；
- * - 后续访问隐藏随机令牌明文，防止外部打开根域名窃取链接。
+ * - 规范端点为 `https://<host>/v1`，鉴权仅接受 `Authorization: Bearer <token>`；
+ * - 若已配置 `API_KEY` secret，绝不生成或回显任何令牌；
+ * - 首次访问且未配置 `API_KEY` 时仅展示一次随机 Bearer Token，刷新后隐藏；
+ * - 使用每请求 nonce CSP，所有交互通过 addEventListener 绑定（无内联 onclick）。
  */
-export function renderSetupPage({ origin, firstVisit, initialized, token, languagePriority }) {
+export function renderSetupPage({
+  origin,
+  firstVisit,
+  initialized,
+  apiKeyConfigured = false,
+  token,
+  languagePriority,
+  nonce = "",
+}) {
   const baseOrigin = origin.replace(/\/$/, "");
-  const generatedEndpoint = firstVisit && token ? `${baseOrigin}/s/${token}/v1` : "";
+  const canonicalEndpoint = `${baseOrigin}/v1`;
+  const generatedToken = !apiKeyConfigured && firstVisit && token ? token : "";
   const modelOptions = MODEL_CATALOG.map(
     (item) => `<option value="${escapeHtml(item.alias)}">${escapeHtml(item.alias)} · ${escapeHtml(item.badge)} (${escapeHtml(item.id)})</option>`
   ).join("");
@@ -23,38 +34,70 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
     (item) => `<tr><td><code>${escapeHtml(item.alias)}</code></td><td>${escapeHtml(item.badge)}</td><td>${escapeHtml(item.dailyFreeQuota)} 次/天</td><td><code>${escapeHtml(item.id)}</code></td><td>${escapeHtml(item.description)}</td></tr>`
   ).join("");
 
-  const badge = !initialized
-    ? `<div class="badge warn">Durable Object 状态未初始化，请检查 GATEWAY_STATE 绑定</div>`
-    : firstVisit
-      ? `<div class="badge ok">已自动生成专属随机连接地址（请立即复制保存，刷新页面后将自动隐藏）</div>`
-      : `<div class="badge muted">随机连接地址已生成（出于安全原因，再次打开页面不再明文回显）</div>`;
+  const badge = apiKeyConfigured
+    ? `<div class="badge ok">API_KEY secret configured</div>`
+    : !initialized
+      ? `<div class="badge warn">Durable Object 状态未初始化，请检查 GATEWAY_STATE 绑定</div>`
+      : generatedToken
+        ? `<div class="badge ok">已自动生成专属 Bearer Token（请立即复制保存，刷新页面后将自动隐藏）</div>`
+        : `<div class="badge muted">Bearer Token 已生成（出于安全原因，再次打开页面不再明文回显）</div>`;
 
-  const connectionCard = firstVisit
+  const connectionCard = apiKeyConfigured
     ? `
   <div class="card">
-    <strong>1. 复制这一行链接填入 Clippy（无需单独填 API Key）</strong>
+    <strong>1. Clippy 接入说明（API_KEY secret configured）</strong>
     <div class="row">
-      <input id="endpoint" readonly value="${escapeHtml(generatedEndpoint)}" />
-      <button type="button" onclick="copyEndpoint()">复制连接地址</button>
-      <button type="button" class="secondary" onclick="rotateEndpoint()">重新随机生成</button>
+      <input id="endpoint" readonly value="${escapeHtml(canonicalEndpoint)}" />
+      <button type="button" id="copyEndpointBtn">复制端点</button>
+    </div>
+    <p style="margin: 8px 0 0;">
+      当前 Worker 已通过 <code>API_KEY</code> Secret 管理鉴权，不会生成或回显内置令牌。
+      在 <strong>Clippy 设置 → Translation → OpenAI-compatible</strong> 中填入上方 Endpoint 与你配置的 <code>API_KEY</code>（系统钥匙串 API Key）。
+    </p>
+  </div>`
+    : generatedToken
+      ? `
+  <div class="card">
+    <strong>1. 分别复制 Endpoint 与 Bearer Token 填入 Clippy</strong>
+    <div style="margin-top: 8px;">
+      <label for="endpoint">Endpoint</label>
+      <div class="row">
+        <input id="endpoint" readonly value="${escapeHtml(canonicalEndpoint)}" />
+        <button type="button" id="copyEndpointBtn">复制端点</button>
+      </div>
+    </div>
+    <div style="margin-top: 8px;">
+      <label for="token">Bearer Token（API Key，仅展示这一次）</label>
+      <div class="row">
+        <input id="token" readonly value="${escapeHtml(generatedToken)}" />
+        <button type="button" id="copyTokenBtn">复制 Token</button>
+        <button type="button" class="secondary" id="rotateTokenBtn">重新随机生成</button>
+      </div>
     </div>
     <ul>
       <li>打开 <strong>Clippy 设置 → Translation → OpenAI-compatible</strong>：</li>
-      <li><strong>Endpoint</strong>：粘贴上方链接即可（内含随机密钥）</li>
-      <li><strong>Model</strong>：可在 Clippy 设置里随时自由切换（推荐 <code>gemma4</code> / <code>glm</code> / <code>sealion</code> / <code>qwen</code> / <code>gemma4-deep</code> / <code>mistral</code> 或任意 <code>@cf/...</code>）</li>
+      <li><strong>Endpoint</strong>：填入 <code>${escapeHtml(canonicalEndpoint)}</code></li>
+      <li><strong>System keychain API Key</strong>：填入上方 Bearer Token（由系统钥匙串安全保存）</li>
+      <li><strong>Model</strong>：可在 Clippy 设置里随时自由切换（推荐 <code>gemma4</code> / <code>glm</code> / <code>sealion</code> / <code>qwen</code> / <code>gemma4-deep</code> / <code>mistral</code>）</li>
     </ul>
   </div>`
-    : `
+      : `
   <div class="card">
-    <strong>1. Clippy 接入说明（一行随机连接地址）</strong>
+    <strong>1. Clippy 接入说明（Endpoint + Bearer Token）</strong>
+    <div class="row">
+      <input id="endpoint" readonly value="${escapeHtml(canonicalEndpoint)}" />
+      <button type="button" id="copyEndpointBtn">复制端点</button>
+    </div>
     <p style="margin: 8px 0 0;">
-      部署后首次访问本页时已生成形如 <code>${escapeHtml(baseOrigin)}/s/clippy_.../v1</code> 的唯一连接地址并只显示一次。
-      将其粘贴到 <strong>Clippy 设置 → Translation → OpenAI-compatible → Endpoint</strong> 即可使用（无需单独填写 API Key），模型可随时在 Clippy 中自由切换。
+      部署后首次访问本页时已生成随机 <code>clippy_...</code> Bearer Token 并只显示一次。
+      请在 <strong>Clippy 设置 → Translation → OpenAI-compatible</strong> 中填入上方 Endpoint（<code>${escapeHtml(canonicalEndpoint)}</code>），并将 Token 填入系统钥匙串 API Key 字段。
     </p>
     <p style="margin: 8px 0 0; opacity: .78; font-size: .92em;">
-      若忘记该地址或怀疑泄露：对原地址前缀发送 <code>POST .../rotate</code> 可立即轮换；若已丢失原链接，可在 Cloudflare Dashboard → Worker → Settings → Variables and Secrets 新增或修改明文变量 <code>TOKEN_EPOCH</code>（如 <code>2</code>，保留已绑定的自定义域名）后重新访问本页领取新地址，或在 Dashboard 删除重建 Worker。
+      若忘记该 Token 或怀疑泄露：携带 <code>Authorization: Bearer &lt;旧token&gt;</code> 发送 <code>POST ${escapeHtml(baseOrigin)}/rotate</code> 可立即轮换；若已丢失原 Token，可在 Cloudflare Dashboard → Worker → Settings → Variables and Secrets 新增或修改明文变量 <code>TOKEN_EPOCH</code>（如 <code>2</code>）后重新访问本页领取新 Token。
     </p>
   </div>`;
+
+  const nonceAttr = nonce ? ` nonce="${escapeHtml(nonce)}"` : "";
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -88,7 +131,7 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
 </head>
 <body>
   <h1>Clippy Cloudflare AI 翻译网关</h1>
-  <p class="sub">零配置部署 · 一行随机连接地址 · 模型随时在 Clippy 内自由切换</p>
+  <p class="sub">零配置部署 · Bearer Token 鉴权 · 模型随时在 Clippy 内自由切换</p>
   ${badge}
 
   ${connectionCard}
@@ -96,25 +139,29 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
   <div class="card">
     <strong>2. 在线测试与模型对比</strong>
     <div style="margin-top: 10px;">
-      <label>随机连接地址（Endpoint URL）</label>
-      <input id="testEndpoint" value="${escapeHtml(generatedEndpoint)}" placeholder="${escapeHtml(baseOrigin)}/s/clippy_.../v1" />
+      <label for="testEndpoint">Endpoint URL</label>
+      <input id="testEndpoint" value="${escapeHtml(canonicalEndpoint)}" placeholder="${escapeHtml(canonicalEndpoint)}" />
+    </div>
+    <div style="margin-top: 10px;">
+      <label for="testToken">Bearer Token (API Key)</label>
+      <input id="testToken" type="password" value="${escapeHtml(generatedToken)}" placeholder="clippy_... 或 API_KEY" />
     </div>
     <div class="grid" style="margin-top: 10px;">
       <div>
-        <label>模型（Model，可随时切换）</label>
+        <label for="model">模型（Model，可随时切换）</label>
         <select id="model">${modelOptions}</select>
       </div>
       <div>
-        <label>语言优先级（逗号分隔）</label>
+        <label for="priority">语言优先级（逗号分隔）</label>
         <input id="priority" value="${escapeHtml(languagePriority || "zh-CN,en")}" placeholder="zh-CN,en" />
       </div>
     </div>
     <div style="margin-top: 10px;">
-      <label>待译文本</label>
+      <label for="sourceText">待译文本</label>
       <textarea id="sourceText" rows="3">Clippy keeps \`wrangler deploy\` flags verbatim and translates the rest.</textarea>
     </div>
     <div class="row">
-      <button type="button" onclick="runTest()">发送翻译测试</button>
+      <button type="button" id="runTestBtn">发送翻译测试</button>
       <span id="meta" style="font-size: .9em; opacity: .8;"></span>
     </div>
     <pre id="output">结果将显示在这里…</pre>
@@ -128,29 +175,35 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
     </table>
   </div>
 
-  <script>
-    function copyEndpoint() {
-      const input = document.getElementById("endpoint");
+  <script${nonceAttr}>
+    function copyInputValue(id) {
+      const input = document.getElementById(id);
       if (input) navigator.clipboard?.writeText(input.value);
     }
-    async function rotateEndpoint() {
-      const endpointEl = document.getElementById("endpoint");
-      const testEl = document.getElementById("testEndpoint");
-      if (!endpointEl) return;
-      const base = endpointEl.value.replace(/\\/v1\\/?$/, "");
-      const res = await fetch(base + "/rotate", { method: "POST" });
+    async function rotateToken() {
+      const tokenEl = document.getElementById("token");
+      const testTokenEl = document.getElementById("testToken");
+      const out = document.getElementById("output");
+      if (!tokenEl || !tokenEl.value) return;
+      const res = await fetch("/rotate", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + tokenEl.value }
+      });
       const data = await res.json();
-      if (res.ok && data.endpoint) {
-        endpointEl.value = data.endpoint;
-        if (testEl) testEl.value = data.endpoint;
+      if (res.ok && data.token) {
+        tokenEl.value = data.token;
+        if (testTokenEl) testTokenEl.value = data.token;
+      } else if (out) {
+        out.textContent = JSON.stringify(data, null, 2);
       }
     }
     async function runTest() {
       const out = document.getElementById("output");
       const meta = document.getElementById("meta");
       const endpoint = document.getElementById("testEndpoint").value.trim().replace(/\\/$/, "");
-      if (!endpoint) {
-        out.textContent = "请先粘贴随机连接地址（例如 https://.../s/clippy_.../v1）";
+      const token = document.getElementById("testToken").value.trim();
+      if (!endpoint || !token) {
+        out.textContent = "请先填写 Endpoint（例如 https://.../v1）和 Bearer Token。";
         return;
       }
       const baseEndpoint = /\\/v1$/i.test(endpoint) ? endpoint : endpoint + "/v1";
@@ -160,7 +213,10 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
       try {
         const res = await fetch(baseEndpoint + "/translate", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + token
+          },
           body: JSON.stringify({
             text: document.getElementById("sourceText").value,
             model: document.getElementById("model").value,
@@ -185,6 +241,10 @@ export function renderSetupPage({ origin, firstVisit, initialized, token, langua
         out.textContent = String(err);
       }
     }
+    document.getElementById("copyEndpointBtn")?.addEventListener("click", () => copyInputValue("endpoint"));
+    document.getElementById("copyTokenBtn")?.addEventListener("click", () => copyInputValue("token"));
+    document.getElementById("rotateTokenBtn")?.addEventListener("click", rotateToken);
+    document.getElementById("runTestBtn")?.addEventListener("click", runTest);
   </script>
 </body>
 </html>`;
