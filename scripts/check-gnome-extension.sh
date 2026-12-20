@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # GNOME Shell 扩展的静态检查。
 #
-# 这份扩展是 include_str! 进二进制的（见 apps/legacy-tauri/native/src/capture/shell_extension.rs），
+# 这份扩展是 include_str! 进二进制的（见 crates/clippy-platform/src/gnome_extension.rs），
 # 里面写错一个字要等到用户注销重登、gnome-shell 加载失败才暴露，而 gnome-shell 的
 # 报错只进 journal。所以语法和清单的一致性必须在门禁里就查掉。
 #
 # 语义层面的两侧契约（uuid、令牌文件名、协议版本、接口名与对象路径）由
-# shell_extension.rs 的 embedded_extension_matches_the_uuid_and_token_contract 单测钉住。
+# gnome_extension.rs 的 embedded_helper_has_the_expected_protocol_and_private_token 单测钉住。
 
 set -euo pipefail
 
