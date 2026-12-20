@@ -172,12 +172,12 @@ jobs:
           install -d target/cargo-audit/bin
           tar -xzf "$archive" -C target/cargo-audit/bin --strip-components=1 "$release/cargo-audit"
 
+      # vendor/xcap 作为 workspace path 依赖由根 Cargo.lock 解析审计，不审计其未参与构建的上游快照锁文件。
       - name: Rust dependency audit
         run: |
           target/cargo-audit/bin/cargo-audit audit
           target/cargo-audit/bin/cargo-audit audit --no-fetch --file apps/ocr-worker/Cargo.lock
           target/cargo-audit/bin/cargo-audit audit --no-fetch --file apps/translate-worker/Cargo.lock
-          target/cargo-audit/bin/cargo-audit audit --no-fetch --file apps/legacy-tauri/native/vendor/xcap/Cargo.lock
 
   native-check:
     name: Native Check (${{ matrix.runner }})

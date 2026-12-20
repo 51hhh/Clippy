@@ -39,7 +39,7 @@ CI；只有真实安装包和桌面交互可以关闭 Native/人工 QA 项。
 | 共享发布脚本 Vitest | `apps/legacy-tauri/frontend` (`npm ci` + 6 个 Vitest 用例) | 验证 `windows-qa-runtime`、`qa-build-info`、`release-backend`、`slint-workspace`、`toolchain-pinning`、`rust-audit-workflow` |
 | Rust 格式与静态检查 | `cargo fmt` / `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` | 检查共享 crates、`apps/slint` 与 `apps/ocr-worker` / `apps/translate-worker`，所有 warning 视为 error |
 | Rust 单元测试与 X11 回归 | `cargo test` + `xvfb-run` Slint X11 测试（FemtoVG & `linux-release` Skia Software） | 共享层、双独立 Worker 及无头 X11 下默认与 `winit-skia-software` 交互回归 |
-| Rust 依赖审计 | `cargo-audit 0.22.2`（固定官方二进制 SHA-256） | 以进程退出码审计根 `Cargo.lock`、`apps/ocr-worker/Cargo.lock`、`apps/translate-worker/Cargo.lock` 与 `apps/legacy-tauri/native/vendor/xcap/Cargo.lock`，拒绝 RustSec vulnerability |
+| Rust 依赖审计 | `cargo-audit 0.22.2`（固定官方二进制 SHA-256） | 以进程退出码审计根 `Cargo.lock`、`apps/ocr-worker/Cargo.lock` 与 `apps/translate-worker/Cargo.lock`，拒绝 RustSec vulnerability |
 | 原生平台检查 | Windows & macOS `cargo check/clippy/test` | 另跑 `verify-recording-codec-supply-chain.mjs`、`verify-xcap-patch.mjs`、`slint-release.test.mjs`、`check-slint-ui-contracts.test.mjs`、`worker.test.mjs` 与 `scripts/test_*.py` |
 | legacy 录屏原型 | 手动 `legacy_recording_prototype=true` | 仅维护旧原型时编译，不属于 v2.0 默认门禁 |
 

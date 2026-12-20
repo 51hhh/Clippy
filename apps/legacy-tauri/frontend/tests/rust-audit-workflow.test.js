@@ -23,9 +23,6 @@ describe("Rust 依赖审计使用进程退出码作为门禁", () => {
     expect(workflow).toContain(
       "target/cargo-audit/bin/cargo-audit audit --no-fetch --file apps/translate-worker/Cargo.lock",
     );
-    expect(workflow).toContain(
-      "target/cargo-audit/bin/cargo-audit audit --no-fetch --file apps/legacy-tauri/native/vendor/xcap/Cargo.lock",
-    );
     expect(workflow).not.toContain("rustsec/audit-check@");
     expect(workflow).not.toContain("checks: write");
   });

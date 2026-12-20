@@ -45,7 +45,7 @@
 
 - 根 `Cargo.toml` 为 `[profile.release]` 增加 `brotli` 与 `brotli-decompressor` `opt-level = 3`。
 - `scripts/check-gnome-extension.sh` 注释修正指向 `crates/clippy-platform/src/gnome_extension.rs` 与现行单测名，并从 `ci-local.sh` legacy 段移入默认 `run_slint_segment()`、接入 `.github/workflows/build.yml` Linux 检查。
-- `.github/workflows/build.yml` 新增 `apps/legacy-tauri/native/vendor/xcap/Cargo.lock` 依赖审计与 `linux-release`（`Skia Software`）X11 桌面回归步（`ci-local.sh` 支持 `CLIPPY_TEST_SKIA=1` 或 `SLINT_SKIA_CACHE` 触发）。
+- `.github/workflows/build.yml` 新增 `linux-release`（`Skia Software`）X11 桌面回归步（`ci-local.sh` 支持 `CLIPPY_TEST_SKIA=1` 或 `SLINT_SKIA_CACHE` 触发）；保持根、`apps/ocr-worker` 与 `apps/translate-worker` 三份实际构建锁文件的固定二进制 `cargo-audit` 门禁。
 - 修复 `apps/legacy-tauri/frontend/tests/rust-audit-workflow.test.js` 对齐固定 `cargo-audit-x86_64-unknown-linux-musl-v0.22.2` 二进制与 SHA-256，重新接入 `build.yml` 与 `ci-local.sh` 默认 Vitest 列表。
 - 移除 `.github/dependabot.yml` 中无 `package-lock.json` 的 `/workers/cf-translate` 虚挂条目；同步修复 `apps/slint/README.md`（版本号 `v2.0.2`、移除失效 `--runtime-only`、补全 `prepare-slint-appimage-runtime.sh` 目录参数与 `inject-deb-postrm.sh`）、`docs/architecture.md`（GNOME v10/v7 区分、工具数、Bearer-only 与 Release 环境变量门控）、`docs/CI.md`、`docs/windows-development.md` 与 `CONTRIBUTING.md`。
 
