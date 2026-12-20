@@ -79,12 +79,3 @@ updates:
       translate-worker-rust:
         patterns:
           - "*"
-
-  - package-ecosystem: npm
-    directory: /workers/cf-translate
-    schedule:
-      interval: weekly
-    groups:
-      cf-translate-js:
-        patterns:
-          - "*"

@@ -11,6 +11,7 @@
 #   --segment: 默认 current，只运行 v2.0 的 core + Slint；legacy 仅按需显式执行
 #
 # 可选环境变量:
+#   CLIPPY_TEST_SKIA=1     额外构建并运行 linux-release（Skia Software）X11 桌面回归
 #   CLIPPY_CROSS_CHECK=1   额外跑非宿主平台的交叉 lint（见下方步骤）。只能发现"编译期"
 #                          问题，发现不了只在目标平台运行时才失败的断言，因此在任何情况下
 #                          都不能替代真实 Windows / macOS runner。
@@ -222,15 +223,21 @@ run_slint_segment() {
   run_step "CF Translate Worker tests" node --test workers/cf-translate/test/worker.test.mjs
   run_step "Recording codec supply chain" node scripts/verify-recording-codec-supply-chain.mjs
   run_step "Windows WGC 光标补丁" node scripts/verify-xcap-patch.mjs
+  run_step "GNOME 扩展静态检查" ./scripts/check-gnome-extension.sh
   run_step "Slint Python script tests" python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
   if [[ -d apps/legacy-tauri/frontend/node_modules ]]; then
-    run_step "Shared release script Vitest" bash -c "cd apps/legacy-tauri/frontend && npx --no-install vitest run tests/windows-qa-runtime.test.js tests/qa-build-info.test.js tests/release-backend.test.js tests/slint-workspace.test.js tests/toolchain-pinning.test.js"
+    run_step "Shared release script Vitest" bash -c "cd apps/legacy-tauri/frontend && npx --no-install vitest run tests/windows-qa-runtime.test.js tests/qa-build-info.test.js tests/release-backend.test.js tests/slint-workspace.test.js tests/toolchain-pinning.test.js tests/rust-audit-workflow.test.js"
   else
-    run_step "Shared release script Vitest" bash -c "cd apps/legacy-tauri/frontend && npm ci --prefer-offline --no-audit --no-fund && npx vitest run tests/windows-qa-runtime.test.js tests/qa-build-info.test.js tests/release-backend.test.js tests/slint-workspace.test.js tests/toolchain-pinning.test.js"
+    run_step "Shared release script Vitest" bash -c "cd apps/legacy-tauri/frontend && npm ci --prefer-offline --no-audit --no-fund && npx vitest run tests/windows-qa-runtime.test.js tests/qa-build-info.test.js tests/release-backend.test.js tests/slint-workspace.test.js tests/toolchain-pinning.test.js tests/rust-audit-workflow.test.js"
   fi
   run_step "Shared A/V tests" cargo test --locked -p clippy-media --features recording-opus-webm,recording-linux-audio,recording-macos-resampling,speech-playback-native -- --test-threads=1
   if [[ "$(uname -s)" == "Linux" ]]; then
     run_step "Slint X11 桌面回归" bash scripts/test-slint-x11.sh
+    if [[ "${CLIPPY_TEST_SKIA:-0}" == "1" || -n "${SLINT_SKIA_CACHE:-}" ]]; then
+      run_step "Slint Linux Skia Software X11 桌面回归" bash -c "cargo build --locked -p clippy-slint --bin clippy-slint-qa --no-default-features --features qa-build,linux-release && bash scripts/test-slint-x11.sh \"\${CARGO_TARGET_DIR:-target}/debug/clippy-slint-qa\" winit-skia-software"
+    else
+      skip_step "Slint Linux Skia Software X11 桌面回归 (设置 CLIPPY_TEST_SKIA=1 或 SLINT_SKIA_CACHE 启用)"
+    fi
   fi
 }
 
@@ -293,8 +300,7 @@ else
   skip_step "非宿主平台交叉 lint (设置 CLIPPY_CROSS_CHECK=1 启用)"
 fi
 
-# --- GNOME Shell 扩展 ---
-run_step "GNOME 扩展静态检查" ./scripts/check-gnome-extension.sh
+# --- Legacy 静态合同 ---
 run_step "前端 HTML 与 Tauri 边界" node scripts/check-html-sinks.mjs
 run_step "IPC 合同一致性" node scripts/check-ipc-contract.mjs
 run_step "录屏编码基准脚本语法" node --check scripts/benchmark-recording-encoders.mjs
