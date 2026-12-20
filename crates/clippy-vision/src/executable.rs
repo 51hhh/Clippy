@@ -232,17 +232,21 @@ pub(super) fn tesseract_executable() -> Option<PathBuf> {
     tesseract_executable_until(Instant::now() + PROBE_TIMEOUT)
 }
 
+fn override_path_from_env(allow_overrides: bool) -> Option<OsString> {
+    allow_overrides
+        .then(|| env::var_os(TESSERACT_PATH_ENV))
+        .flatten()
+}
+
 pub(super) fn tesseract_executable_until(deadline: Instant) -> Option<PathBuf> {
     let deadline = deadline.min(Instant::now() + PROBE_TIMEOUT);
-    executable_cache().resolve_until(deadline, || {
-        first_available(
-            tesseract_candidates(env::var_os(TESSERACT_PATH_ENV)),
-            |path| {
-                deadline
-                    .checked_duration_since(Instant::now())
-                    .is_some_and(|remaining| probe_with_timeout(path, remaining))
-            },
-        )
+    let override_path = override_path_from_env(super::enhanced::allow_dev_env_overrides());
+    executable_cache().resolve_until(deadline, move || {
+        first_available(tesseract_candidates(override_path.clone()), |path| {
+            deadline
+                .checked_duration_since(Instant::now())
+                .is_some_and(|remaining| probe_with_timeout(path, remaining))
+        })
     })
 }
 
@@ -258,12 +262,12 @@ pub(super) fn missing_tesseract_message() -> &'static str {
 
 #[cfg(target_os = "windows")]
 pub(super) fn missing_tesseract_message() -> &'static str {
-    "OCR 不可用：未找到 tesseract.exe。请安装 Tesseract 后重启 Clippy，或设置 CLIPPY_TESSERACT_PATH"
+    "OCR 不可用：未找到 tesseract.exe。请安装 Tesseract 后重启 Clippy"
 }
 
 #[cfg(target_os = "macos")]
 pub(super) fn missing_tesseract_message() -> &'static str {
-    "OCR 不可用：未找到 tesseract。请通过 Homebrew/MacPorts 安装，或设置 CLIPPY_TESSERACT_PATH"
+    "OCR 不可用：未找到 tesseract。请通过 Homebrew/MacPorts 安装"
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
@@ -374,5 +378,11 @@ mod tests {
             Some(PathBuf::from("new"))
         );
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn env_override_is_disabled_when_flag_is_false_and_message_omits_env_var() {
+        assert_eq!(override_path_from_env(false), None);
+        assert!(!missing_tesseract_message().contains(TESSERACT_PATH_ENV));
     }
 }

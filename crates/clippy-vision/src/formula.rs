@@ -11,11 +11,30 @@ const FORMULA_MAX_DIMENSION: f32 = 1600.0;
 /// 3) 对动态范围受限的灰底/雾化截图做 2%–98% 温柔线性拉伸；
 /// 4) 对矮小公式条按 Lanczos3 放大，并补足四周对称白边防止边缘注意力截断。
 pub fn preprocess_formula_image(image: &RgbaImage) -> RgbaImage {
-    let w = image.width();
-    let h = image.height();
-    if w == 0 || h == 0 {
+    let orig_w = image.width();
+    let orig_h = image.height();
+    if orig_w == 0 || orig_h == 0 {
         return image.clone();
     }
+
+    // 在分配 normalized / lumas 前先将超大原图缩至 FORMULA_MAX_DIMENSION 以内，避免无界内存峰值。
+    let orig_max_side = orig_w.max(orig_h);
+    let prescaled = if orig_max_side > FORMULA_MAX_DIMENSION as u32 {
+        let scale = FORMULA_MAX_DIMENSION / orig_max_side as f32;
+        let new_w = ((orig_w as f32 * scale).round() as u32).max(1);
+        let new_h = ((orig_h as f32 * scale).round() as u32).max(1);
+        Some(imageops::resize(
+            image,
+            new_w,
+            new_h,
+            imageops::FilterType::Triangle,
+        ))
+    } else {
+        None
+    };
+    let src = prescaled.as_ref().unwrap_or(image);
+    let w = src.width();
+    let h = src.height();
 
     let mut normalized = RgbaImage::new(w, h);
     let mut border_luma_sum = 0.0f64;
@@ -25,7 +44,7 @@ pub fn preprocess_formula_image(image: &RgbaImage) -> RgbaImage {
 
     for y in 0..h {
         for x in 0..w {
-            let p = image.get_pixel(x, y);
+            let p = src.get_pixel(x, y);
             let a = u16::from(p[3]);
             let r = ((u16::from(p[0]) * a + 255 * (255 - a) + 127) / 255) as u8;
             let g = ((u16::from(p[1]) * a + 255 * (255 - a) + 127) / 255) as u8;
@@ -464,20 +483,21 @@ fn normalize_math_symbols(input: &str) -> String {
 
 fn strip_tag_block(raw: &str, open_tag: &str, close_tag: &str) -> String {
     let mut result = String::with_capacity(raw.len());
-    let mut rest = raw;
+    // to_ascii_lowercase 保持 UTF-8 字节长度与字符边界完全一致，避免循环内重复全串小写分配。
+    let lower = raw.to_ascii_lowercase();
     let lower_open = open_tag.to_ascii_lowercase();
     let lower_close = close_tag.to_ascii_lowercase();
-    loop {
-        let lower_rest = rest.to_ascii_lowercase();
-        let Some(start) = lower_rest.find(&lower_open) else {
-            result.push_str(rest);
+    let mut cursor = 0usize;
+    while cursor < raw.len() {
+        let Some(start_rel) = lower[cursor..].find(&lower_open) else {
+            result.push_str(&raw[cursor..]);
             break;
         };
-        result.push_str(&rest[..start]);
-        let after_open = &rest[start + open_tag.len()..];
-        let lower_after = &lower_rest[start + open_tag.len()..];
-        if let Some(end) = lower_after.find(&lower_close) {
-            rest = &after_open[end + close_tag.len()..];
+        let start = cursor + start_rel;
+        result.push_str(&raw[cursor..start]);
+        let after_open = start + open_tag.len();
+        if let Some(end_rel) = lower[after_open..].find(&lower_close) {
+            cursor = after_open + end_rel + close_tag.len();
         } else {
             break;
         }
@@ -607,6 +627,18 @@ mod tests {
             "大图应缩放到不超过 1600px + 白边，实得 {}×{}",
             downscaled.width(),
             downscaled.height()
+        );
+    }
+
+    #[test]
+    fn strip_tag_block_handles_repeated_tags_and_unicode_linearly() {
+        let input = format!("{}α+β", "<THINK>ignore</THINK>x".repeat(5_000));
+        let stripped = strip_tag_block(&input, "<think>", "</think>");
+        assert_eq!(stripped.len(), 5_000 + "α+β".len());
+        assert!(stripped.ends_with("α+β"));
+        assert_eq!(
+            strip_tag_block("a<think>unclosed", "<think>", "</think>"),
+            "a"
         );
     }
 }

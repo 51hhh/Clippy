@@ -218,10 +218,25 @@ fn like_pattern(query: &str) -> String {
     pattern
 }
 
+const MAX_GET_CLIPS_LIMIT: i64 = 500;
+
+fn clamp_pagination(offset: i64, limit: i64) -> (i64, i64) {
+    (offset.max(0), limit.clamp(0, MAX_GET_CLIPS_LIMIT))
+}
+
+fn combined_fts_text(text_content: Option<&str>, ocr_text: Option<&str>) -> Option<String> {
+    match (text_content, ocr_text) {
+        (None, None) => None,
+        (Some(text), None) | (Some(text), Some("")) => Some(text.to_owned()),
+        (None, Some(ocr)) | (Some(""), Some(ocr)) => Some(ocr.to_owned()),
+        (Some(text), Some(ocr)) => Some(format!("{text}\n{ocr}")),
+    }
+}
+
 fn build_fts_prefix_query(query: &str) -> Option<String> {
     if query
         .chars()
-        .any(|ch| !ch.is_alphanumeric() && !ch.is_whitespace())
+        .any(|ch| !ch.is_ascii_alphanumeric() && !ch.is_ascii_whitespace())
     {
         return None;
     }
@@ -252,7 +267,7 @@ impl StorageEngine {
         let engine = Self { conn };
         engine.init_tables()?;
         if let Err(error) = engine.ensure_incremental_auto_vacuum() {
-            eprintln!("Clippy storage: 跳过本次数据库空间回收迁移: {error}");
+            log::warn!("Clippy storage: 跳过本次数据库空间回收迁移: {error}");
         }
         engine.restrict_sidecar_permissions(db_path)?;
         Ok(engine)
@@ -274,6 +289,7 @@ impl StorageEngine {
             "
             PRAGMA auto_vacuum = INCREMENTAL;
             PRAGMA journal_mode = WAL;
+            PRAGMA secure_delete = ON;
             PRAGMA foreign_keys = ON;
             PRAGMA cache_size = 128;
             PRAGMA temp_store = MEMORY;
@@ -367,7 +383,7 @@ impl StorageEngine {
                 ON translation_history(created_at DESC);",
         )?;
 
-        self.rebuild_fts_once("search_v3_no_sensitive")?;
+        self.rebuild_fts_once("search_v4_ocr_no_sensitive")?;
 
         Ok(())
     }
@@ -607,45 +623,95 @@ impl StorageEngine {
         Ok(clips)
     }
 
-    fn search_fts_like(
+    /// 回收不再被任何历史条目、修订关联或 Pin 工作区引用的孤儿图片修订与根图。
+    /// 必须在调用方事务内执行，并严格按外键依赖先删 `image_revisions` 再删 `image_assets`。
+    pub(crate) fn gc_orphan_image_data(&self) -> Result<(), StorageError> {
+        self.conn.execute_batch(
+            "DELETE FROM image_revisions
+              WHERE NOT EXISTS (SELECT 1 FROM clip_image_revisions WHERE revision_id = image_revisions.id)
+                AND NOT EXISTS (SELECT 1 FROM pin_workspace_items WHERE revision_id = image_revisions.id);
+             DELETE FROM image_assets
+              WHERE NOT EXISTS (SELECT 1 FROM clips WHERE image_asset_id = image_assets.id)
+                AND NOT EXISTS (SELECT 1 FROM image_revisions WHERE asset_id = image_assets.id);",
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn sync_clip_fts(&self, id: i64) -> Result<(), StorageError> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT text_content, ocr_text, COALESCE(is_sensitive, 0) != 0
+                   FROM clips WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, bool>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((text_content, ocr_text, is_sensitive)) = row else {
+            return Ok(());
+        };
+        if is_sensitive {
+            self.conn
+                .execute("DELETE FROM clips_fts WHERE rowid = ?1", params![id])?;
+        } else if let Some(combined) =
+            combined_fts_text(text_content.as_deref(), ocr_text.as_deref())
+        {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO clips_fts(rowid, text_content) VALUES (?1, ?2)",
+                params![id, combined],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn fts_has_any_match(&self, fts_query: &str) -> Result<bool, StorageError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT EXISTS(
+                SELECT 1
+                  FROM clips c
+                  JOIN clips_fts f ON f.rowid = c.id
+                 WHERE COALESCE(c.is_sensitive, 0) = 0
+                   AND clips_fts MATCH ?1
+             )",
+        )?;
+        Ok(stmt.query_row(params![fts_query], |row| row.get(0))?)
+    }
+
+    fn search_fts(
         &self,
         fts_query: &str,
-        query: &str,
         favorites_only: bool,
         offset: i64,
         limit: i64,
     ) -> Result<Vec<ClipItem>, StorageError> {
-        let pattern = like_pattern(query);
         let sql = if favorites_only {
             "SELECT id, content_type, substr(text_content, 1, 2048), NULL, NULL,
                     content_hash, is_favorite, created_at, byte_size, is_sensitive
              FROM clips
              WHERE is_favorite = 1
                AND COALESCE(is_sensitive, 0) = 0
-               AND (
-                    id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
-                    OR text_content LIKE ?2 ESCAPE '\\'
-                    OR ocr_text LIKE ?2 ESCAPE '\\'
-               )
+               AND id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
              ORDER BY use_order DESC, id DESC
-             LIMIT ?3 OFFSET ?4"
+             LIMIT ?2 OFFSET ?3"
         } else {
             "SELECT id, content_type, substr(text_content, 1, 2048), NULL, NULL,
                     content_hash, is_favorite, created_at, byte_size, is_sensitive
              FROM clips
              WHERE COALESCE(is_sensitive, 0) = 0
-               AND (
-                    id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
-                    OR text_content LIKE ?2 ESCAPE '\\'
-                    OR ocr_text LIKE ?2 ESCAPE '\\'
-               )
+               AND id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
              ORDER BY use_order DESC, id DESC
-             LIMIT ?3 OFFSET ?4"
+             LIMIT ?2 OFFSET ?3"
         };
 
         let mut stmt = self.conn.prepare_cached(sql)?;
         let clips = stmt
-            .query_map(params![fts_query, pattern, limit, offset], row_to_clip)?
+            .query_map(params![fts_query, limit, offset], row_to_clip)?
             .collect::<SqlResult<Vec<_>>>()?;
         Ok(clips)
     }
@@ -675,18 +741,13 @@ impl StorageEngine {
         )
     }
 
-    fn count_fts_like(&self, fts_query: &str, query: &str) -> Result<ClipCounts, StorageError> {
-        let pattern = like_pattern(query);
+    fn count_fts(&self, fts_query: &str) -> Result<ClipCounts, StorageError> {
         self.query_clip_counts(
             "SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0)
              FROM clips
              WHERE COALESCE(is_sensitive, 0) = 0
-               AND (
-                    id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)
-                    OR text_content LIKE ?2 ESCAPE '\\'
-                    OR ocr_text LIKE ?2 ESCAPE '\\'
-               )",
-            params![fts_query, pattern],
+               AND id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?1)",
+            params![fts_query],
         )
     }
 
@@ -710,8 +771,9 @@ impl StorageEngine {
         }
 
         if let Some(fts_query) = build_fts_prefix_query(&sanitized) {
-            match self.count_fts_like(&fts_query, &sanitized) {
-                Ok(counts) => return Ok(counts),
+            match self.count_fts(&fts_query) {
+                Ok(counts) if counts.all > 0 => return Ok(counts),
+                Ok(_) => return self.count_like(&sanitized),
                 Err(StorageError::Database(rusqlite::Error::SqliteFailure(_, _))) => {
                     return self.count_like(&sanitized);
                 }
@@ -730,11 +792,11 @@ impl StorageEngine {
         offset: i64,
         limit: i64,
     ) -> Result<ClipListPage, StorageError> {
-        let limit = limit.max(0);
+        let (offset, limit) = clamp_pagination(offset, limit);
         let mut items = if limit == 0 {
             Vec::new()
         } else {
-            self.get_clips(query, favorites_only, offset, limit.saturating_add(1))?
+            self.get_clips_inner(query, favorites_only, offset, limit.saturating_add(1))?
         };
         let target = usize::try_from(limit).unwrap_or(usize::MAX);
         let has_more = items.len() > target;
@@ -1032,17 +1094,37 @@ impl StorageEngine {
         }
     }
 
-    /// 保存 OCR 识别结果
+    /// 保存 OCR 识别结果：事务内复检敏感性（只升不降），同步或移除单列 FTS 索引。
     pub fn set_ocr_text(&self, id: i64, text: &str) -> Result<(), StorageError> {
-        self.conn.execute(
-            "UPDATE clips SET ocr_text = ?1 WHERE id = ?2",
-            params![text, id],
+        let ocr_sensitive = clippy_core::clipboard::is_sensitive_text(text);
+        let tx = self.conn.unchecked_transaction()?;
+        let changed = self.conn.execute(
+            "UPDATE clips
+                SET ocr_text = ?1,
+                    is_sensitive = CASE WHEN ?2 THEN 1 ELSE is_sensitive END
+              WHERE id = ?3",
+            params![text, ocr_sensitive, id],
         )?;
+        if changed == 1 {
+            self.sync_clip_fts(id)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
     /// 查询条目列表。有 query 时走 FTS 全文搜索，否则按时间倒序。
     pub fn get_clips(
+        &self,
+        query: Option<&str>,
+        favorites_only: bool,
+        offset: i64,
+        limit: i64,
+    ) -> Result<Vec<ClipItem>, StorageError> {
+        let (offset, limit) = clamp_pagination(offset, limit);
+        self.get_clips_inner(query, favorites_only, offset, limit)
+    }
+
+    fn get_clips_inner(
         &self,
         query: Option<&str>,
         favorites_only: bool,
@@ -1062,8 +1144,16 @@ impl StorageEngine {
             }
 
             if let Some(fts_query) = build_fts_prefix_query(&sanitized) {
-                match self.search_fts_like(&fts_query, &sanitized, favorites_only, offset, limit) {
-                    Ok(clips) => return Ok(clips),
+                match self.search_fts(&fts_query, favorites_only, offset, limit) {
+                    Ok(clips) if !clips.is_empty() => return Ok(clips),
+                    Ok(clips) => match self.fts_has_any_match(&fts_query) {
+                        Ok(true) => return Ok(clips),
+                        Ok(false)
+                        | Err(StorageError::Database(rusqlite::Error::SqliteFailure(_, _))) => {
+                            return self.search_like(&sanitized, favorites_only, offset, limit);
+                        }
+                        Err(e) => return Err(e),
+                    },
                     Err(StorageError::Database(rusqlite::Error::SqliteFailure(_, _))) => {
                         return self.search_like(&sanitized, favorites_only, offset, limit);
                     }
@@ -1128,6 +1218,7 @@ impl StorageEngine {
             "DELETE FROM translation_history WHERE clip_id = ?1",
             params![id],
         )?;
+        self.gc_orphan_image_data()?;
         tx.commit()?;
         self.reclaim_freelist(Some(INCREMENTAL_VACUUM_BATCH_PAGES), false);
         Ok(())
@@ -1155,6 +1246,7 @@ impl StorageEngine {
         // 重建独立 FTS 虚拟表（仅保留非敏感条目）
         rebuild_fts_index(&tx)?;
         self.purge_orphan_translations()?;
+        self.gc_orphan_image_data()?;
         tx.commit()?;
         self.reclaim_freelist(None, true);
         Ok(())
@@ -1165,8 +1257,15 @@ fn rebuild_fts_index(conn: &Connection) -> Result<(), StorageError> {
     conn.execute("DELETE FROM clips_fts", [])?;
     conn.execute(
         "INSERT INTO clips_fts(rowid, text_content)
-         SELECT id, text_content FROM clips
-         WHERE COALESCE(is_sensitive, 0) = 0 AND text_content IS NOT NULL",
+         SELECT id,
+                CASE
+                  WHEN COALESCE(ocr_text, '') = '' THEN COALESCE(text_content, '')
+                  WHEN COALESCE(text_content, '') = '' THEN ocr_text
+                  ELSE text_content || char(10) || ocr_text
+                END
+           FROM clips
+          WHERE COALESCE(is_sensitive, 0) = 0
+            AND (text_content IS NOT NULL OR ocr_text IS NOT NULL)",
         [],
     )?;
     Ok(())

@@ -340,12 +340,19 @@ fn html_encode(input: &str) -> String {
 }
 
 fn html_decode(input: &str) -> String {
+    const MAX_HTML_ENTITY_BYTES: usize = 16;
+
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         let after_amp = &rest[pos + 1..];
-        if let Some(semi) = after_amp.find(';') {
+        if let Some(semi) = after_amp
+            .as_bytes()
+            .iter()
+            .take(MAX_HTML_ENTITY_BYTES)
+            .position(|&b| b == b';')
+        {
             let entity = &after_amp[..semi];
             if let Some(decoded) = decode_entity(entity) {
                 out.push(decoded);
@@ -407,9 +414,13 @@ fn unicode_unescape(input: &str) -> String {
         if idx + 1 < bytes.len() && bytes[idx] == b'\\' && bytes[idx + 1] == b'u' {
             // 优先匹配 `\u{XXXXXX}` 扩展语法。
             if idx + 2 < bytes.len() && bytes[idx + 2] == b'{' {
-                if let Some(close_rel) = input[idx + 3..].find('}') {
-                    let hex_slice = &input[idx + 3..idx + 3 + close_rel];
-                    if !hex_slice.is_empty() && hex_slice.len() <= 6 {
+                if let Some(close_rel) = bytes[idx + 3..].iter().take(8).position(|&b| b == b'}') {
+                    let hex_bytes = &bytes[idx + 3..idx + 3 + close_rel];
+                    if !hex_bytes.is_empty()
+                        && hex_bytes.len() <= 6
+                        && hex_bytes.iter().all(u8::is_ascii_hexdigit)
+                    {
+                        let hex_slice = &input[idx + 3..idx + 3 + close_rel];
                         if let Ok(code) = u32::from_str_radix(hex_slice, 16) {
                             if let Some(ch) = char::from_u32(code) {
                                 out.push(ch);
@@ -421,12 +432,13 @@ fn unicode_unescape(input: &str) -> String {
                 }
             }
             // 标准 `\uXXXX`（支持 UTF-16 代理对）。
-            if idx + 6 <= bytes.len() {
+            if idx + 6 <= bytes.len() && bytes[idx + 2..idx + 6].iter().all(u8::is_ascii_hexdigit) {
                 if let Ok(unit) = u16::from_str_radix(&input[idx + 2..idx + 6], 16) {
                     if (0xD800..=0xDBFF).contains(&unit)
                         && idx + 12 <= bytes.len()
                         && bytes[idx + 6] == b'\\'
                         && bytes[idx + 7] == b'u'
+                        && bytes[idx + 8..idx + 12].iter().all(u8::is_ascii_hexdigit)
                     {
                         if let Ok(low) = u16::from_str_radix(&input[idx + 8..idx + 12], 16) {
                             if (0xDC00..=0xDFFF).contains(&low) {
@@ -610,7 +622,7 @@ fn convert_timestamp(input: &str) -> Result<CodecOutput, String> {
 
     let dt: DateTime<Utc> = if let Ok(raw) = trimmed.parse::<i64>() {
         // 绝对值 >= 1e12 按毫秒处理（覆盖 2001 年后的 13 位毫秒级时间戳）。
-        if raw.abs() >= 1_000_000_000_000 {
+        if raw.unsigned_abs() >= 1_000_000_000_000 {
             let secs = raw.div_euclid(1_000);
             let millis = raw.rem_euclid(1_000) as u32;
             DateTime::from_timestamp(secs, millis * 1_000_000)
@@ -724,6 +736,9 @@ fn convert_number_base(input: &str) -> Result<CodecOutput, String> {
     } else {
         (false, cleaned.as_str())
     };
+    if digits.starts_with('+') || digits.starts_with('-') {
+        return Err("Enter a single sign before the number".to_owned());
+    }
 
     let (radix, body) = if let Some(rest) = digits
         .strip_prefix("0x")
@@ -747,9 +762,18 @@ fn convert_number_base(input: &str) -> Result<CodecOutput, String> {
     if body.is_empty() {
         return Err("Enter digits after the base prefix".to_owned());
     }
+    if body.starts_with('+') || body.starts_with('-') {
+        return Err("Enter a single sign before the number".to_owned());
+    }
     let magnitude = i128::from_str_radix(body, radix)
         .map_err(|_| "Enter a valid integer (decimal, 0x..., 0b..., or 0o...)".to_owned())?;
-    let value = if negative { -magnitude } else { magnitude };
+    let value = if negative {
+        magnitude
+            .checked_neg()
+            .ok_or_else(|| "Integer out of range".to_owned())?
+    } else {
+        magnitude
+    };
 
     let sign = if value < 0 { "-" } else { "" };
     let abs = value.unsigned_abs();
@@ -1026,5 +1050,60 @@ mod tests {
             Some(CodecOp::Base64Decode)
         );
         assert_eq!(smart_suggest("plain text message"), None);
+    }
+
+    #[test]
+    fn malicious_inputs_do_not_panic_overflow_or_blow_up() {
+        assert_eq!(
+            CodecOp::UnicodeUnescape.run("\\u中中").unwrap().primary,
+            "\\u中中"
+        );
+        assert_eq!(
+            CodecOp::UnicodeUnescape
+                .run("\\ud83d\\u中中")
+                .unwrap()
+                .primary,
+            "\\ud83d\\u中中"
+        );
+        // 单独的高代理项不是合法 Unicode scalar value，应原样保留而不是切片 panic。
+        assert_eq!(
+            CodecOp::UnicodeUnescape.run("\\u{中}").unwrap().primary,
+            "\\u{中}"
+        );
+        assert_eq!(
+            CodecOp::UnicodeUnescape
+                .run("\\ud83d\\ude00")
+                .unwrap()
+                .primary,
+            "😀"
+        );
+        assert_eq!(
+            CodecOp::UnicodeUnescape.run("\\u{1f600}").unwrap().primary,
+            "😀"
+        );
+
+        let amps = "&".repeat(200_000);
+        assert_eq!(
+            CodecOp::HtmlDecode.run(&amps).unwrap().primary.len(),
+            200_000
+        );
+        let escapes = "\\u{".repeat(200_000);
+        assert_eq!(
+            CodecOp::UnicodeUnescape
+                .run(&escapes)
+                .unwrap()
+                .primary
+                .len(),
+            600_000
+        );
+
+        assert!(CodecOp::TimestampConvert
+            .run(&i64::MIN.to_string())
+            .is_err());
+        assert!(CodecOp::NumberBase
+            .run("--170141183460469231731687303715884105728")
+            .is_err());
+        assert!(CodecOp::NumberBase.run("-0x-10").is_err());
+        assert!(CodecOp::NumberBase.run("+-10").is_err());
     }
 }

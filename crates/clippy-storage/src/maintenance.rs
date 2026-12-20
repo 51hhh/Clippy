@@ -60,6 +60,7 @@ impl StorageEngine {
         }
         // 被清理条目的译文不该留在库里。
         self.purge_orphan_translations()?;
+        self.gc_orphan_image_data()?;
         tx.commit()?;
         if ids.len() >= super::FULL_RECLAIM_DELETE_BATCH {
             self.reclaim_freelist(None, true);

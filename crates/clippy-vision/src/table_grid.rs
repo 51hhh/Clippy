@@ -151,7 +151,7 @@ pub fn detect_visual_table_grids(image: &RgbaImage, boxes: &[LayoutBox]) -> Vec<
     let rule_groups = cluster_horizontal_rule_groups(h_rules);
     let mut grids = Vec::new();
     for group in rule_groups {
-        collect_grids_from_h_group(&luma, &group, boxes, metrics, &mut grids);
+        collect_grids_from_h_group(&luma, &group, boxes, metrics, 0, &mut grids);
     }
 
     grids.sort_by(|a, b| {
@@ -615,11 +615,14 @@ fn cluster_horizontal_rule_groups(mut rules: Vec<HorizontalRule>) -> Vec<Vec<Hor
     groups
 }
 
+const MAX_GRID_SPLIT_DEPTH: usize = 16;
+
 fn collect_grids_from_h_group(
     img: &ImageLuma,
     group: &[HorizontalRule],
     boxes: &[LayoutBox],
     metrics: Metrics,
+    depth: usize,
     out: &mut Vec<VisualTableGrid>,
 ) {
     if group.is_empty() {
@@ -750,21 +753,27 @@ fn collect_grids_from_h_group(
 
     // 若表区内部夹杂了横跨多个列轨道的单框整段（如两张独立同宽表格之间夹着一句全宽正文），
     // 按该带拆分，以免误把两张表融成一体。
-    if let Some(split_band) = find_cross_column_banner_band(&row_edges, &col_edges, &region_boxes) {
-        if split_band >= 2 && (row_edges.len() - 1) - (split_band + 1) >= 2 {
-            let upper_rules: Vec<HorizontalRule> = group
-                .iter()
-                .filter(|r| r.y <= row_edges[split_band] + 2.0)
-                .cloned()
-                .collect();
-            let lower_rules: Vec<HorizontalRule> = group
-                .iter()
-                .filter(|r| r.y >= row_edges[split_band + 1] - 2.0)
-                .cloned()
-                .collect();
-            collect_grids_from_h_group(img, &upper_rules, boxes, metrics, out);
-            collect_grids_from_h_group(img, &lower_rules, boxes, metrics, out);
-            return;
+    if depth < MAX_GRID_SPLIT_DEPTH {
+        if let Some(split_band) =
+            find_cross_column_banner_band(&row_edges, &col_edges, &region_boxes)
+        {
+            if split_band >= 2 && (row_edges.len() - 1) - (split_band + 1) >= 2 {
+                let upper_rules: Vec<HorizontalRule> = group
+                    .iter()
+                    .filter(|r| r.y <= row_edges[split_band] + 2.0)
+                    .cloned()
+                    .collect();
+                let lower_rules: Vec<HorizontalRule> = group
+                    .iter()
+                    .filter(|r| r.y >= row_edges[split_band + 1] - 2.0)
+                    .cloned()
+                    .collect();
+                if upper_rules.len() < group.len() && lower_rules.len() < group.len() {
+                    collect_grids_from_h_group(img, &upper_rules, boxes, metrics, depth + 1, out);
+                    collect_grids_from_h_group(img, &lower_rules, boxes, metrics, depth + 1, out);
+                    return;
+                }
+            }
         }
     }
 

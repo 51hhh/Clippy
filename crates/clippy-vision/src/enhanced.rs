@@ -10,8 +10,19 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
+
+static ALLOW_DEV_ENV_OVERRIDES: AtomicBool = AtomicBool::new(cfg!(debug_assertions));
+
+pub fn allow_dev_env_overrides() -> bool {
+    ALLOW_DEV_ENV_OVERRIDES.load(Ordering::Relaxed)
+}
+
+pub fn set_allow_dev_env_overrides(allow: bool) {
+    ALLOW_DEV_ENV_OVERRIDES.store(allow, Ordering::Relaxed);
+}
 
 pub(super) const MANIFEST_ENV: &str = "CLIPPY_OCR_MANIFEST";
 const MAX_INPUT: usize = 64 * 1024 * 1024;
@@ -125,6 +136,17 @@ pub(super) fn set_manifest_setting(value: &str) {
 }
 
 fn selected_manifest(candidate: Option<&str>) -> (Option<PathBuf>, &'static str) {
+    selected_manifest_with(candidate, allow_dev_env_overrides())
+}
+
+fn selected_manifest_with(
+    candidate: Option<&str>,
+    allow_overrides: bool,
+) -> (Option<PathBuf>, &'static str) {
+    // 非 dev/QA 模式下禁用外部环境变量与未签名 Python manifest 注入。
+    if !allow_overrides {
+        return (None, "none");
+    }
     let setting = match candidate {
         Some(value) => (!value.trim().is_empty()).then(|| PathBuf::from(value)),
         None => manifest_setting()
@@ -917,5 +939,16 @@ mod tests {
             job.await.unwrap().unwrap_err().contains("已取消"),
             "不能探测或运行Tesseract fallback"
         );
+    }
+
+    #[test]
+    fn selected_manifest_ignores_env_and_settings_when_overrides_disabled() {
+        let (path, source) = selected_manifest_with(Some("/tmp/unsigned-manifest.json"), false);
+        assert!(path.is_none());
+        assert_eq!(source, "none");
+
+        let (path, source) = selected_manifest_with(Some("/tmp/unsigned-manifest.json"), true);
+        assert_eq!(path, Some(PathBuf::from("/tmp/unsigned-manifest.json")));
+        assert_eq!(source, "settings");
     }
 }

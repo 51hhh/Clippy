@@ -17,7 +17,7 @@ use std::{
     process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
     },
     thread,
     time::Duration,
@@ -111,24 +111,25 @@ impl NativeOcr {
         if cancelled.load(Ordering::Acquire) {
             return Err("OCR 请求已取消".into());
         }
-        if !model_files_present(&self.models_dir) {
-            return Err(MISSING_MODELS_MESSAGE.into());
-        }
         let preparation = prepare_permit()?;
         let input = Arc::clone(&image);
+        let models_dir = self.models_dir.clone();
         let instance = self.instance;
-        let models_tag = models_cache_tag(&self.models_dir);
         let key = tokio::task::spawn_blocking(move || {
             let _preparation = preparation;
-            format!(
+            if !model_files_present(&models_dir) {
+                return Err(MISSING_MODELS_MESSAGE.to_owned());
+            }
+            let models_tag = models_cache_tag(&models_dir);
+            Ok::<_, String>(format!(
                 "{ENGINE_ID}:{instance}:{}x{}:{:x}:models={models_tag}",
                 input.width(),
                 input.height(),
                 Sha256::digest(input.as_raw()),
-            )
+            ))
         })
         .await
-        .map_err(|_| "OCR 图像身份计算失败".to_string())?;
+        .map_err(|_| "OCR 图像身份计算失败".to_string())??;
         ocr_runtime()
             .run_structured_cancellable(key.clone(), Some(cancelled), move || async move {
                 if let Some(result) = cached(&key) {
@@ -153,7 +154,7 @@ impl NativeOcr {
     }
 
     fn sender(&self) -> Result<mpsc::Sender<Job>, String> {
-        let mut state = self.state.lock().expect("OCR 监督状态锁被污染");
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         match &*state {
             State::Running(supervisor) => return Ok(supervisor.requests.clone()),
             State::Stopped => return Err("OCR 监督线程已关闭".into()),
@@ -191,7 +192,7 @@ impl NativeOcr {
     /// 停止当前运行中的 OCR 监督线程与子进程，同时保留状态为 `Idle` 以便后续再次按需拉起。
     pub fn reset_worker(&self) {
         let supervisor = {
-            let mut guard = self.state.lock().expect("OCR 监督状态锁被污染");
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if matches!(&*guard, State::Running(_)) {
                 match std::mem::replace(&mut *guard, State::Idle) {
                     State::Running(supervisor) => Some(supervisor),
@@ -209,7 +210,7 @@ impl NativeOcr {
 
     pub fn shutdown(&self) {
         let state = std::mem::replace(
-            &mut *self.state.lock().expect("OCR 监督状态锁被污染"),
+            &mut *self.state.lock().unwrap_or_else(PoisonError::into_inner),
             State::Stopped,
         );
         if let State::Running(supervisor) = state {
@@ -662,5 +663,29 @@ mod tests {
         let updated = models_cache_tag(dir.path());
         assert_ne!(updated, "missing");
         assert_ne!(updated, baseline);
+    }
+
+    #[test]
+    fn poisoned_state_lock_does_not_panic_in_sender_reset_shutdown_or_drop() {
+        let bundle = tempfile::tempdir().unwrap();
+        let models = tempfile::tempdir().unwrap();
+        let engine = Arc::new(NativeOcr::new(
+            bundle.path().to_path_buf(),
+            models.path().to_path_buf(),
+        ));
+        let poisoned = Arc::clone(&engine);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.state.lock().unwrap();
+            panic!("poison state mutex");
+        })
+        .join();
+        assert!(engine.state.is_poisoned());
+        engine.reset_worker();
+        assert_eq!(
+            engine.sender().err().as_deref(),
+            Some(MISSING_MODELS_MESSAGE)
+        );
+        engine.shutdown();
+        drop(engine);
     }
 }

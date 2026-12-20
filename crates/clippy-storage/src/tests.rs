@@ -501,6 +501,26 @@ fn image_revisions_share_one_root_and_survive_history_cleanup() {
         "修订事务失败不能留下孤儿根资产"
     );
 
+    // 被 Pin 工作区引用的修订在清空历史后保留，无任何引用的孤儿修订应被 GC 回收。
+    engine
+        .upsert_pin_workspace_item(PinWorkspaceItemWrite {
+            id: None,
+            group_id: None,
+            revision_id: Some(first_revision),
+            content_type: ContentType::Image,
+            text_content: None,
+            html_content: None,
+            content_hash: &first_hash,
+            content_width: 2.0,
+            content_height: 1.0,
+            scale: 1.0,
+            opacity: 1.0,
+            locked: false,
+            above: false,
+            placement: None,
+        })
+        .unwrap();
+
     engine.clear_history().unwrap();
     assert!(engine.get_clip_by_id(root.id).is_err());
     assert!(engine.get_clip_by_id(first_clip.id).is_err());
@@ -512,6 +532,13 @@ fn image_revisions_share_one_root_and_survive_history_cleanup() {
             .unwrap()
             .source_png,
         restored.source_png
+    );
+    assert!(
+        engine
+            .get_image_revision_by_rendered_hash(&second_hash)
+            .unwrap()
+            .is_none(),
+        "未被引用的孤儿修订应在 clear_history 中回收"
     );
 }
 
@@ -1071,17 +1098,8 @@ fn cleanup_and_sensitive_purge_roll_back_across_delete_chunks() {
     // id 751 位于第二块；首块已执行 DELETE 后才注入错误，必须回滚整个外层事务。
     engine.conn.execute_batch("CREATE TRIGGER fail_second_chunk BEFORE DELETE ON clips WHEN OLD.id = 751 BEGIN SELECT RAISE(ABORT, 'second chunk failed'); END;").unwrap();
     assert!(engine.cleanup_old_entries(100).is_err());
-    assert_eq!(
-        engine.get_clips(None, false, 0, 2_000).unwrap().len(),
-        1_105
-    );
-    assert_eq!(
-        engine
-            .get_clips(Some("needle"), false, 0, 2_000)
-            .unwrap()
-            .len(),
-        1_105
-    );
+    assert_eq!(engine.count_clips(None).unwrap().all, 1_105);
+    assert_eq!(engine.count_clips(Some("needle")).unwrap().all, 1_105);
     assert_eq!(engine.translation_history(None, 100).unwrap().len(), 3);
     engine
         .conn
@@ -1097,10 +1115,7 @@ fn cleanup_and_sensitive_purge_roll_back_across_delete_chunks() {
         .unwrap();
     engine.rebuild_fts_once("rollback_sensitive_test").unwrap();
     assert!(engine.purge_expired_sensitive(1).is_err());
-    assert_eq!(
-        engine.get_clips(None, false, 0, 2_000).unwrap().len(),
-        1_105
-    );
+    assert_eq!(engine.count_clips(None).unwrap().all, 1_105);
     assert!(engine
         .get_clips(Some("needle"), false, 0, 2_000)
         .unwrap()
@@ -1742,4 +1757,277 @@ fn migrating_legacy_external_content_fts_strips_sensitive_rows() {
             [],
         )
         .unwrap();
+}
+
+#[test]
+fn secure_delete_is_enabled_and_orphan_images_gc_across_delete_and_update_paths() {
+    let engine = StorageEngine::new_in_memory().unwrap();
+    assert_eq!(sqlite_pragma_i64(&engine.conn, "PRAGMA secure_delete;"), 1);
+
+    let counts = || -> (i64, i64) {
+        (
+            engine
+                .conn
+                .query_row("SELECT COUNT(*) FROM image_revisions", [], |r| r.get(0))
+                .unwrap(),
+            engine
+                .conn
+                .query_row("SELECT COUNT(*) FROM image_assets", [], |r| r.get(0))
+                .unwrap(),
+        )
+    };
+
+    // 1) delete_clip 回收孤儿修订与根图。
+    let source1 = b"gc-source-1".to_vec();
+    let render1 = b"gc-render-1".to_vec();
+    let clip1 = insert_image(&engine, &hash_bytes(&render1));
+    let _rev1 = register_test_revision(&engine, &source1, None, 1, &render1).unwrap();
+    let _ = engine
+        .insert_clip(
+            &ContentType::Image,
+            None,
+            None,
+            Some(&render1),
+            &hash_bytes(&render1),
+            render1.len() as i64,
+            false,
+        )
+        .unwrap();
+    assert_eq!(counts(), (1, 1));
+    engine.delete_clip(clip1.id).unwrap();
+    assert_eq!(counts(), (0, 0));
+
+    // 2) cleanup_old_entries 与 purge_expired_sensitive 回收孤儿修订与根图。
+    let source2 = b"gc-source-2".to_vec();
+    let render2 = b"gc-render-2".to_vec();
+    let rev2 = register_test_revision(&engine, &source2, None, 2, &render2).unwrap();
+    let clip2 = engine
+        .insert_clip(
+            &ContentType::Image,
+            None,
+            None,
+            Some(&render2),
+            &hash_bytes(&render2),
+            render2.len() as i64,
+            true,
+        )
+        .unwrap();
+    engine
+        .conn
+        .execute(
+            "UPDATE clips SET created_at = 0 WHERE id = ?1",
+            params![clip2.id],
+        )
+        .unwrap();
+    assert_eq!(counts(), (1, 1));
+    engine.purge_expired_sensitive(1).unwrap();
+    assert_eq!(counts(), (0, 0));
+    let _ = rev2;
+
+    let source3 = b"gc-source-3".to_vec();
+    let render3 = b"gc-render-3".to_vec();
+    let _rev3 = register_test_revision(&engine, &source3, None, 3, &render3).unwrap();
+    let _clip3 = engine
+        .insert_clip(
+            &ContentType::Image,
+            None,
+            None,
+            Some(&render3),
+            &hash_bytes(&render3),
+            render3.len() as i64,
+            false,
+        )
+        .unwrap();
+    let _newer = insert_text(&engine, "keep me", "gc-keep-hash");
+    assert_eq!(counts(), (1, 1));
+    engine.cleanup_old_entries(1).unwrap();
+    assert_eq!(counts(), (0, 0));
+
+    // 3) update_pin_workspace_revision 与 delete_pin_workspace_item 回收孤儿修订与根图。
+    let source4 = b"gc-source-4".to_vec();
+    let render4 = b"gc-render-4".to_vec();
+    let rev4 = register_test_revision(&engine, &source4, None, 4, &render4).unwrap();
+    let source5 = b"gc-source-5".to_vec();
+    let render5 = b"gc-render-5".to_vec();
+    let rev5 = register_test_revision(&engine, &source5, None, 5, &render5).unwrap();
+    let pin_id = engine
+        .upsert_pin_workspace_item(PinWorkspaceItemWrite {
+            id: None,
+            group_id: None,
+            revision_id: Some(rev4),
+            content_type: ContentType::Image,
+            text_content: None,
+            html_content: None,
+            content_hash: &hash_bytes(&render4),
+            content_width: 2.0,
+            content_height: 1.0,
+            scale: 1.0,
+            opacity: 1.0,
+            locked: false,
+            above: false,
+            placement: None,
+        })
+        .unwrap();
+    assert_eq!(counts(), (2, 2));
+    assert!(engine
+        .update_pin_workspace_revision(pin_id, rev5, &hash_bytes(&render5), 2.0, 1.0)
+        .unwrap());
+    assert_eq!(counts(), (1, 1));
+    assert!(engine.delete_pin_workspace_item(pin_id).unwrap());
+    assert_eq!(counts(), (0, 0));
+}
+
+#[test]
+fn set_ocr_text_rechecks_sensitivity_and_syncs_fts_index() {
+    let engine = StorageEngine::new_in_memory().unwrap();
+    let normal_img = insert_image(&engine, "ocr-normal");
+    engine
+        .set_ocr_text(normal_img.id, "quarterly summary alpha")
+        .unwrap();
+
+    // 非敏感 OCR 文本直接进入单列 FTS5 索引。
+    let fts_hits: i64 = engine
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM clips_fts WHERE clips_fts MATCH 'quarterly*'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_hits, 1);
+    assert_eq!(
+        engine
+            .get_clips(Some("quarterly"), false, 0, 10)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 写入含敏感令牌的 OCR 文本应单调升级 is_sensitive 并移除 FTS 行。
+    let secret = "https://demo.workers.dev/s/clippy_0123456789abcdef0123456789abcdef/v1";
+    engine.set_ocr_text(normal_img.id, secret).unwrap();
+    assert!(engine.get_clip_by_id(normal_img.id).unwrap().is_sensitive);
+    let fts_after_secret: i64 = engine
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM clips_fts WHERE rowid = ?1",
+            params![normal_img.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_after_secret, 0);
+    assert!(engine
+        .get_clips(Some("quarterly"), false, 0, 10)
+        .unwrap()
+        .is_empty());
+
+    // 后续写入普通 OCR 文本也不得降级已置位的 is_sensitive。
+    engine
+        .set_ocr_text(normal_img.id, "benign ocr text")
+        .unwrap();
+    assert!(engine.get_clip_by_id(normal_img.id).unwrap().is_sensitive);
+    assert!(engine
+        .get_clips(Some("benign"), false, 0, 10)
+        .unwrap()
+        .is_empty());
+
+    let meta_version: String = engine
+        .conn
+        .query_row(
+            "SELECT value FROM schema_meta WHERE key = 'fts_rebuild_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(meta_version, "search_v4_ocr_no_sensitive");
+}
+
+#[test]
+fn pin_workspace_preview_enforces_utf8_byte_budget_with_octet_length() {
+    let engine = StorageEngine::new_in_memory().unwrap();
+    let source = b"png".to_vec();
+    let cjk_annotations = format!(r#"["{}"]"#, "标".repeat(50)); // 54 chars, 154 UTF-8 bytes
+    let adjustments = "{}";
+    let rev_id = engine
+        .register_image_revision(ImageRevisionWrite {
+            source_png: &source,
+            source_hash: &hash_bytes(&source),
+            source_width: 2,
+            source_height: 2,
+            renderer_version: 2,
+            annotations_json: &cjk_annotations,
+            adjustments_json: adjustments,
+            document_hash: &hash_bytes(format!("{cjk_annotations}\n{adjustments}").as_bytes()),
+            rendered_hash: &hash_bytes(b"rendered-cjk"),
+            root_clip_id: None,
+        })
+        .unwrap();
+    let pin_id = engine
+        .upsert_pin_workspace_item(PinWorkspaceItemWrite {
+            id: None,
+            group_id: None,
+            revision_id: Some(rev_id),
+            content_type: ContentType::Image,
+            text_content: None,
+            html_content: None,
+            content_hash: &hash_bytes(b"rendered-cjk"),
+            content_width: 2.0,
+            content_height: 2.0,
+            scale: 1.0,
+            opacity: 1.0,
+            locked: false,
+            above: false,
+            placement: None,
+        })
+        .unwrap();
+
+    // 字符数为 56，但 UTF-8 字节数为 156：若误用 length() 会放行 max_bytes = 100。
+    assert!(engine
+        .load_pin_workspace_preview(pin_id, 100, 100)
+        .unwrap()
+        .is_none());
+    assert!(engine
+        .load_pin_workspace_preview(pin_id, 156, 100)
+        .unwrap()
+        .is_some());
+}
+
+#[test]
+fn search_count_consistency_and_pagination_clamping() {
+    let engine = StorageEngine::new_in_memory().unwrap();
+    let normal = insert_text(&engine, "alpha beta", "sc-normal");
+    let _fav_infix = insert_text(&engine, "xxalphaxx gamma", "sc-fav-infix");
+    engine.toggle_favorite(_fav_infix.id).unwrap();
+
+    // FTS 命中 non-favorite "alpha beta"，favorites_only=true 也必须与 count_clips 一致返回 0。
+    let counts = engine.count_clips(Some("alpha")).unwrap();
+    assert_eq!(counts.all, 1);
+    assert_eq!(counts.favorites, 0);
+    assert!(engine
+        .get_clips(Some("alpha"), true, 0, 10)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        engine.get_clips(Some("alpha"), false, 0, 10).unwrap()[0].id,
+        normal.id
+    );
+
+    // FTS 无匹配时，get_clips 与 count_clips 同步回退 LIKE 命中中缀。
+    assert_eq!(engine.count_clips(Some("lph")).unwrap().all, 2);
+    assert_eq!(
+        engine.get_clips(Some("lph"), false, 0, 10).unwrap().len(),
+        2
+    );
+
+    // 钳位验证：负数 offset/limit 与超 500 limit。
+    for index in 0..505 {
+        let text = format!("clamp item {index}");
+        insert_text(&engine, &text, &format!("clamp-{index}"));
+    }
+    assert!(engine.get_clips(None, false, -5, -1).unwrap().is_empty());
+    assert_eq!(engine.get_clips(None, false, -10, 5).unwrap().len(), 5);
+    assert_eq!(engine.get_clips(None, false, 0, 1_000).unwrap().len(), 500);
+    let page = engine.get_clips_page(None, false, 0, 500).unwrap();
+    assert_eq!(page.items.len(), 500);
+    assert!(page.has_more);
 }
